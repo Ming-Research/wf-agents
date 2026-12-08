@@ -559,6 +559,11 @@ fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
 #[test]
 fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
     let mut h = harness();
+    // The calls that make the items and the engine's pause are checked after each by other tests: the root, the item
+    // under it and its letting on by the test of a work the engine paused let on by the owner alone, the engine's pause
+    // by the attention's test of a work the engine paused while it waits for a tool, and the root's call for a batch by
+    // every test of a batch. Here the batches are.
+    h.checking = false;
     let (root, keeper) = root(&mut h);
     let (own, work) = under(&mut h, "Greet the user", root);
     h.let_on(work);
@@ -571,29 +576,37 @@ fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the
             batch: None,
         },
     );
+    h.checking = true;
     let pause = || BatchAct::Pause {
         item: Named::Item(own),
         why: "Wait for the goodbye.".to_string(),
         waits_for: Vec::new(),
     };
     let resume = || BatchAct::Resume { item: Named::Item(own) };
-    let call = asks(&mut h, keeper);
+    // The root's call for a batch, made with the checks off.
+    let call_for_a_batch = |h: &mut H| {
+        h.checking = false;
+        let call = asks(h, keeper);
+        h.checking = true;
+        call
+    };
+    let call = call_for_a_batch(&mut h);
     let batched = h.act_batch(keeper, call, "Go on.", vec![pause(), resume()]);
     assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
-    let call = asks(&mut h, keeper);
+    let call = call_for_a_batch(&mut h);
     let batched = h.act_batch(keeper, call, "Wait.", vec![pause()]);
     assert!(batched.made(), "{batched:?}");
-    let call = asks(&mut h, keeper);
+    let call = call_for_a_batch(&mut h);
     let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
     let change = |change: Changing| BatchAct::Change {
         item: Named::Item(own),
         change,
     };
-    let call = asks(&mut h, keeper);
+    let call = call_for_a_batch(&mut h);
     let batched = h.act_batch(keeper, call, "Drop it.", vec![change(Changing::Cancel)]);
     assert!(batched.made(), "{batched:?}");
-    let call = asks(&mut h, keeper);
+    let call = call_for_a_batch(&mut h);
     let batched = h.act_batch(keeper, call, "Take it up again.", vec![change(Changing::Reopen)]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
     let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");

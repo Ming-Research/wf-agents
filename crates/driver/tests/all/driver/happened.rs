@@ -526,64 +526,70 @@ fn a_batch_tells_another_projects_architect_of_an_item_it_depends_on_cancelled()
     assert_eq!(told(&h, two.theirs), [elsewhere], "told once");
 }
 
-// A stop in the batch's write, or after it but before the call that made it ends, keeps neither the batch, nor the
-// call's result, nor the entry it causes in another project: the store fails at the batch's change, its add written;
-// the process stops right after the add; or the store fails at every save after the batch's write. The driver says it
-// kept nothing; opened again, it tells nothing, the call is given again, and the batch made anew is told once. Fails
-// where the batch, its result or its entry is kept without the others, or the driver says otherwise of what it kept.
-#[test]
-fn a_stop_in_a_batchs_call_keeps_neither_the_batch_nor_its_entries() {
-    let cuts = [
-        (
-            Plan::Fail {
-                op: Some(Op::Change),
-                n: 1,
-                on: false,
-            },
-            vec![Op::Add, Op::Change],
-        ),
-        (Plan::DieAfter { n: 1 }, vec![Op::Add]),
-        (
-            Plan::Fail {
-                op: Some(Op::Save),
-                n: 1,
-                on: true,
-            },
-            vec![Op::Add, Op::Change, Op::Save],
-        ),
-    ];
+/// A stop in the batch's write, or after it but before the call that made it ends, as `plan` puts it, the store having
+/// made the calls `ops` by then, keeps neither the batch, nor the call's result, nor the entry it causes in another
+/// project. The driver says it kept nothing; opened again, it tells nothing, the call is given again, and the batch made
+/// anew is told once.
+fn a_stop_in_a_batchs_call_keeps_nothing(plan: Plan, ops: Vec<Op>) {
     let why = "The greeting is done another way.";
-    for (plan, ops) in cuts {
-        let mut h = H::with(vec![acting_keeper(), plain()]);
-        let two = two_projects(&mut h);
-        let acts = || vec![adding("b", two.top), cancelling(two.x.0)];
-        let works = h.reader.works().expect("the works are read").len();
-        h.arm(plan);
-        let now = h.now();
-        let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), |batched| format!("{batched:?}"));
-        assert!(
-            matches!(done, Err(Failed::Stopped { kept: false, .. })),
-            "the driver did not stop having kept nothing: {plan:?} {done:?}"
-        );
-        assert_eq!(h.ops(), ops, "the cut is not where the test puts it: {plan:?}");
-        let x = h.reader.load(two.x.1).expect("the work loads");
-        assert_eq!(x.records.cancels, Vec::new(), "the cancel is kept: {plan:?}");
-        let heads = h.reader.works().expect("the works are read");
-        assert_eq!(heads.len(), works, "the add is kept: {plan:?}");
-        let ours = h.reader.load(two.ours).expect("the work loads");
-        assert_eq!(ours.results.get(&two.call), None, "the call's result is kept: {plan:?}");
-        let theirs = h.reader.load(two.theirs).expect("the work loads");
-        let written = (theirs.records.written.iter())
-            .filter(|w| w.block.as_str() == HAPPENED)
-            .count();
-        assert_eq!(written, 0, "the entry is kept: {plan:?}");
-        h.restart();
-        assert_eq!(told(&h, two.theirs), Vec::<String>::new(), "opened again: {plan:?}");
-        let batched = h.act_batch(two.ours, two.call, why, acts());
-        assert!(batched.made(), "{plan:?} {batched:?}");
-        let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
-        assert_eq!(told(&h, two.theirs), [elsewhere], "{plan:?}");
-    }
+    let mut h = H::with(vec![acting_keeper(), plain()]);
+    let two = two_projects(&mut h);
+    let acts = || vec![adding("b", two.top), cancelling(two.x.0)];
+    let works = h.reader.works().expect("the works are read").len();
+    h.arm(plan);
+    let now = h.now();
+    let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), |batched| format!("{batched:?}"));
+    assert!(
+        matches!(done, Err(Failed::Stopped { kept: false, .. })),
+        "the driver did not stop having kept nothing: {done:?}"
+    );
+    assert_eq!(h.ops(), ops, "the cut is not where the test puts it");
+    let x = h.reader.load(two.x.1).expect("the work loads");
+    assert_eq!(x.records.cancels, Vec::new(), "the cancel is kept");
+    let heads = h.reader.works().expect("the works are read");
+    assert_eq!(heads.len(), works, "the add is kept");
+    let ours = h.reader.load(two.ours).expect("the work loads");
+    assert_eq!(ours.results.get(&two.call), None, "the call's result is kept");
+    let theirs = h.reader.load(two.theirs).expect("the work loads");
+    let written = (theirs.records.written.iter())
+        .filter(|w| w.block.as_str() == HAPPENED)
+        .count();
+    assert_eq!(written, 0, "the entry is kept");
+    h.restart();
+    assert_eq!(told(&h, two.theirs), Vec::<String>::new(), "opened again");
+    let batched = h.act_batch(two.ours, two.call, why, acts());
+    assert!(batched.made(), "{batched:?}");
+    let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
+    assert_eq!(told(&h, two.theirs), [elsewhere]);
+}
+
+// The store fails at the batch's change, its add written: the batch, its result and its entry in another project are
+// not kept. Fails where any of them is kept without the others, or the driver says otherwise of what it kept.
+#[test]
+fn a_stop_at_a_batchs_change_keeps_neither_the_batch_nor_its_entries() {
+    let plan = Plan::Fail {
+        op: Some(Op::Change),
+        n: 1,
+        on: false,
+    };
+    a_stop_in_a_batchs_call_keeps_nothing(plan, vec![Op::Add, Op::Change]);
+}
+
+// The process stops right after the batch's add: as above.
+#[test]
+fn a_stop_after_a_batchs_add_keeps_neither_the_batch_nor_its_entries() {
+    a_stop_in_a_batchs_call_keeps_nothing(Plan::DieAfter { n: 1 }, vec![Op::Add]);
+}
+
+// The store fails at every save after the batch's write, before the call that made it ends: as above.
+#[test]
+fn a_stop_after_a_batchs_write_keeps_neither_the_batch_nor_its_entries() {
+    let plan = Plan::Fail {
+        op: Some(Op::Save),
+        n: 1,
+        on: true,
+    };
+    a_stop_in_a_batchs_call_keeps_nothing(plan, vec![Op::Add, Op::Change, Op::Save]);
 }
 
 // The architect cancels in a batch an item that another item's pause waits for, the owner having added both: the

@@ -394,11 +394,30 @@ pub(super) fn refused(
     how: Divergence,
 ) {
     let before = dump(&db.path);
-    let fault = Fault::Diverged { table, entry, how };
-    assert_eq!(store.save(work, given), Err(fault));
-    assert_eq!(dump(&db.path), before, "a refused save changed the database ({table})");
+    refused_against(&before, db, store, (work, given), (table, entry, how));
 }
 
+/// What the database holds, every table of it ([`dump`]).
+type Dumped = BTreeMap<String, Vec<Vec<String>>>;
+
+/// Saving the work is refused as diverged at the entry, and the database is `before`, as it was before the save: what
+/// a test that saves one work refused again and again dumps once.
+fn refused_against(
+    before: &Dumped,
+    db: &Db,
+    store: &mut Store,
+    (work, given): (WorkNumber, &Work),
+    (table, entry, how): (&'static str, Entry, Divergence),
+) {
+    let fault = Fault::Diverged { table, entry, how };
+    assert_eq!(store.save(work, given), Err(fault));
+    assert_eq!(&dump(&db.path), before, "a refused save changed the database ({table})");
+}
+
+// A work changed at the entry a table of the store ends with is refused for that table, and nothing of it is saved, what
+// is new beside the change neither: every table but `released` (see [`changes`]). Fails where a table's change is saved,
+// or refused naming another table or entry. It runs in the nightly group `store-every-table` (`.config/nightly.toml`),
+// and before every merge that changes what it is built from.
 #[test]
 fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved() {
     let (db, mut store, work, kept) = held();
@@ -406,6 +425,8 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
     // Every table of the records and of the work, but `released` (see [`changes`]).
     assert_eq!(tables.len(), 29, "a table has no change: {tables:?}");
+    // Each save is refused and leaves the database as it was, so it is the same before every save.
+    let before = dump(&db.path);
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);
@@ -418,28 +439,44 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
             at: Time(START * 2),
             launch: None,
         });
-        refused(&db, &mut store, work, &given, table, entry, Divergence::Changed);
+        refused_against(
+            &before,
+            &db,
+            &mut store,
+            (work, &given),
+            (table, entry, Divergence::Changed),
+        );
     }
     assert_eq!(store.load(work), Ok(kept));
 }
 
+// A work lacking the entry a table of the store ends with is refused for that table, and records with no entry at all
+// for the latest start: every table. Fails where a table's loss is saved, or refused naming another table or entry. It
+// runs in the nightly group `store-every-table`, as the test above.
 #[test]
 fn a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table() {
     let (db, mut store, work, kept) = held();
+    // Each save is refused and leaves the database as it was, so it is the same before every save.
+    let before = dump(&db.path);
     for removal in removals() {
         let mut given = kept.clone();
         let (table, entry) = removal(&mut given);
-        refused(&db, &mut store, work, &given, table, entry, Divergence::Missing);
+        refused_against(
+            &before,
+            &db,
+            &mut store,
+            (work, &given),
+            (table, entry, Divergence::Missing),
+        );
     }
     let latest = Entry::At(kept.records.started.last().expect("a run").at);
-    refused(
+    let nothing = Work::default();
+    refused_against(
+        &before,
         &db,
         &mut store,
-        work,
-        &Work::default(),
-        "started",
-        latest,
-        Divergence::Missing,
+        (work, &nothing),
+        ("started", latest, Divergence::Missing),
     );
     assert_eq!(store.load(work), Ok(kept));
 }

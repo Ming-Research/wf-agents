@@ -320,7 +320,9 @@ fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_
 fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out() {
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
-    for n in 0..30 {
+    // Four items past a bound that holds about two of their lines: each add reads every item again, so a few items and
+    // a bound of the view's own make the cut as many would.
+    for n in 0..4 {
         add(
             &mut driver,
             (&format!("Write part {n}"), "trial", "A part."),
@@ -328,21 +330,22 @@ fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out()
             &[],
         );
     }
-    let bound = 1200;
+    let bound = 450;
     let looking = looking(|bounds| bounds.startable = bound);
     let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
     let view = first_view(&result);
     assert!(view.len() <= bound, "{} bytes: {view}", view.len());
-    assert!(view.starts_with("Could be let on now in trial, 30, "), "{view}");
+    assert!(view.starts_with("Could be let on now in trial, 4, "), "{view}");
     let left = (view.lines().last())
         .and_then(|line| line.strip_prefix("(Lines left out past the view's bound: "))
         .and_then(|rest| rest.strip_suffix(".)"))
         .and_then(|count| count.parse::<usize>().ok())
         .expect("the last line says how many are left out");
     let given = entries(view).len();
+    assert!(given > 0, "the view is cut after a line of an item: {view}");
     // Every candidate's line, of which some were given, and the lines of the slots, of the works going on, none here,
     // and of the files they changed.
-    assert_eq!(given + left, 30 + 3, "{view}");
+    assert_eq!(given + left, 4 + 3, "{view}");
 }
 
 // A search finds a text, whatever its case, in the titles of the project's items not ended, the blocks people write,
@@ -452,7 +455,9 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
 fn a_search_past_its_bound_says_its_total_and_how_many_matches_are_left_out() {
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
-    for n in 0..40 {
+    // Six matches past a bound that holds about four of their lines: each add reads every item again, so a few items
+    // and a bound of the view's own make the cut as many would.
+    for n in 0..6 {
         add(
             &mut driver,
             (&format!("Write greeting {n}"), "trial", "Plain."),
@@ -460,17 +465,18 @@ fn a_search_past_its_bound_says_its_total_and_how_many_matches_are_left_out() {
             &[],
         );
     }
-    let bound = 1500;
+    let bound = 400;
     let looking = looking(|bounds| bounds.search = bound);
     let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"search": "greeting"}]"#);
     let view = first_view(&result);
     assert!(view.len() <= bound, "{} bytes: {view}", view.len());
     assert!(
-        view.lines().next().is_some_and(|head| head.ends_with(", 40 in all:")),
+        view.lines().next().is_some_and(|head| head.ends_with(", 6 in all:")),
         "{view}"
     );
     let given = entries(view).len();
-    let left = format!("(Matches left out: {}; narrow the search.)", 40 - given);
+    assert!(given > 0, "the view is cut after a line of a match: {view}");
+    let left = format!("(Matches left out: {}; narrow the search.)", 6 - given);
     assert!(view.trim_end().ends_with(&left), "{view}");
 }
 
@@ -661,7 +667,9 @@ fn what_waits_on_the_owner_is_given_of_the_project_alone_from_the_list_the_page_
 fn what_waits_on_the_owner_past_its_bound_says_how_many_lines_are_left_out() {
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
-    for n in 0..30 {
+    // Five works past a bound that holds about two of their lines: each add and each pause reads every item again, so a
+    // few items and a bound of the view's own make the cut as many would.
+    for n in 0..5 {
         let (_, work) = add(
             &mut driver,
             (&format!("Write part {n}"), "trial", "A part."),
@@ -670,14 +678,15 @@ fn what_waits_on_the_owner_past_its_bound_says_how_many_lines_are_left_out() {
         );
         engine_paused(&mut driver, START + S, work, "The round failed.");
     }
-    let bound = 1200;
+    let bound = 250;
     let looking = looking(|bounds| bounds.owner = bound);
     let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"owner": 0}]"#);
     let view = first_view(&result);
     assert!(view.len() <= bound, "{} bytes: {view}", view.len());
-    assert!(view.starts_with("What in trial waits on the owner, 30:\n"), "{view}");
+    assert!(view.starts_with("What in trial waits on the owner, 5:\n"), "{view}");
     let given = entries(view).len();
-    let left = format!("(Lines left out past the view's bound: {}.)", 30 - given);
+    assert!(given > 0, "the view is cut after a line of a work: {view}");
+    let left = format!("(Lines left out past the view's bound: {}.)", 5 - given);
     assert!(view.trim_end().ends_with(&left), "{view}");
 }
 

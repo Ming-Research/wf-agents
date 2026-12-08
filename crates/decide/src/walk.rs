@@ -754,7 +754,8 @@ pub fn told_before(flow: &Flow, records: &Records, run: RunId, before: Seq) -> O
 /// and made once while that index lives, as the entries before a place it read do not change; a call for another run,
 /// or after the index was built anew, makes its own. As they stand, the records are read again through the index this
 /// reading holds, which is the index built anew of them: every catch-up of it is held to one built anew (`brought_up`,
-/// which this check rests on), and no entry changes in place without emptying it.
+/// which this check rests on), and no entry changes in place without emptying it. Of records that hold their lists from
+/// a place on ([`Records::hold_from`]), the entries before it are not there to copy, and nothing is held.
 #[doc(hidden)]
 pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option<Seq>) -> (Option<Told>, u64) {
     records.with_index(|index, checked, caught| {
@@ -772,7 +773,7 @@ pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option
         let told = told_on(flow, &walk, &began, &r);
         let read = caught + walk.ix().read() + began.ix().read();
         #[cfg(debug_assertions)]
-        {
+        if records.holds_every_entry() {
             crate::index::uncounted(|| {
                 let copy_now = before.map(|before| {
                     let now = records.before(before);

@@ -370,17 +370,22 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
 
 // Keeps: a call of `look` whose views read the host brought in what the records do not hold, and its result is kept
 // though the tool's file says its results are not; after a stop the round is given the same result, with no new read of
-// the host and no new working out of the views. A call whose views read only the records is not kept: after a stop it
-// is made again, the views worked out anew, and its text is held only until the run given it finished. Fails where a
-// call that read the host is read again after a stop, or a call worked out from the records is kept.
+// the host and no new working out of the views. Fails where a call that read the host is read again after a stop.
 #[tokio::test(start_paused = true)]
-async fn a_call_of_look_that_read_the_host_is_kept_and_given_again_after_a_stop_and_one_that_did_not_is_made_again() {
+async fn a_call_of_look_that_read_the_host_is_kept_and_given_again_after_a_stop() {
     let read = stopped_after_the_answer(r#"[{"pulls": 0}]"#).await;
     assert_eq!(read.kept.as_ref(), Some(&read.first), "the store keeps the result");
     assert_eq!(read.last.as_ref(), Some(&read.first), "the same result after the stop");
     assert!(!read.made_again, "the call {:?} is not made again", read.call);
     assert_eq!(read.views.len(), 1, "the views are worked out once");
     assert_eq!(read.host.len(), 2, "the host is read once: {:?}", read.host);
+}
+
+// A call of `look` whose views read only the records is not kept, as the tool's file says: after a stop it is made
+// again, the views worked out anew, and its text is held only until the run given it finished. Fails where a call
+// worked out from the records is kept.
+#[tokio::test(start_paused = true)]
+async fn a_call_of_look_worked_out_from_the_records_is_made_again_after_a_stop() {
     let worked_out = stopped_after_the_answer(r#"[{"items": 0}]"#).await;
     assert_eq!(
         worked_out.kept, None,

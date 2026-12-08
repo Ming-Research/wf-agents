@@ -412,12 +412,16 @@ fn an_item_cancelled_lets_the_work_waiting_for_it_go_on_and_is_a_line_as_it_ends
 #[test]
 fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_since_that_merge() {
     let mut h = H::new();
+    // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
+    // an item nobody lets on; here what follows is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
     // Added paused and never let on, so that it stands still from before the mark.
     let (b, _) = h.add(new_item("b", &[], "short"));
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
+    h.checking = true;
     let mark = since(&h, None).mark;
     h.through(wa);
     // The merge is the call before the last: the last let go of what the merged work held.
@@ -449,12 +453,16 @@ fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_sinc
 #[test]
 fn a_work_left_waiting_for_items_not_going_on_by_the_cancel_of_one_is_a_line_since_that_cancel() {
     let mut h = H::new();
+    // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
+    // an item nobody lets on; here what follows is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
     // Added paused and never let on, so that it stands still from before the mark.
     let (b, _) = h.add(new_item("b", &[], "short"));
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
+    h.checking = true;
     let mark = since(&h, None).mark;
     // a is cancelled with its round under way: its run is abandoned as it is cancelled, and the work has ended then,
     // though the round it stops ends after.
@@ -922,11 +930,15 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
 #[test]
 fn a_work_that_depends_on_one_waiting_for_main_is_no_line() {
     let mut h = H::with(vec![checked_flow(true)]);
+    // The calls that add the items and take main red are checked after each by the test of a red main that is a line
+    // once for each time it came to be; here the letting on of the work that depends on one waiting for main is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "checked"));
     let (_, wb) = h.add(new_item("b", &[a], "checked"));
     h.outside("main", "Main is at m1.");
     comes_to_its_check(&mut h, wa);
     let read = finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
+    h.checking = true;
     h.let_on(wb);
     assert!(
         matches!(h.decision(wb), Decision::Wait { .. }),
