@@ -896,7 +896,7 @@ pub fn open_with_policy(
             policy,
             tools,
             now,
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         ),
         calls,
     )

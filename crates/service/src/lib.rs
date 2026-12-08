@@ -2336,12 +2336,12 @@ impl Handle {
 
     /// Adds an account under this name with this token, and says whether the token was at its usage limit as it was
     /// checked, and when that resets. The name is refused where it is no account's name or is one's added and not
-    /// removed, the token where it is no token's shape, and the account where what keeps the tokens says none can be
-    /// kept. Then the token is checked, by the check of the outside under it, off the loop, which may take as long as
-    /// its short request: one the service refuses is not kept, saying the service's words; one at its usage limit is
-    /// kept, saying its reset; and one that could not be checked, the network or the service not reached, is not kept,
-    /// saying why. The token is kept before the account is added, and nothing of it is said in any words; what the
-    /// service said of its usage is the account's once it is added.
+    /// removed (whichever agents' program it was added for), the token where it is no token's shape, and the account
+    /// where what keeps the tokens says none can be kept. Then the token is checked, by the check of the outside under
+    /// it, off the loop, which may take as long as its short request: one the service refuses is not kept, saying the
+    /// service's words; one at its usage limit is kept, saying its reset; and one that could not be checked, the
+    /// network or the service not reached, is not kept, saying why. The token is kept before the account is added, and
+    /// nothing of it is said in any words; what the service said of its usage is the account's once it is added.
     pub async fn add_account(&self, name: String, token: Token) -> Result<AccountAdded, Refusal> {
         if let Some(why) = driver::accounts::name_fault(&name) {
             return Err(Refusal::Failed(Failed::AccountName(why)));
@@ -2351,9 +2351,11 @@ impl Handle {
         }
         let _one = self.adding.lock().await;
         let asked = name.clone();
-        let named = self.read(move |driver| driver.accounts().is_live(&asked)).await?;
-        if named {
-            return Err(Refusal::Failed(Failed::NameInUse(name)));
+        let held = self
+            .read(move |driver| driver.accounts().holder(&asked).map(str::to_string))
+            .await?;
+        if let Some(program) = held {
+            return Err(Refusal::Failed(Failed::NameInUse { name, program }));
         }
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
@@ -2413,9 +2415,11 @@ impl Handle {
         }
         let _one = self.adding.lock().await;
         let asked = name.clone();
-        let named = self.read(move |driver| driver.accounts().is_live(&asked)).await?;
-        if named {
-            return Err(Refusal::Failed(Failed::NameInUse(name)));
+        let held = self
+            .read(move |driver| driver.accounts().holder(&asked).map(str::to_string))
+            .await?;
+        if let Some(program) = held {
+            return Err(Refusal::Failed(Failed::NameInUse { name, program }));
         }
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
@@ -3390,7 +3394,7 @@ mod tests {
                 vec![trial, deliver],
                 carriers,
                 clock,
-                Launch::new("test"),
+                Launch::new("test", "claude"),
             )
             .expect("it opens");
             let home = NewItem {

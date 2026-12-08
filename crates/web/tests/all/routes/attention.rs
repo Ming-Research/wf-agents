@@ -830,7 +830,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         None,
         driver::ToolWords::default(),
         work::Time(START),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let home = driver::NewItem {
@@ -888,7 +888,7 @@ fn cross_project_root(dir: &Path) -> Store {
         None,
         driver::ToolWords::default(),
         work::Time(START),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let mut add = |title: &str, project: &str, flow: &str, root: bool, under: Vec<store::ItemNumber>| {

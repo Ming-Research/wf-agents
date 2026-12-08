@@ -4965,11 +4965,14 @@ mod tests {
             question: "Which words can be read two ways?".to_string(),
             into: "found".to_string(),
             ended: false,
-            accounts: driver::Accounts::new(accounts(&[
-                ("work", AccountAct::Added),
-                ("home", AccountAct::Added),
-                ("work", AccountAct::Taken),
-            ])),
+            accounts: driver::Accounts::new(
+                accounts(&[
+                    ("work", AccountAct::Added),
+                    ("home", AccountAct::Added),
+                    ("work", AccountAct::Taken),
+                ]),
+                "claude",
+            ),
             limits: BTreeMap::new(),
             began: service::ForkBegins::to_none(WorkNumber(3)),
             cut: tokio::sync::watch::channel(false).1,
@@ -5024,6 +5027,7 @@ mod tests {
                 name: name.to_string(),
                 what: *what,
                 kind: (*what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+                program: (*what == store::AccountAct::Added).then(|| "claude".to_string()),
                 at: work::Time(at),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
@@ -5034,9 +5038,9 @@ mod tests {
     // A fork runs under the account its session's last try ran under, whose cache holds the session, given its token
     // and the engine's directory; where that account was removed, the try ran under none, or that account is at its
     // usage limit until a time to come, under the account in use, and it says why; with none in use, such a fork runs
-    // nothing and fails, saying none is. What its stream says of the usage of the account it ran under comes with it;
-    // it is given the variable the flows give every agent's program, as a round is. Five forks of a stand-in program:
-    // a few tens of milliseconds.
+    // nothing and fails, saying none is, as it does where the account in use was added for another program. What its
+    // stream says of the usage of the account it ran under comes with it; it is given the variable the flows give every
+    // agent's program, as a round is. Five forks of a stand-in program: a few tens of milliseconds.
     #[tokio::test]
     async fn a_fork_runs_under_its_sessions_account_or_the_one_in_use_saying_why_and_none_with_none_in_use() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -5075,7 +5079,7 @@ mod tests {
         kept.ran[0].on.account = Some("home".to_string());
         let under = |done: &[(&str, AccountAct)]| Fork {
             kept: Arc::new(kept.clone()),
-            accounts: driver::Accounts::new(accounts(done)),
+            accounts: driver::Accounts::new(accounts(done), "claude"),
             ..fork.clone()
         };
         let mut done = vec![
@@ -5131,13 +5135,30 @@ mod tests {
         // With none in use, a session last run under none has no account to run under.
         std::fs::remove_file(data.join("token")).expect("taken away");
         let none = Fork {
-            accounts: driver::Accounts::new(accounts(&[("work", AccountAct::Added)])),
+            accounts: driver::Accounts::new(accounts(&[("work", AccountAct::Added)]), "claude"),
             ..fork.clone()
         };
         let refused = agents.inner.fork(&none).await.expect_err("no account is in use");
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
         assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
+        // An account taken that was added for another program is none in use for this one, though its token is kept.
+        let mut elsewhere = accounts(&[("home", AccountAct::Added), ("home", AccountAct::Taken)]);
+        elsewhere[0].program = Some("codex".to_string());
+        let other = Fork {
+            accounts: driver::Accounts::new(elsewhere, "claude"),
+            ..fork.clone()
+        };
+        let refused = agents
+            .inner
+            .fork(&other)
+            .await
+            .expect_err("no account of this program is in use");
+        assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
+        assert!(
+            !data.join("token").exists(),
+            "nothing was run under the account of another program"
+        );
     }
 
     // A fork that meets the usage limit of its session's account, which no limit standing told of, is asked once more
@@ -5173,7 +5194,7 @@ mod tests {
         kept.ran[0].on.account = Some("home".to_string());
         let under = |done: &[(&str, AccountAct)]| Fork {
             kept: Arc::new(kept.clone()),
-            accounts: driver::Accounts::new(accounts(done)),
+            accounts: driver::Accounts::new(accounts(done), "claude"),
             ..fork.clone()
         };
         let work_in_use = [

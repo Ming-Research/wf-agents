@@ -115,7 +115,11 @@ fault. A red run of the head is one: the commit does not build on macOS, and the
 ## The agents' accounts
 
 The agents' program runs under no credential but the accounts added on the Settings view (decision
-no-default-credential). An account is a name and one of two credentials:
+no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the engine
+ran when it was added: the engine uses only the accounts of the program it runs, and keeps the others as they are, to
+be used again where their program is run again. A name is one account's, whichever program it belongs to. Switching the
+program on the Settings view takes effect as the engine starts again, which holds every work as it starts; the program
+then has no account in use until one is added for it, which can be done only once the engine runs it, and taken.
 
 - A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
   `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys

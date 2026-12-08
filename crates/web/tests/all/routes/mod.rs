@@ -439,7 +439,7 @@ pub fn running_compiled(
         vec![flow, deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let handle = service.handle();

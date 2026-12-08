@@ -104,8 +104,10 @@ main = "main"
 # private_key = "/path/to/the/app.private-key.pem"
 
 [agents]
-# The agents' program the rounds are run with, by its name: one the engine knows, `claude` (Claude Code). Its own
-# settings are in its table, [agents.programs.<name>] below, and switching to another program changes only this line.
+# The agents' program the rounds are run with, by its name: one the engine knows, `claude` (Claude Code) or `codex`
+# (Codex). Its own settings are in its table, [agents.programs.<name>] below, which the Settings view writes with the
+# choice where the file gives none. The engine reads this as it starts, and uses only the accounts added for this
+# program.
 program = "claude"
 # How many agents' rounds run at once; the others wait their turn.
 slots = 2
@@ -197,8 +199,9 @@ warm_minutes = 55
 
 # Codex's command line, `codex`, which an installation runs its agents with where agents.program names it. Its rounds
 # run under accounts added on the Settings view: an OpenAI API key, or a login signed in with `codex login` in a
-# directory of the account's own. Take out the first `#` of each line below to use it: a line that says what a setting
-# is, written `##`, stays a comment.
+# directory of the account's own, added for it once the engine runs it. Choosing `codex` as the program on the Settings
+# view writes this table with the choice; or take out the first `#` of each line below to use it: a line that says what
+# a setting is, written `##`, stays a comment.
 #
 # [agents.programs.codex]
 ## The command that starts the program: `codex`, or a path to it.

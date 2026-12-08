@@ -114,7 +114,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         vec![placing(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .expect("the loop opens");
     let item = NewItem {

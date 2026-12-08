@@ -497,14 +497,19 @@ pub struct Launch {
     pub program: String,
     /// The settings' text; none for an engine that runs on a script, which reads none.
     pub settings: Option<String>,
+    /// The agents' program the engine runs, by the name the settings give it: the accounts added for it are the ones
+    /// used.
+    pub agents_program: String,
 }
 
 impl Launch {
-    /// A launch of this program that read no settings.
-    pub fn new(program: &str) -> Launch {
+    /// A launch of this program, running this agents' program, that read no settings. The driver names no agents'
+    /// program: the caller says which one the engine runs.
+    pub fn new(program: &str, agents_program: &str) -> Launch {
         Launch {
             program: program.to_string(),
             settings: None,
+            agents_program: agents_program.to_string(),
         }
     }
 
@@ -1155,8 +1160,9 @@ pub enum Failed {
     Stopped { fault: Fault, kept: bool },
     /// An account was to be added under a name that is no account's name, in these words. Nothing was changed.
     AccountName(String),
-    /// An account was to be added under the name of one that is added and not removed. Nothing was changed.
-    NameInUse(String),
+    /// An account was to be added under the name of one that is added and not removed, which was added for this agents'
+    /// program. Nothing was changed.
+    NameInUse { name: String, program: String },
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
     /// The account in use was to be removed: another is taken first. Nothing was changed.
@@ -1238,7 +1244,7 @@ impl Driver {
         }
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
-        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?);
+        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_program);
         let retired = store.retired_pauses().map_err(Fault::Store)?;
         let spans = spans_of(&retired);
         let batches = (store.pause_batches().map_err(Fault::Store)?)
@@ -2870,8 +2876,11 @@ impl Driver {
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
         }
-        if self.accounts.is_live(name) {
-            return Err(Failed::NameInUse(name.to_string()));
+        if let Some(program) = self.accounts.holder(name) {
+            return Err(Failed::NameInUse {
+                name: name.to_string(),
+                program: program.to_string(),
+            });
         }
         self.keep_account(now, name, AccountAct::Added, Some(kind))
     }
@@ -2932,6 +2941,7 @@ impl Driver {
             name: name.to_string(),
             what,
             kind,
+            program: (what == AccountAct::Added).then(|| self.accounts.program().to_string()),
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -2966,6 +2976,7 @@ impl Driver {
             name,
             what: AccountAct::Taken,
             kind: None,
+            program: None,
             at: now,
             taker: AccountTaker::Engine,
             left_resets,
@@ -5805,7 +5816,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let home = home(&mut driver, &mut now);
@@ -5978,7 +5989,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
@@ -6041,7 +6052,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let first = written(&mut driver, &mut now);
@@ -6117,7 +6128,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
@@ -6236,7 +6247,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);
@@ -6284,7 +6295,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
@@ -6349,7 +6360,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);

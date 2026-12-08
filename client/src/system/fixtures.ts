@@ -291,8 +291,7 @@ export function fixtureSettings(): SettingsPage {
     base: 'fixture',
     unreadable: null,
     levels: ['1', '2', '3'],
-    programs: ['claude'],
-    priced: [],
+    programs: [{ name: 'claude', tabled: true, priced: false, compactRange: [100_000, 1_000_000], logins: false }],
     git: { committed: true },
     declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
@@ -315,7 +314,7 @@ export function fixtureSettings(): SettingsPage {
       {
         name: 'agents.programs.claude',
         leftOut: false,
-        keys: [key('command', '"claude"'), key('warm_minutes', '55')],
+        keys: [key('command', '"claude"', null, { kind: 'name' }), key('warm_minutes', '55')],
       },
       {
         name: 'agents.programs.claude.compact_at',

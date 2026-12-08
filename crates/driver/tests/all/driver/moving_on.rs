@@ -114,7 +114,13 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_an_account_found_well_on
             left_resets: Some(resets),
         }]
     );
-    let record = h.d().accounts().records().last().cloned().expect("the take is kept");
+    let record = h
+        .d()
+        .accounts()
+        .every_record()
+        .last()
+        .cloned()
+        .expect("the take is kept");
     assert_eq!((record.what, record.taker), (AccountAct::Taken, AccountTaker::Engine));
     assert_eq!(h.d().wake(), None, "no account is checked more");
     // The first's limit stands, though no round runs under it.

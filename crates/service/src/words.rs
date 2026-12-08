@@ -144,7 +144,9 @@ fn failed_words(failed: &Failed) -> String {
         ),
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),
         Failed::AccountName(why) => why.clone(),
-        Failed::NameInUse(name) => format!("an account named {name} is added already: give the new one another name"),
+        Failed::NameInUse { name, program } => {
+            format!("an account named {name} is added already, for {program}: give the new one another name")
+        }
         Failed::NoSuchAccount(name) => format!("there is no account named {name}"),
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")

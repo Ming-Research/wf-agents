@@ -6606,7 +6606,7 @@ pub(crate) mod tests {
             None,
             driver::ToolWords::default(),
             Time(1000),
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let home = driver::NewItem {

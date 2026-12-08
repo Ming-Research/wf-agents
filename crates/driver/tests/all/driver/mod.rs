@@ -6,6 +6,7 @@
 
 use crate::support;
 
+mod accounts_by_program;
 mod adding;
 mod attention;
 mod batches;

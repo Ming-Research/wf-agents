@@ -923,6 +923,7 @@ mod tests {
                 name: name.to_string(),
                 what: AccountAct::Added,
                 kind: Some(store::AccountKind::Token),
+                program: Some("claude".to_string()),
                 at: Time(0),
                 taker: AccountTaker::Owner,
                 left_resets: None,
@@ -932,11 +933,12 @@ mod tests {
             name: names[0].to_string(),
             what: AccountAct::Taken,
             kind: None,
+            program: None,
             at: Time(1),
             taker: AccountTaker::Owner,
             left_resets: None,
         });
-        Accounts::new(records)
+        Accounts::new(records, "claude")
     }
 
     /// A check under an account, taken at this time as the `taken`th of the wait.
@@ -1038,6 +1040,39 @@ mod tests {
                 ("over".to_string(), Candidate::Open),
                 ("old".to_string(), Candidate::Open),
             ]
+        );
+    }
+
+    // The accounts added for another program are neither checked nor taken at a usage limit, whatever their checks of
+    // the wait say. Fails where an account of the program the engine does not run is asked for or taken.
+    #[test]
+    fn an_account_of_another_program_is_neither_checked_nor_taken_at_a_usage_limit() {
+        let mut records = accounts(&["use", "a", "b"]).every_record().to_vec();
+        records[1].program = Some("codex".to_string());
+        let accounts = Accounts::new(records, "claude");
+        let outage = at_limit(Some(Time(9_000)));
+        let now = Time(5_000);
+        let limits = BTreeMap::new();
+        let mut checks = BTreeMap::new();
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            Move::Check {
+                name: "b".to_string(),
+                at: Time(2_000)
+            },
+            "`a` is of another program: the account to check is `b`"
+        );
+        checks.insert(Some("a".to_string()), checked(Found::Well, 3_000, 1));
+        checks.insert(
+            Some("b".to_string()),
+            checked(found_down(Failure::Offline, None), 3_000, 1),
+        );
+        assert!(
+            !matches!(
+                move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+                Move::Take { .. }
+            ),
+            "an account found well that is of another program is not taken"
         );
     }
 
@@ -1228,7 +1263,11 @@ mod tests {
             ..at_limit(None)
         };
         assert_eq!(moves(&found_offline, &accounts), Move::Stay);
-        assert_eq!(moves(&at_limit(None), &Accounts::default()), Move::Stay, "none in use");
+        assert_eq!(
+            moves(&at_limit(None), &Accounts::new(Vec::new(), "claude")),
+            Move::Stay,
+            "none in use"
+        );
         // The standing limits are worked out from every round of every work: they are not asked for where nothing
         // moves, nor where every account has a check of this wait that speaks of it.
         let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };

@@ -235,6 +235,10 @@ pub struct AccountRecord {
     pub what: AccountAct,
     /// What the account's credential is, of a record that adds the account; none of any other record.
     pub kind: Option<AccountKind>,
+    /// The agents' program the account was added for, by its name, of a record that adds the account; none of any other
+    /// record. A record that takes or removes an account belongs to the program of the latest record that added the
+    /// name before it.
+    pub program: Option<String>,
     pub at: Time,
     /// Who did it: the owner, or the engine, which only takes an account, at a usage limit.
     pub taker: AccountTaker,
@@ -954,7 +958,7 @@ impl Storage for Store {
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT name, what, time, taker, left_resets, kind FROM accounts ORDER BY n",
+            "SELECT name, what, time, taker, left_resets, kind, program FROM accounts ORDER BY n",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
@@ -964,15 +968,17 @@ impl Storage for Store {
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<u64>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         })?;
         let mut records = Vec::new();
         for row in rows {
-            let (name, what, time, taker, left_resets, kind) = row?;
+            let (name, what, time, taker, left_resets, kind, program) = row?;
             records.push(AccountRecord {
                 name,
                 what: tables::from_name("accounts", what)?,
                 kind: kind.map(|kind| tables::from_name("accounts", kind)).transpose()?,
+                program,
                 at: Time(time),
                 taker: tables::from_name("accounts", taker)?,
                 left_resets: left_resets.map(Time),
@@ -991,14 +997,16 @@ impl Storage for Store {
             .transpose()?;
         execute(
             &self.db,
-            "INSERT INTO accounts (name, what, time, taker, left_resets, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO accounts (name, what, time, taker, left_resets, kind, program) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 record.name,
                 what,
                 record.at.0,
                 taker,
                 record.left_resets.map(|t| t.0),
-                kind
+                kind,
+                record.program
             ],
         )?;
         Ok(())

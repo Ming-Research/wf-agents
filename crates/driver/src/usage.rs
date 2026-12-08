@@ -173,11 +173,13 @@ mod tests {
                     name: name.to_string(),
                     what: AccountAct::Added,
                     kind: Some(store::AccountKind::Token),
+                    program: Some("claude".to_string()),
                     at: Time(0),
                     taker: AccountTaker::Owner,
                     left_resets: None,
                 })
                 .collect(),
+            "claude",
         )
     }
 
@@ -197,6 +199,22 @@ mod tests {
             why: why.to_string(),
             resets: None,
         }
+    }
+
+    // The accounts added for another program are looked under by none: a look runs the program under the account, and
+    // an account of another program is no credential of it. Fails where a look is taken under an account of the program
+    // the engine does not run.
+    #[test]
+    fn a_look_is_taken_under_no_account_of_another_program() {
+        let mut records = accounts(&["work", "home"]).every_record().to_vec();
+        records[1].program = Some("codex".to_string());
+        let mixed = |program: &str| Accounts::new(records.clone(), program);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("claude"), Time(1_000)), ["work"]);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("codex"), Time(1_000)), ["home"]);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("other"), Time(1_000)), Vec::<String>::new());
     }
 
     // Microseconds, nothing run: what decides when a look spends a request, and what a look leaves known.

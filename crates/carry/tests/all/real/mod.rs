@@ -1180,7 +1180,14 @@ fn open(
     carriers.tools = Arc::new(Queries { real: carriers.tools });
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
     let clock: Arc<dyn Clock> = clock.clone();
-    Service::open(Box::new(store), flows, carriers, clock, driver::Launch::new("test")).expect("the loop opens")
+    Service::open(
+        Box::new(store),
+        flows,
+        carriers,
+        clock,
+        driver::Launch::new("test", "claude"),
+    )
+    .expect("the loop opens")
 }
 
 /// The project the tests' items belong to where a test names none.

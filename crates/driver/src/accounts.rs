@@ -3,10 +3,12 @@
 //! engine's own state, as the switches are: the driver reads them as it opens and changes them as the owner acts, and the
 //! page asks the driver.
 //!
-//! The account in use is the latest taken that has not been removed since; the program runs under no credential but
-//! the owner's accounts (decision no-default-credential). With none in use, a round, a ping or a fork that needs it is
-//! handed out all the same, and fails as its token cannot be given. A try of a round records the account it ran under
-//! by its name, apart from the directory of the program's settings it ran with; a try kept before accounts were, none.
+//! An account belongs to the agents' program it was added for, and the engine uses only the accounts of the program it
+//! runs: every other account is kept as it was, and comes back where its program is run again. The account in use is
+//! the latest taken that has not been removed since; the program runs under no credential but the owner's accounts
+//! (decision no-default-credential). With none in use, a round, a ping or a fork that needs it is handed out all the
+//! same, and fails as its token cannot be given. A try of a round records the account it ran under by its name, apart
+//! from the directory of the program's settings it ran with; a try kept before accounts were, none.
 
 use std::collections::BTreeMap;
 
@@ -15,9 +17,14 @@ use work::Time;
 
 use crate::outage::Limit;
 
-/// The accounts, as the records the store keeps of them say.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The accounts, as the records the store keeps of them say, those of the program the engine runs apart from the rest.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accounts {
+    /// Every record of every program, in the order they were kept.
+    all: Vec<AccountRecord>,
+    /// The agents' program the engine runs, by its name.
+    program: String,
+    /// The records that belong to that program ([`of_program`]), in the order they were kept.
     records: Vec<AccountRecord>,
 }
 
@@ -79,6 +86,23 @@ pub fn token_fault(token: &str) -> Option<String> {
     (!shaped).then(|| "the token is empty, or holds a space or a control character: copy it again whole".to_string())
 }
 
+/// The records that belong to the program: a record that adds an account belongs to the program it names, and a record
+/// that takes or removes an account belongs to the program of the latest record before it that added its name, so that
+/// a name removed under one program and added again under another leaves its earlier records with the first.
+fn of_program(records: &[AccountRecord], program: &str) -> Vec<AccountRecord> {
+    let mut added_for: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    let mut ours = Vec::new();
+    for record in records {
+        if record.what == AccountAct::Added {
+            added_for.insert(&record.name, record.program.as_deref());
+        }
+        if added_for.get(record.name.as_str()).copied().flatten() == Some(program) {
+            ours.push(record.clone());
+        }
+    }
+    ours
+}
+
 /// What the credential of the account of this name was as the latest of these records added it; none where none did.
 fn kind_before(records: &[AccountRecord], name: &str) -> Option<AccountKind> {
     (records.iter().rev())
@@ -89,19 +113,40 @@ fn kind_before(records: &[AccountRecord], name: &str) -> Option<AccountKind> {
 }
 
 impl Accounts {
-    /// The accounts the records say, in the order they were kept.
-    pub fn new(records: Vec<AccountRecord>) -> Accounts {
-        Accounts { records }
+    /// The accounts the records say, in the order they were kept, of which those added for this program are the ones
+    /// used.
+    pub fn new(records: Vec<AccountRecord>, program: &str) -> Accounts {
+        Accounts {
+            records: of_program(&records, program),
+            all: records,
+            program: program.to_string(),
+        }
     }
 
-    /// Every record, in the order they were kept.
-    pub fn records(&self) -> &[AccountRecord] {
-        &self.records
+    /// The agents' program the accounts used are those of.
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
+    /// Every record of every program, in the order they were kept.
+    pub fn every_record(&self) -> &[AccountRecord] {
+        &self.all
     }
 
     /// Adds a record after the others.
     pub(crate) fn push(&mut self, record: AccountRecord) {
-        self.records.push(record);
+        self.all.push(record);
+        self.records = of_program(&self.all, &self.program);
+    }
+
+    /// The program of the account of this name that is added and not removed, of whichever program: a name is one
+    /// account's, since its credential is kept under the name alone. None where no account of the name is live.
+    pub fn holder(&self, name: &str) -> Option<&str> {
+        let latest = (self.all.iter().rev()).find(|r| r.name == name && r.what != AccountAct::Taken)?;
+        match latest.what {
+            AccountAct::Added => latest.program.as_deref(),
+            _ => None,
+        }
     }
 
     /// The account the agents run under: the latest taken that has not been removed since; none where none is, and no
@@ -151,13 +196,13 @@ impl Accounts {
     }
 
     /// The accounts whose latest record is a removal, each with what its credential was as it was added: the accounts
-    /// whose credentials are to be let go of, until they are.
+    /// whose credentials are to be let go of, until they are, whichever program they were added for.
     pub fn removed(&self) -> Vec<(String, AccountKind)> {
         let mut removed: Vec<(String, AccountKind)> = Vec::new();
-        for (i, record) in self.records.iter().enumerate() {
+        for (i, record) in self.all.iter().enumerate() {
             removed.retain(|(name, _)| *name != record.name);
             if record.what == AccountAct::Removed
-                && let Some(kind) = kind_before(&self.records[..i], &record.name)
+                && let Some(kind) = kind_before(&self.all[..i], &record.name)
             {
                 removed.push((record.name.clone(), kind));
             }
@@ -212,11 +257,16 @@ impl Accounts {
 mod tests {
     use super::*;
 
+    fn empty() -> Accounts {
+        Accounts::new(Vec::new(), "claude")
+    }
+
     fn record(name: &str, what: AccountAct, at: u64) -> AccountRecord {
         AccountRecord {
             name: name.to_string(),
             what,
             kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
+            program: (what == AccountAct::Added).then(|| "claude".to_string()),
             at: Time(at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
@@ -225,7 +275,7 @@ mod tests {
 
     #[test]
     fn the_account_in_use_is_the_latest_taken_that_was_not_removed_since() {
-        let mut accounts = Accounts::default();
+        let mut accounts = empty();
         assert_eq!(accounts.in_use(), None, "none before any is taken");
         accounts.push(record("work", AccountAct::Added, 1));
         assert_eq!(accounts.in_use(), None, "an account added is not taken");
@@ -250,7 +300,7 @@ mod tests {
     // an account removed is kept for the one that takes its name.
     #[test]
     fn each_account_live_says_what_its_credential_is_as_it_was_added() {
-        let mut accounts = Accounts::default();
+        let mut accounts = empty();
         let added = |name: &str, kind: store::AccountKind, at: u64| AccountRecord {
             kind: Some(kind),
             ..record(name, AccountAct::Added, at)
@@ -292,11 +342,12 @@ mod tests {
 
     #[test]
     fn the_moves_are_the_accounts_the_engine_took_newest_first_each_with_the_account_it_left() {
-        let mut accounts = Accounts::default();
+        let mut accounts = empty();
         let by_engine = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
             name: name.to_string(),
             what: AccountAct::Taken,
             kind: None,
+            program: None,
             at: Time(at),
             taker: AccountTaker::Engine,
             left_resets: left_resets.map(Time),
@@ -332,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_session_runs_under_its_account_else_the_one_in_use_saying_why_and_a_removed_token_is_let_go_of() {
-        let mut accounts = Accounts::default();
+        let mut accounts = empty();
         accounts.push(record("work", AccountAct::Added, 1));
         accounts.push(record("home", AccountAct::Added, 2));
         accounts.push(record("home", AccountAct::Taken, 3));
@@ -354,7 +405,7 @@ mod tests {
             "a session last run under no account runs under the one in use, saying so"
         );
         assert_eq!(
-            Accounts::default().of_session(None, &none, now),
+            empty().of_session(None, &none, now),
             (None, Some(Instead::NoAccount)),
             "with none in use, under none: its token cannot be given"
         );
@@ -371,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_session_whose_account_is_at_its_limit_runs_under_the_one_in_use_saying_so_until_the_limit_resets() {
-        let mut accounts = Accounts::default();
+        let mut accounts = empty();
         accounts.push(record("work", AccountAct::Added, 1));
         accounts.push(record("home", AccountAct::Added, 2));
         accounts.push(record("home", AccountAct::Taken, 3));
@@ -408,13 +459,105 @@ mod tests {
             (Some("home".to_string()), None),
             "the session's account is the one in use: no other would serve"
         );
-        let mut none_in_use = Accounts::default();
+        let mut none_in_use = empty();
         none_in_use.push(record("work", AccountAct::Added, 1));
         assert_eq!(
             none_in_use.of_session(Some("work"), &limit(Some(200)), Time(100)),
             (Some("work".to_string()), None),
             "with none in use, its own: none other would serve"
         );
+    }
+
+    /// A record of an account of the given program: one that adds it names the program.
+    fn made_for(name: &str, what: AccountAct, program: &str, at: u64) -> AccountRecord {
+        AccountRecord {
+            program: (what == AccountAct::Added).then(|| program.to_string()),
+            ..record(name, what, at)
+        }
+    }
+
+    fn live_names(accounts: &Accounts) -> Vec<String> {
+        (accounts.live().into_iter()).map(|l| l.name).collect()
+    }
+
+    // Only the accounts added for the program the engine runs are live, in use, moved from and known by their
+    // credential; the rest are kept, and say whose they are. Fails where an account of another program is used, or is
+    // lost from the records as the program changes.
+    #[test]
+    fn only_the_accounts_of_the_program_in_use_are_used_and_the_rest_are_kept_for_where_their_program_runs() {
+        let engine = |name: &str, program: &str, at: u64| AccountRecord {
+            taker: AccountTaker::Engine,
+            ..made_for(name, AccountAct::Taken, program, at)
+        };
+        let records = vec![
+            made_for("key", AccountAct::Added, "claude", 1),
+            made_for("key", AccountAct::Taken, "claude", 2),
+            made_for("plan", AccountAct::Added, "codex", 3),
+            made_for("api", AccountAct::Added, "codex", 4),
+            made_for("plan", AccountAct::Taken, "codex", 5),
+            engine("api", "codex", 6),
+        ];
+        let claude = Accounts::new(records.clone(), "claude");
+        assert_eq!(live_names(&claude), ["key"]);
+        assert_eq!((claude.in_use(), claude.moves()), (Some("key"), vec![]));
+        assert_eq!(
+            claude.kind_of("plan"),
+            None,
+            "an account of another program is not known to the program's"
+        );
+        let codex = Accounts::new(records.clone(), "codex");
+        assert_eq!(live_names(&codex), ["plan", "api"]);
+        assert_eq!(codex.in_use(), Some("api"), "the engine's take is the latest");
+        assert_eq!(codex.moves().len(), 1);
+        assert_eq!(codex.kind_of("key"), None);
+        let other = Accounts::new(records, "other");
+        assert_eq!((other.live(), other.in_use(), other.moves()), (vec![], None, vec![]));
+        assert_eq!(
+            [other.holder("key"), other.holder("plan"), other.holder("nobody")],
+            [Some("claude"), Some("codex"), None],
+            "the holder of a name is its account's program, whichever the engine runs"
+        );
+        assert_eq!(other.every_record().len(), 6, "every record is kept");
+    }
+
+    // The records of a name before it was removed stay with the program it was added for, and the account added again
+    // under it for another program starts from none. Fails where the latest addition of a name takes the records before
+    // it, so that a move or a take made under one program is shown under the other.
+    #[test]
+    fn a_name_removed_under_one_program_and_added_under_another_leaves_its_earlier_records_with_the_first() {
+        let records = vec![
+            made_for("a", AccountAct::Added, "claude", 1),
+            made_for("a", AccountAct::Taken, "claude", 2),
+            made_for("a", AccountAct::Removed, "claude", 3),
+            made_for("a", AccountAct::Added, "codex", 4),
+        ];
+        let claude = Accounts::new(records.clone(), "claude");
+        assert_eq!(
+            (live_names(&claude), claude.in_use(), claude.taken_at()),
+            (vec![], None, Some(Time(2)))
+        );
+        let codex = Accounts::new(records.clone(), "codex");
+        assert_eq!(live_names(&codex), ["a"]);
+        assert_eq!(
+            (codex.in_use(), codex.taken_at()),
+            (None, None),
+            "the take under claude is not a take under codex"
+        );
+        assert_eq!(codex.holder("a"), Some("codex"));
+        assert_eq!(
+            codex.removed(),
+            Vec::<(String, store::AccountKind)>::new(),
+            "added again, the credential kept under the name is the new one's and is not let go of"
+        );
+        let mut removed = Accounts::new(records[..3].to_vec(), "codex");
+        assert_eq!(
+            removed.removed(),
+            [("a".to_string(), store::AccountKind::Token)],
+            "a removal under any program is let go of"
+        );
+        assert_eq!(removed.holder("a"), None);
+        removed.push(made_for("a", AccountAct::Added, "codex", 4));
+        assert_eq!(removed.holder("a"), Some("codex"));
     }
 
     #[test]

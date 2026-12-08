@@ -107,7 +107,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         vec![flow],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let handle = service.handle();
@@ -124,7 +124,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         running,
         declarations: shown,
         git: Box::new(|_, _| Err("git is not used here".to_string())),
-        priced: Vec::new(),
+        programs: Vec::new(),
     };
     (web::settings::router(install, handle), dir)
 }

@@ -161,6 +161,7 @@ describe('the settings the page changes', () => {
       ['agents.program', 'claude', null, false],
       ['agents.slots', '3', '2', false],
       ['agents.highest_level', '', null, true],
+      ['agents.programs.claude.command', 'claude', null, false],
       ['agents.programs.claude.compact_at.1', '500000', null, false],
       ['agents.programs.claude.compact_at.2', '500000', null, false],
       ['agents.programs.claude.compact_at.3', '500000', null, false],
@@ -190,7 +191,7 @@ describe('the settings the page changes', () => {
     expect(problem(of('agents.highest_level'), '3', named)).toBeNull();
     expect(problem(of('agents.program'), 'other', named)).toBeNull();
     expect(problem(of('agents.program'), 'codex', named)).toBe(
-      "agents.program is one of the agents' programs the file gives a table of: claude, other",
+      "agents.program is one of the agents' programs the engine knows: claude, other",
     );
     const price = { key: 'agents.programs.codex.prices.m.input', change: { kind: 'price' as const }, value: '', running: null, leftOut: true };
     expect(problem(price, '2.5', named)).toBeNull();

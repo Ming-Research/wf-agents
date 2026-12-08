@@ -1540,3 +1540,21 @@ export const SHARED_PARTS_WORDS = {
   noProject: 'none',
   noProjectTitle: 'Items added before items had projects belong to none',
 };
+
+/// The words of the Settings view's choice of the agents' program, which the engine takes as it starts.
+export const SETTINGS_PROGRAM_WORDS = {
+  /// What the column of what the engine runs with says of a key of a program's table that the file gives none of, and
+  /// that is written with the choice of the program. As wide as the column's widest word, so that it widens none.
+  writtenWithChoice: 'written with the choice',
+  /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
+  contextRange: (program: string, least: number, most: number): string =>
+    `${program} compacts a session within ${least} and ${most} tokens`,
+  /// What follows from choosing `chosen`, the program the engine runs being `running`: when it takes effect, the works
+  /// held as the engine starts, and the accounts, which belong to the program they were added for. Names are between
+  /// backticks, for the page to set them in monospace.
+  takesEffect: (chosen: string, running: string, logins: boolean): string =>
+    `\`${chosen}\` runs the agents from the engine's next start; until then the engine runs \`${running}\`. Every work is held as the engine starts, until you let it go on. ` +
+    `No account is in use for \`${chosen}\` until one is added for it under the accounts below, which can be done once the engine runs it, and taken: ` +
+    `\`${chosen}\` takes an account of a token${logins ? ' or of a login' : ''}. ` +
+    `The accounts added for \`${running}\` are kept, and are used again where the engine runs it.`,
+};

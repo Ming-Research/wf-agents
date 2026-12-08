@@ -330,7 +330,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         vec![trial_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
