@@ -14,12 +14,15 @@ Kept: until the index or the structures it is kept in change, git keeping it.
    the time go? The plan expected at most 1.5 times as long after.
 3. Of what catching up by one round costs while a copy is held, after the change, what is the index and what the
    rest?
+4. How long does reading the tally from the first entry take, before and after, read in turn in one process, and
+   where does the difference go?
 
 ## How it was read
 
 The code that read the numbers is in `index-shared-with-copies-measured/`: `timing-before.patch` applies to
 6f6ee0740 (before the change), `timing.patch` to 205fd23b9 (after it), `timing-split.patch` to 4352b7b09 (after it,
-with the reading split for question 3) and `built-in-turn.patch` to b694b949f (both builds in one process). Each was run on a branch of its own, deleted after; none of it is in the code
+with the reading split for question 3), `built-in-turn.patch` to b694b949f (both builds in one process) and
+`tally-in-turn.patch` to b694b949f (both tallies from the first entry in one process, `built-in-turn.patch` with it). Each was run on a branch of its own, deleted after; none of it is in the code
 that is kept.
 
 - **The work measured** is built round by round as `research/work-copies-measured.md` builds it, in the proportions of
@@ -56,11 +59,14 @@ The same commit read in different runs differs by up to 2.2 times, so each is gi
 the median of the three. Before: runs 47937191983, 47948519484 and 47949181417. After: runs 47943820372, 47948562112
 and 47949186290. Medians of 3 builds in milliseconds.
 
-| entries | before, three runs | after, three runs | median before | median after | after over before |
+| entries | before, three runs | after, three runs | median before | median after | after over before (not comparable) |
 |---|---|---|---|---|---|
 | 6,597 | 0.810, 0.902, 1.121 | 1.024, 1.120, 0.990 | 0.902 | 1.024 | 1.14 |
 | 65,097 | 10.904, 23.797, 17.416 | 24.833, 25.552, 26.143 | 17.416 | 25.552 | 1.47 |
 | 650,097 | 62.076, 134.116, 161.518 | 88.728, 98.877, 91.391 | 134.116 | 91.391 | 0.68 |
+
+The last column is not comparable: the medians it divides come from different runs, which differ by up to 2.2 times
+for the same code. The builds read in turn in one process (below) are what compares them.
 
 The phases of a build at 65,097 entries, in milliseconds, of the last two runs of each:
 
@@ -117,3 +123,34 @@ Run 47943820372, after. Medians in milliseconds.
 With no copy held the two together take 0.010 to 0.018 milliseconds. Of the 0.10 to 0.13 milliseconds with a copy
 held, the index's copies take 0.006 to 0.034, and about 0.06 to 0.08 is there as well where the copy is made and let go
 before the round, with nothing shared. What in making the copy costs that is not found.
+
+### Question 4: the tally read from the first entry, in turn
+
+Read in separate runs, once in each run, the tally read from the first entry took, in milliseconds: before, 75.5, 206.5
+and 123.8 at 65,097 entries and 693, 1,393 and 1,308 at 650,097 (runs 47937191983, 47948519484 and 47949181417); after,
+106.4, 155.6 and 114.2, and 1,042, 1,546 and 889 (runs 47943820372, 47948562112 and 47949186290). One reading of each
+run against one of another cannot be compared, for the same reason as the builds.
+
+`tally-in-turn.patch` reads both in turn in one process. Between 6f6ee0740 and b694b949f only the index changed, and
+the tally's first catch-up reads the index in two ways: the number of the version of each block each start was given,
+and the rows of runs that only ask for calls. Before, those two readings read the index as it was built at 6f6ee0740
+(the copy `built-in-turn.patch` brings), built at the first of them, and each reading first takes a lock and reads
+where each list ends, as the kept index does at each reading. Each catch-up reads a copy of the records that keeps no
+index. With the whole, its parts are read in turn: the index built anew alone, the numbers of the versions of every
+start, and the rows, each on the index the whole built. Run 47970554431 of `ci.yml`, 9 times each, the order turned at
+each turn. Milliseconds, the median and the least of 9.
+
+| entries | whole, before | whole, after | after over before | the index built anew | the numbers of the versions | the rows |
+|---|---|---|---|---|---|---|
+| 6,501 | 4.565 (3.817) | 4.974 (4.793) | 1.09 | 0.828, 1.147 (1.39) | 0.317, 0.447 (1.41) | 0.069, 0.064 (0.93) |
+| 65,001 | 32.264 (31.878) | 34.970 (34.195) | 1.08 | 5.635, 7.628 (1.35) | 1.903, 2.908 (1.53) | 0.485, 0.473 (0.98) |
+| 650,001 | 629.785 (562.584) | 690.545 (589.101) | 1.10 | 83.658, 112.367 (1.34) | 21.967, 35.033 (1.59) | 5.958, 5.685 (0.95) |
+
+The parts give the medians before and after, and after over before. In turn, the tally read from the first entry takes
+1.08 to 1.10 times as long after, not the 1.4 to 1.5 of one separate run against another. The difference is the index
+built anew and the numbers of the versions: at 65,001 entries the whole takes 2.7 milliseconds longer, the build 2.0 and
+the numbers 1.0; at 650,001, 60.8 milliseconds longer, the build 28.7 and the numbers 13.1, the rest, about 19
+milliseconds, within the spread of the whole (its least differs by 26.5). Why each number takes longer was not read
+apart; a guess is that each is found by halving the block's versions, which are now kept in chunks of a shared list,
+not in one slice. The rows take as long as before.
+
