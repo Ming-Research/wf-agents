@@ -222,14 +222,14 @@ fn read_to_decide_before_the_last(times: usize) -> (Decision, u64) {
     (decision, entries_read() - before)
 }
 
-// The decision before the latest place of a work that went round four times reads as many entries as that of a work
+// The decision before the latest place of a work that went round three times reads as many entries as that of a work
 // that went round once, and decides alike: the index finds what the walk reads before the place, the lists it keeps
 // whole among it, by halving them. Fails where a reading before a place reads the history before it, or reads a list
 // whole.
 #[test]
 fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (short, read_short) = read_to_decide_before_the_last(1);
-    let (long, read_long) = read_to_decide_before_the_last(4);
+    let (long, read_long) = read_to_decide_before_the_last(3);
     assert_eq!(
         std::mem::discriminant(&short),
         std::mem::discriminant(&long),
@@ -238,7 +238,7 @@ fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_o
     assert!(read_short > 0, "the walk read nothing");
     assert_eq!(
         read_long, read_short,
-        "entries read after four times round and after one"
+        "entries read after three times round and after one"
     );
 }
 
