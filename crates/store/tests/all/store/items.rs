@@ -207,7 +207,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
     let before = dump(&db.path);
     // Two entries at one place, which no table holds.
     let mut wrong = Work::default();
-    wrong.records.pauses = vec![
+    wrong.records.extend_pauses([
         Pause {
             paused: true,
             at: Seq(1),
@@ -224,8 +224,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             waits_for: Vec::new(),
             batch: None,
         },
-    ]
-    .into();
+    ]);
     assert!(matches!(
         store.add(
             &first("the item", "2", &[]),

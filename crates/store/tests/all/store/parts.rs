@@ -395,7 +395,8 @@ fn put(made: &mut Work, part: Work) {
         remarks,
         acted,
     } = part;
-    let decide::Records {
+    // The part's lists, copied out of its records, which are read as their lists and cannot be taken apart.
+    let decide::Lists {
         started,
         rounds,
         returned,
@@ -420,8 +421,7 @@ fn put(made: &mut Work, part: Work) {
         read_marks,
         merge_sent,
         merge_settled,
-        index: _,
-    } = records;
+    } = (*records).clone();
     let r = &mut made.records;
     r.extend_started(started);
     r.extend_rounds(rounds);

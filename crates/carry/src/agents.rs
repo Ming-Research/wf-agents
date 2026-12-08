@@ -3926,11 +3926,11 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)].into();
+        work.records
+            .extend_pauses([pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
-            .pauses
-            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
+            .extend_pauses([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(8));
     }
 
@@ -3939,7 +3939,8 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)].into();
+        work.records
+            .extend_pauses([batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3947,8 +3948,7 @@ mod tests {
         );
         // A pause of the engine's for a failure laid over it and let on does.
         work.records
-            .pauses
-            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
+            .extend_pauses([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
     }
 
@@ -3992,7 +3992,7 @@ mod tests {
         }
         // The round the questions are about, under way.
         work.records.push_rounds(Began { run, at: Seq(1000) });
-        work.records.pauses = pauses.into();
+        work.records.extend_pauses(pauses);
         work
     }
 
@@ -4262,11 +4262,10 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = vec![decide::Round {
+        work.records.extend_rounds([decide::Round {
             run: RunId(7),
             at: Seq(2),
-        }]
-        .into();
+        }]);
         work.began_on = vec![work::BeganOn {
             at: Seq(3),
             run: RunId(7),
@@ -4312,12 +4311,10 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = (1..=2)
-            .map(|n| decide::Round {
-                run: RunId(7),
-                at: Seq(n),
-            })
-            .collect();
+        work.records.extend_rounds((1..=2).map(|n| decide::Round {
+            run: RunId(7),
+            at: Seq(n),
+        }));
         let begins = kept_start(&of, &place, (&work, RunId(7), 3), (true, false), &teller);
         let (kept, said) = tokio::join!(begins, says_began_on(&mut told, true));
         assert_eq!(kept, Ok(on_the_branch.clone()));
@@ -6383,7 +6380,8 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)].into();
+            kept.records
+                .extend_pauses([pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)]);
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),

@@ -6627,7 +6627,8 @@ pub(crate) mod tests {
         assert_eq!(no_content.0, no_content.1);
         assert!(no_content.0.is_err());
         let never_written = refused(&|work| {
-            work.records.started[0].basis.insert("request".into(), Some(Seq(999)));
+            work.records
+                .change_in_place(|r| r.started[0].basis.insert("request".into(), Some(Seq(999))));
         });
         let words = Err("the work has no version of request at 999".to_string());
         assert_eq!(never_written, (words.clone(), words));
@@ -7004,7 +7005,7 @@ pub(crate) mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
         work.halts.insert(
             HaltId(3),
             HaltOf::Wait {
@@ -7013,13 +7014,12 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "never held");
-        work.records.held = vec![Held {
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(4),
             obstacle: Why::Fault,
-        }]
-        .into();
+        }]);
         assert_eq!(
             held_call(&work, HaltId(2)),
             Ok(Some(HeldCall {
@@ -7034,7 +7034,7 @@ pub(crate) mod tests {
         });
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "its wait has its result");
         // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
-        work.records.done.pop();
+        work.records.change_in_place(|r| r.done.pop());
         work.halts.remove(&HaltId(3));
         let broken = held_call(&work, HaltId(2)).expect_err("the wait of the hold is not kept");
         assert!(
@@ -7692,7 +7692,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -8040,8 +8040,7 @@ pub(crate) mod tests {
                 let at = grow.next();
                 grow.work
                     .records
-                    .outside_merges
-                    .push(decide::OutsideMerge { at, pull: n, why: None });
+                    .push_outside_merges(decide::OutsideMerge { at, pull: n, why: None });
             }
         }
         grow.work
@@ -8084,7 +8083,7 @@ pub(crate) mod tests {
         assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
         // Records not yet read, whose index is built anew from them.
         let mut unordered = varied_work(120);
-        unordered.records.cancels.swap(0, 1);
+        unordered.records.change_in_place(|r| r.cancels.swap(0, 1));
         assert!(!unordered.records.orderly(), "cancels out of order are not read back");
     }
 
@@ -8205,14 +8204,12 @@ pub(crate) mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started = vec![started(1, 1), started(2, 5)].into();
-        work.records.rounds = [(1, 2), (2, 6), (2, 7)]
-            .into_iter()
-            .map(|(run, at)| Round {
+        work.records.extend_started([started(1, 1), started(2, 5)]);
+        work.records
+            .extend_rounds([(1, 2), (2, 6), (2, 7)].into_iter().map(|(run, at)| Round {
                 run: RunId(run),
                 at: Seq(at),
-            })
-            .collect();
+            }));
         for round in [(1, 1), (2, 1), (2, 2)] {
             work.given.insert((RunId(round.0), round.1), GivenOf::Task);
         }
@@ -8474,7 +8471,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -10513,7 +10510,7 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 

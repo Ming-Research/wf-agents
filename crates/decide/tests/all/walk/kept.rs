@@ -1,11 +1,11 @@
 //! The index kept with the records between readings: a reading through it gives what the same reading through an
 //! index built anew gives, at every place of a work, of works that went on in order and of records at fault, and after
-//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading of an index
-//! kept from an earlier reading also holds it to the one built anew, and its check to the whole check.
+//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading that catches
+//! the index kept up by the entries added also holds it to the one built anew, and its check to the whole check.
 
 use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
+    Answered, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
     indexes_built, latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
 };
 
@@ -186,10 +186,11 @@ fn records_with_their_kept_index_can_be_read_from_any_thread() {
 }
 
 // Records with no index kept, read once, build their whole index once, built with debug assertions too: the index built
-// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build it once
-// more built with debug assertions, to hold the index kept to it, and not at all without; and so once an entry is added,
-// where the reading catches the index up by that entry alone. Fails where a reading of records with no index kept builds
-// the index twice, or where an index kept, caught up or not, is no longer held to one built anew.
+// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build none
+// in either build: no entry can have changed in place behind the index kept. Once an entry is added, the reading catches
+// the index up by that entry alone, and builds it once more built with debug assertions, to hold the index caught up to
+// it, and not at all without. Fails where a reading of records with no index kept builds the index twice, a reading with
+// nothing added builds one, or an index caught up is no longer held to one built anew.
 #[test]
 fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_new_one_after() {
     let mut w = super::bounded::work();
@@ -210,7 +211,7 @@ fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_ne
     assert_eq!(records.open_runs(), open);
     assert_eq!(
         indexes_built() - built,
-        held,
+        0,
         "the indexes a reading with nothing added built"
     );
     add(&mut records, full, *last_list, *last_i);
@@ -225,6 +226,30 @@ fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_ne
         indexes_built() - built,
         held,
         "the indexes a reading after one more entry built"
+    );
+}
+
+// Records read, and then changed in place through the one way to change an entry once added, are read next as records
+// with no index kept: the reading builds the whole index once, built with debug assertions too, and reads every entry,
+// and it gives what the changed records give. Fails where a change in place leaves the index kept of the records before
+// it, which the next reading would take again as it is, with nothing added.
+#[test]
+fn records_changed_in_place_are_read_next_as_records_with_no_index_kept() {
+    let (w, run) = ran_once();
+    let mut records = w.records.clone();
+    assert!(records.open_runs().is_empty(), "the run finished");
+    records.change_in_place(|lists| lists.finished.pop());
+    let (built, read) = (indexes_built(), entries_read());
+    assert_eq!(records.open_runs(), [run], "the run's finish was taken out");
+    assert_eq!(
+        indexes_built() - built,
+        1,
+        "the indexes the reading after the change built"
+    );
+    assert_eq!(
+        entries_read() - read,
+        entries(&records).len() as u64,
+        "the entries the reading after the change read"
     );
 }
 
@@ -597,7 +622,7 @@ fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
 
 /// Records of run 1 of cell `a`, started first, that asked this many questions, each answered ([`ask_and_answer`]).
 fn asked_and_answered(questions: u64) -> Records {
-    let mut records = Records {
+    let mut records = Records::from(Lists {
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
@@ -606,8 +631,8 @@ fn asked_and_answered(questions: u64) -> Records {
             basis: BTreeMap::new(),
         }]
         .into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     for n in 0..questions {
         ask_and_answer(&mut records, n);
     }
@@ -626,11 +651,13 @@ fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_
     assert!(in_order.orderly());
     // Each built anew, so that no index was read of them in order.
     let mut cancels_out_of_order = asked_and_answered(4);
-    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)].into();
+    cancels_out_of_order.extend_cancels([Seq(14), Seq(13)]);
     assert!(!cancels_out_of_order.orderly());
     let mut out_of_order = asked_and_answered(4);
-    out_of_order.questions.reverse();
-    out_of_order.answers.reverse();
+    out_of_order.change_in_place(|lists| {
+        lists.questions.reverse();
+        lists.answers.reverse();
+    });
     assert!(!out_of_order.orderly());
     for (records, halved) in [(&in_order, true), (&cancels_out_of_order, true), (&out_of_order, false)] {
         for at in 0..=14 {
@@ -686,7 +713,7 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
         empty: false,
         value: None,
     };
-    let records = Records {
+    let records = Records::from(Lists {
         written: vec![Written {
             block: block.clone(),
             by: decide::Outsider::Person,
@@ -713,8 +740,8 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             waits_for: None,
         }]
         .into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
     assert_eq!(records.next_number([&block]), 3);
     assert_eq!(records.number([&block], Seq(3)), Some(2));
@@ -747,7 +774,7 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
         why: None,
         at: Seq(at),
     };
-    let records = Records {
+    let records = Records::from(Lists {
         started: vec![Started {
             run,
             cell: "a".into(),
@@ -767,8 +794,8 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
         // The first answers the first version; the second, given after the second version, the first version again;
         // the third the last version.
         answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)].into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {
         let standing: Option<Standing<'_>> = questions_before(&records, Seq(before)).get("way").copied();
         standing.map(|s| (s.latest.at.0, s.stands(), s.answer.map(|a| a.at.0)))

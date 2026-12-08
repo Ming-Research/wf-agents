@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use context::{Author, author_from};
-use decide::{Answered, BlockId, Cause, Questioned, Records, RunId, Seq, Started, VersionView, Writer};
+use decide::{Answered, BlockId, Cause, Lists, Questioned, Records, RunId, Seq, Started, VersionView, Writer};
 
 /// Run 1 of cell `a` asks question `q<n>` at its place.
 fn ask(records: &mut Records, n: u64) -> Seq {
@@ -24,7 +24,7 @@ fn ask(records: &mut Records, n: u64) -> Seq {
 
 /// Records of run 1 of cell `a`, started first, that asked this many questions, the owner answering each.
 fn asked(questions: u64) -> Records {
-    let mut records = Records {
+    let mut records = Records::from(Lists {
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
@@ -33,8 +33,8 @@ fn asked(questions: u64) -> Records {
             basis: BTreeMap::new(),
         }]
         .into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     for n in 0..questions {
         let at = ask(&mut records, n);
         records.push_answers(Answered {

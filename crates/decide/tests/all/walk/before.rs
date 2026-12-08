@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, MergeSent, MergeSettled,
-    Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
+    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
+    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
 };
 
 use super::*;
@@ -18,7 +18,7 @@ use super::*;
 /// work's item as merged outside the engine; and a merge request and its answer.
 pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
-    Records {
+    Records::from(Lists {
         started: vec![
             Started {
                 run: a,
@@ -224,8 +224,7 @@ pub(super) fn every_kind() -> Records {
             why: Some("done in a session".to_string()),
         }]
         .into(),
-        index: decide::KeptIndex::default(),
-    }
+    })
 }
 
 /// The place of the last entry of [`every_kind`].
@@ -268,62 +267,63 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
 /// reversed here too.
 fn reversed(r: &Records) -> Records {
     let mut r = r.clone();
-    let Records {
-        started,
-        rounds,
-        returned,
-        halted,
-        done,
-        held,
-        finished,
-        abandoned,
-        put_in,
-        hurried,
-        written,
-        questions,
-        answers,
-        let_go,
-        pauses,
-        cancels,
-        reopens,
-        outside_merges,
-        releases,
-        follows,
-        clears,
-        read_marks,
-        merge_sent,
-        merge_settled,
-        index: _,
-    } = &mut r;
-    started.reverse();
-    rounds.reverse();
-    returned.reverse();
-    halted.reverse();
-    done.reverse();
-    held.reverse();
-    finished.reverse();
-    for f in finished.iter_mut() {
-        f.writes.reverse();
-    }
-    abandoned.reverse();
-    put_in.reverse();
-    hurried.reverse();
-    written.reverse();
-    questions.reverse();
-    answers.reverse();
-    let_go.reverse();
-    pauses.reverse();
-    cancels.reverse();
-    reopens.reverse();
-    outside_merges.reverse();
-    releases.reverse();
-    follows.reverse();
-    clears.reverse();
-    read_marks.reverse();
-    merge_sent.reverse();
-    merge_settled.reverse();
-    // Every entry is moved in place, which the index kept of the records read before cannot see: it is read anew.
-    r.forget_index();
+    // Every entry is moved in place, through the one way to change an entry once added, which empties the index kept
+    // of the records read before: they are read anew.
+    r.change_in_place(|lists| {
+        let Lists {
+            started,
+            rounds,
+            returned,
+            halted,
+            done,
+            held,
+            finished,
+            abandoned,
+            put_in,
+            hurried,
+            written,
+            questions,
+            answers,
+            let_go,
+            pauses,
+            cancels,
+            reopens,
+            outside_merges,
+            releases,
+            follows,
+            clears,
+            read_marks,
+            merge_sent,
+            merge_settled,
+        } = lists;
+        started.reverse();
+        rounds.reverse();
+        returned.reverse();
+        halted.reverse();
+        done.reverse();
+        held.reverse();
+        finished.reverse();
+        for f in finished.iter_mut() {
+            f.writes.reverse();
+        }
+        abandoned.reverse();
+        put_in.reverse();
+        hurried.reverse();
+        written.reverse();
+        questions.reverse();
+        answers.reverse();
+        let_go.reverse();
+        pauses.reverse();
+        cancels.reverse();
+        reopens.reverse();
+        outside_merges.reverse();
+        releases.reverse();
+        follows.reverse();
+        clears.reverse();
+        read_marks.reverse();
+        merge_sent.reverse();
+        merge_settled.reverse();
+    });
     r
 }
 

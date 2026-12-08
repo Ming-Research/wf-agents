@@ -10,7 +10,8 @@ use super::*;
 /// The round of the cell's open run that is under way ends as this says.
 fn ends(w: &mut World, cell: &str, ended: Ending) {
     w.returns(cell);
-    w.records.returned.last_mut().expect("a round ended").ended = ended;
+    w.records
+        .change_in_place(|r| r.returned.last_mut().expect("a round ended").ended = ended);
 }
 
 /// The round of the cell's open run that is under way ends, the run guard having stopped it.
@@ -214,7 +215,8 @@ fn a_run_abandoned_otherwise_ends_the_row_of_runs_abandoned_for_the_guard() {
     w.abandon();
     stopped_twice(&mut w, "a");
     w.abandon();
-    (w.records.abandoned.last_mut().expect("an abandoned run")).guarded = false;
+    w.records
+        .change_in_place(|r| (r.abandoned.last_mut().expect("an abandoned run")).guarded = false);
     let third = stopped_twice(&mut w, "a");
     assert!(
         guard_abandons(&w.flow, &w.records, third),

@@ -340,14 +340,14 @@ impl World {
 
     /// The history gave the line, as the latest round that ended did: the walk reads it of the cell's latest run.
     pub fn gives_line(&mut self, allowed: u32, whole_flow: bool) {
-        let latest = self.records.returned.last_mut().expect("a round ended");
-        latest.calls_line = Some(decide::CallsLine {
-            allowed,
-            samples: 30,
-            whole_flow,
+        self.records.change_in_place(|r| {
+            let latest = r.returned.last_mut().expect("a round ended");
+            latest.calls_line = Some(decide::CallsLine {
+                allowed,
+                samples: 30,
+                whole_flow,
+            });
         });
-        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-        self.records.forget_index();
     }
 
     /// The round under way of the cell's run ends, and its run rests at a call: one the engine makes (`None`), as a
@@ -469,10 +469,10 @@ impl World {
     /// work writes, as the engine's own check says where what fails also fails on main.
     pub fn run_waiting_for(&mut self, cell: &str, writes: &[(&str, Says)], block: &str) -> Seq {
         let at = self.run(cell, writes);
-        let finished = (self.records.finished.iter_mut()).find(|f| f.at == at);
-        finished.expect("the run finished").waits_for = Some(block.into());
-        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-        self.records.forget_index();
+        self.records.change_in_place(|r| {
+            let finished = (r.finished.iter_mut()).find(|f| f.at == at);
+            finished.expect("the run finished").waits_for = Some(block.into());
+        });
         at
     }
 

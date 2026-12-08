@@ -58,84 +58,116 @@ fn change_last<K: Ord + Clone, V>(map: &mut Keyed<K, V>, change: impl FnOnce(&mu
 fn changes() -> Vec<Change> {
     vec![
         |w| {
-            let e = w.records.started.last_mut().expect("an entry");
-            e.cell = "elsewhere".into();
-            ("started", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.started.last_mut().expect("an entry");
+                e.cell = "elsewhere".into();
+                ("started", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.started.last_mut().expect("an entry");
-            e.basis.insert("elsewhere".into(), None);
-            ("started", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.started.last_mut().expect("an entry");
+                e.basis.insert("elsewhere".into(), None);
+                ("started", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.rounds.last_mut().expect("an entry");
-            e.run = RunId(999);
-            ("rounds", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.rounds.last_mut().expect("an entry");
+                e.run = RunId(999);
+                ("rounds", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.returned.last_mut().expect("an entry");
-            e.run = RunId(999);
-            ("returned", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.returned.last_mut().expect("an entry");
+                e.run = RunId(999);
+                ("returned", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.halted.last_mut().expect("an entry");
-            e.on = if e.on.is_some() { None } else { Some(Who::Owner) };
-            ("halted", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.halted.last_mut().expect("an entry");
+                e.on = if e.on.is_some() { None } else { Some(Who::Owner) };
+                ("halted", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.done.last_mut().expect("an entry");
-            e.halt = HaltId(999);
-            ("done", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.done.last_mut().expect("an entry");
+                e.halt = HaltId(999);
+                ("done", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.finished.last_mut().expect("an entry");
-            e.waits_for = Some("elsewhere".into());
-            ("finished", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.finished.last_mut().expect("an entry");
+                e.waits_for = Some("elsewhere".into());
+                ("finished", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.finished.last_mut().expect("an entry");
-            e.dealt_with = Some(vec!["elsewhere".into()]);
-            ("finished", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.finished.last_mut().expect("an entry");
+                e.dealt_with = Some(vec!["elsewhere".into()]);
+                ("finished", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.abandoned.last_mut().expect("an entry");
-            e.run = RunId(999);
-            ("abandoned", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.abandoned.last_mut().expect("an entry");
+                e.run = RunId(999);
+                ("abandoned", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.written.last_mut().expect("an entry");
-            e.matters = !e.matters;
-            ("written", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.written.last_mut().expect("an entry");
+                e.matters = !e.matters;
+                ("written", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.questions.last_mut().expect("an entry");
-            e.waits = !e.waits;
-            ("questions", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.questions.last_mut().expect("an entry");
+                e.waits = !e.waits;
+                ("questions", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.answers.last_mut().expect("an entry");
-            e.option += 1;
-            ("answers", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.answers.last_mut().expect("an entry");
+                e.option += 1;
+                ("answers", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.let_go.last_mut().expect("an entry");
-            e.cell = "elsewhere".into();
-            ("let_go", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.let_go.last_mut().expect("an entry");
+                e.cell = "elsewhere".into();
+                ("let_go", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.follows.last_mut().expect("an entry");
-            e.followed = !e.followed;
-            ("follows", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.follows.last_mut().expect("an entry");
+                e.followed = !e.followed;
+                ("follows", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.clears.last_mut().expect("an entry");
-            e.upto = Seq(e.upto.0 + 1);
-            ("clears", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.clears.last_mut().expect("an entry");
+                e.upto = Seq(e.upto.0 + 1);
+                ("clears", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.pauses.last_mut().expect("an entry");
-            e.paused = !e.paused;
-            ("pauses", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.pauses.last_mut().expect("an entry");
+                e.paused = !e.paused;
+                ("pauses", Entry::At(e.at))
+            })
         },
         |w| {
             // The same cancel, said for another reason.
@@ -217,14 +249,18 @@ fn changes() -> Vec<Change> {
             ("merges", Entry::At(m.at))
         },
         |w| {
-            let m = w.records.merge_sent.last_mut().expect("an entry");
-            m.pull += 1;
-            ("merge_sent", Entry::At(m.at))
+            w.records.change_in_place(|r| {
+                let m = r.merge_sent.last_mut().expect("an entry");
+                m.pull += 1;
+                ("merge_sent", Entry::At(m.at))
+            })
         },
         |w| {
-            let s = w.records.merge_settled.last_mut().expect("an entry");
-            s.landed = !s.landed;
-            ("merge_settled", Entry::At(s.at))
+            w.records.change_in_place(|r| {
+                let s = r.merge_settled.last_mut().expect("an entry");
+                s.landed = !s.landed;
+                ("merge_settled", Entry::At(s.at))
+            })
         },
     ]
 }
@@ -232,33 +268,74 @@ fn changes() -> Vec<Change> {
 /// Each way of taking out an entry the store holds: the table that holds it, and the entry taken out.
 fn removals() -> Vec<Change> {
     vec![
-        |w| ("started", Entry::At(w.records.started.pop().expect("a run").at)),
-        |w| ("rounds", Entry::At(w.records.rounds.pop().expect("a round").at)),
-        |w| ("returned", Entry::At(w.records.returned.pop().expect("a return").at)),
-        |w| ("halted", Entry::At(w.records.halted.pop().expect("a halt").at)),
-        |w| ("done", Entry::At(w.records.done.pop().expect("a result").at)),
-        |w| ("finished", Entry::At(w.records.finished.pop().expect("a finish").at)),
         |w| {
-            (
-                "abandoned",
-                Entry::At(w.records.abandoned.pop().expect("an abandoning").at),
-            )
+            w.records
+                .change_in_place(|r| ("started", Entry::At(r.started.pop().expect("a run").at)))
         },
-        |w| ("written", Entry::At(w.records.written.pop().expect("a write").at)),
         |w| {
-            (
-                "questions",
-                Entry::At(w.records.questions.pop().expect("a question").at),
-            )
+            w.records
+                .change_in_place(|r| ("rounds", Entry::At(r.rounds.pop().expect("a round").at)))
         },
-        |w| ("answers", Entry::At(w.records.answers.pop().expect("an answer").at)),
-        |w| ("let_go", Entry::At(w.records.let_go.pop().expect("a let-go").at)),
-        |w| ("follows", Entry::At(w.records.follows.pop().expect("a follow").at)),
-        |w| ("clears", Entry::At(w.records.clears.pop().expect("a clear").at)),
-        |w| ("pauses", Entry::At(w.records.pauses.pop().expect("a pause").at)),
-        |w| ("cancelled", Entry::At(w.records.cancels.pop().expect("cancelled"))),
-        |w| ("released", Entry::At(w.records.releases.pop().expect("released"))),
-        |w| ("reopened", Entry::At(w.records.reopens.pop().expect("reopened"))),
+        |w| {
+            w.records
+                .change_in_place(|r| ("returned", Entry::At(r.returned.pop().expect("a return").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("halted", Entry::At(r.halted.pop().expect("a halt").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("done", Entry::At(r.done.pop().expect("a result").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("finished", Entry::At(r.finished.pop().expect("a finish").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("abandoned", Entry::At(r.abandoned.pop().expect("an abandoning").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("written", Entry::At(r.written.pop().expect("a write").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("questions", Entry::At(r.questions.pop().expect("a question").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("answers", Entry::At(r.answers.pop().expect("an answer").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("let_go", Entry::At(r.let_go.pop().expect("a let-go").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("follows", Entry::At(r.follows.pop().expect("a follow").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("clears", Entry::At(r.clears.pop().expect("a clear").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("pauses", Entry::At(r.pauses.pop().expect("a pause").at)))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("cancelled", Entry::At(r.cancels.pop().expect("cancelled"))))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("released", Entry::At(r.releases.pop().expect("released"))))
+        },
+        |w| {
+            w.records
+                .change_in_place(|r| ("reopened", Entry::At(r.reopens.pop().expect("reopened"))))
+        },
         |w| {
             let latest = w.contents.keys().max_by_key(|(_, at)| *at).cloned().expect("a content");
             w.contents.remove(&latest);
@@ -296,16 +373,12 @@ fn removals() -> Vec<Change> {
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
         |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
         |w| {
-            (
-                "merge_settled",
-                Entry::At(w.records.merge_settled.pop().expect("an answer").at),
-            )
+            w.records
+                .change_in_place(|r| ("merge_settled", Entry::At(r.merge_settled.pop().expect("an answer").at)))
         },
         |w| {
-            (
-                "merge_sent",
-                Entry::At(w.records.merge_sent.pop().expect("a request").at),
-            )
+            w.records
+                .change_in_place(|r| ("merge_sent", Entry::At(r.merge_sent.pop().expect("a request").at)))
         },
     ]
 }
@@ -380,7 +453,7 @@ fn an_entry_changed_before_where_its_table_ends_is_not_read_and_what_comes_after
     let (db, mut store, work, kept) = held();
     assert!(kept.records.started.len() > 1, "the first run is not the latest");
     let mut given = kept.clone();
-    given.records.started[0].cell = "judge".into();
+    given.records.change_in_place(|r| r.started[0].cell = "judge".into());
     let added = (BlockId::from("text"), Seq(1_000_000));
     given.contents.insert(added.clone(), "new".into());
     store.save(work, &given).expect("the work is saved");
@@ -403,24 +476,32 @@ fn a_work_of_the_new_form_changed_at_or_lacking_the_entry_a_table_ends_with_is_r
     let (db, mut store, work, kept) = held_as(of_the_new_form());
     let changes: Vec<Change> = vec![
         |w| {
-            let e = w.records.finished.last_mut().expect("an entry");
-            e.dealt_with = None;
-            ("finished", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.finished.last_mut().expect("an entry");
+                e.dealt_with = None;
+                ("finished", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.finished.last_mut().expect("an entry");
-            e.writes[0].meaning_unchanged = !e.writes[0].meaning_unchanged;
-            ("finished", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.finished.last_mut().expect("an entry");
+                e.writes[0].meaning_unchanged = !e.writes[0].meaning_unchanged;
+                ("finished", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.put_in.last_mut().expect("an entry");
-            e.run = RunId(999);
-            ("put_in", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.put_in.last_mut().expect("an entry");
+                e.run = RunId(999);
+                ("put_in", Entry::At(e.at))
+            })
         },
         |w| {
-            let e = w.records.hurried.last_mut().expect("an entry");
-            e.version = Seq(e.version.0 + 1);
-            ("hurried", Entry::At(e.at))
+            w.records.change_in_place(|r| {
+                let e = r.hurried.last_mut().expect("an entry");
+                e.version = Seq(e.version.0 + 1);
+                ("hurried", Entry::At(e.at))
+            })
         },
         |w| {
             let e = w.filled.last_mut().expect("a filling");
@@ -440,16 +521,16 @@ fn a_work_of_the_new_form_changed_at_or_lacking_the_entry_a_table_ends_with_is_r
     }
     let removals: Vec<Change> = vec![
         |w| {
-            (
-                "put_in",
-                Entry::At(w.records.put_in.pop().expect("a version put in").at),
-            )
+            w.records
+                .change_in_place(|r| ("put_in", Entry::At(r.put_in.pop().expect("a version put in").at)))
         },
         |w| {
-            (
-                "hurried",
-                Entry::At(w.records.hurried.pop().expect("a round told to hand in").at),
-            )
+            w.records.change_in_place(|r| {
+                (
+                    "hurried",
+                    Entry::At(r.hurried.pop().expect("a round told to hand in").at),
+                )
+            })
         },
         |w| ("filled", Entry::At(w.filled.pop().expect("a filling").at)),
     ];
