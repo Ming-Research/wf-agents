@@ -1,10 +1,11 @@
 # Installing a build of the engine
 
-How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which today is the
-assistant. It covers the one command that installs a build; what the engine keeps of each run it makes; the GitHub App
-the engine acts as on GitHub; and, at its end, what a machine of self-hosted runners needs where measurements run on
-it: the gate, or the promise that only the engine dispatches there. What belongs to one machine, such as how the engine is started again after it stops, is that installation's own and
-is not said here beyond what the command needs.
+How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which is the overseer,
+the session outside the engine that does for the projects' architects what they cannot. It covers the one command that
+installs a build; what the engine keeps of each run it makes; the GitHub App the engine acts as on GitHub; and, at its
+end, what a machine of self-hosted runners needs where measurements run on it: the gate, or the promise that only the
+engine dispatches there. What belongs to one machine, such as how the engine is started again after it stops, is that
+installation's own and is not said here beyond what the command needs.
 
 The program is made by the workflow `build.yml` on each push to `main`, for macOS on arm64, with the owner's page and
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
@@ -86,7 +87,7 @@ repeating before its hour was up is still counted. A panic is said the same way,
 not say it.
 
 What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says
-`no engine answers`), and, where the architect's rules are assembled from main and the settings (`architect/assemble.py`),
+`no engine answers`), and, where the overseer's rules are assembled from main and the settings (`overseer/assemble.py`),
 assembling them again.
 
 ## Installing a program that has no `install` command

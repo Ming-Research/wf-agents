@@ -151,8 +151,18 @@ fn messages_said(page: &OverseerMessagesPage, from: Option<u64>, limit: usize, w
         ));
     }
     // The words answer what they say they read: the hint names the latest message shown, so that a request left out of
-    // the page is not answered unread.
+    // the page is not answered unread. Where messages past what the overseer read come before those shown, as where
+    // the latest twenty are shown, some may be requests not answered: the hint says how to read them, and answers none.
+    let unread_left_out = match shown.first() {
+        Some(first) => first.n > page.read + 1,
+        None => latest > page.read,
+    };
+    let from = page.read + 1;
     match shown.last().map(|last| last.n) {
+        _ if unread_left_out => lines.push(format!(
+            "Messages from {from} on, past what the overseer read, are not all shown, and may hold requests not \
+             answered: `wf-agents overseer-messages {project} --from {from}` reads them before any answer."
+        )),
         Some(n) if n == latest => lines.push(format!(
             "The latest message is {latest}: `wf-agents tell {project} --after {latest} --text TEXT` tells the \
              architect something as having read up to it."
@@ -294,6 +304,28 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("--after 3"), "{said}");
+    }
+
+    // Where the page leaves out messages past what the overseer read, before those it shows, as the latest twenty
+    // leave out requests made before them, the closing words say they may hold requests not answered and how to read
+    // them, and give no command that would answer them unread. Fails where they give `--after` the latest.
+    #[test]
+    fn requests_not_answered_before_the_messages_shown_are_said_left_out_with_how_to_read_them() {
+        let page = OverseerMessagesPage {
+            project: "wf".to_string(),
+            latest: 25,
+            read: 2,
+            messages: (6..=25).rev().map(|n| request(n, n * 1_000, "Ask.", false)).collect(),
+        };
+        let said = messages_said(&page, None, 20, false);
+        assert!(
+            said.ends_with(
+                "Messages from 3 on, past what the overseer read, are not all shown, and may hold requests not \
+                 answered: `wf-agents overseer-messages wf --from 3` reads them before any answer."
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("--after 25"), "{said}");
     }
 
     // The overseer's words say how far it had read, and the command has no default for it; the messages are given
