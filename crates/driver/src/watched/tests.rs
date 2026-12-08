@@ -903,3 +903,68 @@ fn what_was_told_of_a_work_kept_apart_is_put_into_the_set_it_comes_back_to() {
         BTreeMap::from([((item(2), RunId(4), 2), (true, false))])
     );
 }
+
+/// A work's records with one run of the writer that started and whose one round ended.
+fn ran_once() -> Work {
+    let mut work = Work::default();
+    let run = RunId(1);
+    work.records.push_started(decide::Started {
+        run,
+        cell: "write".into(),
+        at: Seq(1),
+        because: Vec::new(),
+        basis: Default::default(),
+    });
+    work.records.push_rounds(decide::Round { run, at: Seq(2) });
+    work.records.push_returned(decide::Returned {
+        run,
+        at: Seq(3),
+        ended: decide::Ending::CameBack,
+        calls_line: None,
+    });
+    work
+}
+
+// Where the architect watches a work whose round ended, the rounds past their lines are judged of the works of that
+// work's flow alone: what the architect's own work adds to the judgments, on a flow of its own, is not worked out,
+// though it grew. Fails where every work held has its part worked out, which read every round and call of the
+// architect's work at nearly every step, an engineer's round ending at each.
+#[test]
+fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let now = Time(1_800_000_000_000);
+    let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
+    let policy = crate::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| None),
+        model: Box::new(|_, _| Some("opus".to_string())),
+        changed: None,
+        warm: None,
+    };
+    let (mut driver, _) = Driver::open(
+        Box::new(store),
+        vec![keeper(), plain()],
+        [("one".to_string(), 3)].into(),
+        Some(policy),
+        crate::ToolWords::default(),
+        now,
+        crate::Launch::new("test"),
+    )
+    .expect("the driver opens");
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let works = vec![
+        held(&keeping, 1, vec![ItemNumber(2)], ran_once(), None),
+        held(&items, 2, Vec::new(), ran_once(), None),
+    ];
+    hold(&mut driver, works);
+    crate::judged::WORKED_OUT.with(|worked_out| worked_out.set(0));
+    let mut todos = Vec::new();
+    driver.notice(now, &mut todos).expect("the call works the set out");
+    assert_eq!(
+        crate::judged::WORKED_OUT.with(|worked_out| worked_out.get()),
+        1,
+        "the part of the work watched alone, and not the architect's"
+    );
+}

@@ -22,7 +22,7 @@ use crate::flow::{BlockId, CellId};
 use crate::questions::{Entries, Standing};
 use crate::records::{
     Bearing, HaltId, Halted, Heard, Held, Outsider, PutIn, Questioned, Reach, RecordFault, Records, Returned, RunId,
-    Seq, Started, Written,
+    Seq, Started, Write, Written,
 };
 use crate::shared::Part;
 
@@ -409,6 +409,16 @@ impl Records {
         })
     }
 
+    /// The entries that made the halts that have no result, in the order of the halts' names, as the index kept of the
+    /// records keeps them: those under way or waited on, however long the work's history.
+    pub fn open_halts(&self) -> Vec<&Halted> {
+        self.with_index(|index, _, _| {
+            (index.open_halts.iter())
+                .filter_map(|halt| Some(&self.halted[index.halts.get(halt)?.made?]))
+                .collect()
+        })
+    }
+
     /// How many times the call was held, as the index kept of the records counts its holdings.
     pub fn holds(&self, halt: HaltId) -> usize {
         self.with_index(|index, _, _| {
@@ -482,6 +492,21 @@ impl Records {
         self.with_index(|index, _, _| match index.blocks.get(block)?.versions.last()?.write {
             WriteAt::Written(i) => Some(&self.written[i]),
             WriteAt::Run(..) => None,
+        })
+    }
+
+    /// The write of the block by the run that finished at this place, where one did: found by halving the block's
+    /// versions the index kept of the records holds, the write read counted.
+    pub fn run_write_at(&self, block: &BlockId, at: Seq) -> Option<&Write> {
+        self.with_index(|index, _, _| {
+            let versions = index.version_places(block, None);
+            let first = versions.partition_point(|v| v.at < at);
+            (versions.skip(first).iter())
+                .take_while(|v| v.at == at)
+                .find_map(|v| match v.write {
+                    WriteAt::Run(i, j) => Some(&self.finished[i].writes[j]),
+                    WriteAt::Written(_) => None,
+                })
         })
     }
 
@@ -697,7 +722,10 @@ impl Kept {
         // What each run asked and was given, and what became of each halt.
         for (i, c) in r.halted.tail_from(0).iter().enumerate().skip(from[HALTED]) {
             index.did.get_or_default(c.run).halts.push(i);
-            index.halts.get_or_default(c.halt).made.get_or_insert(i);
+            let halt = index.halts.get_or_default(c.halt);
+            halt.made.get_or_insert(i);
+            let open = halt.done.is_none();
+            member(&mut index.open_halts, c.halt, open);
         }
         for (i, d) in r.done.tail_from(0).iter().enumerate().skip(from[DONE]) {
             let halt = index.halts.get_or_default(d.halt);
@@ -705,6 +733,7 @@ impl Kept {
                 return None;
             }
             halt.done = Some(i);
+            member(&mut index.open_halts, d.halt, false);
         }
         for (i, h) in r.held.tail_from(0).iter().enumerate().skip(from[HELD]) {
             if !(index.halts.get(&h.halt)).is_some_and(|halt| halt.made.is_some())
@@ -930,12 +959,12 @@ impl Kept {
     }
 }
 
-/// Puts the run in the list of runs in the order of their names, or takes it out, as `is` says.
-fn member(list: &mut Vec<RunId>, run: RunId, is: bool) {
-    let k = list.partition_point(|other| *other < run);
-    let there = list.get(k) == Some(&run);
+/// Puts the name in the list of names in their order, or takes it out, as `is` says.
+fn member<T: Ord>(list: &mut Vec<T>, name: T, is: bool) {
+    let k = list.partition_point(|other| *other < name);
+    let there = list.get(k) == Some(&name);
     if is && !there {
-        list.insert(k, run);
+        list.insert(k, name);
     } else if !is && there {
         list.remove(k);
     }

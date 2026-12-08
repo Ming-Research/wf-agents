@@ -409,41 +409,55 @@ is given are in the data's table above; the page's are in part 2.
   (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
   returns, the records cost what happened since the run began: the cost is bounded by how long a run lives, not by the
   work's history. What still reads the whole records on the engine's paths, each to be brought to the kept index:
-  - the turn's stretches: a copy of the records up to each past moment, indexed whole;
+  - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
+    past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
+    that began in it (W2-8b);
+  - whether a work holds or comes to the turn of its project, which reads every round for its latest and every start
+    for that round's cell (`decide::keeps_turn`, `comes_to_turn`), at each new moment of a work whose round of a cell
+    that takes the turn began (W2-8b);
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
     round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
     version among its datum's (`Records::number`, `place`, `next_number`) is read through the kept index, and the
     questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
     versions and answers;
-  - what a run was told of the questions (`decide::told`), which reads every question asked;
-  - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
-    and result, read only once a work has ended, as what it holds outside is let go, and as the driver starts and works
-    out what is to be done;
+  - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
     nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
     answer. So each walk reads every version of the questions back to the latest answer that took another option.
-    Keeping each version's meaning needs the flow, and is a piece of its own;
-  - what is new in an item: the place up to which the owner has read (`Records::baseline`) reads every clear, and a
-    clear of the card's sections is added each time the owner clears; the follow that stands (`Records::follow`)
-    reads every follow, and a work's summary reads it three times. W2-6b3b is to bound both;
-  - the engine's taking of the owner's mark, which looks through every finish, or every message of the talk, for the
-    message marked. W2-6b3b is to bound it.
+    Keeping each version's meaning needs the flow, and is a piece of its own, after W2-6b7;
+  - what the judgments of a flow's rounds and calls read (`judged::Part::of`, `judged::judged`): every round and call
+    of each work on the flow, worked out when the judgments are read, once for each time a work grew: by the page and
+    the command line, and by the architect's watching as a step of a work it watches ends, which reads the works of
+    that work's flow and never the architect's own, on a flow of its own. Each round and call is to be worked out once,
+    as it ends (W2-8a2);
+  - of a work that has ended, where it ended (`decide::ended_at`), which reads every finish, and, of a merge that
+    landed, every return and abandon; and whether letting go of what it holds failed, read back through every pause
+    (engine `letting_go_failed`): each read as the ended work takes a thing and as the driver works it out (W2-6a).
 
   The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
   one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
   call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered and a
-  block's latest version; and the next name from the last start and halt alone. A run of CI, the cut of a call's tests
-  and a call made again are each looked for among those kept since what they follow, and a clear is held to the last
-  clear, which reaches furthest. A test holds what is read
+  block's latest version, the runs under way and the calls with no result, by which what is pending, unwanted, let go
+  or at rest is worked out; and the next name from the last start and halt alone. A run of CI, the cut of a call's
+  tests and a call made again are each looked for among those kept since what they follow, and a clear is held to the
+  last clear, which reaches furthest. What is new in an item is read from the last clear and the clears of everything
+  the index keeps, and the follow that stands is the last; the message the owner marks is found by its number in the
+  talk, or as a run's write at its place through the index. A test holds what is read
   to be the same before and after a turn of every kind, for each of these kinds: the owner's request, a round's try and
   its measures, a return that hands in, a failure and the pause it makes, the owner's pause and letting on, a return
   that asks for a call, the call held, its wait, its cut, its run of CI and its result, the host's question whether a
   call waits, two questions asked anew, of the same two names in every turn (see what a run was told of the questions
   above), and their answers, one of which takes the other option than the one recommended (see the meaning above), and
-  the owner's words and the answer in them (crate `engine`, test module `bounded`). The driver's
-  part of a step (the judgments, the turn's stretches, the warm sessions) is not held so yet.
+  the owner's words and the answer in them, and the owner's and the architect's messages in the talk, the owner's
+  marks of a message and of a reply and the owner's clear (crate `engine`, test module `bounded`). The driver's part
+  of a step reads through the same index, the work's tally and what is caught up beside it as the work grows: whether
+  a round is under way on a line, where the work can come back to, the sessions it keeps warm by the latest round of
+  each session that called the model and the pings since, the prices the reports tell (`prices::Learned`), the turn's
+  stretches, and who acted on the work. A test of the driver holds what each step of one more request to a work that
+  never ends reads to be the same after three requests as after two (crate `driver`, test
+  `a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one`).
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
@@ -491,8 +505,9 @@ is given are in the data's table above; the page's are in part 2.
   not copied, and read again whole where the work is read again from the store. What is kept grows with each round: by
   its time; by the places it began and ended at, with whether it came back; by the account of its last try; and, for
   a round that did not come back, by an entry pointing to what came back of it. What the work adds to the judgments
-  of its flow (`judged::Part::of`) and the sessions it keeps warm are still worked out from its whole records after
-  each step.
+  of its flow (`judged::Part::of`) is worked out from its whole records when the judgments of its flow are read after
+  it grew, which no step of its own does; the sessions it keeps warm are worked out from its tally and the index kept
+  of its records.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
