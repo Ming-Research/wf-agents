@@ -298,9 +298,108 @@ pub fn part_is_new(work: &Work, card: &[CardEntry], part: flow::CardPart, latest
         && latest.is_some_and(|at| records.is_after_baseline(at))
 }
 
-/// What is new to the owner in the work's item.
-pub fn of_work(kept: &Kept<'_>) -> News {
+/// What is new to the owner in the work's item, read whole: what [`of_work`] reads from what the driver keeps is held to
+/// it.
+pub fn of_work_whole(kept: &Kept<'_>) -> News {
     news(kept.work, &card_of(kept), &replies_of(kept))
+}
+
+/// What is new to the owner in the work's item ([`news`]), read from what the driver keeps of the work's words
+/// (`words`) and of its card (`card`) and from the records' index, so that what is read does not grow with the work:
+/// a section is new where its block's latest version a run or a person but the owner wrote stands after the baseline;
+/// and a message is asked whether it is read only where it may be unread: a reply after the follow's baseline, the
+/// clears of everything and the owner's latest words to its cell, a message of the talk after the owner's latest
+/// message there, and a message the owner marked unread.
+pub fn of_work(kept: &Kept<'_>, words: &Words, card: &Card) -> News {
+    let work = kept.work;
+    let records = &work.records;
+    let seen = Seq(work.tick().0.saturating_sub(1));
+    if !records.followed() {
+        return News {
+            followed: false,
+            sections: Vec::new(),
+            unread: Vec::new(),
+            seen,
+        };
+    }
+    let baseline = records.baseline();
+    let mut sections: Vec<Section> = Vec::new();
+    for block in card_of(kept).iter().flat_map(CardEntry::data) {
+        let new = (card.changed(block)).is_some_and(|at| baseline.is_none_or(|baseline| at > baseline));
+        if !new || sections.iter().any(|section| section.block == *block) {
+            continue;
+        }
+        sections.push(Section {
+            block: block.clone(),
+            read: baseline.and_then(|baseline| decide::latest_holding(records, block, baseline)),
+        });
+    }
+    // What reads every message at or before a place: the follow's baseline and the clears of everything.
+    let floor = (records.follow().and_then(|follow| follow.baseline)).max(records.cleared_through());
+    let marked = records.marked_unread();
+    let reading = work::conversation::Reading::of(work);
+    let mut unread = Vec::new();
+    let mut blocks = words_of(kept);
+    let mut seen_blocks = BTreeSet::new();
+    blocks.retain(|block| seen_blocks.insert(block.clone()));
+    for block in &blocks {
+        let Some(said) = words.of(block) else {
+            continue;
+        };
+        // The owner's latest words to the cell read every reply before them.
+        let spoken = records.spoken(block);
+        let first = said
+            .replies
+            .partition_point(|at| floor.is_some_and(|floor| *at <= floor) || spoken.is_some_and(|spoken| *at < spoken));
+        let mut asked: BTreeSet<Seq> = said.replies[first..].iter().copied().collect();
+        asked.extend(marked.iter().filter_map(|heard| match heard {
+            Heard::Reply { block: of, at } if of == block && said.is_reply(*at) => Some(*at),
+            _ => None,
+        }));
+        unread.extend(
+            (asked.into_iter())
+                .map(|at| Heard::Reply {
+                    block: block.clone(),
+                    at,
+                })
+                .filter(|heard| !reading.is_read(heard)),
+        );
+    }
+    // The architect's messages after the owner's latest message in the talk and after the floor, and those marked
+    // unread before them.
+    let (_, after) = (work.talked)
+        .back_to(|message| message.who == work::talk::Who::Owner || floor.is_some_and(|floor| message.at <= floor));
+    let mut asked: BTreeSet<u64> = (after.iter())
+        .filter(|message| message.who == work::talk::Who::Architect)
+        .map(|message| message.n)
+        .collect();
+    asked.extend(marked.iter().filter_map(|heard| match heard {
+        Heard::Talk { n } if architects(work, *n) => Some(*n),
+        _ => None,
+    }));
+    unread.extend(
+        (asked.into_iter())
+            .map(|n| Heard::Talk { n })
+            .filter(|heard| !reading.is_read(heard)),
+    );
+    News {
+        followed: true,
+        sections,
+        unread,
+        seen,
+    }
+}
+
+/// Whether the work's talk holds a message of the architect of this number: the talk's messages are numbered from one
+/// with no gap, so it is found by its number, and a talk that does not hold them so is looked through.
+fn architects(work: &Work, n: u64) -> bool {
+    let numbered = (n.checked_sub(1))
+        // default: a number past what this machine counts is at no position, and the talk is looked through.
+        .and_then(|k| usize::try_from(k).ok())
+        .and_then(|k| work.talked.get(k))
+        .filter(|message| message.n == n);
+    let found = numbered.or_else(|| work.talked.iter().find(|message| message.n == n));
+    found.is_some_and(|message| message.who == work::talk::Who::Architect)
 }
 
 /// What the driver keeps of the words blocks of a work as its records grow, so that a page of a cell's words, and the
@@ -535,6 +634,117 @@ impl Words {
         self.finished = ListRead::of(&r.finished, |e| e.at);
         self.started = ListRead::of(&r.started, |e| e.at);
         self.put_in = ListRead::of(&r.put_in, |e| e.at);
+        self.latest = latest;
+        true
+    }
+}
+
+/// What the driver keeps of the blocks the work's item's card shows as the work's records grow, so that what is new on
+/// the card is told without reading every version of its blocks: of each, the place of its latest version a run or a
+/// person but the owner wrote with something in it, which is new to the owner where it stands after the baseline
+/// ([`news`]). Caught up with the entries added; started over where the tally is (`by`), where a list it read does not
+/// go on from where it read it, where an entry added stands at or before the latest place read, and where the card
+/// shows other blocks.
+#[derive(Clone, Debug, Default)]
+pub struct Card {
+    key: Option<CardKey>,
+    written: ListRead,
+    finished: ListRead,
+    /// The latest place of the entries read.
+    latest: Option<Seq>,
+    blocks: BTreeMap<BlockId, Option<Seq>>,
+}
+
+/// What a keeping of a work's card was read by: the tally's key, and the blocks the card shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CardKey {
+    by: (Option<String>, usize),
+    blocks: BTreeSet<BlockId>,
+}
+
+impl Card {
+    /// The place of the latest version of the block a run or a person but the owner wrote with something in it; none
+    /// where it has none, or the card shows no such block.
+    pub fn changed(&self, block: &BlockId) -> Option<Seq> {
+        self.blocks.get(block).copied().flatten()
+    }
+
+    /// The card of the work kept, read whole, its tally read by `by`: what one caught up from nothing holds.
+    pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Card {
+        let mut card = Card::default();
+        card.catch_up(kept, by);
+        card
+    }
+
+    /// Catches up with the entries the work kept added since the card was last read, `by` being its tally's key;
+    /// starts over where the key, a list read or the blocks the card shows differ, or where an entry added stands at or
+    /// before the latest place read.
+    pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) {
+        let key = CardKey {
+            by: (by.0.map(str::to_string), by.1),
+            blocks: (card_of(kept).iter()).flat_map(CardEntry::data).cloned().collect(),
+        };
+        let r = &kept.work.records;
+        let goes_on = self.key.as_ref() == Some(&key)
+            && self.written.goes_on(&r.written, |e| e.at)
+            && self.finished.goes_on(&r.finished, |e| e.at);
+        if !goes_on {
+            *self = Card::anew(key.clone());
+        }
+        if !self.read(kept) {
+            *self = Card::anew(key);
+            let anew = self.read(kept);
+            debug_assert!(
+                anew,
+                "a card read from the first entry has nothing read before to be out of order with"
+            );
+        }
+    }
+
+    /// A card read by this key that has read nothing yet: each block it shows, with no version.
+    fn anew(key: CardKey) -> Card {
+        Card {
+            blocks: key.blocks.iter().map(|block| (block.clone(), None)).collect(),
+            key: Some(key),
+            ..Card::default()
+        }
+    }
+
+    /// Reads the entries added since the card was last read; false, reading nothing, where one of them stands at or
+    /// before the latest place read before.
+    fn read(&mut self, kept: &Kept<'_>) -> bool {
+        let work = kept.work;
+        let r = &work.records;
+        let (written, finished) = (r.written.after(self.written.len), r.finished.after(self.finished.len));
+        let places = (written.iter().map(|e| e.at)).chain(finished.iter().map(|e| e.at));
+        let mut latest = self.latest;
+        for at in places {
+            if self.latest.is_some_and(|read| at <= read) {
+                return false;
+            }
+            latest = latest.max(Some(at));
+        }
+        // A person's version is new but where the owner wrote it on the page; the outside's never is.
+        for w in written {
+            if !w.empty
+                && w.by == decide::Outsider::Person
+                && !by_the_owner(work, w.at)
+                && let Some(changed) = self.blocks.get_mut(&w.block)
+            {
+                *changed = (*changed).max(Some(w.at));
+            }
+        }
+        for f in finished {
+            for w in &f.writes {
+                if !w.empty
+                    && let Some(changed) = self.blocks.get_mut(&w.block)
+                {
+                    *changed = (*changed).max(Some(f.at));
+                }
+            }
+        }
+        self.written = ListRead::of(&r.written, |e| e.at);
+        self.finished = ListRead::of(&r.finished, |e| e.at);
         self.latest = latest;
         true
     }

@@ -321,6 +321,17 @@ pub fn version_at_place(flow: Option<&Flow>, records: &Records, block: &BlockId,
     })
 }
 
+/// The place of the latest version of the block written at or before the place `through` that holds something, as its
+/// write recorded it, whoever wrote it: read through the records' index by halving, not from every version of the
+/// block. None where the block has no such version.
+pub fn latest_holding(records: &Records, block: &BlockId, through: Seq) -> Option<Seq> {
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let versions = ix.block(block)?;
+        ix.latest_holding(versions, through)
+    })
+}
+
 /// The place of the block's version of this number, its position among the block's versions counted from one, as a
 /// page of them numbers it ([`version_page`]): read through the records' index. None where the block has no version of
 /// that number.

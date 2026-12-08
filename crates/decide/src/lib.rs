@@ -45,18 +45,18 @@ pub use index::{KeptIndex, entries_read, indexes_built};
 pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId, Halted, Heard,
-    Held, Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
-    Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write,
-    Written, holds_nothing,
+    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
+    Halted, Heard, Held, Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause,
+    Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who,
+    Write, Written, holds_nothing,
 };
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{
     CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
-    latest_version, latest_written, place_of_number, ruled_versions, ruled_versions_of_blocks, run_versions, seen_by,
-    version_at_place, version_count, version_number, version_page, version_places, version_view, versions,
-    versions_of_blocks, view, view_in, written_version,
+    latest_holding, latest_version, latest_written, place_of_number, ruled_versions, ruled_versions_of_blocks,
+    run_versions, seen_by, version_at_place, version_count, version_number, version_page, version_places, version_view,
+    versions, versions_of_blocks, view, view_in, written_version,
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,

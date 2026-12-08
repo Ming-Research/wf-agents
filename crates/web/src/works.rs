@@ -3250,7 +3250,12 @@ impl Summary {
             .map(Wait::of)
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
-        let news = driver::news::of_work(&kept);
+        // What is new to the owner, read from what the driver keeps of the work's words and card.
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        let card = (driver.card(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no card of it")))?;
+        let news = driver::news::of_work(&kept, words, card);
         let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
@@ -10739,7 +10744,7 @@ pub(crate) mod tests {
         let told = Told::of(&kept, &words);
         let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
         let taken: BTreeSet<(BlockId, Seq)> = driver::news::taken_of(&kept).into_iter().collect();
-        let unread = driver::news::of_work(&kept).unread;
+        let unread = driver::news::of_work_whole(&kept).unread;
         assert!(
             !replies.is_empty() && !taken.is_empty(),
             "the work has replies and words taken"
