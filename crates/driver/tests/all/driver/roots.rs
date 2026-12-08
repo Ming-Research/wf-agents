@@ -413,18 +413,26 @@ fn a_dependency_taken_away_that_was_the_last_parent_in_its_project_is_refused_wh
     assert_eq!(h.d().main_dependent(x), Some(p));
 }
 
+/// Adds items x, p and q of project f, p and q each depending on x, with the harness's checks turned off and left off:
+/// a check after each call took about 20 ms on CI, and what the tests below hold is what the changes made after these
+/// adds keep. Gives x, p, and the home of f, which x stands under.
+fn x_under_p_and_q(h: &mut H) -> (ItemNumber, ItemNumber, ItemNumber) {
+    h.checking = false;
+    let x = in_project(h, "f", "x", &[]);
+    let p = in_project(h, "f", "p", &[x]);
+    in_project(h, "f", "q", &[x]);
+    (x, p, h.homes[&x])
+}
+
 // What the driver keeps of when an item was last stopped being depended on, which says since when an item stands at a
 // root on the owner's page, is the latest such change of each project: a change made at a time before one kept, as a
-// clock set back makes it, leaves the later time, and the driver opened again reads the same from the items' changes.
-// The harness holds it, after every call, a refused one included, to a pass over every change of every item. Fails
-// where the latest is taken as the last made, or the opening misses a change.
+// clock set back makes it, leaves the later time. The harness holds it, after each act, to a pass over every change of
+// every item. Fails where the latest is taken as the last made.
 #[test]
-fn the_latest_time_each_project_stopped_depending_on_an_item_is_kept_with_the_changes() {
+fn the_latest_time_a_project_stopped_depending_on_an_item_is_kept_where_a_later_change_has_an_earlier_time() {
     let mut h = H::new();
-    let x = in_project(&mut h, "f", "x", &[]);
-    let p = in_project(&mut h, "f", "p", &[x]);
-    in_project(&mut h, "f", "q", &[x]);
-    let home = h.homes[&x];
+    let (x, p, home) = x_under_p_and_q(&mut h);
+    h.checking = true;
     taken(&mut h, vec![(home, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
     let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
     // p lets go of x at a time before the home did, as a clock set back gives it.
@@ -440,11 +448,34 @@ fn the_latest_time_each_project_stopped_depending_on_an_item_is_kept_with_the_ch
         None,
         "no item of w stopped depending on x"
     );
+}
+
+// The driver opened again reads from the items' changes the latest time each project stopped depending on an item, as
+// it kept it, where a later change has an earlier time. The harness's checks stay off: the test above holds the acts
+// to them, and this one holds the opening alone. Fails where the opening misses a change or takes the last made.
+#[test]
+fn the_latest_time_a_project_stopped_depending_on_an_item_is_read_again_from_the_changes_as_the_driver_opens() {
+    let mut h = H::new();
+    let (x, p, home) = x_under_p_and_q(&mut h);
+    taken(&mut h, vec![(home, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
+    h.clock = first.0 - 10_000;
+    taken(&mut h, vec![(p, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
     h.reopen();
     assert_eq!(
         h.d().released_since(x, Some("f")),
         Some(first),
         "read again from the changes as the driver opens"
+    );
+    assert_eq!(
+        h.d().released_since(x, Some("w")),
+        None,
+        "no item of w stopped depending on x"
+    );
+    assert_eq!(
+        h.d().released_since(p, Some("f")),
+        None,
+        "no item stopped depending on p"
     );
 }
 
