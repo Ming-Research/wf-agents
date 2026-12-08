@@ -408,10 +408,16 @@ is given are in the data's table above; the page's are in part 2.
     questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
     versions and answers;
   - what a run was told of the questions (`decide::told`), which reads every question asked;
-  - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
-    of every run;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
-    and result as what is under way and what is to be done are worked out.
+    and result, read only once a work has ended, as what it holds outside is let go, and as the driver starts and works
+    out what is to be done.
+
+  Each thing the engine itself takes of a work reads through the same index what it asks of one run or one call: a
+  run's start, rounds, returns and halts (the run's log as a round comes back among them), a call's entry and each time
+  it was held, the calls held until a wait, the questions that stand unanswered and a block's latest write; and the
+  next name from the last start and halt alone. A run of CI and the cut of a call's tests are looked for among those
+  kept since what asked for them. A test takes each kind of thing a work that never ends takes after a short history
+  and after a longer one, and holds what is read for each to be the same (crate `engine`, test module `bounded`).
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round

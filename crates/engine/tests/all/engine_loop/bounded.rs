@@ -28,7 +28,7 @@ fn endless() -> Compiled {
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
-        ("blocks/text.toml", ""),
+        ("blocks/text.toml", "shown = true\n"),
         ASKED,
     ]);
     files.extend(own("write"));
@@ -204,34 +204,28 @@ fn turn(w: &mut W) -> Reads {
     reads
 }
 
-/// How many turns the long history goes through before the turn that is counted, against one for the short. Every
-/// list of the work that a turn adds to holds as many more entries again for each turn, so a read of a whole list reads
-/// more after two turns than after one; more turns would add only time.
-const TURNS: usize = 2;
-
-// Each kind of thing the engine takes of a work that never ends reads as many entries after two turns of its history as
-// after one: the request that begins a round, a try and its measures, a failure and the pause it makes, a letting on, a
-// return that asks for a call, the call held, its wait, its cut and its run of CI read, its result, a question and its
-// answer, the owner's words and the answer in them, and a pause. Fails where taking any of them reads a whole list of
-// the records or of the work, or a part of one that grows with the work: a scan of every start for a run's cell, of
-// every holding for a wait, of every question for the ones unanswered, of every run of CI read for one already kept.
+// Each kind of thing the engine takes of a work that never ends reads as many entries in its third turn as in its second,
+// after a history twice as long: the request that begins a round, a try and its measures, a failure and the pause it
+// makes, a letting on, a return that asks for a call, the call held, its wait, its cut and its run of CI read, its
+// result, a question and its answer, the owner's words and the answer in them, and a pause. The first turn is no
+// measure, as it asks the question and follows the item for the first time. Every list of the work a turn adds to holds
+// twice as many entries in the third turn as in the second, so that a reading of a whole list reads more. Fails where
+// taking any of them reads a whole list of the records or of the work, or a part of one that grows with the work: a scan
+// of every start for a run's cell, of every holding for a wait, of every question for the ones unanswered, of every run
+// of CI read for one already kept.
 #[test]
 fn each_thing_the_engine_takes_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let flow = endless();
-    let new = || W {
-        flow: flow.clone(),
+    let mut w = W {
+        flow: endless(),
         work: Work::default(),
         clock: START,
     };
-    let (mut short, mut long) = (new(), new());
-    turn(&mut short);
-    for _ in 0..TURNS {
-        turn(&mut long);
-    }
-    let (short, long) = (turn(&mut short), turn(&mut long));
-    assert!(short.iter().any(|(_, read)| *read > 0), "the engine read nothing");
+    turn(&mut w);
+    let after_one = turn(&mut w);
+    let after_two = turn(&mut w);
+    assert!(after_one.iter().any(|(_, read)| *read > 0), "the engine read nothing");
     assert_eq!(
-        long, short,
-        "entries read for each thing taken after {TURNS} turns and after one"
+        after_two, after_one,
+        "entries read for each thing taken after two turns and after one"
     );
 }
