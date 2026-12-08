@@ -725,7 +725,8 @@ pub fn version_count(records: &Records, block: &BlockId) -> usize {
 
 /// The block's version written at this place, as [`versions`] gives it, read through the index of the records: of its
 /// other versions, only those its meaning is read back through are read. None where the block has no version written
-/// there. Built with debug assertions, as the tests are, it is held to what [`versions`] gives.
+/// there. Built with debug assertions, as the tests are, it is held to what [`versions`] gives of the block, read of
+/// the block alone ([`versions_of_blocks`]).
 pub fn version_view(records: &Records, block: &BlockId, at: Seq) -> Option<VersionView> {
     let view = records.with_index(|index, _, _| {
         let meanings = Meanings::new(Indexed::new(records, index), None);
@@ -736,8 +737,8 @@ pub fn version_view(records: &Records, block: &BlockId, at: Seq) -> Option<Versi
     #[cfg(debug_assertions)]
     {
         crate::index::uncounted(|| {
-            let whole = versions(records);
-            let of = (whole.get(block)).and_then(|all| all.iter().find(|v| v.at == at));
+            let alone = versions_of_blocks(records, std::slice::from_ref(block));
+            let of = (alone.get(block)).and_then(|all| all.iter().find(|v| v.at == at));
             assert!(view.as_ref() == of, "the version of {block} at {at:?}");
         });
     }
@@ -774,12 +775,13 @@ fn writer(v: &Raw<'_>) -> Writer {
 }
 
 /// What [`versions`] gives of the block's places on a copy of the records with only the entries before the place, or on
-/// the records as they stand: what the readings with no copy are held to, in a build with debug assertions.
+/// the records as they stand: what the readings with no copy are held to, in a build with debug assertions. The block's
+/// versions are read alone ([`versions_of_blocks`]), which a test holds to what the reading of every block gives of it.
 #[cfg(debug_assertions)]
 fn copied_places(records: &Records, block: &BlockId, before: Option<Seq>) -> Vec<Seq> {
     let copied = before.map(|before| records.before(before));
     // default: with no place given, the records are read as they stand.
-    let versions = versions(copied.as_ref().unwrap_or(records));
+    let versions = versions_of_blocks(copied.as_ref().unwrap_or(records), std::slice::from_ref(block));
     let of_block = versions.get(block);
     // default: a block with no version has no places.
     of_block.map_or_else(Vec::new, |all| all.iter().map(|v| v.at).collect())

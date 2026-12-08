@@ -1,0 +1,3 @@
+run 48020886133 (4a24cdec5, the probe): 5501 Rust tests, their times summed 368.7 s
+run 48016247366 (f7d53eba5, tree of 276fae8ab): 5501 Rust tests, their times summed 352.8 s
+run 48015793237 (a76d3fe27): 5497 Rust tests, their times summed 389.0 s

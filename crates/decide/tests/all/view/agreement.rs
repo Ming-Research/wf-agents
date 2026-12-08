@@ -68,15 +68,15 @@ fn the_versions_of_some_blocks_are_what_the_reading_of_every_block_gives_of_them
     for w in steps().into_iter().chain([ruled()]) {
         let every = decide::ruled_versions(&w.flow, &w.records);
         let blocks: Vec<BlockId> = every.keys().cloned().collect();
+        let with_no_flow = decide::versions(&w.records);
         for block in &blocks {
             let alone = decide::ruled_versions_of_blocks(&w.flow, &w.records, std::slice::from_ref(block));
             assert_eq!(alone.get(block), every.get(block), "{block:?}");
+            let alone = decide::versions_of_blocks(&w.records, std::slice::from_ref(block));
+            assert_eq!(alone.get(block), with_no_flow.get(block), "{block:?} with no flow");
         }
         assert_eq!(decide::ruled_versions_of_blocks(&w.flow, &w.records, &blocks), every);
-        assert_eq!(
-            decide::versions_of_blocks(&w.records, &blocks),
-            decide::versions(&w.records)
-        );
+        assert_eq!(decide::versions_of_blocks(&w.records, &blocks), with_no_flow);
         let none = BlockId::from("no_such_block");
         assert!(decide::ruled_versions_of_blocks(&w.flow, &w.records, std::slice::from_ref(&none)).is_empty());
     }

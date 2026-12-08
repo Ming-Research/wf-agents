@@ -1,0 +1,14 @@
+before (30a47b35b, run 48026102560): 5501 tests; failed: ['silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why']
+  told_calls             28923
+  told_with_place        1199
+  told_then_copies       28923
+  tick_records_entries   2448074
+  tick_work_entries      440728
+  view_ref_versions      72777
+after (9aa875b03, run 48026210058): 5502 tests; failed: ['silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why']
+  told_calls             28921
+  told_with_place        1199
+  told_then_copies       8377
+  tick_records_entries   112304
+  tick_work_entries      440197
+  view_ref_versions      27577
