@@ -61,6 +61,7 @@ use crate::records::{
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
+use crate::shared::Part;
 
 /// What a work does next, with the reason as data (principle decide-purely).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,8 +247,9 @@ pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
     records.with_index(|index, _, _| ended_in(ending, &RunsRead::new(records, index.runs())))
 }
 
-/// How the work ended ([`ended`]), read through where its runs are.
-fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
+/// How the work ended ([`ended`]), read through where its runs are, as the records stand or as they stood before a
+/// place.
+pub(crate) fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
     if ending.iter().any(|cell| ix.ended_here(cell)) {
         return Some(End::Merged);
     }
@@ -260,25 +262,25 @@ fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
     if ix.any_unended() {
         return None;
     }
-    let records = ix.records();
-    records
-        .merge_landed()
+    ix.merge_landed()
         .map(|_| End::Merged)
-        .or_else(|| stopped_as(records))
+        .or_else(|| stopped_as(ix.cancelled(), ix.merged_outside().map(|outside| outside.at)))
 }
 
 /// How a work on these records that a person stopped from outside, and a round of which is still under way, ends once
 /// that round has come back; none where it was not stopped, or no round of it is under way. Until then it has not ended
 /// ([`ended`]), and what would hold back nothing of an ended work holds back nothing of it.
 pub fn stopping(records: &Records) -> Option<End> {
-    stopped_as(records).filter(|_| round_under_way(records))
+    let outside = records.merged_outside().map(|outside| outside.at);
+    stopped_as(records.cancelled(), outside).filter(|_| round_under_way(records))
 }
 
-/// How the work ends where it was stopped from outside: by its cancel or by its merge outside the engine, whichever
-/// stands. A cancel stands only where no merge outside the engine came after it, and none is made after one.
-fn stopped_as(records: &Records) -> Option<End> {
-    match (records.cancelled(), records.merged_outside()) {
-        (_, Some(outside)) if records.cancelled().is_none_or(|cancel| cancel < outside.at) => Some(End::MergedOutside),
+/// How the work ends where it was stopped from outside, its cancel that stands and its merge outside the engine being
+/// at these places: by the one that stands. A cancel stands only where no merge outside the engine came after it, and
+/// none is made after one.
+fn stopped_as(cancelled: Option<Seq>, outside: Option<Seq>) -> Option<End> {
+    match (cancelled, outside) {
+        (_, Some(outside)) if cancelled.is_none_or(|cancel| cancel < outside) => Some(End::MergedOutside),
         (Some(_), _) => Some(End::Cancelled),
         _ => None,
     }
@@ -321,10 +323,68 @@ pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
     }
 }
 
+/// Where a work that ended as `end` says ended ([`ended_at`]), on the records as they stood before the place `before`,
+/// or as they stand where none is given: read through the index kept of them where it can read them so
+/// ([`read_then`]), each list it reads found up to the place by halving, and else on a copy of them with only the
+/// entries before the place.
+pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Option<Seq> {
+    let Some(place) = before else {
+        return ended_at(end, records);
+    };
+    let read = read_then(records, before, |ix| match end {
+        End::Cancelled => ix.cancelled(),
+        End::MergedOutside => ix.merged_outside().map(|outside| outside.at),
+        End::Merged => {
+            let finish = ix.last_read(&records.finished, |f| f.at).map(|f| f.at);
+            match ix.merge_landed() {
+                Some(landing) => (ix.last_read(&records.returned, |r| r.at).map(|r| r.at))
+                    .into_iter()
+                    .chain(ix.last_read(&records.abandoned, |a| a.at).map(|a| a.at))
+                    .chain(finish)
+                    .chain([landing])
+                    .max(),
+                None => finish,
+            }
+        }
+    });
+    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
+    read.unwrap_or_else(|| ended_at(end, &records.before(place)))
+}
+
+/// Reads the records as they stood before the place `before`, or as they stand where none is given, through the index
+/// kept of them, where it can read them so: where it finds them orderly ([`Index::orderly`]) and their check finds no
+/// fault, so that the entries before any place are those of records that went on in order and hold no fault. Gives what
+/// `read` gives of them; none where the index cannot, and the reading that asks then reads a copy of the records before
+/// the place, or the records as they stand, as it does with no place.
+pub(crate) fn read_then<T>(records: &Records, before: Option<Seq>, read: impl FnOnce(Indexed<'_>) -> T) -> Option<T> {
+    records.with_index(|index, checked, _| {
+        if !index.orderly() || checked.result().is_err() {
+            return None;
+        }
+        let ix = match before {
+            Some(before) => Indexed::before(records, index, before),
+            None => Indexed::new(records, index),
+        };
+        Some(read(ix))
+    })
+}
+
 /// What the work does next, in the room the engine leaves it: where it is not the work's turn a cell that takes the
 /// turn waits for it, and where no slot is free a cell that takes one waits for it.
 pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     decide_and_count(flow, records, room).0
+}
+
+/// What the work does next in the room ([`decide_in`]), on the records as they stood before the place `before`, or as
+/// they stand where none is given: read through the index kept of them where it can read them so ([`read_then`]), with
+/// no copy, and else on a copy of them with only the entries before the place, which decides as the copy is.
+pub fn decide_before(flow: &Flow, records: &Records, room: Room, before: Option<Seq>) -> Decision {
+    let Some(place) = before else {
+        return decide_in(flow, records, room);
+    };
+    let read = read_then(records, before, |ix| decide_on(&Walk::new(flow, ix), room));
+    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
+    read.unwrap_or_else(|| decide_in(flow, &records.before(place), room))
 }
 
 /// What the work does next ([`decide_in`]), with how many entries of the records were read to decide it: those the
@@ -347,16 +407,15 @@ pub fn decide_and_count(flow: &Flow, records: &Records, room: Room) -> (Decision
 /// [`decide_in`] on them, for whoever has the walk for another reason as well.
 pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     let (flow, ix) = (walk.flow, walk.ix());
-    let records = ix.records();
     let cells = flow.cells();
     if let Some(end) = ended_in(flow.ending(), ix) {
         return Decision::Ended(end);
     }
-    if let Some(stopped) = records.stopped()
+    if let Some(stopped) = ix.stopped()
         && let Some(run) = ix.open().next()
     {
         // Nothing of a stopped work goes on: each run that is still open is abandoned, whatever it is doing.
-        let outside = records.merged_outside().is_some_and(|outside| outside.at == stopped);
+        let outside = ix.merged_outside().is_some_and(|outside| outside.at == stopped);
         return Decision::Abandon {
             cell: run.started.cell.clone(),
             run: run.started.run,
@@ -369,7 +428,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     }
     // A work whose merge landed has nothing more to run: each run of it that is open with no round under way is
     // abandoned, and its calls are withdrawn with it. A round under way is the merge round, which is left to return.
-    if records.merge_landed().is_some()
+    if ix.merge_landed().is_some()
         && let Some(run) = ix.open().find(|r| r.at_rest())
     {
         return Decision::Abandon {
@@ -944,11 +1003,31 @@ pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition
 /// The blocks that keep this key of the cell's preconditions from holding now, by the value each has: a write of any of
 /// them can make it hold. None where it holds, or where the flow has no such cell.
 pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -> Vec<BlockId> {
-    records.with_index(|index, _, _| {
-        let walk = Walk::new(flow, Indexed::new(records, index));
-        // default: a cell the flow does not have keeps nothing, as the doc says.
-        (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
-    })
+    records.with_index(|index, _, _| keeping_on(&Walk::new(flow, Indexed::new(records, index)), cell, key))
+}
+
+/// What keeps the cell from running by the condition ([`keeping`]), on the records as they stood before the place
+/// `before`, or as they stand where none is given: read through the index kept of them where it can read them so
+/// ([`read_then`]), and else on a copy of them with only the entries before the place.
+pub fn keeping_before(
+    flow: &Flow,
+    records: &Records,
+    cell: &CellId,
+    key: &Condition,
+    before: Option<Seq>,
+) -> Vec<BlockId> {
+    let Some(place) = before else {
+        return keeping(flow, records, cell, key);
+    };
+    let read = read_then(records, before, |ix| keeping_on(&Walk::new(flow, ix), cell, key));
+    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
+    read.unwrap_or_else(|| keeping(flow, &records.before(place), cell, key))
+}
+
+/// What keeps the cell from running by the condition, on a walk of the records.
+fn keeping_on(walk: &Walk<'_>, cell: &CellId, key: &Condition) -> Vec<BlockId> {
+    // default: a cell the flow does not have keeps nothing, as the doc says.
+    (walk.flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
 }
 
 /// A cell that judges what a cell's preconditions wait on, by a block that runs it.
@@ -1083,11 +1162,42 @@ pub fn latest_pause(records: &Records) -> Option<&Pause> {
 /// and only a person lets a work on, so a person's pause over the engine's leaves the engine's hold in force. Read back
 /// from the latest through the index kept of the records, as far as the last letting on.
 pub fn engine_hold(records: &Records) -> Option<&Pause> {
+    engine_hold_before(records, None)
+}
+
+/// The latest of the work's pauses and lettings on before the place `before`, or of them all where none is given
+/// ([`latest_pause`]): the index kept of the records holds them in the order of their places, and those before the
+/// place are found by halving them.
+pub fn latest_pause_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
+    let latest = records.with_index(|index, _, _| pauses_read(records, index, before).last().copied())?;
+    Some(records.pauses.at(latest))
+}
+
+/// The pause that holds the work ([`pause`]), on the records as they stood before the place `before`, or as they stand
+/// where none is given.
+pub fn pause_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
+    latest_pause_before(records, before).filter(|p| p.paused)
+}
+
+/// The engine's pause that holds the work ([`engine_hold`]), on the records as they stood before the place `before`,
+/// or as they stand where none is given: read back from the latest pause before it, as far as the last letting on.
+pub fn engine_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
     let held = records.with_index(|index, _, _| {
-        let mut since = (index.pauses().iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
+        let read = pauses_read(records, index, before);
+        let mut since = (read.iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
         since.find(|&i| records.pauses.at(i).by == Pauser::Engine)
     })?;
     Some(records.pauses.at(held))
+}
+
+/// The positions of the pauses and lettings on before the place `before`, or of them all where none is given, in the
+/// order of their places, as the index kept of the records holds them: those before the place found by halving them.
+fn pauses_read<'i>(records: &Records, index: &'i Index, before: Option<Seq>) -> Part<'i, usize> {
+    let all = index.pauses();
+    match before {
+        Some(before) => all.take(all.partition_point(|&i| records.pauses.at(i).at < before)),
+        None => all,
+    }
 }
 
 /// Whether the walk abandons the run because the run guard stopped its round twice ([`Abandoning::Guarded`]): its work's

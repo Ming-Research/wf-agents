@@ -1,0 +1,173 @@
+//! What the walk, and the readings the driver takes beside it, give of a work's records as they stood before a place,
+//! read through the index kept of them: the decision, whether the work keeps or comes to the turn, its pauses, where it
+//! ended and what keeps a cell from running, each at every place what the same reading of a copy of the records with
+//! only the entries before it gives (`Records::before`). Records the index cannot read so, out of order or at fault,
+//! are read through such a copy. The tests compare with the copy themselves, in every build.
+
+use decide::{
+    MergeSettled, Records, Room, TurnWait, comes_to_turn, comes_to_turn_before, decide_before, decide_in, ended_at,
+    ended_at_before, engine_hold, engine_hold_before, entries_read, keeping, keeping_before, keeps_turn,
+    keeps_turn_before, latest_pause, latest_pause_before, pause, pause_before,
+};
+
+use super::*;
+
+/// Another work of the project holds the turn, and no slot is free.
+const HELD: Room = Room {
+    slot: false,
+    turn: Some(TurnWait { holder: 2, since: 700 }),
+};
+
+/// Each reading before the place, of the records, and of a copy of them with only the entries before the place.
+fn alike(flow: &Flow, records: &Records, before: Seq) {
+    let copy = records.before(before);
+    let (at, what) = (Some(before), format!("before {before:?}"));
+    for room in [Room::FREE, HELD] {
+        assert_eq!(
+            decide_before(flow, records, room, at),
+            decide_in(flow, &copy, room),
+            "the decision in {room:?} {what}"
+        );
+    }
+    assert_eq!(
+        keeps_turn_before(flow, records, at),
+        keeps_turn(flow, &copy),
+        "whether it keeps the turn {what}"
+    );
+    assert_eq!(
+        comes_to_turn_before(flow, records, at),
+        comes_to_turn(flow, &copy),
+        "whether it comes to the turn {what}"
+    );
+    assert_eq!(
+        latest_pause_before(records, at),
+        latest_pause(&copy),
+        "the latest pause {what}"
+    );
+    assert_eq!(pause_before(records, at), pause(&copy), "the pause {what}");
+    assert_eq!(
+        engine_hold_before(records, at),
+        engine_hold(&copy),
+        "the engine's hold {what}"
+    );
+    for end in [End::Cancelled, End::MergedOutside, End::Merged] {
+        assert_eq!(
+            ended_at_before(end, records, at),
+            ended_at(end, &copy),
+            "where it ended as {end:?} {what}"
+        );
+    }
+    for cell in flow.cells() {
+        for key in cell.requires.iter().chain(&cell.applies) {
+            assert_eq!(
+                keeping_before(flow, records, &cell.id, key, at),
+                keeping(flow, &copy, &cell.id, key),
+                "what keeps {} by {key:?} {what}",
+                cell.id
+            );
+        }
+    }
+}
+
+/// Each reading before every place of the records, and after the last.
+fn alike_at_every_place(flow: &Flow, records: &Records) {
+    for place in 0..=records.next_place().0 {
+        alike(flow, records, Seq(place));
+    }
+}
+
+/// A work whose check and merge take the turn: its plan run, its check's round ending at a call the engine made, then
+/// going on, paused and let on, and finishing; the check run again where main moved; the work cancelled and reopened;
+/// and its merge, during which a merge request is answered as not landed and then a second as landed.
+fn turned() -> World {
+    let mut w = super::turn::checking();
+    w.run("plan", &[("plan", Matters)]);
+    w.start("check");
+    let call = w.calls("check", None);
+    w.done(call);
+    w.go_on("check");
+    w.pause();
+    w.resume();
+    w.finish("check", &[("verdict", Matters)]);
+    w.person_writes("main");
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    w.cancel();
+    let reopened = w.tick();
+    w.records.push_reopens(reopened);
+    w.start("land");
+    let first = w.merge_is_sent(7);
+    w.merge_is_settled(first, false);
+    let second = w.merge_is_sent(8);
+    w.merge_is_settled(second, true);
+    w.finish("land", &[("landed", Matters)]);
+    w
+}
+
+// A work that takes the turn, a work that went round twice, and records with an entry of every kind, read before each
+// of their places through the index kept of them: fails where a reading before a place gives another answer than the
+// same reading of a copy with only the entries before it, as a reading that reads an entry at the place or after it
+// does.
+#[test]
+fn each_reading_before_a_place_gives_what_the_reading_of_a_copy_of_the_records_before_it_gives() {
+    let w = turned();
+    assert!(w.records.orderly(), "the work went on in order");
+    alike_at_every_place(&w.flow, &w.records);
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    super::bounded::time_round(&mut w);
+    alike_at_every_place(&w.flow, &w.records);
+    let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
+    alike_at_every_place(&w.flow, &super::before::every_kind());
+}
+
+// The work that takes the turn with two answers to its merge requests out of order, which the index does not read
+// before a place: each reading before a place is still the reading of a copy, read through one. Fails where the index
+// takes the answers to merge requests for in order, or reads records out of order before a place through itself.
+#[test]
+fn records_with_answers_to_merge_requests_out_of_order_are_read_before_a_place_through_a_copy() {
+    let mut w = turned();
+    let sent = w.merge_is_sent(9);
+    let (early, late) = (w.tick(), w.tick());
+    w.records.push_merge_settled(MergeSettled {
+        at: late,
+        sent,
+        landed: false,
+    });
+    w.records.push_merge_settled(MergeSettled {
+        at: early,
+        sent,
+        landed: false,
+    });
+    assert!(!w.records.orderly(), "the answers are out of order");
+    alike_at_every_place(&w.flow, &w.records);
+}
+
+/// How many entries deciding the work before its latest place reads, once the index of its records is kept: the work's
+/// cell watching a block a person wrote this many times, each write followed by a pause and its letting on.
+fn read_to_decide_before_the_last(writes: u64) -> u64 {
+    let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
+    for _ in 0..writes {
+        w.person_writes("p");
+        w.pause();
+        w.resume();
+    }
+    assert!(w.records.orderly(), "the index of the records is kept");
+    let last = Seq(w.records.next_place().0 - 1);
+    let before = entries_read();
+    let decision = decide_before(&w.flow, &w.records, Room::FREE, Some(last));
+    let read = entries_read() - before;
+    assert!(matches!(decision, Decision::Paused { .. }), "{decision:?}");
+    read
+}
+
+// The decision before the latest place of a work of a thousand writes and pauses reads as many entries as that of a
+// work of ten: the index finds the block's versions, the pauses and the lists it keeps whole up to the place by
+// halving them. Fails where a reading before a place reads the history before it, or reads it whole.
+#[test]
+fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    assert_eq!(
+        read_to_decide_before_the_last(10),
+        read_to_decide_before_the_last(1_000)
+    );
+}
