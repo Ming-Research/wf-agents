@@ -1965,7 +1965,8 @@ mod tests {
                 reading(Source::Fast, &[("a", 30)]),
                 reading(Source::Full, &[("a", 1_000), ("full_only", 5)]),
                 two_units,
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let medians = fast_medians(std::iter::once(&work));
@@ -2246,7 +2247,8 @@ mod tests {
                 run("call/1", &[("t", true, 10), ("stopped", false, 4)]),
                 run("call/2", &[("t", false, 1), ("stopped", false, 6)]),
                 run("call/3", &[("t", true, 30), ("stopped", false, 8)]),
-            ],
+            ]
+            .into(),
             short_of_time: vec![work::ShortOfTime {
                 at: Seq(2),
                 call: decide::HaltId(1),
@@ -2256,7 +2258,8 @@ mod tests {
                     how: work::ShortHow::Stopped,
                     millis: Some(4),
                 }],
-            }],
+            }]
+            .into(),
             ..Work::default()
         };
         let medians = fast_medians(std::iter::once(&work));

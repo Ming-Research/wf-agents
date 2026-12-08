@@ -4,14 +4,16 @@
 //! were made. The store keeps what comes after the key it holds last, in the order the keys came, so that a save reads
 //! no more of what it holds than where it ends (principle what-grows-is-read-in-bounded-parts).
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, btree_map};
-use std::ops::Deref;
+use std::ops::{Deref, RangeBounds};
+
+use decide::count_read;
 
 /// A map read as a [`BTreeMap`], which also keeps the order its keys came in: a key inserted comes after every key
 /// before it, and is inserted once, as the store keeps each row once; a key taken out leaves the order, and comes last
 /// where it is inserted again. Two are equal where their maps are, whatever order their keys came in, as a work read
 /// from the store is equal to the work it was kept from.
-#[derive(Clone)]
 pub struct Keyed<K, V> {
     map: BTreeMap<K, V>,
     /// Each key, by the number of its coming, counted from nought.
@@ -59,23 +61,75 @@ impl<K: Ord + Clone, V> Keyed<K, V> {
         *self = Keyed::new();
     }
 
-    /// The key that came last, with its value; none where the map holds none.
+    /// The key that came last, with its value, counted as read; none where the map holds none.
     pub fn last_came(&self) -> Option<(&K, &V)> {
         let (_, key) = self.order.last_key_value()?;
-        self.map.get_key_value(key)
+        let last = self.map.get_key_value(key);
+        count_read(usize::from(last.is_some()));
+        last
     }
 
-    /// Each key with its value, in the order the keys came.
+    /// Each key with its value, in the order the keys came, each counted as read as it is given.
     pub fn in_order(&self) -> impl Iterator<Item = (&K, &V)> {
-        (self.order.values()).filter_map(|key| self.map.get_key_value(key))
+        (self.order.values())
+            .filter_map(|key| self.map.get_key_value(key))
+            .inspect(|_| count_read(1))
     }
 
-    /// Each key that came after this one, with its value, in the order the keys came; none where the map does not
-    /// hold the key.
+    /// Each key that came after this one, with its value, in the order the keys came, each counted as read as it is
+    /// given; none where the map does not hold the key.
     pub fn after(&self, key: &K) -> Option<impl Iterator<Item = (&K, &V)>> {
         let came = *self.came.get(key)?;
         let later = self.order.range(came + 1..).map(|(_, key)| key);
-        Some(later.filter_map(|key| self.map.get_key_value(key)))
+        Some(
+            later
+                .filter_map(|key| self.map.get_key_value(key))
+                .inspect(|_| count_read(1)),
+        )
+    }
+
+    /// How many keys it holds, which reads none of them.
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// The value of the key, counted as read where it holds one.
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        let value = self.map.get(key);
+        count_read(usize::from(value.is_some()));
+        value
+    }
+
+    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        let entry = self.map.get_key_value(key);
+        count_read(usize::from(entry.is_some()));
+        entry
+    }
+
+    /// Whether it holds the key, which reads one entry where it does.
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.get(key).is_some()
+    }
+
+    /// The entries in the range of keys, in the order of the keys, each counted as read as it is given.
+    pub fn range<Q: Ord + ?Sized, R: RangeBounds<Q>>(&self, range: R) -> impl DoubleEndedIterator<Item = (&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        self.map.range(range).inspect(|_| count_read(1))
     }
 }
 
@@ -85,16 +139,33 @@ impl<K: Ord + Clone, V> Default for Keyed<K, V> {
     }
 }
 
+/// Every entry of the map is counted as read ([`decide::entries_read`]).
 impl<K, V> Deref for Keyed<K, V> {
     type Target = BTreeMap<K, V>;
 
     fn deref(&self) -> &BTreeMap<K, V> {
+        count_read(self.map.len());
         &self.map
     }
 }
 
+/// A copy reads every entry, each counted as read.
+impl<K: Clone, V: Clone> Clone for Keyed<K, V> {
+    fn clone(&self) -> Self {
+        count_read(self.map.len());
+        Keyed {
+            map: self.map.clone(),
+            order: self.order.clone(),
+            came: self.came.clone(),
+            next: self.next,
+        }
+    }
+}
+
+/// A comparison reads every entry of both maps, each counted as read.
 impl<K: PartialEq, V: PartialEq> PartialEq for Keyed<K, V> {
     fn eq(&self, other: &Self) -> bool {
+        count_read(self.map.len() + other.map.len());
         self.map == other.map
     }
 }
@@ -103,12 +174,15 @@ impl<K: Eq, V: Eq> Eq for Keyed<K, V> {}
 
 impl<K: PartialEq, V: PartialEq> PartialEq<BTreeMap<K, V>> for Keyed<K, V> {
     fn eq(&self, other: &BTreeMap<K, V>) -> bool {
+        count_read(self.map.len());
         &self.map == other
     }
 }
 
+/// Every entry is counted as read.
 impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for Keyed<K, V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        count_read(self.map.len());
         self.map.fmt(f)
     }
 }
@@ -131,12 +205,13 @@ impl<K: Ord + Clone, V> From<BTreeMap<K, V>> for Keyed<K, V> {
     }
 }
 
-/// In the keys' order, as the map is read.
+/// In the keys' order, as the map is read, every entry counted as read.
 impl<'a, K, V> IntoIterator for &'a Keyed<K, V> {
     type Item = (&'a K, &'a V);
     type IntoIter = btree_map::Iter<'a, K, V>;
 
     fn into_iter(self) -> Self::IntoIter {
+        count_read(self.map.len());
         self.map.iter()
     }
 }

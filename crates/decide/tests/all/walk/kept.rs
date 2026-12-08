@@ -35,10 +35,10 @@ fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
         r.read_marks.iter().map(|e| e.at).collect(),
         r.merge_sent.iter().map(|e| e.at).collect(),
         r.merge_settled.iter().map(|e| e.at).collect(),
-        r.cancels.clone(),
-        r.reopens.clone(),
+        r.cancels.to_vec(),
+        r.reopens.to_vec(),
         r.outside_merges.iter().map(|e| e.at).collect(),
-        r.releases.clone(),
+        r.releases.to_vec(),
     ];
     let mut all: Vec<(usize, usize, Seq)> = Vec::new();
     for (list, places) in lists.iter().enumerate() {
@@ -561,7 +561,8 @@ fn asked_and_answered(questions: u64) -> Records {
             at: Seq(0),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     for n in 0..questions {
@@ -582,7 +583,7 @@ fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_
     assert!(in_order.orderly());
     // Each built anew, so that no index was read of them in order.
     let mut cancels_out_of_order = asked_and_answered(4);
-    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)];
+    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)].into();
     assert!(!cancels_out_of_order.orderly());
     let mut out_of_order = asked_and_answered(4);
     out_of_order.questions.reverse();
@@ -651,21 +652,24 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             empty: false,
             said_to: None,
             at: Seq(1),
-        }],
+        }]
+        .into(),
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
             at: Seq(2),
             because: vec![Cause::NoRecord],
             basis: [(block.clone(), Some(Seq(1)))].into(),
-        }],
+        }]
+        .into(),
         finished: vec![Finished {
             run: RunId(1),
             at: Seq(3),
             writes: vec![write.clone(), write],
             dealt_with: None,
             waits_for: None,
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
@@ -707,17 +711,19 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
             at: Seq(1),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         questions: vec![
             asked("way", 2, false),
             asked("other", 3, false),
             asked("way", 5, false),
             asked("way", 7, true),
             asked("way", 8, false),
-        ],
+        ]
+        .into(),
         // The first answers the first version; the second, given after the second version, the first version again;
         // the third the last version.
-        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)],
+        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)].into(),
         ..Records::default()
     };
     let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
-    Halted, Heard, Held, Hurried, LetGo, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned, Reach,
-    ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned,
+    Reach, ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -281,7 +281,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 run: RunId(row.get(1)?),
             })
         },
-    )?;
+    )?
+    .into();
     let returned = rows(
         db,
         &part.of(
@@ -357,7 +358,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 halt: HaltId(row.get(1)?),
             })
         },
-    )?;
+    )?
+    .into();
 
     let held = rows(
         db,
@@ -448,7 +450,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 guarded: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
 
     r.put_in = rows(
         db,
@@ -465,7 +468,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 version: Seq(row.get(3)?),
             })
         },
-    )?;
+    )?
+    .into();
 
     r.hurried = rows(
         db,
@@ -482,7 +486,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 version: Seq(row.get(3)?),
             })
         },
-    )?;
+    )?
+    .into();
 
     let written = rows(
         db,
@@ -533,7 +538,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 withdrawn: row.get(6)?,
             })
         },
-    )?;
+    )?
+    .into();
     r.answers = rows(
         db,
         &part.of(
@@ -550,7 +556,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 why: row.get(4)?,
             })
         },
-    )?;
+    )?
+    .into();
 
     r.let_go = rows(
         db,
@@ -565,7 +572,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 cell: CellId(row.get(1)?),
             })
         },
-    )?;
+    )?
+    .into();
     let follows = rows(
         db,
         &part.of(
@@ -730,7 +738,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 why: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     let reopens = rows(
         db,
         &part.of(
@@ -752,7 +761,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         ),
         &values,
         |row| Ok(Seq(row.get(0)?)),
-    )?;
+    )?
+    .into();
 
     out.contents = rows(
         db,
@@ -870,7 +880,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 halt: HaltId(row.get(1)?),
             })
         },
-    )?;
+    )?
+    .into();
 
     out.spent = rows(
         db,
@@ -937,7 +948,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 },
             })
         },
-    )?;
+    )?
+    .into();
     for (measured, before) in rows(
         db,
         &part.of(
@@ -995,7 +1007,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 id: row.get(4)?,
             })
         },
-    )?;
+    )?
+    .into();
     for (at, of, processes) in rows(
         db,
         &part.of(
@@ -1035,7 +1048,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 failed: row.get(11)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.fork_began = rows(
         db,
         &part.of(
@@ -1051,7 +1065,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 n: row.get(3)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.began_on = rows(
         db,
         &part.of(
@@ -1067,7 +1082,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 head: row.get(3)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.forked = rows(
         db,
         &part.of(
@@ -1087,7 +1103,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 took: took_at(row, 3)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.merges = rows(
         db,
         &part.of(
@@ -1102,7 +1119,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 commit: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.records.merge_sent = rows(
         db,
         &part.of(
@@ -1117,7 +1135,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 checked: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.records.merge_settled = rows(
         db,
         &part.of(
@@ -1132,7 +1151,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 landed: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     out.pulls = rows(
         db,
         &part.of(
@@ -1147,7 +1167,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 url: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     let runs = rows(
         db,
         &part.of(
@@ -1318,7 +1339,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 tests: Vec::new(),
             })
         },
-    )?;
+    )?
+    .into();
     for s in &mut out.short_of_time {
         // default: a short-of-time entry with no rows of tests has none, which is a legal list.
         s.tests = short.remove(&s.at).unwrap_or_default();
@@ -1336,7 +1358,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 version: row.get(1)?,
             })
         },
-    )?;
+    )?
+    .into();
     let kept_time = rows(
         db,
         &part.of(
@@ -1376,7 +1399,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 launch: row.get::<_, Option<u64>>(2)?.map(LaunchId),
             })
         },
-    )?;
+    )?
+    .into();
     // Who did each thing a person did, by the place its moment begins at.
     let acted = rows(
         db,
@@ -1445,7 +1469,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 text: row.get(3)?,
             })
         },
-    )?;
+    )?
+    .into();
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -1469,7 +1494,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 n: row.get(2)?,
             })
         },
-    )?;
+    )?
+    .into();
     // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
     // happened or as now. Where each table ends, each entry is the latest of its table, and the moment that covers it
     // may be an earlier one.
@@ -2257,17 +2283,18 @@ fn rows<T>(
 /// entry where the store holds none. Refused where the list holds no entry at that place, or one that differs.
 fn after<'a, T: PartialEq>(
     table: &'static str,
-    held: &[T],
-    given: &'a [T],
+    held: &List<T>,
+    given: &'a List<T>,
     place: impl Fn(&T) -> Seq,
 ) -> Result<&'a [T], Fault> {
     let Some(end) = held.last() else {
-        return Ok(given);
+        return Ok(given.after(0));
     };
     let at = place(end);
-    match given.iter().rposition(|entry| place(entry) <= at) {
-        Some(i) if place(&given[i]) == at && given[i] == *end => Ok(&given[i + 1..]),
-        Some(i) if place(&given[i]) == at => Err(diverged(table, Entry::At(at), Divergence::Changed)),
+    // Read from the list's end back to the entry at that place, each entry counted once as it is read.
+    match given.back_to(|entry| place(entry) <= at) {
+        (Some(entry), after) if place(entry) == at && entry == end => Ok(after),
+        (Some(entry), _) if place(entry) == at => Err(diverged(table, Entry::At(at), Divergence::Changed)),
         _ => Err(diverged(table, Entry::At(at), Divergence::Missing)),
     }
 }
@@ -2277,8 +2304,8 @@ fn after<'a, T: PartialEq>(
 /// of it.
 fn with_why(
     table: &'static str,
-    (held, held_why): (&[Seq], &BTreeMap<Seq, String>),
-    (given, why): (&[Seq], &BTreeMap<Seq, String>),
+    (held, held_why): (&List<Seq>, &Map<Seq, String>),
+    (given, why): (&List<Seq>, &Map<Seq, String>),
 ) -> Result<Vec<(Seq, Option<String>)>, Fault> {
     let places = after(table, held, given, |at| *at)?;
     if let Some(end) = held.last()
@@ -2293,8 +2320,8 @@ fn with_why(
 /// the map. Refused where the map holds no entry at that place, or one that differs.
 fn placed_after<'a, V: PartialEq>(
     table: &'static str,
-    held: &BTreeMap<Seq, V>,
-    given: &'a BTreeMap<Seq, V>,
+    held: &Map<Seq, V>,
+    given: &'a Map<Seq, V>,
 ) -> Result<Vec<(&'a Seq, &'a V)>, Fault> {
     let Some((at, value)) = held.last_key_value() else {
         return Ok(given.iter().collect());
@@ -2314,8 +2341,8 @@ type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a Arc<str>)>;
 /// read block by block, a range of each. Refused where the given contents lack a version the store holds there, or hold
 /// it otherwise.
 fn contents_after<'a>(
-    held: &BTreeMap<(BlockId, Seq), Arc<str>>,
-    given: &'a BTreeMap<(BlockId, Seq), Arc<str>>,
+    held: &Map<(BlockId, Seq), Arc<str>>,
+    given: &'a Map<(BlockId, Seq), Arc<str>>,
 ) -> Result<Versions<'a>, Fault> {
     for (key, content) in held {
         let entry = || Entry::Version {
@@ -2330,7 +2357,7 @@ fn contents_after<'a>(
     }
     let from = held.keys().map(|(_, at)| *at).max();
     let mut found = Vec::new();
-    let mut block = given.keys().next().map(|(block, _)| block.clone());
+    let mut block = given.first_key_value().map(|((block, _), _)| block.clone());
     while let Some(name) = block {
         let last = (name.clone(), Seq(u64::MAX));
         let later = match from {
@@ -2388,7 +2415,7 @@ fn observed_after<'a>(held: &[Observed], given: &'a [Observed]) -> Result<&'a [O
 /// Whether the call is of a tool whose results are not kept, one of the names in `not_kept`, and its result brought in
 /// nothing the records hold nowhere else (`Work::brought`).
 fn of_tool_not_kept(work: &Work, call: HaltId, not_kept: &BTreeSet<String>) -> bool {
-    !work.brought.contains(&call)
+    !work.brought.contains_key(&call)
         && matches!(work.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
 }
 

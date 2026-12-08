@@ -1129,7 +1129,8 @@ mod tests {
                 from: Seq(1),
                 at: Time(100),
                 launch: None,
-            }],
+            }]
+            .into(),
             ..Work::default()
         };
         says(&mut work, 1, "main at A");

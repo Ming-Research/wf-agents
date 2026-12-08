@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::flow::{BlockId, CellId};
 use crate::index::KeptIndex;
+use crate::list::List;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
 /// it as it writes a version, and the store works it out so for a version kept before it was recorded.
@@ -33,81 +34,81 @@ pub struct HaltId(pub u64);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Records {
     /// Each run that started.
-    pub started: Vec<Started>,
+    pub started: List<Started>,
     /// Each round of a run that began: the agent was given something, or the engine began an act of its own.
-    pub rounds: Vec<Round>,
+    pub rounds: List<Round>,
     /// Each round that ended: the agent returned, or the act was done.
-    pub returned: Vec<Returned>,
+    pub returned: List<Returned>,
     /// Each halt a run rests at until it has its result.
-    pub halted: Vec<Halted>,
+    pub halted: List<Halted>,
     /// Each halt that has its result.
-    pub done: Vec<Done>,
+    pub done: List<Done>,
     /// Each time a call the host could not carry out for now was held, to be asked again once a wait of the engine's
     /// had its result. Records kept before calls were held so have none, and read so.
     #[serde(default)]
-    pub held: Vec<Held>,
+    pub held: List<Held>,
     /// Each run that handed in its return and passed everything the flow requires of it, with the blocks it wrote.
-    pub finished: Vec<Finished>,
+    pub finished: List<Finished>,
     /// Each run that was abandoned, leaving no record.
-    pub abandoned: Vec<Abandoned>,
+    pub abandoned: List<Abandoned>,
     /// Each version of a block put into a round while it was under way, which the round was told of beside those it
     /// began with. Records kept before a version reached a round so have none, and read so.
     #[serde(default)]
-    pub put_in: Vec<PutIn>,
+    pub put_in: List<PutIn>,
     /// Each time the round of a run, which was under way, was told to hand in what it has now, because the owner turned
     /// to a cell before it. The engine writes it as it begins to tell the round, so that it tells it once; whether
     /// the round was given the telling is a [`PutIn`]. Records kept before a round was told so have none, and read so.
     #[serde(default)]
-    pub hurried: Vec<Hurried>,
+    pub hurried: List<Hurried>,
     /// Every write of a block by a person or from outside the work.
-    pub written: Vec<Written>,
+    pub written: List<Written>,
     /// Each version of a question put to the owner: asked, asked anew or withdrawn under its name (design document
     /// `data-and-context`, 32, 33). Records kept before questions were data of their own have none, and read so.
     #[serde(default)]
-    pub questions: Vec<Questioned>,
+    pub questions: List<Questioned>,
     /// Each answer the owner gave to a version of a question (34). Records kept before answers were data of their own
     /// have none, and read so.
     #[serde(default)]
-    pub answers: Vec<Answered>,
+    pub answers: List<Answered>,
     /// Each time the owner let a cell go on after it reached its limit.
-    pub let_go: Vec<LetGo>,
+    pub let_go: List<LetGo>,
     /// Each time the work was paused or let on again; the latest says which it is.
-    pub pauses: Vec<Pause>,
+    pub pauses: List<Pause>,
     /// Each time the work's item was cancelled, in order. The cancel that stands is [`Records::cancelled`].
-    pub cancels: Vec<Seq>,
+    pub cancels: List<Seq>,
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
     #[serde(default)]
-    pub reopens: Vec<Seq>,
+    pub reopens: List<Seq>,
     /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands
     /// the item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine
     /// kept them have none, and read so.
     #[serde(default)]
-    pub outside_merges: Vec<OutsideMerge>,
+    pub outside_merges: List<OutsideMerge>,
     /// Each time what the work held outside the engine was let go, once it had ended and nothing of it was under way:
     /// its worktree, and its pull request where it did not merge. Records kept before the engine let go of anything
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
     #[serde(default)]
-    pub releases: Vec<Seq>,
+    pub releases: List<Seq>,
     /// Each time the work's item came to be followed or ceased to be, in order: the latest says which it is. Records kept
     /// before the engine kept follows have none, and read so: the item is not followed.
     #[serde(default)]
-    pub follows: Vec<Follow>,
+    pub follows: List<Follow>,
     /// Each time the owner cleared what was new in the work's item: everything written up to the place `upto` is read.
     /// Records kept before the engine kept clears have none, and read so.
     #[serde(default)]
-    pub clears: Vec<Cleared>,
+    pub clears: List<Cleared>,
     /// Each time the owner marked a message of the item's conversation read or unread, in order. Records kept before the
     /// engine kept marks have none, and read so. Whether a message is read is worked out beside the records, from these and the messages' own places.
     #[serde(default)]
-    pub read_marks: Vec<ReadMark>,
+    pub read_marks: List<ReadMark>,
     /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
     /// Records kept before the engine kept them have none, and read so.
     #[serde(default)]
-    pub merge_sent: Vec<MergeSent>,
+    pub merge_sent: List<MergeSent>,
     /// Each time the engine learned for certain whether a merge request it sent landed, in order. Records kept before
     /// the engine kept them have none, and read so.
     #[serde(default)]
-    pub merge_settled: Vec<MergeSettled>,
+    pub merge_settled: List<MergeSettled>,
     /// The index of these records, kept with them between readings and brought up to them by the entries added since
     /// ([`KeptIndex`]): no record. Records compare, print and serialize as though it were not there. Whatever changes
     /// an entry of the records in place, but for adding entries, puts a new one here, as a reading of the records
@@ -187,7 +188,7 @@ impl Records {
     /// The records as they stood before this place: every entry at an earlier place, and none at it or after. Records
     /// are only added to, so these are what was recorded then, and what was decided then is decided again from them.
     pub fn before(&self, place: Seq) -> Records {
-        fn kept<T: Clone>(entries: &[T], at: impl Fn(&T) -> Seq, place: Seq) -> Vec<T> {
+        fn kept<T: Clone>(entries: &[T], at: impl Fn(&T) -> Seq, place: Seq) -> List<T> {
             entries.iter().filter(|e| at(e) < place).cloned().collect()
         }
         Records {
@@ -233,38 +234,42 @@ impl Records {
         !self.done.iter().any(|d| d.halt == halt) && !self.done.iter().any(|d| d.halt == held.wait)
     }
 
-    /// The place of every entry of the records, in no order: each entry takes a place of its own.
+    /// The place of every entry of the records, in no order: each entry takes a place of its own. Read without counting,
+    /// by the index, which counts what it reads by hand, and by [`Records::next_place`], which counts every entry.
     pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {
-        (self.started.iter().map(|e| e.at))
-            .chain(self.rounds.iter().map(|e| e.at))
-            .chain(self.returned.iter().map(|e| e.at))
-            .chain(self.halted.iter().map(|e| e.at))
-            .chain(self.done.iter().map(|e| e.at))
-            .chain(self.held.iter().map(|e| e.at))
-            .chain(self.finished.iter().map(|e| e.at))
-            .chain(self.abandoned.iter().map(|e| e.at))
-            .chain(self.put_in.iter().map(|e| e.at))
-            .chain(self.hurried.iter().map(|e| e.at))
-            .chain(self.written.iter().map(|e| e.at))
-            .chain(self.questions.iter().map(|e| e.at))
-            .chain(self.answers.iter().map(|e| e.at))
-            .chain(self.let_go.iter().map(|e| e.at))
-            .chain(self.pauses.iter().map(|e| e.at))
-            .chain(self.follows.iter().map(|e| e.at))
-            .chain(self.clears.iter().map(|e| e.at))
-            .chain(self.read_marks.iter().map(|e| e.at))
-            .chain(self.merge_sent.iter().map(|e| e.at))
-            .chain(self.merge_settled.iter().map(|e| e.at))
-            .chain(self.cancels.iter().copied())
-            .chain(self.reopens.iter().copied())
-            .chain(self.outside_merges.iter().map(|e| e.at))
-            .chain(self.releases.iter().copied())
+        (self.started.tail_from(0).iter().map(|e| e.at))
+            .chain(self.rounds.tail_from(0).iter().map(|e| e.at))
+            .chain(self.returned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.halted.tail_from(0).iter().map(|e| e.at))
+            .chain(self.done.tail_from(0).iter().map(|e| e.at))
+            .chain(self.held.tail_from(0).iter().map(|e| e.at))
+            .chain(self.finished.tail_from(0).iter().map(|e| e.at))
+            .chain(self.abandoned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.put_in.tail_from(0).iter().map(|e| e.at))
+            .chain(self.hurried.tail_from(0).iter().map(|e| e.at))
+            .chain(self.written.tail_from(0).iter().map(|e| e.at))
+            .chain(self.questions.tail_from(0).iter().map(|e| e.at))
+            .chain(self.answers.tail_from(0).iter().map(|e| e.at))
+            .chain(self.let_go.tail_from(0).iter().map(|e| e.at))
+            .chain(self.pauses.tail_from(0).iter().map(|e| e.at))
+            .chain(self.follows.tail_from(0).iter().map(|e| e.at))
+            .chain(self.clears.tail_from(0).iter().map(|e| e.at))
+            .chain(self.read_marks.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_sent.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_settled.tail_from(0).iter().map(|e| e.at))
+            .chain(self.cancels.tail_from(0).iter().copied())
+            .chain(self.reopens.tail_from(0).iter().copied())
+            .chain(self.outside_merges.tail_from(0).iter().map(|e| e.at))
+            .chain(self.releases.tail_from(0).iter().copied())
     }
 
-    /// The place the next entry would take: one after the latest of every entry's.
+    /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
     pub fn next_place(&self) -> Seq {
+        let (read, latest) =
+            (self.entry_places()).fold((0u64, None), |(read, latest), at| (read + 1, latest.max(Some(at))));
+        crate::index::count_entries(read);
         // default: records with no entry give place 0, which is the first place.
-        Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
+        Seq(latest.map_or(0, |at| at.0 + 1))
     }
 
     /// The follow entry that stands: the latest, which says whether the item is followed.

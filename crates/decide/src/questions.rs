@@ -58,6 +58,7 @@ impl Standing<'_> {
 
 /// Each question of the work as it stands now, by its name: one pass over the questions, then one over the answers.
 pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
+    crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
     (entries(records).into_iter())
         .map(|(name, entries)| (name, entries.standing(records)))
         .collect()
@@ -72,6 +73,7 @@ pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
 pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standing<'_>> {
     let standing: BTreeMap<&str, Standing<'_>> = records.with_index(|index, checked, _| {
         if !(index.orderly() && checked.result().is_ok()) {
+            crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
             return (entries_of(records, Some(before)).into_iter())
                 .map(|(name, entries)| (name, entries.standing(records)))
                 .collect();
@@ -81,12 +83,15 @@ pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standi
             .map(|standing| (standing.latest.name.as_str(), standing))
             .collect()
     });
-    if cfg!(debug_assertions) {
-        let copy = records.before(before);
-        assert!(
-            standing == questions(&copy),
-            "the questions read before a place differ from those of a copy of the records with only the entries before it"
-        );
+    #[cfg(debug_assertions)]
+    {
+        crate::index::uncounted(|| {
+            let copy = records.before(before);
+            assert!(
+                standing == questions(&copy),
+                "the questions read before a place differ from those of a copy of the records with only the entries before it"
+            );
+        });
     }
     standing
 }
@@ -135,7 +140,7 @@ impl Entries {
     /// latest so far: an answer to an earlier version is then no answer to it.
     pub(crate) fn version(&mut self, i: usize, records: &Records) {
         self.versions.push(i);
-        if records.questions[i].at > records.questions[self.latest].at {
+        if records.questions.at(i).at > records.questions.at(self.latest).at {
             self.latest = i;
             self.answer = None;
         }
@@ -145,9 +150,9 @@ impl Entries {
     /// earlier than the answer it has.
     pub(crate) fn answered(&mut self, i: usize, records: &Records) {
         self.answers.push(i);
-        let a = &records.answers[i];
-        let to_latest = records.questions[self.latest].at == a.version;
-        if to_latest && self.answer.is_none_or(|j| a.at >= records.answers[j].at) {
+        let a = records.answers.at(i);
+        let to_latest = records.questions.at(self.latest).at == a.version;
+        if to_latest && self.answer.is_none_or(|j| a.at >= records.answers.at(j).at) {
             self.answer = Some(i);
         }
     }
@@ -155,8 +160,8 @@ impl Entries {
     /// The question as it stands, read from the records these positions are in.
     pub(crate) fn standing<'a>(&self, records: &'a Records) -> Standing<'a> {
         Standing {
-            latest: &records.questions[self.latest],
-            answer: self.answer.map(|i| &records.answers[i]),
+            latest: records.questions.at(self.latest),
+            answer: self.answer.map(|i| records.answers.at(i)),
         }
     }
 
@@ -164,11 +169,11 @@ impl Entries {
     /// the last answer to that version before it. Read of records whose lists are each in the order of their places, and
     /// in which an answer comes after the version it answers, as the walk reads them before a place.
     pub(crate) fn standing_before<'a>(&self, records: &'a Records, before: Seq) -> Option<Standing<'a>> {
-        let asked = self.versions.partition_point(|&i| records.questions[i].at < before);
-        let latest = &records.questions[*self.versions.all().take(asked).last()?];
-        let given = self.answers.partition_point(|&i| records.answers[i].at < before);
+        let asked = self.versions.partition_point(|&i| records.questions.at(i).at < before);
+        let latest = records.questions.at(*self.versions.all().take(asked).last()?);
+        let given = self.answers.partition_point(|&i| records.answers.at(i).at < before);
         let answer = (self.answers.all().take(given).iter().rev())
-            .map(|&i| &records.answers[i])
+            .map(|&i| records.answers.at(i))
             .take_while(|a| a.at > latest.at)
             .find(|a| a.version == latest.at);
         Some(Standing { latest, answer })
@@ -176,7 +181,7 @@ impl Entries {
 }
 
 /// Where the entries of each question of the work are, by its name: one pass over the questions, then one over the
-/// answers.
+/// answers, read without counting, as whoever reads them counts every entry: the index as it is built, by hand.
 pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
     entries_of(records, None)
 }
@@ -186,7 +191,13 @@ pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
 fn entries_of(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Entries> {
     let read = |at: Seq| before.is_none_or(|before| at < before);
     let mut entries: BTreeMap<&str, Entries> = BTreeMap::new();
-    for (i, q) in records.questions.iter().enumerate().filter(|(_, q)| read(q.at)) {
+    for (i, q) in records
+        .questions
+        .tail_from(0)
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| read(q.at))
+    {
         match entries.get_mut(q.name.as_str()) {
             Some(question) => question.version(i, records),
             None => {
@@ -194,7 +205,13 @@ fn entries_of(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Entries>
             }
         }
     }
-    for (i, a) in records.answers.iter().enumerate().filter(|(_, a)| read(a.at)) {
+    for (i, a) in records
+        .answers
+        .tail_from(0)
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| read(a.at))
+    {
         if let Some(question) = entries.get_mut(a.question.as_str()) {
             question.answered(i, records);
         }
