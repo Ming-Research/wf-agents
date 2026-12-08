@@ -46,9 +46,11 @@ The deciding code reads the records through an index kept with them, brought up 
 - replaced: Reading the records as they stood before a place, or with a return's finish added, through a copy of them indexed whole was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
 
 ### decision records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index
-A work's records change only by entries added or through one path that empties the kept index; a debug build holds the kept index to one built anew after each catch-up.
+A work's records change only by entries added or through one path that empties the kept index; a debug build holds the kept index to one built anew at its first catch-up and every third after.
 - rejected: an agent proposed holding the kept index to one built anew only after a catch-up, leaving entries changeable in place; the owner rejected it, because an entry changed in place would then go uncaught, a loss the owner saw no need for.
 - rejected: an agent proposed building `decide` optimised in CI to keep the check at every reading; the owner rejected it, because CI must not get slower.
+- rejected: an agent proposed holding the kept index to one built anew at every catch-up; the owner rejected it, because it cost 9.27 s of a full run against the 10 s bound for every debug check (data: `research/debug-checks-bound-measured.md`).
+- rejected: an agent proposed comparing only what the new entries touch, the whole index on a doubling schedule; the owner rejected it, because it still built the index anew at each catch-up and left the debug checks at about 10.3 s, over the bound.
 
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
 A cancelled work, one merged outside the engine or one whose merge landed has ended only once no run of it is open and no round is under way; until then the first two show as moving and take no pause.

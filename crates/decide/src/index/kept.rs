@@ -6,8 +6,9 @@
 //! what the whole check finds ([`check`]): where the new entries are not those of a work that went on in order, it is
 //! built anew instead. The check is worked out only for a reading that asks for it ([`Checked`]), and then kept, so
 //! that a reading of the runs alone pays for no check. Built with debug assertions, as the tests are, an index caught up
-//! by the entries added is held to the one built anew, and its check, where it has one, to the whole check. An index
-//! read again with nothing added needs no such check: the records' lists are only added to, and the one way to change an
+//! by the entries added is held to the one built anew, and its check, where it has one, to the whole check, at the
+//! first catch-up after the index was built anew and at every third after it ([`CHECKED_ONE_IN`]). An index read again
+//! with nothing added needs no such check: the records' lists are only added to, and the one way to change an
 //! entry in place empties the index kept ([`Records::change_in_place`]). So a reading whose lists have the lengths the
 //! index read them at takes it as it is, with nothing else worked out. An index built anew in the reading is that index
 //! already, and is not built again to be held to itself.
@@ -30,6 +31,16 @@ use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
 const LISTS: usize = 24;
+
+/// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
+/// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
+/// full run's tests, against 10 s for every debug check together (`research/debug-checks-bound-measured.md`). A wrong
+/// index is found at the next catch-up held, later than the one that made it, and the readings between read it; a fault
+/// a later catch-up mends before the next one held is not found. Which catch-ups are held is fixed for records whose
+/// readings and entries come in the same order every run; a test that reads from several threads may hold others from
+/// run to run.
+#[cfg(debug_assertions)]
+const CHECKED_ONE_IN: u32 = 3;
 
 // The position of each list the index reads among them.
 const STARTED: usize = 0;
@@ -102,13 +113,20 @@ struct Kept {
     checked: OnceLock<Result<(), RecordFault>>,
     /// The cell each question that holds the work holds it at, by the question's name.
     holding: BTreeMap<String, CellId>,
-    /// The records as they stood before each place the debug check of what a run was told asked for, a run's start, each
-    /// with its index built anew ([`Checked::copy_before`]): made once while this index lives, as entries added in order
-    /// come after its latest place, so that the entries before a place it holds do not change, and an entry added out of
-    /// order or a change in place builds or empties the index and drops them with it. Each is behind an `Arc`, so that a
-    /// copy of this index, made as a copy of the records catches up, shares them. Built with debug assertions only.
+    /// The records as they stood before each place the debug check of what a run was told asked for, a run's start,
+    /// each with its index built anew ([`Checked::copy_before`]): made once while this index lives, as entries added in
+    /// order come after its latest place, so that the entries before a place it holds do not change, and an entry added
+    /// out of order or a change in place builds or empties the index and drops them with it. Each is behind an `Arc`,
+    /// so that a copy of this index, made as a copy of the records catches up, shares them. Built with debug assertions
+    /// only.
     #[cfg(debug_assertions)]
     befores: Befores,
+    /// How many catch-ups the index has had since it was built anew, which say the ones held to the index built anew
+    /// ([`CHECKED_ONE_IN`]). A copy of the index, made as a copy of the records catches up with entries the other
+    /// lacks, carries the count on, so that each copy counts its own catch-ups from where the index they shared stood:
+    /// none skips a turn another took, and none takes one twice. Built with debug assertions only.
+    #[cfg(debug_assertions)]
+    catch_ups: u32,
 }
 
 /// The records as they stood before each of some places, each with its index built anew, by the place.
@@ -138,6 +156,8 @@ impl Clone for Kept {
             holding,
             #[cfg(debug_assertions)]
                 befores: kept_befores,
+            #[cfg(debug_assertions)]
+            catch_ups,
         } = self;
         crate::shared::count_copied(index.copies() + holding.len());
         Kept {
@@ -147,6 +167,8 @@ impl Clone for Kept {
             holding: holding.clone(),
             #[cfg(debug_assertions)]
             befores: Mutex::new(befores(kept_befores).clone()),
+            #[cfg(debug_assertions)]
+            catch_ups: *catch_ups,
         }
     }
 }
@@ -352,10 +374,10 @@ impl Records {
     /// entries added since, where an index is kept and the records' lists go on from where it read them; the latest of
     /// every entry otherwise. It takes the index as it is kept and brings it up to nothing, so it reads the entries
     /// added since the index was last read, where they stand, and no more than every entry. What the index read is held
-    /// to the index built anew at each catch-up, built with debug assertions, and the entries before the lengths it
-    /// read do not change ([`Records::change_in_place`] empties the index), so the latest of the two is the latest of
-    /// every entry. New entries out of order, or two at one place, change nothing here: the latest of every entry is
-    /// the same. It is for the debug check of a work's next place (crate `work`) and its test.
+    /// to the index built anew at one catch-up in three, built with debug assertions ([`CHECKED_ONE_IN`]), and the
+    /// entries before the lengths it read do not change ([`Records::change_in_place`] empties the index), so the latest
+    /// of the two is the latest of every entry. New entries out of order, or two at one place, change nothing here: the
+    /// latest of every entry is the same. It is for the debug check of a work's next place (crate `work`) and its test.
     #[doc(hidden)]
     pub fn latest_place(&self) -> Option<Seq> {
         let kept = self.kept_index().slot().clone();
@@ -728,15 +750,15 @@ impl Records {
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
 /// where nothing was added since it was read, which the lists' lengths alone say ([`unchanged`]); brought up by the
 /// entries added, where nothing it read was found at fault and the new entries let it ([`Kept::catch_up`]); built anew
-/// otherwise. Built with debug assertions, an index caught
-/// up is held to the one built anew, and its check, where it has one, to the whole check. An index taken again with
-/// nothing added is not: no code changes an entry of the records without emptying the index kept
-/// ([`Records::change_in_place`]), so it is the index of the records as they stand. One built anew in this reading is
-/// that index already, and is not built a second time to be held to itself. Building it anew is refused of records
-/// held from a place on ([`Records::hold_from`]), which no longer hold every entry. The debug check of what a run was
-/// told ([`crate::walk::told_and_count`]) reads the records as they stand through the index kept, and the debug check
-/// of the next place of a work reads the latest place of the records through it ([`Records::latest_place`]): both rest
-/// on this check.
+/// otherwise. Built with debug assertions, an index caught up is held to the one built anew, and its check, where it
+/// has one, to the whole check, at the first catch-up after it was built anew and at every third after it
+/// ([`CHECKED_ONE_IN`]). An index taken again with nothing added is not: no code changes an entry of the records
+/// without emptying the index kept ([`Records::change_in_place`]), so it is the index of the records as they stand. One
+/// built anew in this reading is that index already, and is not built a second time to be held to itself. Building it
+/// anew is refused of records held from a place on ([`Records::hold_from`]), which no longer hold every entry. The
+/// debug check of what a run was told ([`crate::walk::told_and_count`]) reads the records as they stand through the
+/// index kept, and the debug check of the next place of a work reads the latest place of the records through it
+/// ([`Records::latest_place`]): both rest on this check.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
     // The index built anew, with how many entries it read and that it was not caught up: of every entry, so refused of
     // records that hold their lists from a place on.
@@ -758,7 +780,13 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
                 Some(added) if !kept.checked.get().is_some_and(Result::is_err) => {
                     let mut kept = kept;
                     match Arc::make_mut(&mut kept).catch_up(records, &tails, added) {
-                        Some(read) => (kept, read, true),
+                        Some(read) => {
+                            #[cfg(debug_assertions)]
+                            {
+                                Arc::make_mut(&mut kept).catch_ups += 1;
+                            }
+                            (kept, read, true)
+                        }
                         None => built_anew(),
                     }
                 }
@@ -771,19 +799,21 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
     // records that hold their lists from a position on, no index can be built anew to hold it to.
     if caught_up && records.holds_every_entry() {
         #[cfg(debug_assertions)]
-        crate::index::uncounted(|| {
-            let whole = Index::of(records);
-            assert!(
-                kept.index == whole,
-                "the index brought up to the records differs from the index built anew from them"
-            );
-            if let Some(checked) = kept.checked.get() {
+        if kept.catch_ups % CHECKED_ONE_IN == 1 {
+            crate::index::uncounted(|| {
+                let whole = Index::of(records);
                 assert!(
-                    *checked == check(records, &whole),
-                    "the check kept of the records differs from the check of the whole records"
+                    kept.index == whole,
+                    "the index brought up to the records differs from the index built anew from them"
                 );
-            }
-        });
+                if let Some(checked) = kept.checked.get() {
+                    assert!(
+                        *checked == check(records, &whole),
+                        "the check kept of the records differs from the check of the whole records"
+                    );
+                }
+            });
+        }
     }
     (kept, read)
 }
@@ -816,6 +846,8 @@ impl Kept {
             holding,
             #[cfg(debug_assertions)]
             befores: Mutex::default(),
+            #[cfg(debug_assertions)]
+            catch_ups: 0,
         }
     }
 

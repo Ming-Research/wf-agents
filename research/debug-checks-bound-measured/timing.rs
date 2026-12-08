@@ -1,10 +1,12 @@
-//! Measurement only, never merged: what the debug-only code of the branch costs, site by site. Each site timed is a
-//! phase, with what was nested in it kept apart, in nanoseconds and in the instructions its thread retired in user
-//! space; each site only counted adds to its count. Allocations are counted by the site under way on the thread (0:
-//! none) by the global allocator this module sets for every program that links `decide`. Each thread counts its
-//! instructions by `perf_event_open`, where the system lets it, on each kind of core of the processor. The process that runs a test prints the totals as it
-//! exits; a program a test starts prints nothing, as the test may read its standard error. One process in 64, at its
-//! first phase, measures by loops what one empty phase costs and what the depth read of `count_entries` costs.
+//! The record's probe, compiled into no crate: `apply.py` puts it on a checkout as `crates/decide/src/timing.rs`, for a
+//! measurement of what the debug-only code costs, site by site, and never merged. Each site timed is a phase, with
+//! what was nested in it kept apart, in nanoseconds and in the instructions its thread retired in user space; each site
+//! only counted adds to its count. Allocations are counted by the site under way on the thread (0: none) by the global
+//! allocator this module sets for every program that links `decide`. Each thread counts its instructions by
+//! `perf_event_open`, where the system lets it, on each kind of core of the processor. The process that runs a test
+//! prints the totals as it exits; a program a test starts prints nothing, as the test may read its standard error. One
+//! process in 64, at its first phase, measures by loops what one empty phase costs and what the depth read of
+//! `count_entries` costs.
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
