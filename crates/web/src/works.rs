@@ -552,8 +552,9 @@ pub struct Summary {
 }
 
 /// What a work whose flow never ends spent over the last 24 hours, against what it usually spends in 24 hours: the
-/// line of what it spent over each of its own past days, where enough of them give one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// line of what it spent over each of its own past days, where enough of them give one; and its runs abandoned for the
+/// run guard over those hours.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lately {
     /// In millionths of a dollar.
@@ -569,10 +570,46 @@ pub struct Lately {
     pub days: usize,
     /// How many past days a line needs; none where no policy judges it.
     pub least: Option<usize>,
+    /// Its runs abandoned because the run guard stopped their round twice, over the last 24 hours: what the root card's
+    /// mark says; none where there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guarded: Option<GuardedLately>,
+}
+
+/// A work's runs abandoned for the run guard over the last 24 hours, as the project's root card says them: how many,
+/// the engine's words of why such a run is abandoned, said once, and the latest few, the latest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardedLately {
+    pub count: u64,
+    pub why: String,
+    pub runs: Vec<GuardedRun>,
+}
+
+/// A run abandoned for the run guard: when, its number, its last round, the second the guard stopped, which the card's
+/// mark opens, and its cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardedRun {
+    pub time: u64,
+    pub run: u64,
+    pub round: u64,
+    pub cell: String,
 }
 
 impl Lately {
-    pub(crate) fn of(lately: &driver::history::Lately) -> Lately {
+    /// What the driver says of the work kept, its runs' cells as its tally keeps them and the words of why such a run
+    /// is abandoned as the flow says them.
+    pub(crate) fn of(lately: &driver::history::Lately, kept: Kept<'_>, tally: &Tally) -> Lately {
+        let runs = (lately.latest_guarded.iter())
+            .map(|guarded| GuardedRun {
+                time: guarded.at,
+                run: guarded.run.0,
+                round: guarded.round as u64,
+                // default: a run the tally names no cell of is said by no cell, as the records name none.
+                cell: tally.cell(guarded.run).map_or_else(String::new, ToString::to_string),
+            })
+            .collect();
         Lately {
             usd_micros: lately.usd_micros,
             unpriced: lately.unpriced,
@@ -580,6 +617,11 @@ impl Lately {
             past: lately.past(),
             days: lately.days,
             least: lately.least,
+            guarded: (lately.guarded > 0).then(|| GuardedLately {
+                count: lately.guarded as u64,
+                why: kept.flow.waits.abandoned.guarded.clone(),
+                runs,
+            }),
         }
     }
 }
@@ -2104,8 +2146,14 @@ pub struct TryOf {
 pub enum RunEnd {
     /// It finished, and wrote these blocks: each is the version of its block written at `at`.
     Finished { at: u64, time: u64, writes: Vec<Handed> },
-    /// It was abandoned, and wrote nothing.
-    Abandoned { at: u64, time: u64 },
+    /// It was abandoned, and wrote nothing; with why, where the engine says why it abandoned it, as of a run whose
+    /// round the run guard stopped twice (`[abandoned]` of the flow's waits words).
+    Abandoned {
+        at: u64,
+        time: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
 }
 
 /// The content of a version of a block, the version by its number.
@@ -3059,18 +3107,18 @@ impl State {
 /// ([`driver::history::Tally`]), not from every run: what it spent, with its keep-warm pings and its forks apart, its
 /// first round's begin, and its rounds given a return sent back.
 #[derive(Debug, PartialEq, Eq)]
-struct WholeLife {
-    spent: Spent,
+pub(crate) struct WholeLife {
+    pub(crate) spent: Spent,
     pinged: Spent,
     forked: Spent,
-    from: Option<u64>,
+    pub(crate) from: Option<u64>,
     sent_back: usize,
 }
 
 impl WholeLife {
     /// The work's whole life as the tally kept it; refused, in the words the work's page refuses its runs with, where
     /// the tally found an entry the page could not read them by.
-    fn of(tally: &Tally, work: &Work) -> Result<WholeLife, Broken> {
+    pub(crate) fn of(tally: &Tally, work: &Work) -> Result<WholeLife, Broken> {
         let (took, working_ms) = tally.took().map_err(|fault| Broken(fault.to_string()))?;
         Ok(WholeLife {
             spent: Spent::in_all(&took.rounds, working_ms)
@@ -3220,7 +3268,9 @@ impl Summary {
             changed: None,
             look_failed: None,
             unreadable: false,
-            lately: driver.spent_lately(number, when).map(|lately| Lately::of(&lately)),
+            lately: driver
+                .spent_lately(number, when)
+                .map(|lately| Lately::of(&lately, kept, tally)),
         })
     }
 
@@ -3442,9 +3492,10 @@ impl<'a> TimeOf<'a> {
         let tried = |run: RunId| tally.tried(run);
         // default: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
         let end = work.moments.last().map_or(now, |moment| moment.at);
-        // A reading from a time on finds where it begins by halving the moments, which needs them in the order of their
-        // times: a work whose moments are out of that order is read whole.
-        let since = since.filter(|_| tally.ordered());
+        // A reading from a time on finds where it begins by halving the moments and the lists of what ran, and takes the
+        // first round listed for the first that began: a work whose moments or lists are out of their order is read
+        // whole.
+        let since = since.filter(|_| driver::time::read_from_a_time(work, tally));
         let stretches = match since {
             Some(since) => driver::time::ran_since(work, tally, &tried, end, since),
             None => driver::time::ran(work, &tried, end),
@@ -3478,8 +3529,19 @@ impl<'a> TimeOf<'a> {
         }
     }
 
+    /// Carries what the work waited for on to `until`, where that is later than the last of what ran, for a work the
+    /// flow installed decides: after its last round it waits for what that flow decides on its records, as
+    /// [`driver::time::stretches_to`] carries it, which a work going on waits for now. What a work that ended kept, or
+    /// what ran read from records alone, says nothing after the last of what ran.
+    fn carry_to(&mut self, until: u64) {
+        if let TimeOf::Decided(waits) = self {
+            waits.until = waits.until.map(|last| last.max(Time(until)));
+        }
+    }
+
     /// Where the last of what ran ended: of a reading from a time on, where nothing ran from then, that time, before
-    /// which it ended. None where no round of the work began.
+    /// which it ended; of a work the flow installed decides, where its waits were carried on to ([`TimeOf::carry_to`]).
+    /// None where no round of the work began.
     fn until(&self) -> Option<u64> {
         match self {
             TimeOf::Kept(_) => self.ran().iter().map(|s| s.until.0).max(),
@@ -3566,8 +3628,10 @@ pub(crate) fn recent_span(kept: Kept<'_>, from: u64, ran_until: u64, now: u64) -
 /// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span ends now and
 /// begins no earlier than [`RECENT_MS`] before, and what ran and what was waited for before then is not looked at. A
 /// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing says,
-/// and `?` where what it waited for is not known ([`TimeOf`]); one after the last of what ran is `.`, and nothing is
-/// looked up for it. What is under way is counted to `now`, by the loop's clock.
+/// and `?` where what it waited for is not known ([`TimeOf`]). After the last of what ran, the span of a work that never
+/// ends goes on to now: a work the flow installed decides is drawn there as waiting for what it waits for, so that a
+/// wait on the owner shows up to now and an idle work, which waits for no one, is `.`; one that ended is `.` there,
+/// and nothing is looked up for it. What is under way is counted to `now`, by the loop's clock.
 fn bar(kept: Kept<'_>, all: &HeldAll, tally: &Tally, now: Time) -> Bar {
     let none = Bar {
         cells: String::new(),
@@ -3629,10 +3693,14 @@ fn bar(kept: Kept<'_>, all: &HeldAll, tally: &Tally, now: Time) -> Bar {
         })
         .collect();
     let middle = |i: usize| from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS);
-    // What the work waited for is looked up at the middle of each such cell before the last of what ran ended: after
-    // it, the work was idle up to now, and the cell stays `.`.
+    // What the work waited for is looked up at the middle of each such cell up to where what it waited for is read to:
+    // the bar's end, for a work the flow installed decides, which waits now for what it waited for after its last
+    // round; else the end of the last of what ran, after which a work that ended waited for nothing.
+    went.carry_to(until);
+    // default: `went.until()` is some here, `ran_until` having been.
+    let waited_until = went.until().unwrap_or(ran_until);
     let waiting: Vec<usize> = (in_cell.iter().enumerate())
-        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < ran_until)
+        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < waited_until)
         .map(|(i, _)| i)
         .collect();
     let middles: Vec<Time> = waiting.iter().map(|&i| Time(middle(i))).collect();
@@ -4111,7 +4179,29 @@ pub(crate) fn beside_rounds(
     within: &dyn Fn(u64) -> bool,
 ) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
     count_whole_read();
-    (work.spent_beside_rounds().into_iter())
+    beside_of(work, work.spent_beside_rounds(), within)
+}
+
+/// What each call of the work beside its rounds after its first `pings` keep-warm pings and its first `forks` forks took,
+/// as [`beside_rounds`] gives each: what a reading that read those reads of what was added since.
+pub(crate) fn beside_after(
+    work: &work::Work,
+    pings: usize,
+    forks: usize,
+) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
+    let added = work.spent_beside_after(pings, forks);
+    count_detail_read(added.len());
+    beside_of(work, added, &|_| true)
+}
+
+/// What each of these calls beside the rounds that ended at a time `within` took, each counted as a round, with the time
+/// of its place.
+fn beside_of(
+    work: &work::Work,
+    calls: Vec<work::SpentBeside>,
+    within: &dyn Fn(u64) -> bool,
+) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
+    (calls.into_iter())
         .filter_map(|call| {
             let at = work.time_of(call.at).map(|at| at.0).filter(|at| within(*at))?;
             Some(Spent::of(&call.spent, 0).map(|one| (at, call.kind, one)))
@@ -4616,7 +4706,7 @@ fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Brok
 thread_local! {
     /// How many times a read passed over the records of every run of a work ([`of_runs`]) or every call beside its
     /// rounds ([`beside_rounds`]) on this thread: what a test of a read that must not pass over the whole work counts.
-    static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts a pass over the records of every run of a work, or every call beside its rounds ([`WHOLE_READS`]).
@@ -4633,9 +4723,10 @@ fn count_whole_read() {}
 thread_local! {
     /// How many entries of a work's records a reading of a part of its history or of one run visited on this thread: the
     /// steps a part is read back over ([`part_back_from_the_cut`]) or every step placed ([`part_of_every_step`]), and
-    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]): what a test of a part, or of one run,
-    /// counts.
-    static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]), and what the System view's part of a
+    /// work reads of what changed since its part before (`crate::system`): what a test of a part, of one run, or of the
+    /// System view's part counts.
+    pub(crate) static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
     /// every version of each block it can have written ([`can_have_written`]), what the tests of a run's page count.
     static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4653,13 +4744,13 @@ fn count_versions_read(_: usize) {}
 
 /// Counts entries a reading of some of a work's runs in detail visited ([`DETAIL_READ`]).
 #[cfg(test)]
-fn count_detail_read(entries: usize) {
+pub(crate) fn count_detail_read(entries: usize) {
     DETAIL_READ.with(|read| read.set(read.get() + entries));
 }
 
 /// Counts nothing outside the tests.
 #[cfg(not(test))]
-fn count_detail_read(_: usize) {}
+pub(crate) fn count_detail_read(_: usize) {}
 
 /// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
 type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
@@ -5763,6 +5854,27 @@ pub(crate) fn runs(kept: Kept<'_>, tally: &Tally) -> Result<Vec<Run>, Broken> {
         .collect()
 }
 
+/// The runs of these names that started, each as [`runs`] gives it, in the order of their first starts: what a reading
+/// of some of the work's runs reads, each run's entries found where the driver keeps them ([`of_runs`]), and no other
+/// run's.
+pub(crate) fn runs_in(kept: Kept<'_>, tally: &Tally, names: &BTreeSet<RunId>) -> Result<Vec<Run>, Broken> {
+    let records = &kept.work.records;
+    let detail = tally.detail();
+    let mut started: Vec<(usize, RunId)> = (names.iter())
+        .filter_map(|run| detail.started.get(run).map(|&start| (start, *run)))
+        .collect();
+    started.sort_unstable();
+    let named: BTreeSet<RunId> = started.iter().map(|(_, run)| *run).collect();
+    let mut of = of_runs(kept.work, tally, &named);
+    (started.iter())
+        .map(|&(start, run)| {
+            let read =
+                (of.remove(&run)).ok_or_else(|| Broken(format!("the records of run {} were not read", run.0)))?;
+            run_of(kept, &records.started[start], read)
+        })
+        .collect()
+}
+
 /// What the records hold of a run, each list in the order of its places: where its rounds began and ended, its halts
 /// each with what was done of it and the first try its result was filled into, where the work does not hold the result,
 /// and how it finished or was abandoned, the first of each where the records hold more.
@@ -5934,6 +6046,7 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
         (None, Some(abandoned)) => Some(RunEnd::Abandoned {
             at: abandoned.at.0,
             time: time(work, abandoned.at)?,
+            why: (abandoned.guarded).then(|| kept.flow.waits.abandoned.guarded.clone()),
         }),
         (None, None) => None,
     };
@@ -6221,6 +6334,55 @@ pub(crate) mod tests {
         assert_eq!(Ok(&whole), whole_life_read(kept).as_ref());
         assert_eq!(whole.spent.rounds, 4);
         assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
+    }
+
+    // A run the walk abandoned for the run guard says why on its page, in the words of the flow, and the work's spend over
+    // the last 24 hours counts it with its last round and its cell; a run abandoned for another reason says nothing more
+    // and is not counted. Fails where the page or the summary loses why a run was abandoned, or says it of another run.
+    #[test]
+    fn a_run_abandoned_for_the_guard_says_why_and_is_counted_over_the_last_24_hours() {
+        let (flow, grown) = grown(2);
+        let abandoned = |guarded: bool| {
+            let mut work = grown.clone();
+            let run = work.records.started.last().expect("a run").run;
+            let at = work.tick();
+            work.records.abandoned.push(decide::Abandoned { run, at, guarded });
+            (run, work)
+        };
+        let why = flow.waits.abandoned.guarded.clone();
+        assert!(!why.is_empty(), "the flow's words say why");
+        for guarded in [true, false] {
+            let (run, work) = abandoned(guarded);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let runs = runs(kept, &tally).expect("the runs are read");
+            let shown = runs.iter().find(|shown| shown.run == run.0).expect("the run abandoned");
+            let Some(RunEnd::Abandoned { time, why: said, .. }) = &shown.end else {
+                panic!("the run is abandoned: {:?}", shown.end);
+            };
+            assert_eq!(said.as_deref(), guarded.then_some(why.as_str()));
+            let now = Time(time + 60_000);
+            let lately = Lately::of(&tally.lately(now, Time(0), None), kept, &tally);
+            let counted = guarded.then(|| GuardedLately {
+                count: 1,
+                why: why.clone(),
+                runs: vec![GuardedRun {
+                    time: *time,
+                    run: run.0,
+                    round: shown.rounds.len() as u64,
+                    cell: shown.cell.clone(),
+                }],
+            });
+            assert_eq!(lately.guarded, counted, "guarded: {guarded}");
+            let day_later = Lately::of(
+                &tally.lately(Time(time + driver::history::DAY_MS + 1), Time(0), None),
+                kept,
+                &tally,
+            );
+            assert_eq!(day_later.guarded, None, "it has left the last 24 hours");
+        }
     }
 
     // A work whose records the page cannot read its runs by is refused its summary in the page's words: a round given
@@ -8311,6 +8473,69 @@ pub(crate) mod tests {
         assert_eq!(read(Some(Time(2200))), whole);
     }
 
+    // A work on an earlier version of its flow whose records' lists are out of the order of their places, its moments in
+    // order, is read whole, though a span is asked for: the round of run 1, at places 8 and 9, is listed before run 2's,
+    // at 3 and 4, so the first round listed is not the first that began, and halving the lists would miss run 1's.
+    // Fails where such a work is read from the span's start: its time would begin at 8 s, not 3 s.
+    #[test]
+    fn a_work_on_an_earlier_version_whose_lists_are_out_of_order_is_read_whole() {
+        use decide::{Returned, Round, Started};
+        use work::Moment;
+
+        let flow = flow();
+        let mut work = Work {
+            moments: (1..=10)
+                .map(|place| Moment {
+                    from: Seq(place),
+                    at: Time(1_000 * place),
+                    launch: None,
+                })
+                .collect(),
+            ..Work::default()
+        };
+        let r = &mut work.records;
+        for (run, started) in [(1, 1), (2, 2)] {
+            r.started.push(Started {
+                run: RunId(run),
+                cell: "write".into(),
+                at: Seq(started),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+        }
+        for (run, began, returned) in [(1, 8), (2, 3)].map(|(run, began)| (run, began, began + 1)) {
+            r.rounds.push(Round {
+                run: RunId(run),
+                at: Seq(began),
+            });
+            r.returned.push(Returned {
+                run: RunId(run),
+                at: Seq(returned),
+                calls_line: None,
+                ended: decide::Ending::CameBack,
+            });
+        }
+        assert!(!work.records.orderly());
+        let stored = Stored::new(&flow.name);
+        let on = earlier(flow::Outline::of(&flow));
+        let kept = stored.kept(&flow, &on, &work);
+        let tally = tally_of(kept);
+        let all = HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let read = |since: Option<Time>| {
+            let went = TimeOf::of(kept, &all, &tally, Time(20_000), since);
+            let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
+            (ran, went.from(), went.until())
+        };
+        let whole = read(None);
+        assert_eq!(whole.1, Some(3_000));
+        assert_eq!(read(Some(Time(5_000))), whole);
+    }
+
     /// A flow none of whose cells ends a work, as none of a project's architect's does: a writer alone.
     pub(crate) fn endless() -> flow::Compiled {
         let text = r#"
@@ -8423,11 +8648,11 @@ pub(crate) mod tests {
 
     // The bar of a work that never ends going on, its waits decided on the flow installed as the page draws a live
     // architect's: its writer's round fails a day in, the owner lets it on twenty-two days in, and the round that begins
-    // then runs across the edge of the latest seven days, fails, waits on the owner two days, and runs once more. The
-    // span begins with the round across its edge and ends now, what the work waited on the owner for is drawn between,
-    // the retired pause of everything that held it before the span is not, and the idle end after the last round is
-    // nothing. Fails where a live architect's bar lays out more than its latest days, draws a wait from before them, or
-    // looks up what it waited for after its last round.
+    // then runs across the edge of the latest seven days, fails, waits on the owner two days, and runs once more, failing
+    // again. The span begins with the round across its edge and ends now, what the work waited on the owner for is drawn
+    // between, the retired pause of everything that held it before the span is not, and the wait on the owner after the
+    // last round, which it waits in now, is drawn up to now. Fails where a live architect's bar lays out more than its
+    // latest days, draws a wait from before them, or hides what it waits for now after its last round.
     #[test]
     fn the_bar_of_a_work_that_never_ends_going_on_begins_with_a_round_across_its_edge() {
         use decide::run::Failure;
@@ -8506,10 +8731,97 @@ pub(crate) mod tests {
             "the last round: {cells}"
         );
         assert!(
-            cells[4 * day + 3..].chars().all(|cell| cell == '.'),
-            "the idle end: {cells}"
+            cells[4 * day + 3..].chars().all(|cell| cell == 'o'),
+            "the wait on the owner now: {cells}"
         );
         assert!(!cells.contains('p'), "the pause before the span: {cells}");
+    }
+
+    /// A flow that never ends, whose writer a source outside the work runs, as the architect's is run by the talks and
+    /// what happened: a writer alone, which runs on each new version of `main` and writes the text no cell reads.
+    fn listening() -> flow::Compiled {
+        let text = r#"
+            name = "listening"
+            order = ["write"]
+            [limits]
+            runs = 3
+            returns = 2
+            calls = 3
+        "#;
+        let parts = [
+            ("lines/main.toml", ""),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", "shown = true\n"),
+        ];
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     watches = [\"main\"]\noutputs = [\"text\"]\n[kinds]\nmain = \"last_and_latest\"\n";
+        compiled(text, &parts, &[("write", write)])
+    }
+
+    // The bar of a work that never ends going on, idle at its end: a source outside the work runs its writer, the round
+    // hands in its text a day later, and nothing new runs it in the four days since. The bar lays out the work's five
+    // days, to now: the round is the model's, and the idle stretch after it, in which the work waits for no one, is
+    // nothing, as the page says such a work is Idle. Fails where an idle work is drawn as waiting on someone after its
+    // last round.
+    #[test]
+    fn the_idle_end_of_a_work_that_never_ends_is_nothing() {
+        use engine::{Came, Effect, Event};
+
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let flow = listening();
+        assert!(flow.flow.never_ends());
+        let mut work = Work::default();
+        let head = Event::Wrote {
+            block: "main".into(),
+            by: Outsider::Outside,
+            content: "Main is at 1.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let effects = engine::handle(&flow, &mut work, Time(30 * DAY).into(), head).expect("the head is taken");
+        let run = (effects.iter())
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let text = work::Handed {
+            block: "text".into(),
+            content: "The items stand.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let came = Event::Returned {
+            run,
+            came: Came::hands_in(vec![text]),
+            spent: work::Spent::NOTHING,
+        };
+        engine::handle(&flow, &mut work, Time(31 * DAY).into(), came).expect("the round hands in its text");
+        assert!(
+            matches!(decide::decide(&flow.flow, &work.records), Decision::Wait { ref on, .. }
+                if on.iter().all(|waited| matches!(waited, decide::Waited::New { .. }))),
+            "the work is idle at its last cell"
+        );
+        let all = HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let drawn = bar_of(stored.kept(&flow, &on, &work), &all, Time(35 * DAY));
+        // The work's time is shorter than the latest seven days: the bar lays it out whole, from its first round to now.
+        assert_eq!(drawn.span, None);
+        // Of every five cells about one is a day: 19.2 cells for the round.
+        let day = (BAR_CELLS / 5) as usize;
+        let cells = &drawn.cells;
+        assert_eq!(cells.chars().count(), BAR_CELLS as usize);
+        assert!(cells[..day].chars().all(|cell| cell == 'm'), "the round: {cells}");
+        assert!(
+            cells[day + 1..].chars().all(|cell| cell == '.'),
+            "the idle end: {cells}"
+        );
     }
 
     /// A work on an earlier version of the asking writer ([`asking`]) whose writer is on the line `writing`, the flow

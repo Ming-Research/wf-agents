@@ -780,7 +780,10 @@ pub fn author(flow: &Compiled, records: &Records, block: &BlockId, version: &Ver
 }
 
 /// Who wrote a version, as [`author`] says, where each block written from outside the work comes from as `from` says:
-/// the flow of the version a work is on, read where that version is no longer installed.
+/// the flow of the version a work is on, read where that version is no longer installed. Of a version of a block of
+/// answers, the latest question and answer before it are found by halving where the records are in order
+/// ([`Records::asked_and_answered_before`]), so that who wrote one version reads no more of a long history than of a
+/// short one.
 pub fn author_from(
     from: &dyn Fn(&BlockId) -> Option<String>,
     records: &Records,
@@ -795,13 +798,7 @@ pub fn author_from(
             match source.as_deref() {
                 Some(flow::WORDS) => Author::Owner,
                 Some(flow::ANSWER) => {
-                    let asked = (records.questions.iter())
-                        .filter(|q| q.at < version.at)
-                        .max_by_key(|q| q.at);
-                    let answered = (records.answers.iter())
-                        .filter(|a| a.at < version.at)
-                        .map(|a| a.at)
-                        .max();
+                    let (asked, answered) = records.asked_and_answered_before(version.at);
                     match asked {
                         Some(q) if answered.is_none_or(|a| a < q.at) => match q.engine {
                             true => Author::Nobody,
@@ -901,7 +898,10 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
 /// result the store keeps is never left out, though the rest are then past the bound: one of a tool whose file keeps
 /// its results, as a run of the tests or a fork, which asking again would run again, and one of a call that brought in
 /// what the records hold nowhere else, as a view that read the project's host, which asking again would read again
-/// (principle what-grows-is-read-in-bounded-parts). `calls` are the calls of `results`, in the same order.
+/// (principle what-grows-is-read-in-bounded-parts). One exception stands until the mark of such a call is kept with the
+/// work: a work read back from the store marks no call so ([`Work::brought`]), and after the engine starts again a view
+/// that read the host before is left out as any result of its tool is, and read from the host again when asked again.
+/// `calls` are the calls of `results`, in the same order.
 fn leave_out(words: &Agents, work: &Work, calls: &[HaltId], results: &mut [message::Result]) {
     // default: a call with no result is given the words that say so, which are short.
     let size = |r: &message::Result| r.result.as_ref().map_or(0, String::len);

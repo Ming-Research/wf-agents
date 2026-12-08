@@ -72,6 +72,7 @@ import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/
 import type { CellNow, CellState } from '../works-api';
 import {
   NO_LEVEL,
+  guardedWords,
   itemName,
   latelyFigure,
   latelyWords,
@@ -659,6 +660,14 @@ const LEVEL_SAID = new WeakMap<Container, { x: number; y: number; width: number;
 /// coordinates, and what pointing at it says (`latelyWords`): kept by the card's view, as the level's is.
 const LATELY_SAID = new WeakMap<Container, { x: number; y: number; width: number; height: number; said: string }>();
 
+/// Where the mark of the runs of a project's architect abandoned for the run guard over the last 24 hours stands on its
+/// root card, in the card's own coordinates, what pointing at it says (`guardedWords`), and the round a click on it
+/// opens, the latest run's last: kept by the card's view, as the spend's is.
+const GUARDED_SAID = new WeakMap<
+  Container,
+  { x: number; y: number; width: number; height: number; said: string; work: number; run: number; round: number }
+>();
+
 /// A tag at the right of a card's first row as it was drawn: its text and its colour.
 export type DrawnTag = { text: string; fill: string | number };
 
@@ -679,7 +688,7 @@ type CardMade = {
 };
 
 /// What a root card wrote of its project's architect's spend over the last 24 hours, and whether in the warning colour.
-type DrawnLately = { text: string; past: boolean };
+type DrawnLately = { text: string; past: boolean; guarded: { count: string; said: string } | null };
 
 /// How long a card's work has gone on ([`Went`]), kept up as time passes while a round is under way ([`age`]): in its
 /// age's colour, or muted where the work ended; its label, what it shows now, the middle of the row it stands on, and
@@ -1592,6 +1601,9 @@ export class SnapScene {
   /// Told, at a click on a shadow whose item this tree does not hold, as one of another project's, the item's number:
   /// the console shows that project's tree and selects it there.
   onAway: ((id: number) => void) | null = null;
+  /// Told that the owner clicked the mark of a root card's runs abandoned for the run guard: the item, and the run and
+  /// round it opens.
+  onOpenRound: ((id: number, run: number, round: number) => void) | null = null;
   /// Told how wide and how tall the map is each time that changes, in pixels: what stands beside the map stands past it,
   /// and what stands under it below it.
   onMapSize: ((width: number, height: number) => void) | null = null;
@@ -2515,7 +2527,37 @@ export class SnapScene {
         height: amount.height,
         said: latelyWords(lately),
       });
-      this.latelyDrawn.set(item.id, { text: amount.text, past: lately.past });
+      // Left of the spend, while a run of the architect was abandoned for the run guard over the last 24 hours: a sign
+      // drawn in the warning colour, a triangle as a warning is, and beside it how many, in the same colour and apart
+      // from the card's count of what waits on the owner, which stands on its first row and counts no such run.
+      // Pointing at it says the runs and what a click does (`guardedWords`); a click opens the latest one's last round.
+      const guarded = lately.guarded;
+      const latest = guarded?.runs[0];
+      let drawnGuarded: DrawnLately['guarded'] = null;
+      if (guarded != null && latest !== undefined) {
+        const counted = new BitmapText({ text: String(guarded.count), style: s.mono(PALETTE.amber) });
+        const side = counted.height * 0.8;
+        const right = amount.x - 8;
+        counted.position.set(right - counted.width, row2 - counted.height / 2);
+        const left = counted.x - 3 - side;
+        const sign = new Graphics()
+          .poly([left, row2 + side / 2, left + side / 2, row2 - side / 2, left + side, row2 + side / 2])
+          .fill(PALETTE.amber);
+        view.addChild(sign, counted);
+        const said = guardedWords(w.number, guarded);
+        GUARDED_SAID.set(view, {
+          x: left,
+          y: Math.min(counted.y, row2 - side / 2),
+          width: right - left,
+          height: Math.max(counted.height, side),
+          said,
+          work: w.number,
+          run: latest.run,
+          round: latest.round,
+        });
+        drawnGuarded = { count: counted.text, said };
+      }
+      this.latelyDrawn.set(item.id, { text: amount.text, past: lately.past, guarded: drawnGuarded });
     }
     // How long it has gone on, at the right, its colour by its age, or muted once the work has ended; the label is kept
     // up as time passes.
@@ -2609,6 +2651,24 @@ export class SnapScene {
   drawnLately(id: number): DrawnLately | null {
     // default: an item the tree does not draw, or whose card writes no such spend, has none drawn.
     return this.latelyDrawn.get(id) ?? null;
+  }
+
+  /// Where the middle of the mark of the runs abandoned for the run guard on the root card of item `id` stands on the
+  /// canvas, as the card is drawn now, for the tests: what pointing at it is found by ([`guardedSaid`]). None where the
+  /// card draws no such mark, or the tree does not draw it.
+  guardedAt(id: number): { x: number; y: number } | null {
+    const k = this.real.get(id);
+    const view = k === undefined ? undefined : this.views[k];
+    const box = view === undefined ? undefined : GUARDED_SAID.get(view);
+    if (view === undefined || box === undefined) return null;
+    // Where the screen has moved from the frame the tree is drawn in, as the pointer is taken back into that frame.
+    const top = this.seen().height / 2 - this.at * ROW;
+    // default: before the first frame is drawn the frame is where the tree is laid out.
+    const f = this.frame ?? { left: this.left, top };
+    const [dx, dy] = [this.left - f.left, top - f.top];
+    const x = view.x + (box.x + box.width / 2) * view.scale.x;
+    const y = view.y + (box.y + box.height / 2) * view.scale.y;
+    return { x: (x + dx) * this.zoom, y: (y + dy) * this.zoom };
   }
 
   /// What the card of item `id` writes of how long its work has gone on, for the tests, and whether it is muted. None
@@ -3512,6 +3572,21 @@ export class SnapScene {
     return this.saidIn(LATELY_SAID, k);
   }
 
+  /// What pointing at the mark of the runs abandoned for the run guard, on the root card of item `k`, says, where the
+  /// pointer is over it; else nothing.
+  private guardedSaid(k: number): string {
+    return this.saidIn(GUARDED_SAID, k);
+  }
+
+  /// The round a click opens where the pointer is over the mark of the runs abandoned for the run guard on the root card
+  /// of item `k`; else none.
+  private guardedPointed(k: number): { run: number; round: number } | null {
+    const view = k < 0 ? undefined : this.views[k];
+    const box = view === undefined ? undefined : GUARDED_SAID.get(view);
+    if (box === undefined || this.saidIn(GUARDED_SAID, k) === '') return null;
+    return { run: box.run, round: box.round };
+  }
+
   /// What pointing at the part of the card of item `k` that `said` keeps says, where the pointer is over it; else
   /// nothing.
   private saidIn(
@@ -3582,6 +3657,15 @@ export class SnapScene {
     // A click on the funnel of an item's fold folds the items under it away, on its dot shows them again, and either
     // selects nothing.
     if (this.turnFold(this.underFold)) return;
+    // A click on the mark of a root card's runs abandoned for the run guard selects its item and opens the latest one's
+    // round in the item's window.
+    const opened = this.guardedPointed(this.under);
+    if (opened !== null) {
+      this.selected = this.ids[this.under];
+      this.announce();
+      this.onOpenRound?.(this.ids[this.under], opened.run, opened.round);
+      return;
+    }
     // A click on an item selects it, and on it again, or on no item, lets it go. A click on a shadow selects the item
     // it points to and brings it to the middle of the screen, so that the columns come to where it stands.
     const i = this.under;
@@ -3995,14 +4079,20 @@ export class SnapScene {
       // What a click on the fold does, else what the level under the pointer is: a level cannot be pressed, so only a
       // fold's words turn the pointer to a hand.
       const foldWordsSaid = fold == null ? '' : foldWords(fold);
+      // The mark of the runs abandoned for the run guard opens a round when clicked, as a fold's funnel folds.
+      const guardedWordsSaid = foldWordsSaid === '' ? this.guardedSaid(this.under) : '';
+      const pressable = foldWordsSaid !== '' || guardedWordsSaid !== '';
       const said =
         foldWordsSaid !== ''
           ? foldWordsSaid
-          : this.levelSaid(this.under) || this.latelySaid(this.under) || this.stateSaid(this.under);
+          : guardedWordsSaid ||
+            this.levelSaid(this.under) ||
+            this.latelySaid(this.under) ||
+            this.stateSaid(this.under);
       if (said !== this.foldSaid) {
         this.foldSaid = said;
         this.app.canvas.title = said;
-        this.app.canvas.style.cursor = foldWordsSaid === '' ? '' : 'pointer';
+        this.app.canvas.style.cursor = pressable ? 'pointer' : '';
       }
       this.drawnList = drawn;
       this.nowShown = nowShown;

@@ -30,5 +30,6 @@ the assistant reported it.
 - `run_tests` 40, `query` 32, `version` 8 and `fork` 4: each above the most any return asked, with room, so that the
   bound only stops a return that asks far more than any did.
 - `act` 1: one batch makes every act of a return, as a return held one batch before.
-- `look` 1: one request already holds ten views and up to 96 KB, half of the 192 KB a round's results come to at most
-  (`flow/agents/message/results.toml`).
+- `look` 1: one request already holds ten views and up to 96 KB, half of the 192 KB past which a round's message
+  leaves out the results the store keeps no text of (`flow/agents/message/results.toml`); results the store keeps are
+  never left out, and can take a round's results past 192 KB.

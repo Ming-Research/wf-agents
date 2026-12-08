@@ -442,7 +442,11 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
       </Fold>
       <Fold title="Handed in">
         {end === null && <p className="muted">Nothing yet</p>}
-        {end?.kind === 'abandoned' && <p>Abandoned {clock(end.time)}; it wrote nothing</p>}
+        {end?.kind === 'abandoned' && (
+          <p>
+            Abandoned {clock(end.time)}; it wrote nothing{end.why != null && <>. {end.why}</>}
+          </p>
+        )}
         {end?.kind === 'finished' && (
           <>
             <p>
@@ -660,9 +664,9 @@ function RunRead({ run, page, reader, shown }: { run: number; page: WorkPage; re
   );
 }
 
-/// The Step: the run of the number it is given, where it is given one that no row of the page's history holds, read by
-/// itself; else the row of the work's history it is given, or, with none, that nothing has run yet. `shown` is whether
-/// the Step is in view, which what a round's agent does is followed or read only while it is.
+/// The Step: the run asked for by its number (`run`), read whatever part of the history is read; else the row of the
+/// work's history it is given, or, with none, that nothing has run yet. `shown` is whether the Step is in view, which
+/// what a round's agent does is followed or read only while it is.
 export function StepTab({ page, row, run, reader, shown }: {
   page: WorkPage;
   row: HistoryRow | undefined;

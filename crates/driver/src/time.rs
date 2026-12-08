@@ -224,22 +224,19 @@ pub fn ran_since(work: &Work, tally: &Tally, model: &dyn Fn(RunId) -> bool, now:
     since_reading(work, tally, model, now, since).0
 }
 
-/// What ran from `since` on ([`ran_since`]), and what the engine held back for the host that ended at or after it, as
-/// [`held_waits`] gives it.
+/// The rounds, each by its run and its number, and the calls that reach into the stretch of the work's time from `since`
+/// on: those that began or ended at the first place of the work at or after `since` or later, found by halving the
+/// lists of rounds, returns, calls and results, and those still under way, as the driver keeps them (`tally`). None
+/// where the records' lists are not in the order of their places ([`decide::Records::orderly`]) or their moments not in
+/// the order of their times ([`Tally::ordered`]): such lists are not found by halving. Every reader of a stretch from a
+/// time on reads through this, and so shares its guard.
 #[allow(clippy::type_complexity)]
-fn since_reading(
-    work: &Work,
-    tally: &Tally,
-    model: &dyn Fn(RunId) -> bool,
-    now: Time,
-    since: Time,
-) -> (Vec<Stretch>, Vec<(Time, Time, Went)>) {
+pub fn reaching(work: &Work, tally: &Tally, since: Time) -> Option<(BTreeSet<(RunId, usize)>, BTreeSet<HaltId>)> {
     let r = &work.records;
+    if !read_from_a_time(work, tally) {
+        return None;
+    }
     let kept = tally.ran();
-    let end_of = |at: Option<Seq>| match at {
-        Some(at) => work.time_of(at),
-        None => Some(now),
-    };
     // The first place at or after `since`: every place after it came at or after `since`, and every place before it
     // came before, as the moments keep the order of their times.
     let first = work.moments.partition_point(|m| m.at < since);
@@ -269,9 +266,45 @@ fn since_reading(
         count_read(r.done.len() - done);
         calls.extend(r.done[done..].iter().map(|done| done.halt));
     }
-    count_read(kept.open_rounds.len() + kept.open_calls.len() + kept.held_waiting.len());
+    count_read(kept.open_rounds.len() + kept.open_calls.len());
     rounds.extend(kept.open_rounds.iter().copied());
     calls.extend(kept.open_calls.iter().copied());
+    Some((rounds, calls))
+}
+
+/// Whether the work can be read from a time on, its lists found by halving: its records' lists are in the order of their
+/// places ([`decide::Records::orderly`]), so that the first round in the list of rounds is the first that began, and its
+/// moments and pauses in the order of their times and places ([`Tally::ordered`]). The one guard of every reading from a
+/// time on: a work that cannot be is read whole.
+pub fn read_from_a_time(work: &Work, tally: &Tally) -> bool {
+    tally.ordered() && work.records.orderly()
+}
+
+/// What ran from `since` on ([`ran_since`]), and what the engine held back for the host that ended at or after it, as
+/// [`held_waits`] gives it. Of records that cannot be read from a time on ([`reaching`]), both are read whole, and what
+/// ended before `since` is left out.
+#[allow(clippy::type_complexity)]
+fn since_reading(
+    work: &Work,
+    tally: &Tally,
+    model: &dyn Fn(RunId) -> bool,
+    now: Time,
+    since: Time,
+) -> (Vec<Stretch>, Vec<(Time, Time, Went)>) {
+    let Some((rounds, calls)) = reaching(work, tally, since) else {
+        let mut ran = ran(work, model, now);
+        ran.retain(|stretch| stretch.until >= since);
+        let mut held = held_waits(work, now);
+        held.retain(|(_, until, _)| *until >= since);
+        held.sort();
+        return (ran, held);
+    };
+    let kept = tally.ran();
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    count_read(kept.held_waiting.len());
     let mut ran = Vec::new();
     for &(run, number) in &rounds {
         let (Some(began), ended) = (tally.began_at(run, number), tally.returned_at(run, number)) else {
@@ -289,17 +322,7 @@ fn since_reading(
     }
     // The waits the engine made for the host of a call lie within the call: a hold that ended at or after `since`
     // is of a call read here.
-    let holds_of = |call: HaltId| -> Vec<(Time, Time, Obstacle)> {
-        // default: a call the engine held nothing of for the host has no hold.
-        let holds = kept.holds.get(&call).map_or(&[][..], Vec::as_slice);
-        count_read(holds.len());
-        (holds.iter())
-            .filter_map(|(wait, obstacle)| {
-                let (_, made) = kept.made.get(wait)?;
-                Some((work.time_of(*made)?, end_of(kept.done.get(wait).copied())?, *obstacle))
-            })
-            .collect()
-    };
+    let holds_of = |call: HaltId| kept_holds(work, tally, call, now);
     let mut held: Vec<(Time, Time, Went)> = Vec::new();
     for &call in &calls {
         let holds = holds_of(call);
@@ -353,6 +376,91 @@ fn since_reading(
     held.retain(|(_, until, _)| *until >= since);
     held.sort();
     (ran, held)
+}
+
+/// Each wait the engine made for the call of a tool the host could not carry out for now, as [`held_of`] gives them, read
+/// where the driver keeps them (`tally`): the holds of the call, and each wait's call and first result.
+fn kept_holds(work: &Work, tally: &Tally, call: HaltId, now: Time) -> Vec<(Time, Time, Obstacle)> {
+    let kept = tally.ran();
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    // default: a call the engine held nothing of for the host has no hold.
+    let holds = kept.holds.get(&call).map_or(&[][..], Vec::as_slice);
+    count_read(holds.len());
+    (holds.iter())
+        .filter_map(|(wait, obstacle)| {
+            let (_, made) = kept.made.get(wait)?;
+            Some((work.time_of(*made)?, end_of(kept.done.get(wait).copied())?, *obstacle))
+        })
+        .collect()
+}
+
+/// What a run of the project's CI was read for, as the reading's asking names it ([`work::Timed`]): a call, by its name,
+/// or a round, by its run and its number in the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Asked {
+    Call(HaltId),
+    Round(RunId, usize),
+}
+
+impl Asked {
+    /// What the asking names: `call/<call>` a call, `run/<run>/round/<round>` a round, as [`ci_waits`] reads them; none
+    /// where it names neither, as a run of the CI read for nothing the work keeps.
+    pub fn of(asking: &str) -> Option<Asked> {
+        let asked = match asking.strip_prefix("call/") {
+            // default: an asking whose call is no number names nothing the work keeps.
+            Some(call) => Asked::Call(HaltId(call.parse().ok()?)),
+            None => {
+                let (run, round) = asking.strip_prefix("run/")?.split_once("/round/")?;
+                // default: an asking whose run or round is no number names nothing the work keeps.
+                Asked::Round(RunId(run.parse().ok()?), round.parse().ok()?)
+            }
+        };
+        // The one way each is written: another spelling of the same numbers names nothing, as `ci_waits` finds it.
+        (asked.asking() == asking).then_some(asked)
+    }
+
+    /// The asking that names it.
+    fn asking(self) -> String {
+        match self {
+            Asked::Call(call) => format!("call/{}", call.0),
+            Asked::Round(run, round) => format!("run/{}/round/{round}", run.0),
+        }
+    }
+}
+
+/// The stretches in which what a run of the CI was read for waited for it, as [`ci_waits`] gives those of it, with
+/// whether it has ended, read where the driver keeps the work's rounds and calls (`tally`): a call's tools' time, from
+/// when it was made to its first result, one under way to `now`, less the engine's waits for the host; a round's, from
+/// its begin to its end, one under way to `now`. None where the work has no such call or round.
+pub fn ci_wait(work: &Work, tally: &Tally, asked: Asked, now: Time) -> Option<(Vec<Stretch>, bool)> {
+    match asked {
+        Asked::Call(call) => {
+            let (_, made) = tally.made(call)?;
+            let done = tally.done(call);
+            let holds = kept_holds(work, tally, call, now);
+            Some((call_stretches_of(work, made, done, holds, now), done.is_some()))
+        }
+        Asked::Round(run, number) => {
+            let began = tally.began_at(run, number)?;
+            let ended = tally.returned_at(run, number);
+            let until = match ended {
+                Some(at) => work.time_of(at),
+                None => Some(now),
+            };
+            let (Some(from), Some(until)) = (work.time_of(began), until) else {
+                return Some((Vec::new(), ended.is_some()));
+            };
+            let stretch = Stretch {
+                from,
+                until: until.max(from),
+                went: Went::Tools,
+            };
+            Some((vec![stretch], ended.is_some()))
+        }
+    }
 }
 
 /// What a wait on the host kept from running by this obstacle is.
@@ -460,10 +568,26 @@ pub fn stretches_to(
         waits.until = waits.until.map(|until| until.max(to));
     }
     let mut out = waits.ran.clone();
-    let points = waits.points();
-    let wents = waits.wents(&points);
-    out.extend(join(&points, &wents));
+    out.extend(waits.wait_stretches(&distinct_times(&kept.work.moments)));
     waits.remember(decided);
+    out
+}
+
+/// How many distinct times the moments came at, up to and including each, in their order: what the driver keeps as it
+/// reads each moment of a work ([`Tally::moment_times`]), and a whole reading works out from the moments. Of moments
+/// that keep the order of their times, how many distinct times come before a time, and the time at a position among
+/// them, are then found by halving ([`Waits::wait_stretches`]).
+pub fn distinct_times(moments: &[work::Moment]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(moments.len());
+    let mut count = 0u32;
+    let mut last: Option<Time> = None;
+    for moment in moments {
+        if last != Some(moment.at) {
+            count += 1;
+        }
+        last = Some(moment.at);
+        out.push(count);
+    }
     out
 }
 
@@ -522,6 +646,9 @@ pub struct Waits<'a> {
     pauses_ordered: bool,
     /// When the work was first let on, or its first round began, whichever was first; none while no round has.
     pub from: Option<Time>,
+    /// The time a reading from a time on was read from, where the stretches it gives begin ([`Waits::since`]); none for
+    /// a whole reading, whose stretches begin at `from`.
+    since: Option<Time>,
     /// When the last of what ran ended.
     pub until: Option<Time>,
     decided: BTreeMap<Then, Went>,
@@ -632,6 +759,7 @@ impl<'a> Waits<'a> {
             turns,
             // default: with no let-go pause the span begins at the first round, as documented.
             from: first.map(|first| let_on.map_or(first, |let_on| let_on.min(first))),
+            since: None,
             until: ran.iter().map(|s| s.until).max(),
             ran,
             busy: merged,
@@ -649,7 +777,8 @@ impl<'a> Waits<'a> {
     /// at a time at or after `since` is what [`Waits::new`] gives. Its span begins where the work's time does, at its
     /// first letting on or its first round; it ends where the last of what ran from `since` on ended, or at `since`
     /// where nothing ran from then on, the last of what ran having ended before. A work whose moments or pauses do not
-    /// keep their order is read whole.
+    /// keep their order, or whose records' lists do not keep the order of their places ([`read_from_a_time`]), is read
+    /// whole.
     #[allow(clippy::too_many_arguments)]
     pub fn since(
         kept: Kept<'a>,
@@ -661,7 +790,7 @@ impl<'a> Waits<'a> {
         now: Time,
         since: Time,
     ) -> Waits<'a> {
-        if !tally.ran().ordered() {
+        if !read_from_a_time(kept.work, tally) {
             return Waits::new(kept, spans, stops, outside, turns, now);
         }
         let (flow, work) = (kept.flow, kept.work);
@@ -697,6 +826,7 @@ impl<'a> Waits<'a> {
             held,
             turns,
             from,
+            since: Some(since),
             until,
             ran,
             busy: merged,
@@ -822,14 +952,37 @@ impl<'a> Waits<'a> {
         self.busy.get(began).is_some_and(|(x, _)| *x < b)
     }
 
-    /// The times at which what holds the work may change: as something happened to it, and as what holds every work
-    /// changed, from the first of its time to the last, in order. None where it has no time yet.
-    fn points(&self) -> Vec<Time> {
+    /// The span the reading's stretches cover: from the first of the work's time, or from the time a reading from a time
+    /// on was read from where that is later, to the last of what ran. None where the work has no time yet.
+    fn span(&self) -> Option<(Time, Time)> {
         let (Some(from), Some(until)) = (self.from, self.until) else {
+            return None;
+        };
+        // default: a whole reading begins where the work's time does.
+        Some((self.since.map_or(from, |since| since.max(from)), until))
+    }
+
+    /// The times at which what holds the work may change: as something happened to it, and as what holds every work
+    /// changed, over the reading's span ([`Waits::span`]), in order. None where it has no time yet.
+    fn points(&self) -> Vec<Time> {
+        let Some((start, until)) = self.span() else {
             return Vec::new();
         };
-        let mut points: Vec<Time> = vec![from, until];
-        points.extend(self.kept.work.moments.iter().map(|m| m.at));
+        let mut points = self.others(start, until);
+        points.extend(
+            (self.kept.work.moments.iter())
+                .map(|m| m.at)
+                .filter(|at| *at >= start && *at <= until),
+        );
+        points.sort();
+        points.dedup();
+        points
+    }
+
+    /// Of the times [`Waits::points`] gives, those that are no time of the work's moments: the span's two ends, and the
+    /// edges of what holds every work and of what the engine held back for the host, within the span, in order.
+    fn others(&self, start: Time, until: Time) -> Vec<Time> {
+        let mut points: Vec<Time> = vec![start, until];
         points.extend(
             self.spans
                 .iter()
@@ -856,10 +1009,126 @@ impl<'a> Waits<'a> {
                 .flat_map(|span| [Some(span.from), span.until])
                 .flatten(),
         );
-        points.retain(|at| *at >= from && *at <= until);
+        points.retain(|at| *at >= start && *at <= until);
         points.sort();
         points.dedup();
         points
+    }
+
+    /// What the work waited for over the reading's span ([`Waits::span`]), as stretches: what the times
+    /// [`Waits::points`] gives, read as [`Waits::wents`] reads them, give, two that touch and wait for the same being
+    /// one. It is read by runs, not time by time: what stands at a time but for the records before it changes only at
+    /// what breaks a run (the span's ends, the edges of what ran, of what the engine held back and of what holds every
+    /// work, and the work's own pauses and lettings on), so it is read once between two breaks, and of each run of
+    /// waits only the times [`Waits::wents`] looks at are found and decided, by their positions among the times
+    /// ([`Points`]). A run of many moments so costs the looks at its ends and middles, not a time for each moment.
+    /// `distinct` says how many distinct times the work's moments came at, up to each ([`distinct_times`]); where the
+    /// moments do not keep the order of their times, or `distinct` is not of them all, every time is read. Of a reading
+    /// from a time on ([`Waits::since`]), what it gives is what the whole reading gives from that time only where the
+    /// time is where a run begins, or a stretch that ran or that the engine held back for the host: elsewhere the run
+    /// the time cuts is looked at from the time, not from where the run begins.
+    pub fn wait_stretches(&mut self, distinct: &[u32]) -> Vec<Stretch> {
+        let work: &'a Work = self.kept.work;
+        if !self.ordered || distinct.len() != work.moments.len() {
+            let points = self.points();
+            let wents = self.wents(&points);
+            return join(&points, &wents);
+        }
+        let Some((start, until)) = self.span() else {
+            return Vec::new();
+        };
+        let others = self.others(start, until);
+        let points = Points::new(&work.moments, distinct, &others);
+        // Where a run of waits may break: the times other than the moments, the edges of what ran, and the times of
+        // the work's own pauses and lettings on, which change whether it was paused.
+        let mut breaks = others;
+        let first = self.busy.partition_point(|(_, b)| *b < start);
+        for (a, b) in self.busy[first..].iter().take_while(|(a, _)| *a <= until) {
+            count_read(1);
+            breaks.extend([*a, *b]);
+        }
+        breaks.extend(self.pause_times(start, until));
+        breaks.retain(|at| *at >= start && *at <= until);
+        breaks.sort();
+        breaks.dedup();
+        // Each stretch between two breaks holds points that stand alike but for the records before them: read at the
+        // first of them. Stretches of waits in a row, alike but for the records, with nothing of the work beginning to
+        // run between, make a run, as `wents` makes one.
+        let starts: Vec<usize> = breaks.iter().map(|at| points.position(*at)).collect();
+        let mut out: Vec<Stretch> = Vec::new();
+        let mut run: Option<(usize, usize, Then)> = None;
+        for (k, lo) in starts.iter().copied().enumerate() {
+            // default: the stretch of the last break reaches past the last time.
+            let hi = starts.get(k + 1).copied().unwrap_or(points.len);
+            if lo == hi {
+                continue;
+            }
+            match self.standing(points.at(lo)) {
+                Some(Standing::Waiting { key, .. }) => match run {
+                    Some((first, _, was))
+                        if was.but_for_place() == key.but_for_place()
+                            && !self.ran_between(points.at(lo - 1), points.at(lo)) =>
+                    {
+                        run = Some((first, hi - 1, was));
+                    }
+                    _ => {
+                        if let Some((first, last, _)) = run {
+                            self.run_into(&points, first, last, &mut out);
+                        }
+                        run = Some((lo, hi - 1, key));
+                    }
+                },
+                standing => {
+                    if let Some((first, last, _)) = run.take() {
+                        self.run_into(&points, first, last, &mut out);
+                    }
+                    if let Some(Standing::Held(went)) = standing {
+                        push_stretch(&mut out, points.at(lo), points.at(hi), went);
+                    }
+                }
+            }
+        }
+        if let Some((first, last, _)) = run {
+            self.run_into(&points, first, last, &mut out);
+        }
+        out
+    }
+
+    /// The times of the work's own pauses and lettings on within the span, at which whether it was paused may change:
+    /// found by halving where the pauses keep the order of their places and the moments that of their times.
+    fn pause_times(&self, start: Time, until: Time) -> Vec<Time> {
+        let work = self.kept.work;
+        let pauses = &work.records.pauses;
+        // A pause before the first moment has no time, and holds the work all through the span alike.
+        let time = |pause: &decide::Pause| {
+            count_read(1);
+            work.time_of(pause.at)
+        };
+        if !self.pauses_ordered {
+            return (pauses.iter().filter_map(time))
+                .filter(|at| *at >= start && *at <= until)
+                .collect();
+        }
+        let first = pauses.partition_point(|pause| work.time_of(pause.at).is_none_or(|at| at < start));
+        (pauses[first..].iter().filter_map(time))
+            .take_while(|at| *at <= until)
+            .collect()
+    }
+
+    /// Puts the stretches of the run of waits from the point at `first` to that at `last` into `out`: what `wents`
+    /// gives each of its points, looking at its two ends and, where they differ, at the middles ([`fill`]).
+    fn run_into(&mut self, points: &Points<'_>, first: usize, last: usize, out: &mut Vec<Stretch>) {
+        let mut look = |place: usize| self.at(points.at(place));
+        let mut put = |from: usize, until: usize, went: Option<Went>| {
+            if let Some(went) = went {
+                push_stretch(out, points.at(from), points.at(until + 1), went);
+            }
+        };
+        let (a, b) = (look(first), look(last));
+        if last > first {
+            fill_ranges((first, a), (last, b), &mut look, &mut put);
+        }
+        put(last, last, b);
     }
 
     /// What the work waited for at each of these times, in order, as [`Waits::at`] says it, except that a wait is not
@@ -909,22 +1178,123 @@ impl<'a> Waits<'a> {
     }
 }
 
-/// Puts into `wents` what the waits from `first` to `last`, the two ends of a run looked at, were for: the one the two
-/// ends share where they are the same, else what looking at the middle, and at the middle of each half, gives, down to
-/// two neighbours. `look` says what the wait at a place is for.
+/// Puts into `wents` what the waits from `first` to `last`, the two ends of a run looked at, were for, place by place,
+/// as [`fill_ranges`] says them. `look` says what the wait at a place is for.
 fn fill(wents: &mut [Option<Went>], first: (usize, Went), last: (usize, Went), look: &mut impl FnMut(usize) -> Went) {
-    wents[first.0] = Some(first.1);
+    fill_ranges(first, last, look, &mut |from, to, went| {
+        wents[from..=to].fill(Some(went))
+    });
     wents[last.0] = Some(last.1);
+}
+
+/// What the waits from `first` up to but not including `last`, the two ends of a run looked at, were for, said to `put`
+/// as ranges of places that wait for the same, in order: the one the two ends share where they are the same, else what
+/// looking at the middle, and at the middle of each half, gives, down to two neighbours ([`fill`]).
+fn fill_ranges<T: Copy + PartialEq>(
+    first: (usize, T),
+    last: (usize, T),
+    look: &mut impl FnMut(usize) -> T,
+    put: &mut impl FnMut(usize, usize, T),
+) {
     if last.0 - first.0 <= 1 {
-        return;
-    }
-    if first.1 == last.1 {
-        wents[first.0 + 1..last.0].fill(Some(first.1));
+        put(first.0, first.0, first.1);
+    } else if first.1 == last.1 {
+        put(first.0, last.0 - 1, first.1);
     } else {
         let at = (first.0 + last.0) / 2;
         let middle = (at, look(at));
-        fill(wents, first, middle, look);
-        fill(wents, middle, last, look);
+        fill_ranges(first, middle, look, put);
+        fill_ranges(middle, last, look, put);
+    }
+}
+
+/// Adds a stretch to those before it, as [`join`] does: one that touches the last and waits for the same is part of it.
+fn push_stretch(out: &mut Vec<Stretch>, from: Time, until: Time, went: Went) {
+    match out.last_mut() {
+        Some(last) if last.until == from && last.went == went => last.until = until,
+        _ => out.push(Stretch { from, until, went }),
+    }
+}
+
+/// The times [`Waits::points`] gives, as positions in their order, without listing them: the distinct times of the
+/// work's moments within the span, found by halving the moments and how many distinct times came up to each, merged
+/// with the few other times ([`Waits::others`]), the first of which is where the span begins and the last where it
+/// ends. Each moment read is counted.
+struct Points<'m> {
+    moments: &'m [work::Moment],
+    /// How many distinct times the moments came at, up to and including each ([`distinct_times`]).
+    distinct: &'m [u32],
+    /// The other times, in order, each with its position among all the times.
+    others: Vec<(Time, usize)>,
+    /// How many times there are.
+    len: usize,
+}
+
+impl<'m> Points<'m> {
+    fn new(moments: &'m [work::Moment], distinct: &'m [u32], others: &[Time]) -> Points<'m> {
+        let mut points = Points {
+            moments,
+            distinct,
+            others: Vec::with_capacity(others.len()),
+            len: 0,
+        };
+        // default: no other time is no span, and has no times.
+        let Some(start) = others.first() else {
+            return points;
+        };
+        let skipped = points.moments_before(*start);
+        // How many of the other times before this one are times of moments too, counted once.
+        let mut shared = 0;
+        for (j, at) in others.iter().enumerate() {
+            let before = points.moments_before(*at);
+            points.others.push((*at, (before - skipped) as usize + j - shared));
+            if points.moments_by(*at) > before {
+                shared += 1;
+            }
+        }
+        // default: the last other time is where the span ends, after every other.
+        points.len = points.others.last().map_or(0, |(_, position)| position + 1);
+        points
+    }
+
+    /// How many distinct times the moments came at before `at`.
+    fn moments_before(&self, at: Time) -> u32 {
+        let k = self.moments.partition_point(|m| m.at < at);
+        count_read(1);
+        // default: no moment before the time is no time.
+        k.checked_sub(1).map_or(0, |k| self.distinct[k])
+    }
+
+    /// How many distinct times the moments came at, up to and including `at`.
+    fn moments_by(&self, at: Time) -> u32 {
+        let k = self.moments.partition_point(|m| m.at <= at);
+        count_read(1);
+        // default: no moment at or before the time is no time.
+        k.checked_sub(1).map_or(0, |k| self.distinct[k])
+    }
+
+    /// The time at this position.
+    fn at(&self, position: usize) -> Time {
+        // The other time at or before the position: the first is at position 0.
+        let j = self.others.partition_point(|(_, p)| *p <= position).saturating_sub(1);
+        let (other, at) = self.others[j];
+        if at == position {
+            return other;
+        }
+        // A time of a moment after that other time and before the next: the one so many distinct times after it.
+        let r = self.moments_by(other) + (position - at - 1) as u32;
+        let k = self.distinct.partition_point(|d| *d <= r);
+        count_read(1);
+        self.moments[k].at
+    }
+
+    /// How many of the times come before `at`, a time within the span.
+    fn position(&self, at: Time) -> usize {
+        let j = self.others.partition_point(|(other, _)| *other < at);
+        let Some(&(other, p)) = j.checked_sub(1).map(|j| &self.others[j]) else {
+            return 0;
+        };
+        p + 1 + (self.moments_before(at) - self.moments_by(other)) as usize
     }
 }
 
@@ -1523,6 +1893,13 @@ mod tests {
             assert_eq!(points, looking.points());
             let by_time = points.iter().map(|at| exact.at(*at)).collect();
             let looked = looking.wents(&points);
+            // The stretches read by runs are those the times looked at give, joined.
+            let mut by_runs = waits();
+            assert_eq!(
+                by_runs.wait_stretches(&distinct_times(&work.moments)),
+                join(&points, &looked),
+                "the stretches read by runs"
+            );
             Readings {
                 points,
                 by_time,
@@ -2865,6 +3242,74 @@ mod tests {
         );
     }
 
+    // Records whose lists are out of the order of their places, their moments in order, are read whole from a time on,
+    // by every reader that reads from a time on: halved, the round of run 1, which began and came back after the time but
+    // is listed before the round of run 2, which ended before it, would be left out. Fails where a reading from a time
+    // on halves lists that are not in order.
+    #[test]
+    fn records_out_of_the_order_of_their_places_are_read_whole_from_a_time_on() {
+        use decide::{Returned, Round, Started};
+
+        let mut work = Work::default();
+        for place in 1..=10 {
+            work.moments.push(work::Moment {
+                from: Seq(place),
+                at: Time(1_000 * place),
+                launch: None,
+            });
+        }
+        for (run, started) in [(1, 1), (2, 2)] {
+            work.records.started.push(Started {
+                run: RunId(run),
+                cell: "write".into(),
+                at: Seq(started),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            work.given.insert((RunId(run), 1), work::Given::Task);
+            work.spent.insert((RunId(run), 1), Spent::NOTHING);
+        }
+        for (run, began, returned) in [(1, 8, 9), (2, 3, 4)] {
+            work.records.rounds.push(Round {
+                run: RunId(run),
+                at: Seq(began),
+            });
+            work.records.returned.push(Returned {
+                run: RunId(run),
+                at: Seq(returned),
+                calls_line: None,
+                ended: decide::Ending::CameBack,
+            });
+        }
+        assert!(!work.records.orderly());
+        let tally = tally_of(&work);
+        let model = |_: RunId| true;
+        let (now, since) = (Time(20_000), Time(5_000));
+        let read = since_reading(&work, &tally, &model, now, since);
+        let whole = whole_since(super::ran(&work, &model, now), held_waits(&work, now), since);
+        assert_eq!(read, whole);
+        assert_eq!(
+            ran_since(&work, &tally, &model, now, since),
+            [Stretch {
+                from: Time(8_000),
+                until: Time(9_000),
+                went: Went::Model,
+            }]
+        );
+        // The waits read from the time on begin where the work's first round did, run 2's at 3000, though run 1's is
+        // listed first, and say what the whole reading says between the two rounds.
+        let flow = flow();
+        with_kept(&flow, &work, |kept| {
+            let mut since = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
+            let mut whole = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
+            assert_eq!((since.from, since.until), (Some(Time(3_000)), Some(Time(9_000))));
+            assert_eq!((since.from, since.until), (whole.from, whole.until));
+            for at in [2_000, 4_500, 6_000, 8_500] {
+                assert_eq!(since.at(Time(at)), whole.at(Time(at)), "at {at}");
+            }
+        });
+    }
+
     // What the work waited for at a time from `since` on is the same read from `since` as read whole: a work whose round
     // failed and paused it, let on later, its waits read at every hundredth second. Fails where what holds the work at a
     // time is read from what the reading from `since` left out.
@@ -2929,6 +3374,68 @@ mod tests {
             })
         };
         assert_eq!(visited(8), visited(365));
+    }
+
+    // The stretches of a long last wait of many moments, read by runs from the end of the last round on through what the
+    // driver keeps of the work, visit as many moments of a wait of a year as of a wait of a week, and are the stretches
+    // the whole reading gives from then: the wait, with nothing in it but its moments, is one run, whose two ends are
+    // alike. Fails where the stretches of a wait are read time by time, a time for each of its moments.
+    #[test]
+    fn the_stretches_of_a_long_last_wait_visit_as_many_moments_of_a_year_as_of_a_week() {
+        use decide::{Returned, Round};
+
+        let hour = 3_600_000;
+        let flow = flow();
+        let visited = |days: u64| {
+            let mut work = days_of_work(3);
+            // default: the work of three days has moments.
+            let mut place = work.moments.last().map_or(0, |m| m.from.0);
+            let mut moment = |work: &mut Work, time: u64| {
+                place += 1;
+                work.moments.push(work::Moment {
+                    from: Seq(place),
+                    at: Time(time),
+                    launch: None,
+                });
+                Seq(place)
+            };
+            // The merge's round the host kept from running on the last day runs again and comes back, as on the days
+            // before, so that nothing is held back for the host while the work waits.
+            let merge = RunId(6);
+            let again = moment(&mut work, 3 * 24 * hour - hour);
+            work.records.rounds.push(Round { run: merge, at: again });
+            work.given.insert((merge, 2), work::Given::Task);
+            let since = Time(3 * 24 * hour - hour / 2);
+            let returned = moment(&mut work, since.0);
+            work.records.returned.push(Returned {
+                run: merge,
+                at: returned,
+                calls_line: None,
+                ended: decide::Ending::CameBack,
+            });
+            work.spent.insert((merge, 2), Spent::NOTHING);
+            // Then a moment every hour for the days of the wait.
+            for h in 1..=days * 24 {
+                moment(&mut work, since.0 + h * hour);
+            }
+            let now = Time(since.0 + days * 24 * hour + hour);
+            let tally = tally_of(&work);
+            with_kept(&flow, &work, |kept| {
+                let mut whole = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
+                whole.until = whole.until.map(|until| until.max(now));
+                let every = whole.wait_stretches(&distinct_times(&work.moments));
+                let mut read = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
+                read.until = read.until.map(|until| until.max(now));
+                let before = SINCE_READ.with(std::cell::Cell::get);
+                let stretches = read.wait_stretches(tally.moment_times());
+                let visited = SINCE_READ.with(std::cell::Cell::get) - before;
+                let from_then: Vec<Stretch> = every.into_iter().filter(|s| s.from >= since).collect();
+                assert_eq!(stretches, from_then, "{days} days");
+                assert_eq!(stretches.len(), 1, "one wait: {stretches:?}");
+                visited
+            })
+        };
+        assert_eq!(visited(7), visited(365));
     }
 
     // What ran and what was held from a time on, and what the work waited for at each time, read through a tally caught

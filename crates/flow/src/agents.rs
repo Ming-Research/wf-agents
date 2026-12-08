@@ -278,6 +278,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "run_open",
             "run_finished",
             "run_abandoned",
+            "run_abandoned_why",
             "run_failed",
             "run_past",
             "cost",
@@ -455,6 +456,15 @@ pub struct Waits {
     pub observed: ObservedWords,
     pub owner: OwnerWords,
     pub stalled: StalledWords,
+    pub abandoned: AbandonedWords,
+}
+
+/// Why the walk abandoned a run, which the page says beside the run's end.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct AbandonedWords {
+    /// The run guard stopped its round twice, with no round coming back between, in a work whose flow never ends
+    /// ([`decide::Abandoning::Guarded`]).
+    pub guarded: String,
 }
 
 /// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
