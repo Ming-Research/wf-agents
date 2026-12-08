@@ -419,13 +419,11 @@ is given are in the data's table above; the page's are in part 2.
   start or the returns of a run that finishes after, or the earlier versions of a question answered after. Nothing
   holds the records so yet: W2-6b6 drops what lies before the window after each save, keeps the entries still to be
   read back to, and reads the work whole again from the store where the index must be built anew. What still reads the whole
-  records on the engine's paths, each to be brought to the kept index:
-  - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
-    past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
-    that began in it (W2-8b);
-  - whether a work holds or comes to the turn of its project, which reads every round for its latest and every start
-    for that round's cell (`decide::keeps_turn`, `comes_to_turn`), at each new moment of a work whose round of a cell
-    that takes the turn began (W2-8b);
+  records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time bar and since
+  when a work has waited on the owner read each past moment through the kept index before the moment's place, with
+  no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest from its
+  next round in a room that keeps the work from the turn is the work read from a copy of what it recorded before the
+  place, as the engine reads a whole work):
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
     round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a

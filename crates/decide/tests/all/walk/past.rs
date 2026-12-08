@@ -229,18 +229,20 @@ fn read_as_they_stand_and_before(writes: u64) -> (u64, u64) {
     (stand, entries_read() - read)
 }
 
-// Deciding a work whose cell never ran before its latest place reads no more entries than deciding it as its records
-// stand, but one, after ten writes and after a hundred alike: what grows with the work's history there is the walk's
-// own, which reads as much with no place (52 and 51 entries after ten writes, 4,012 and 4,011 after a thousand, fast run
-// 47998011985). Fails where a reading before a place reads what grows with the history and the reading of the records as
-// they stand does not.
+// Deciding a work whose cell never ran before its latest place reads what deciding it as its records stand reads, and
+// as many entries more after a hundred writes as after ten: what grows with the work's history there is the walk's own,
+// which reads as much with no place (51 entries as the records stand and 52 before the latest place after ten writes,
+// 4,011 and 4,012 after a thousand, fast run 47998011985). Fails where a reading before a place reads more of a longer
+// history than the reading of the records as they stand does.
 #[test]
-fn deciding_before_a_place_reads_no_more_than_deciding_as_the_records_stand_but_one() {
-    for writes in [10, 100] {
+fn deciding_before_a_place_reads_what_deciding_as_the_records_stand_reads_and_no_more_of_a_longer_history() {
+    let beyond = |writes: u64| {
         let (stand, before) = read_as_they_stand_and_before(writes);
-        assert!(
-            before <= stand + 1,
-            "{before} entries read before the latest place, {stand} as the records stand, after {writes} writes"
-        );
-    }
+        before as i64 - stand as i64
+    };
+    assert_eq!(
+        beyond(100),
+        beyond(10),
+        "entries read before the latest place beyond those read as the records stand, after a hundred writes and after ten"
+    );
 }

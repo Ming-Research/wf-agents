@@ -4880,7 +4880,7 @@ impl Driver {
         let Some(kept) = self.work(number) else {
             return Vec::new();
         };
-        owner::waits(&kept, &kept.work.records, &view.decision, held, at_once.shared())
+        owner::waits(&kept, &kept.work.records, None, &view.decision, held, at_once.shared())
     }
 
     /// What the installation waits on the owner for as the works paused in a batch stand ([`owner::installation_waits`]),

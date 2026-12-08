@@ -34,7 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, decide};
+use decide::{CellId, Decision, End, Maker, RecordFault, Room, Seq, Waited, decide_before};
 
 use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
@@ -280,7 +280,7 @@ impl Stood {
         Stood {
             revision,
             version: version.map(str::to_string),
-            standing: Standing::of(kept, &kept.work.records),
+            standing: Standing::of(kept, None),
             began: (before.filter(|before| before.version.as_deref() == version)).and_then(|before| before.began),
         }
     }
@@ -290,8 +290,7 @@ impl Stood {
     fn began<'a>(&mut self, kept: &Kept<'a>) -> Option<&'a Moment> {
         let moments = &kept.work.moments;
         let count = moments.len();
-        let stood_otherwise =
-            |place: &usize| Standing::of(kept, &kept.work.records.before(moments[*place].from)) != self.standing;
+        let stood_otherwise = |place: &usize| Standing::of(kept, Some(moments[*place].from)) != self.standing;
         let from = match &self.began {
             Some(began) if began.moments == count && began.standing == self.standing => began.from,
             // How the work stood after the moments it had then is how it stood before the next one.
@@ -350,18 +349,19 @@ enum Standing {
 }
 
 impl Standing {
-    /// How the work stands on these records, which are its own or as they were at a moment. What holds every work at
-    /// once is its own line, and is not read here.
-    fn of(kept: &Kept<'_>, records: &Records) -> Standing {
+    /// How the work stands on its records, as they stand or as they stood before a moment's place, read through the
+    /// index kept of them with no copy. What holds every work at once is its own line, and is not read here.
+    fn of(kept: &Kept<'_>, before: Option<Seq>) -> Standing {
+        let records = &kept.work.records;
         #[cfg(test)]
         DECIDED.with(|decided| decided.set(decided.get() + 1));
         // A work no flow decides now ended on a version that is not installed, and is read so at every moment the
         // installed flow could be asked of.
         let decision = match kept.on.end() {
             Some(end) => Decision::Ended(end),
-            None => decide(&kept.flow.flow, records),
+            None => decide_before(&kept.flow.flow, records, Room::FREE, before),
         };
-        let waits = owner::waits(kept, records, &decision, None, Shared::default());
+        let waits = owner::waits(kept, records, before, &decision, None, Shared::default());
         if !waits.is_empty() {
             return Standing::Owner {
                 keys: waits.into_iter().map(|wait| wait.key).collect(),
@@ -370,7 +370,7 @@ impl Standing {
         // A work paused together with others is one of the line of them all, which says so ([`Heed::Together`]): for the
         // planner it goes on, as it did while one pause held them all. What a pause of the work alone holds is its
         // pauser's to let on.
-        let alone = decide::pause(records).filter(|pause| pause.batch.is_none());
+        let alone = decide::pause_before(records, before).filter(|pause| pause.batch.is_none());
         let paused = || match alone {
             Some(pause) => Standing::PausedByOwner { at: pause.at },
             None => Standing::Going,
@@ -398,7 +398,7 @@ impl Standing {
 /// Whether the work is stalled as the planner's lines read it ([`Heed::Stalled`]): no cell will write what it waits
 /// for, it waits on no one, and no pause of its own holds it.
 pub(crate) fn still(kept: &Kept<'_>) -> bool {
-    Standing::of(kept, &kept.work.records) == Standing::Still
+    Standing::of(kept, None) == Standing::Still
 }
 
 /// Whether what the work waits for is the items its item depends on, which only they can give by merging.
@@ -812,7 +812,7 @@ mod tests {
     fn a_work_at_its_last_cell_waiting_for_a_block_the_owner_writes_stands_on_the_owner() {
         let flow = flow_of_a_last_cell();
         let work = Work::default();
-        let standing = read(&flow, &work, |of| Standing::of(of, &of.work.records));
+        let standing = read(&flow, &work, |of| Standing::of(of, None));
         assert_eq!(
             standing,
             Standing::Owner {
