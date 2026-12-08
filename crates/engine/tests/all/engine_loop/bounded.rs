@@ -267,8 +267,51 @@ fn words(w: &mut W) -> Reads {
     reads
 }
 
-/// Each kind of turn, in the order a history of every kind takes them.
-const KINDS: [fn(&mut W) -> Reads; 5] = [rounds, pauses, calls, questions, words];
+/// A turn of the talk: the owner's message in the item's talk, which follows the item, and the architect's answer; the
+/// owner's marks of the answer and of the writer's latest answer in its words, where it has one, each unread and then
+/// read; and the owner's clear of what is new.
+fn talk(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
+    let latest = work::talk::latest(&w.work);
+    let said = Event::Talked {
+        who: work::talk::Who::Owner,
+        after: latest,
+        text: "Is it written?".to_string(),
+    };
+    w.counted(r, "the owner's message in the talk", said);
+    let answer = Event::Talked {
+        who: work::talk::Who::Architect,
+        after: latest + 1,
+        text: "It is.".to_string(),
+    };
+    w.counted(r, "the architect's answer in the talk", answer);
+    // The writer's latest answer in its words, where it answered: of a history that has had none, the talk alone.
+    let reply = (w.work.records.finished.iter().rev())
+        .find(|f| f.writes.iter().any(|w| w.block.as_str() == "write_words"))
+        .map(|f| decide::Heard::Reply {
+            block: "write_words".into(),
+            at: f.at,
+        });
+    let messages = std::iter::once(decide::Heard::Talk { n: latest + 2 }).chain(reply);
+    for of in messages {
+        let unread = Event::Marked {
+            of: of.clone(),
+            read: false,
+        };
+        w.counted(r, "a message marked unread", unread);
+        w.counted(r, "a message marked read", Event::Marked { of, read: true });
+    }
+    let cleared = Event::Cleared {
+        upto: Seq(w.work.tick().0 - 1),
+    };
+    w.counted(r, "the owner's clear", cleared);
+    reads
+}
+
+/// Each kind of turn, in the order a history of every kind takes them: the words last, so that each turn of the talk
+/// that is measured marks an answer in the words that no turn marked before.
+const KINDS: [fn(&mut W) -> Reads; 6] = [rounds, pauses, calls, questions, talk, words];
 
 /// The entries read for each thing taken in two turns of the kind at this position of [`KINDS`]: one after a history of
 /// one turn of every kind, and one after a turn of every other kind besides, so that every list of the records and of
@@ -339,6 +382,15 @@ fn a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
 // scan of every start.
 #[test]
 fn the_owners_words_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (before, after) = alike(5);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
+}
+
+// The owner's message in the talk and the architect's answer, the owner's marks of a message of the talk and of a reply
+// in the writer's words, and the owner's clear. Fails where the message marked is looked for among every message of the
+// talk or every finish, or whether it is read among every mark or clear, or a clear is held to every clear before it.
+#[test]
+fn the_talk_and_its_marks_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (before, after) = alike(4);
     assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }

@@ -18,8 +18,6 @@
 //! wanted it ([`standing_of`]) is what the walk, what holds a run back, the page and the bars of the project's works
 //! take ([`crate::time`]), kept as the work ends.
 
-use std::collections::BTreeSet;
-
 use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn};
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
@@ -56,11 +54,18 @@ impl Turned {
         if self.seen > moments.len() {
             *self = Turned::default();
         }
-        let turn_runs: BTreeSet<RunId> = (r.started.iter())
-            .filter(|s| flow.place(&s.cell).is_some_and(|i| flow.cells()[i].turn))
-            .map(|s| s.run)
-            .collect();
-        let rounds: Vec<_> = r.rounds.iter().filter(|round| turn_runs.contains(&round.run)).collect();
+        // The rounds of cells that take the turn that began in the moments to decide: those from the first such
+        // moment's place on, or every one where the first moment of all is among them; each run's cell as the index
+        // kept of the records finds it.
+        let from = moments.get(self.seen).filter(|_| self.seen > 0).map(|m| m.from);
+        let new_rounds = match from {
+            Some(from) => r.rounds.since(from, |round| round.at),
+            None if self.seen < moments.len() => r.rounds.as_slice(),
+            None => &[],
+        };
+        let takes_turn =
+            |run: RunId| (r.started_of(run)).is_some_and(|s| flow.place(&s.cell).is_some_and(|i| flow.cells()[i].turn));
+        let rounds: Vec<_> = new_rounds.iter().filter(|round| takes_turn(round.run)).collect();
         for k in self.seen..moments.len() {
             let after = moments.get(k + 1).map(|next| next.from);
             let then = after.map(|after| r.before(after));

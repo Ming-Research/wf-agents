@@ -48,7 +48,7 @@
 //! pings due are given after a look at every work, which records each new session a line is to begin
 //! ([`crate::Driver::tick`]), so they are given as the work then stands.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use decide::{CellId, Decision, Pauser, RunId, decide};
 use flow::Compiled;
@@ -57,6 +57,7 @@ use work::{Time, Work};
 
 use crate::accounts::Accounts;
 use crate::history::Tally;
+use crate::prices::Learned;
 use crate::sessions::{self, Policy, Warm};
 
 /// How long after a ping that failed the next is tried, in milliseconds, while the cache still keeps the session: a
@@ -93,9 +94,13 @@ pub fn kept(
     accounts: &Accounts,
     now: Time,
 ) -> Vec<Kept> {
-    // Whoever reads one work beside the driver reads its rounds whole.
+    // Whoever reads one work beside the driver reads its rounds and their reports whole.
     let tally = Tally::of_installed(flow, work);
-    let kept = of_records(flow, number, (work, &tally), item, policy, tally.totals().0);
+    let mut learned = Learned::default();
+    if let Some(warm) = &policy.warm {
+        learned.catch_up(work, &tally, &*policy.model_of, &warm.shape);
+    }
+    let kept = of_records(flow, number, (work, &tally, &learned), item, policy, tally.totals().0);
     as_of(&kept, keep_warm, accounts, now).cloned().collect()
 }
 
@@ -108,11 +113,11 @@ pub fn kept(
 /// each work, worked out again as the work grows or its item changes, so that a wake does not go through every work's
 /// sessions again. `spent` is what the work has spent in all, its pings and forks with its rounds, in millionths of a
 /// dollar ([`crate::history::Tally::totals`]); `tally` is the work's tally, caught up with it, which its sessions are read
-/// through.
+/// through, and `learned` what the reports of its rounds and pings tell of its models' prices, caught up with both.
 pub fn of_records(
     flow: &Compiled,
     number: WorkNumber,
-    (work, tally): (&Work, &Tally),
+    (work, tally, learned): (&Work, &Tally, &Learned),
     item: &Item,
     policy: &Policy,
     spent: f64,
@@ -134,7 +139,7 @@ pub fn of_records(
     (lines(flow))
         .filter(|line| back.contains(*line))
         .filter(|line| !line_busy(flow, work, line))
-        .filter_map(|line| next(flow, number, (work, tally), item, line, policy))
+        .filter_map(|line| next(flow, number, (work, tally, learned), item, line, policy))
         .collect()
 }
 
@@ -178,20 +183,9 @@ pub fn due(
 
 /// Whether a round of a run of a cell of the line has begun and not ended: the line's program is running, or, where
 /// the run was abandoned as its round was stopped, has not yet ended. Its session is then in use, and is not pinged.
+/// Read of the runs whose rounds are under way, as the index kept of the records finds them.
 fn line_busy(flow: &Compiled, work: &Work, line: &str) -> bool {
-    let r = &work.records;
-    let on_line: BTreeSet<RunId> = (r.started.iter())
-        .filter(|s| line_of_run(flow, work, s.run) == Some(line))
-        .map(|s| s.run)
-        .collect();
-    let mut open: BTreeMap<RunId, isize> = BTreeMap::new();
-    for round in r.rounds.iter().filter(|x| on_line.contains(&x.run)) {
-        *open.entry(round.run).or_default() += 1;
-    }
-    for ended in r.returned.iter().filter(|x| on_line.contains(&x.run)) {
-        *open.entry(ended.run).or_default() -= 1;
-    }
-    open.values().any(|n| *n > 0)
+    (work.records.unended_runs().into_iter()).any(|run| line_of_run(flow, work, run) == Some(line))
 }
 
 /// Whether the engine paused the work because it spent more than it may: the pause that holds the work is the
@@ -215,48 +209,25 @@ fn over_budget(work: &Work, warm: &Warm, spent: f64) -> bool {
 fn next(
     flow: &Compiled,
     number: WorkNumber,
-    (work, tally): (&Work, &Tally),
+    (work, tally, learned): (&Work, &Tally, &Learned),
     item: &Item,
     line: &str,
     policy: &Policy,
 ) -> Option<Kept> {
     let warm = policy.warm.as_ref()?;
-    let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = tally.number_at(line, work.tick());
-    // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
-    // have called it, and its session is kept warm.
-    let r = &work.records;
-    let mut counted: Vec<RunId> = Vec::new();
-    let mut last_round: Option<(decide::Seq, RunId, usize)> = None;
-    for round in &r.rounds {
-        counted.push(round.run);
-        let k = counted.iter().filter(|x| **x == round.run).count();
-        if !on_line(round.run) {
-            continue;
-        }
-        let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(k - 1);
-        let called = work
-            .spent
-            .get(&(round.run, k))
-            .is_some_and(|s| s.took.unpriced || s.took.cached_tokens + s.took.uncached_tokens > 0);
-        let began = work::sessions::start(work, round.run, k);
-        if let Some(ended) = ended
-            && called
-            && work::sessions::number_at(work, line, began) == session
-            && last_round.is_none_or(|(at, ..)| at < ended.at)
-        {
-            last_round = Some((ended.at, round.run, k));
-        }
-    }
-    let (last_round, run, k) = last_round?;
+    // The session's latest round that called the model, by the place it ended, as the tally keeps them. A round whose
+    // cost is not known may have called it, and its session is kept warm.
+    let (last_round, run, k) = tally.last_called(line, session)?;
     // As many pings as the session's model makes worth it, as the work's own reports tell its prices.
-    let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
+    let model = tally.last_try(work, run, k)?;
     let id = (policy.model_of)(&model.on.program, &model.on.model);
-    let most = (crate::prices::learned(flow, work, &model.on.program, &id, &*policy.model_of, &warm.shape))
+    let most = (learned.prices(&model.on.program, &id))
         // default: a model with no learned price asks for the number of pings the warm shape names for an unmeasured
         // one.
         .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
-    let pings: Vec<&work::Pinged> = (work.pinged.iter())
+    // The session's pings since its last round, read of the pings since then.
+    let pings: Vec<&work::Pinged> = (work.pinged.since(last_round, |p| p.at).iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
         .collect();
     if pings.len() >= most as usize {
@@ -290,9 +261,8 @@ fn next(
 /// reach.
 fn coming_back(flow: &Compiled, work: &Work, decision: &Decision) -> BTreeSet<String> {
     let r = &work.records;
-    let open = (r.started.iter())
-        .filter(|s| !r.finished.iter().any(|f| f.run == s.run) && !r.abandoned.iter().any(|a| a.run == s.run))
-        .map(|s| s.cell.clone());
+    // The cells of the runs open, as the index kept of the records finds them.
+    let open = (r.open_runs().into_iter()).filter_map(|run| r.started_of(run).map(|s| s.cell.clone()));
     let mut at: Vec<CellId> = open.collect();
     match decision {
         Decision::Run { cell, .. }
@@ -343,7 +313,7 @@ fn lines(flow: &Compiled) -> impl Iterator<Item = &str> {
 
 /// The line of the run's cell.
 pub(crate) fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a str> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
+    let started = work.records.started_of(run)?;
     (flow.cells.iter())
         .find(|c| c.id == started.cell)
         .and_then(|c| c.line.as_deref())
@@ -352,6 +322,8 @@ pub(crate) fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Op
 #[cfg(test)]
 mod tests {
     //! Which line a round that has not ended keeps from being pinged.
+
+    use std::collections::BTreeMap;
 
     use decide::{Abandoned, Returned, Round, Seq, Started};
     use flow::{Has, Source, compile};

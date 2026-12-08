@@ -360,7 +360,8 @@ impl Records {
 
     /// The follow entry that stands: the latest, which says whether the item is followed.
     pub fn follow(&self) -> Option<&Follow> {
-        self.follows.iter().max_by_key(|f| f.at)
+        // The engine adds each follow at the next place, so the latest is the last.
+        self.follows.last()
     }
 
     /// Whether the work's item is followed: its latest follow entry says it is.
@@ -372,7 +373,9 @@ impl Records {
     /// that stands begins (its baseline). None where nothing is read: what a follow began with no baseline and no clear
     /// since leave new is everything.
     pub fn baseline(&self) -> Option<Seq> {
-        let cleared = self.clears.iter().map(|c| c.upto).max();
+        // The engine keeps a clear only where it reaches past every one before it, so that the last reaches furthest of
+        // those it kept; the clears of everything, which it writes no more, the index kept of the records keeps apart.
+        let cleared = self.clears.last().map(|c| c.upto).max(self.cleared_through());
         let followed = self.follow().and_then(|f| f.baseline);
         cleared.max(followed)
     }

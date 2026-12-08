@@ -963,7 +963,7 @@ impl Driver {
             .map(|held| judged::Of {
                 number: held.head.number,
                 flow: &held.head.flow,
-                part: &held.part,
+                part: held.part(crate::model_of(Some(policy))),
             })
             .collect();
         let judged = judged::judged(&of, |number| works.contains(&number), policy.samples, now);
@@ -1022,8 +1022,8 @@ impl Driver {
     /// on or a cancel, or the item a change it made.
     fn reached_by(&self, item: ItemNumber, by: &Actor) -> bool {
         self.held_of(item).is_some_and(|held| {
-            (held.work.acted.values()).any(|acted| &acted.by == by)
-                || (held.item.changes().iter()).any(|change| change.by.as_ref() == Some(by))
+            // Who acted on the work, as the driver keeps them as the work grows; and the item's own changes.
+            held.actors.0.contains(by) || (held.item.changes().iter()).any(|change| change.by.as_ref() == Some(by))
         })
     }
 
