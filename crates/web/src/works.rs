@@ -3365,6 +3365,59 @@ impl HeldAll {
         }
     }
 
+    /// The earliest time at which what this holds every work by differs from what `other` holds it by, none where the two
+    /// are the same: before it, the two hold every work alike. Of a stretch in one and not in the other, its start; of a
+    /// stretch in both that ends otherwise, the earlier of its two ends, an open one having none; of a stretch a service
+    /// was held in whose causes differ, the time of the first cause that differs; of a turn that stands otherwise, its
+    /// start.
+    pub(crate) fn differs_from(&self, other: &HeldAll) -> Option<Time> {
+        let ended = |a: Option<Time>, b: Option<Time>| (a != b).then(|| a.into_iter().chain(b).min()).flatten();
+        let retired = first_difference(
+            &self.retired,
+            &other.retired,
+            |x| x.from,
+            |x, y| (x.from == y.from).then(|| ended(x.until, y.until)).flatten(),
+        );
+        let stops = first_difference(
+            &self.stops,
+            &other.stops,
+            |x| x.from,
+            |x, y| (x.from == y.from).then(|| ended(x.until, y.until)).flatten(),
+        );
+        let outside = first_difference(
+            &self.outside,
+            &other.outside,
+            |x| x.from,
+            |x, y| {
+                if (x.service, x.from) != (y.service, y.from) {
+                    return None;
+                }
+                let (a, b) = (&x.failures, &y.failures);
+                let differing = (0..a.len().max(b.len()))
+                    .find(|&i| a.get(i) != b.get(i))
+                    .and_then(|i| [a.get(i), b.get(i)].into_iter().flatten().map(|(at, _, _)| *at).min());
+                [ended(x.until, y.until), differing].into_iter().flatten().min()
+            },
+        );
+        let turns_of = |all: &HeldAll| -> Vec<(Option<String>, store::WorkNumber, work::TurnSpan)> {
+            (all.turns.iter())
+                .flat_map(|(project, work, spans)| spans.iter().map(|span| (project.clone(), *work, *span)))
+                .collect()
+        };
+        let turns = first_difference(
+            &turns_of(self),
+            &turns_of(other),
+            |x| x.2.from,
+            |x, y| {
+                if (&x.0, x.1, x.2.from, x.2.stand) != (&y.0, y.1, y.2.from, y.2.stand) {
+                    return None;
+                }
+                ended(x.2.until, y.2.until)
+            },
+        );
+        [retired, stops, outside, turns].into_iter().flatten().min()
+    }
+
     /// Each stretch each work of the work's project, its own among them, held or wanted the turn, which the work's own
     /// bar is read by.
     pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, Vec<work::TurnSpan>)> {
@@ -3374,6 +3427,30 @@ impl HeldAll {
             .map(|(_, work, spans)| (*work, spans.clone()))
             .collect()
     }
+}
+
+/// The earliest time at which the stretches `a` and `b` differ ([`HeldAll::differs_from`]): of a stretch of one that the
+/// other has not, the time `differ` gives of it and a stretch of the other it is the same stretch as, or else its start
+/// (`from`). `differ` gives none for two stretches that are not the same stretch.
+fn first_difference<T: PartialEq>(
+    a: &[T],
+    b: &[T],
+    from: impl Fn(&T) -> Time,
+    differ: impl Fn(&T, &T) -> Option<Time>,
+) -> Option<Time> {
+    let only = |these: &[T], others: &[T], other_first: bool| -> Vec<Time> {
+        (these.iter())
+            .filter(|x| !others.contains(x))
+            .map(|x| {
+                let paired = (others.iter())
+                    .filter(|y| !these.contains(y))
+                    .find_map(|y| if other_first { differ(y, x) } else { differ(x, y) });
+                // default: a stretch the other has no same stretch of differs from its start.
+                paired.unwrap_or_else(|| from(x))
+            })
+            .collect()
+    };
+    only(a, b, false).into_iter().chain(only(b, a, true)).min()
 }
 
 /// What a work's bar is drawn from (decision `a-work-keeps-what-its-time-went-to`).
