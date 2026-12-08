@@ -1314,6 +1314,19 @@ pub fn calls_line(records: &Records, cell: &CellId) -> Option<CallsLine> {
     records.with_index(|index, _, _| calls_line_in(&RunsRead::new(records, index.runs()), cell))
 }
 
+/// The line for the runs of the cell that only ask for calls ([`calls_line`]), on the records as they stood before the
+/// place `before`, or as they stand where none is given: read through the index kept of them where it can read them so
+/// ([`read_then`]), and else on a copy of them with only the entries before the place.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
+pub fn calls_line_before(records: &Records, cell: &CellId, before: Option<Seq>) -> Option<CallsLine> {
+    let Some(place) = before else {
+        return calls_line(records, cell);
+    };
+    let read = read_then(records, before, |ix| calls_line_in(&ix, cell));
+    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
+    read.unwrap_or_else(|| calls_line(&records.before(place), cell))
+}
+
 /// The line for the runs of the cell that only ask for calls ([`calls_line`]), read through where the runs are.
 fn calls_line_in(ix: &RunsRead<'_>, cell: &CellId) -> Option<CallsLine> {
     let latest = ix.finished_of(cell).next_back()?;

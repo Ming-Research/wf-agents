@@ -18,7 +18,7 @@
 //! wanted it ([`standing_of`]) is what the walk, what holds a run back, the page and the bars of the project's works
 //! take ([`crate::time`]), kept as the work ends.
 
-use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn};
+use decide::{Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, pause_before};
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
@@ -67,18 +67,16 @@ impl Turned {
             |run: RunId| (r.started_of(run)).is_some_and(|s| flow.place(&s.cell).is_some_and(|i| flow.cells()[i].turn));
         let rounds: Vec<_> = new_rounds.iter().filter(|round| takes_turn(round.run)).collect();
         for k in self.seen..moments.len() {
+            // The records as they stood before the next moment, read through the index kept of them with no copy; the
+            // last moment has no next, so the records as they are decide it.
             let after = moments.get(k + 1).map(|next| next.from);
-            let then = after.map(|after| r.before(after));
-            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
-            // and wants nothing (documented).
-            let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.
             let began = (rounds.iter())
                 .any(|round| (k == 0 || round.at >= moments[k].from) && after.is_none_or(|after| round.at < after));
             let open = self.spans.last().filter(|span| span.until.is_none());
             let holding = open.is_some_and(|span| span.stand == Stand::Holds);
-            let held = (holding || began) && keeps_turn(flow, then);
+            let held = (holding || began) && keeps_turn_before(flow, r, after);
             // Not before the time the work last came to stand otherwise: the clock may be set back between two moments, and
             // the stretches stay in order and do not touch, which [`stood`] finds one by halving them by.
             // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
@@ -92,11 +90,11 @@ impl Turned {
             });
             let stand = if held {
                 Some(Stand::Holds)
-            } else if comes_to_turn(flow, then) {
+            } else if comes_to_turn_before(flow, r, after) {
                 Some(Stand::Wants {
                     // default: a work that did not want the turn at the moment before comes to want it now.
                     since: wanted.unwrap_or(at),
-                    passed_over: decide::paused(then),
+                    passed_over: pause_before(r, after).is_some(),
                 })
             } else {
                 None
@@ -370,6 +368,36 @@ mod tests {
         assert_eq!(held.standing, Standing::AtFault);
         assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));
+    }
+
+    // A driver opened on the store works the turn out at every moment of a work, each moment but the last read before
+    // the next moment's place through the index kept of the work's records, with no copy of them: the index is built
+    // once for all of them, not once a moment. Fails where a moment is read on a copy of the records, each copy built an
+    // index of its own.
+    #[test]
+    fn every_moment_of_a_work_is_read_through_one_index_of_its_records() {
+        let flow = flow();
+        let mut work = Work::default();
+        for k in 0..20u64 {
+            let wrote = Event::Wrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                content: format!("Greet {k}."),
+                matters: true,
+                value: None,
+            };
+            engine::handle(&flow, &mut work, Time(1000 + 100 * k).into(), wrote).expect("the request is taken");
+        }
+        assert!(work.moments.len() >= 20, "{} moments", work.moments.len());
+        let built = decide::indexes_built();
+        let mut turned = Turned::default();
+        turned.update(&flow.flow, &work, true);
+        assert!(
+            decide::indexes_built() - built <= 1,
+            "{} indexes built for {} moments",
+            decide::indexes_built() - built,
+            work.moments.len()
+        );
     }
 
     /// A stretch of wanting, from this time, which the work's own pause holds where `passed_over` says so.

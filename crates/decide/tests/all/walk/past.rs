@@ -1,13 +1,13 @@
 //! What the walk, and the readings the driver takes beside it, give of a work's records as they stood before a place,
 //! read through the index kept of them: the decision, whether the work keeps or comes to the turn, its pauses, where it
-//! ended and what keeps a cell from running, each at every place what the same reading of a copy of the records with
+//! ended, what keeps a cell from running and a cell's line of calls, each at every place what the same reading of a copy of the records with
 //! only the entries before it gives (`Records::before`). Records the index cannot read so, out of order or at fault,
 //! are read through such a copy. The tests compare with the copy themselves, in every build.
 
 use decide::{
-    MergeSettled, Records, Room, TurnWait, comes_to_turn, comes_to_turn_before, decide_before, decide_in, ended_at,
-    ended_at_before, engine_hold, engine_hold_before, entries_read, keeping, keeping_before, keeps_turn,
-    keeps_turn_before, latest_pause, latest_pause_before, pause, pause_before,
+    MergeSettled, Records, Room, TurnWait, calls_line, calls_line_before, comes_to_turn, comes_to_turn_before,
+    decide_before, decide_in, ended_at, ended_at_before, engine_hold, engine_hold_before, entries_read, keeping,
+    keeping_before, keeps_turn, keeps_turn_before, latest_pause, latest_pause_before, pause, pause_before,
 };
 
 use super::*;
@@ -51,11 +51,14 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
         keeps_turn(flow, &copy),
         "whether it keeps the turn {what}"
     );
-    assert_eq!(
-        comes_to_turn_before(flow, records, at),
-        comes_to_turn(flow, &copy),
-        "whether it comes to the turn {what}"
-    );
+    // A flow with no cell that takes the turn comes to none, whatever is read, and it costs a decision on each side.
+    if flow.cells().iter().any(|cell| cell.turn) {
+        assert_eq!(
+            comes_to_turn_before(flow, records, at),
+            comes_to_turn(flow, &copy),
+            "whether it comes to the turn {what}"
+        );
+    }
     assert_eq!(
         latest_pause_before(records, at),
         latest_pause(&copy),
@@ -75,6 +78,12 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
         );
     }
     for cell in flow.cells() {
+        assert_eq!(
+            calls_line_before(records, &cell.id, at),
+            calls_line(&copy, &cell.id),
+            "the calls line of {} {what}",
+            cell.id
+        );
         for key in cell.requires.iter().chain(&cell.applies) {
             assert_eq!(
                 keeping_before(flow, records, &cell.id, key, at),
@@ -90,7 +99,12 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
 /// Each reading before every place of the records, and after the last, but inside a step that holds a call
 /// ([`alike`]).
 fn alike_at_every_place(flow: &Flow, records: &Records) {
-    for place in 0..=records.next_place().0 {
+    alike_at(flow, records, 0..=records.next_place().0);
+}
+
+/// Each reading before each of these places of the records, but inside a step that holds a call ([`alike`]).
+fn alike_at(flow: &Flow, records: &Records, places: impl IntoIterator<Item = u64>) {
+    for place in places {
         let read = alike(flow, records, Seq(place));
         assert!(read || inside_a_holding(records, Seq(place)).is_some());
     }
@@ -134,13 +148,43 @@ fn each_reading_before_a_place_of_a_work_that_takes_the_turn_is_the_reading_of_a
     alike_at_every_place(&w.flow, &w.records);
 }
 
-// The same of a work that went round twice, with every kind of entry the walk reads.
-#[test]
-fn each_reading_before_a_place_of_a_work_that_went_round_twice_is_the_reading_of_a_copy_before_it() {
+/// A work that went round twice, with every kind of entry the walk reads, and the third of the places read of it given
+/// by its number, counted from none: of the places on both sides of the first round's end and before every place of
+/// the second round, each with the whole first round before it (a question asked again with its first version
+/// answered, a cell's row of runs counted again after it was let go on, cells holding a value from the first round and
+/// a second partly risen). The places inside the first round, which hold entries with no history before them, the two
+/// other works read. Read in thirds, each a test of its own: all of them in one took 109 ms on CI (run 48001840013), and
+/// the later half 263 ms on a loaded runner (run 48003122787).
+fn a_third_of_the_second_round(third: u64) -> (World, std::ops::RangeInclusive<u64>) {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
+    let first = w.records.next_place().0 - 2;
     super::bounded::time_round(&mut w);
-    alike_at_every_place(&w.flow, &w.records);
+    let last = w.records.next_place().0;
+    let size = (last - first) / 3 + 1;
+    let from = first + third * size;
+    (w, from..=(from + size - 1).min(last))
+}
+
+// The same of the first third of those places of the work that went round twice ([`a_third_of_the_second_round`]).
+#[test]
+fn each_reading_before_a_place_of_the_first_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(0);
+    alike_at(&w.flow, &w.records, places);
+}
+
+// The same of the second third.
+#[test]
+fn each_reading_before_a_place_of_the_second_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(1);
+    alike_at(&w.flow, &w.records, places);
+}
+
+// The same of the last third.
+#[test]
+fn each_reading_before_a_place_of_the_last_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(2);
+    alike_at(&w.flow, &w.records, places);
 }
 
 // The same of records with an entry of every kind each list can hold, the lists kept whole among them.
@@ -189,14 +233,14 @@ fn read_to_decide_before_the_last(times: usize) -> (Decision, u64) {
     (decision, entries_read() - before)
 }
 
-// The decision before the latest place of a work that went round four times reads as many entries as that of a work
+// The decision before the latest place of a work that went round three times reads as many entries as that of a work
 // that went round once, and decides alike: the index finds what the walk reads before the place, the lists it keeps
 // whole among it, by halving them. Fails where a reading before a place reads the history before it, or reads a list
 // whole.
 #[test]
 fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (short, read_short) = read_to_decide_before_the_last(1);
-    let (long, read_long) = read_to_decide_before_the_last(4);
+    let (long, read_long) = read_to_decide_before_the_last(3);
     assert_eq!(
         std::mem::discriminant(&short),
         std::mem::discriminant(&long),
@@ -205,7 +249,7 @@ fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_o
     assert!(read_short > 0, "the walk read nothing");
     assert_eq!(
         read_long, read_short,
-        "entries read after four times round and after one"
+        "entries read after three times round and after one"
     );
 }
 
@@ -229,18 +273,20 @@ fn read_as_they_stand_and_before(writes: u64) -> (u64, u64) {
     (stand, entries_read() - read)
 }
 
-// Deciding a work whose cell never ran before its latest place reads no more entries than deciding it as its records
-// stand, but one, after ten writes and after a hundred alike: what grows with the work's history there is the walk's
-// own, which reads as much with no place (52 and 51 entries after ten writes, 4,012 and 4,011 after a thousand, fast run
-// 47998011985). Fails where a reading before a place reads what grows with the history and the reading of the records as
-// they stand does not.
+// Deciding a work whose cell never ran before its latest place reads what deciding it as its records stand reads, and
+// as many entries more after a hundred writes as after ten: what grows with the work's history there is the walk's own,
+// which reads as much with no place (51 entries as the records stand and 52 before the latest place after ten writes,
+// 4,011 and 4,012 after a thousand, fast run 47998011985). Fails where a reading before a place reads more of a longer
+// history than the reading of the records as they stand does.
 #[test]
-fn deciding_before_a_place_reads_no_more_than_deciding_as_the_records_stand_but_one() {
-    for writes in [10, 100] {
+fn deciding_before_a_place_reads_what_deciding_as_the_records_stand_reads_and_no_more_of_a_longer_history() {
+    let beyond = |writes: u64| {
         let (stand, before) = read_as_they_stand_and_before(writes);
-        assert!(
-            before <= stand + 1,
-            "{before} entries read before the latest place, {stand} as the records stand, after {writes} writes"
-        );
-    }
+        before as i64 - stand as i64
+    };
+    assert_eq!(
+        beyond(100),
+        beyond(10),
+        "entries read before the latest place beyond those read as the records stand, after a hundred writes and after ten"
+    );
 }

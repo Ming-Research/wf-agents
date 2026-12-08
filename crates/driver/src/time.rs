@@ -16,7 +16,6 @@
 //! ([`held_waits`]). All of it is read from the records alone, so that a restart of the engine changes none of it
 //! (principle `state-from-records`).
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::Obstacle;
@@ -1341,19 +1340,16 @@ fn waited(
     room: Room,
     scratch: &mut Option<Work>,
 ) -> Went {
-    let read = match place {
-        Some(place) => Cow::Owned(kept.work.records.before(place)),
-        None => Cow::Borrowed(&kept.work.records),
-    };
-    let records: &Records = &read;
-    let decision = decide::decide_in(&kept.flow.flow, records, room);
-    let paused = decide::paused(records);
+    // The records as they stood before the place, read through the index kept of them, with no copy.
+    let records = &kept.work.records;
+    let decision = decide::decide_before(&kept.flow.flow, records, room, place);
+    let paused = decide::pause_before(records, place).is_some();
     let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
         || matches!(&decision, Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]));
     // The retired pause of everything held a work that would begin a round, where its own pause did not: it is drawn as a
     // pause held it.
     let held = (retired && begins && !paused).then_some(Holder::Pause);
-    if !owner::waits(kept, records, &decision, held, then).is_empty() {
+    if !owner::waits(kept, records, place, &decision, held, then).is_empty() {
         return Went::Owner;
     }
     // What held the rounds of the service of the round the work would begin.
@@ -1370,7 +1366,7 @@ fn waited(
             Went::Stopping
         }
         Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
-        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, records, &cell, room, scratch) => Went::Turn,
+        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, &cell, room, scratch) => Went::Turn,
         // default: the last `_ => Went::Other` is the named "anything else, a stalled work among it" bucket, and
         // `unwrap_or(Went::Other)` is guarded by `is_some()`.
         Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
@@ -1400,14 +1396,15 @@ fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 /// Whether the turn keeps a run at rest, which the walk goes on at the cell, from beginning its next round, as the
 /// engine says it of the same records in the same room ([`engine::held`]): the room keeps the work from the turn, the
 /// cell takes it, and what the run does next is a round, for a run that sends back what it returned or ends begins
-/// none and waits for nothing. The engine reads a whole work, so where the records are the work's own the work is read
-/// as it is, and where they are what it recorded before a place ([`Records::before`]) the work is read from `scratch`,
-/// which is copied once with the records of the first place that needs it ([`Work::on_records`]) and has them replaced
-/// at each place after; only a run at a cell that takes the turn in a room that keeps the work from it needs either.
+/// none and waits for nothing. The engine reads a whole work, so where the records are read as they stand the work is
+/// read as it is, and where they are read before a place the work is read from `scratch` with a copy of what it
+/// recorded before the place ([`Records::before`]): `scratch` is copied once with the records of the first place that
+/// needs it ([`Work::on_records`]) and has them replaced at each place after. Only a run at a cell that takes the turn
+/// in a room that keeps the work from it needs either, and this is the one reading of a past place that copies the
+/// records.
 fn kept_from_turn(
     kept: &Kept<'_>,
     place: Option<Seq>,
-    records: &Records,
     cell: &decide::CellId,
     room: Room,
     scratch: &mut Option<Work>,
@@ -1417,9 +1414,9 @@ fn kept_from_turn(
     }
     let then = match place {
         None => kept.work,
-        Some(_) => {
+        Some(place) => {
             let copy = scratch.get_or_insert_with(|| kept.work.on_records(Records::default()));
-            copy.records = records.clone();
+            copy.records = kept.work.records.before(place);
             &*copy
         }
     };

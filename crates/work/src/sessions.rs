@@ -159,10 +159,10 @@ impl Why {
     }
 }
 
-/// Where the round of this number of the run began; none where the records hold no such round.
+/// Where the round of this number of the run began; none where the records hold no such round. Read through the index
+/// kept of the records, which keeps the places each run's rounds began at.
 pub fn began_at(work: &Work, run: RunId, number: usize) -> Option<Seq> {
-    let mut rounds = work.records.rounds.iter().filter(|r| r.run == run);
-    rounds.nth(number.checked_sub(1)?).map(|r| r.at)
+    work.records.round_place(run, number)
 }
 
 /// Where the round of this number of the run takes its session from: the line's sessions recorded before this place

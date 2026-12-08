@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, Writer};
 use flow::agents::{Agents, Part};
 use flow::{CellSpec, Compiled, InputKind};
-use work::sessions::{began_at, number_at, of_line, of_round};
-use work::{Ask, Back, Fill, Given, Halt, Why, Work};
+use work::sessions::began_at;
+use work::{Ask, Back, Fill, Given, Halt, Work};
 
 use crate::diff;
 use crate::message::{
@@ -143,9 +143,7 @@ fn entered(
     message: bool,
 ) -> Result<Entered, String> {
     let about = carried.about;
-    let started = (work.records.started.iter())
-        .find(|s| s.run == run)
-        .ok_or_else(|| format!("the work has no run {}", run.0))?;
+    let started = (work.records.started_of(run)).ok_or_else(|| format!("the work has no run {}", run.0))?;
     let cell = (flow.cells.iter())
         .find(|c| c.id == started.cell)
         .ok_or_else(|| format!("the flow has no cell {}", started.cell))?;
@@ -157,7 +155,7 @@ fn entered(
     let records = &work.records;
     let held = match anew {
         true => Held::default(),
-        false => held(flow, work, line, run, number, began),
+        false => held(flow, work, line, run, began),
     };
     // What the walk reads of the records as the round began, once for the entry: of the cell, and of each block it is
     // given or may write, which is what a round is told of.
@@ -606,9 +604,7 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
     // the latest version before the latest that the session holds, where it does not hold the one the cell last worked
     // from. A round anew holds nothing.
     let held = match cell.line.as_deref() {
-        Some(line) if read.iter().any(|given| compared.contains(&given.block)) => {
-            held(flow, work, line, run, number, began)
-        }
+        Some(line) if read.iter().any(|given| compared.contains(&given.block)) => held(flow, work, line, run, began),
         _ => Held::default(),
     };
     for given in read {
@@ -653,7 +649,7 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
 /// of, names none. Read as the records stood when the round began, as [`enter`] reads them; none where the work has no
 /// such run, or its cell is given no such datum.
 pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> BTreeMap<(BlockId, Seq), String> {
-    let started = work.records.started.iter().find(|s| s.run == run);
+    let started = work.records.started_of(run);
     let Some(cell) = started.and_then(|s| flow.cells.iter().find(|c| c.id == s.cell)) else {
         return BTreeMap::new();
     };
@@ -861,9 +857,9 @@ fn seen_by(flow: &Compiled, records: &Records, cell: &CellSpec, began: Seq) -> d
     decide::seen_by(&flow.flow, records, &cell.id, &blocks, Some(began))
 }
 
-/// Whether the run is one of the cell's.
+/// Whether the run is one of the cell's: its start, as the index kept of the records finds it, names the cell.
 fn of_cell(records: &Records, run: RunId, cell: &CellSpec) -> bool {
-    (records.started.iter()).any(|s| s.run == run && s.cell == cell.id)
+    records.started_of(run).is_some_and(|s| s.cell == cell.id)
 }
 
 pub use engine::asked::Author;
@@ -900,7 +896,7 @@ pub fn author_from(
 fn by(flow: &Compiled, records: &Records, block: &BlockId, version: &VersionView) -> By {
     match author(flow, records, block, version) {
         Author::Run(run) => {
-            let cell = (records.started.iter()).find(|s| s.run == run).map(|s| &s.cell);
+            let cell = records.started_of(run).map(|s| &s.cell);
             let line = cell.and_then(|cell| flow.cells.iter().find(|c| &c.id == cell)?.line.clone());
             // default: a writer whose cell is on no line, or not in the flow, is told as written by nobody, as the doc
             // says.
@@ -936,20 +932,20 @@ fn last_worked_from(
         // The walk's own reading, which a cause records alike.
         return runs_on.iter().find(|i| &i.block == block).and_then(|i| i.worked);
     }
-    let finished = (records.finished.iter()).filter(|f| f.at < began && of_cell(records, f.run, cell));
-    let wrote = (finished.clone())
-        .filter(|f| f.writes.iter().any(|w| &w.block == block))
-        .map(|f| f.at)
-        .max();
-    let last = finished.max_by_key(|f| f.at);
-    let round = last.and_then(|f| {
-        (records.rounds.iter())
-            .filter(|r| r.run == f.run && r.at < began)
-            .map(|r| r.at)
-            .max()
+    // A version a run wrote is written by its finish, at the finish's place: the latest a run of the cell wrote before
+    // the round began is the latest such version, read back from the latest. The versions are in the order written.
+    let wrote = (versions.iter().rev())
+        .find(|v| matches!(v.by, Writer::Run(r) if of_cell(records, r, cell)))
+        .map(|v| v.at);
+    // The last round before the round began of the cell's latest run that finished before it, both read through the
+    // index kept of the records.
+    let round = records.last_finish_of_cell(&cell.id, began).and_then(|f| {
+        let places = records.round_places(f.run);
+        let k = places.partition_point(|at| *at < began);
+        k.checked_sub(1).map(|k| places[k])
     });
-    let given = round.and_then(|round| versions.iter().map(|v| v.at).filter(|at| *at < round).max());
-    let ruled = (versions.iter()).filter(|v| v.ruled).map(|v| v.at).max();
+    let given = round.and_then(|round| (versions.iter().rev()).map(|v| v.at).find(|at| *at < round));
+    let ruled = (versions.iter().rev()).find(|v| v.ruled).map(|v| v.at);
     given.max(wrote).max(ruled)
 }
 
@@ -1021,59 +1017,58 @@ struct Held {
     taken: Vec<(BlockId, Seq)>,
 }
 
-/// What the session the round of this number of the run runs in, on this line, holds as the round begins, at this
-/// place.
-fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, began: Seq) -> Held {
+/// What the session a round of the run runs in, on this line, holds as the round begins, at this place.
+fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Held {
     let records = &work.records;
-    // The runs of the line, read once: each is asked of for every round of the work.
-    let mut of_the_line: BTreeSet<RunId> = BTreeSet::new();
-    for started in &records.started {
-        let spec = flow.cells.iter().find(|c| c.id == started.cell);
-        if spec.and_then(|c| c.line.as_deref()) == Some(line) {
-            of_the_line.insert(started.run);
+    // Whether a run is of the line: the cell its start names, as the index kept of the records finds it, is on it.
+    let on_line = |r: RunId| {
+        let cell = records.started_of(r).map(|s| &s.cell);
+        let spec = cell.and_then(|cell| flow.cells.iter().find(|c| &c.id == cell));
+        spec.and_then(|c| c.line.as_deref()) == Some(line)
+    };
+    // The session the round runs in is the latest of the line's sessions with an id of their own recorded before the
+    // round began (`work::sessions::number_at`), read back from the latest session recorded, as the engine records each
+    // at the next place: where it began, none where the line had begun none, which reads every session. It last held
+    // nothing there, or where it was reopened under its id since, begun again or compacted, a compaction during a round
+    // leaving it what that round then handed in.
+    let mut start = Seq(0);
+    let mut top = Seq(0);
+    for s in work.sessions.back().filter(|s| s.line == line && s.at < began) {
+        if s.why.own_id() {
+            start = s.at;
+            break;
         }
+        top = top.max(s.at);
     }
-    let on_line = |r: RunId| of_the_line.contains(&r);
-    let (session, begins) = of_round(work, line, on_line, run, number);
-    if begins {
+    top = top.max(start);
+    // Each round of the line that began in the session before this one, with its number among its run's rounds and
+    // where it began and ended, read from the session's start on: each run's rounds and returns through the index.
+    let mut of_runs: BTreeMap<RunId, (Vec<Seq>, Vec<Seq>)> = BTreeMap::new();
+    let mut in_session: Vec<(RunId, usize, Seq, Option<Seq>)> = Vec::new();
+    for round in records.rounds.since(start, |r| r.at).iter() {
+        if round.at <= start || round.at >= began || !on_line(round.run) {
+            continue;
+        }
+        let (places, ends) = of_runs.entry(round.run).or_insert_with(|| {
+            let ends = records.returns_of_run(round.run).iter().map(|r| r.at).collect();
+            (records.round_places(round.run), ends)
+        });
+        let k = places.partition_point(|at| *at < round.at) + 1;
+        in_session.push((round.run, k, round.at, ends.get(k - 1).copied()));
+    }
+    // The round begins the session where no round of the line before it in the session put its message into it
+    // (`work::sessions::of_round`): one that came back or failed, and reached the model.
+    let went_on = (in_session.iter()).any(|&(r, k, ..)| {
+        let ended = work.spent.contains_key(&(r, k)) || work.back.contains_key(&(r, k));
+        ended && work::sessions::wrote_into(work, r, k)
+    });
+    if !went_on {
         return Held::default();
     }
     // Each round of the line that ran in the session and ended before this one began, with where it began and ended.
-    let mut rounds: Vec<(RunId, usize, Seq, Seq)> = Vec::new();
-    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
-    // Where each run's rounds ended, in order, read once.
-    let mut ended_at: BTreeMap<RunId, Vec<Seq>> = BTreeMap::new();
-    for returned in &records.returned {
-        ended_at.entry(returned.run).or_default().push(returned.at);
-    }
-    for round in &records.rounds {
-        let k = counted.entry(round.run).or_default();
-        *k += 1;
-        let ended = ended_at.get(&round.run).and_then(|ends| ends.get(*k - 1));
-        // The place the round began at is the place of this round of the records, which is [`start`] of it.
-        if let Some(&ended) = ended
-            && ended < began
-            && on_line(round.run)
-            && number_at(work, line, round.at) == session
-        {
-            rounds.push((round.run, *k, round.at, ended));
-        }
-    }
-    // Where the session last held nothing: where it began, or where it was reopened under its id, begun again or
-    // compacted, a compaction during a round leaving it what that round then handed in.
-    let own: Vec<Seq> = (of_line(work, line)).filter(|s| s.why.own_id()).map(|s| s.at).collect();
-    let mut top = match session {
-        0 => Seq(0),
-        // default: counters and sets start empty, the session start is always among the own-id sessions counted by
-        // `number_at`, and no return handed in means an empty `taken`.
-        n => own.get(n as usize - 1).copied().unwrap_or(Seq(0)),
-    };
-    for s in of_line(work, line) {
-        let under_its_id = matches!(s.why, Why::Lost | Why::Compacted);
-        if under_its_id && s.at < began && number_at(work, line, s.at) == session {
-            top = top.max(s.at);
-        }
-    }
+    let rounds: Vec<(RunId, usize, Seq, Seq)> = (in_session.iter())
+        .filter_map(|&(r, k, from, ended)| Some((r, k, from, ended.filter(|ended| *ended < began)?)))
+        .collect();
     let reached = |r: RunId, k: usize| work::sessions::wrote_into(work, r, k);
     let mut held = Held::default();
     let hold = |held: &mut Held, block: &BlockId, at: Seq| {
@@ -1083,14 +1078,15 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
     // was: a datum a move renamed, or whose name it gave another's, is given again whole. What was filled keeps the
     // name it was filled under; what was put in and handed in is read through the moves, by the name it has now.
     let since = |at: Seq| {
-        (work.readings.iter())
+        (work.readings.since(at, |read| read.at).iter())
             .filter(move |read| at < read.at)
             .map(|read| &read.reading)
     };
     let given_to = |reading: &decide::Reading, block: &BlockId| reading.blocks.values().any(|b| b == block);
     let filled_kept = |block: &BlockId, at: Seq| since(at).all(|r| !r.renames(block) && !given_to(r, block));
     let read_kept = |block: &BlockId, at: Seq| since(at).all(|r| !given_to(r, block));
-    for f in &work.filled {
+    // What was filled since the session last held nothing, read from there on.
+    for f in work.filled.since(top, |f| f.at).iter() {
         let in_it = rounds.iter().any(|(r, k, ..)| *r == f.run && *k == f.round);
         if !in_it || f.at <= top || f.at >= began || !reached(f.run, f.round) {
             continue;
@@ -1123,13 +1119,18 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
     for (r, k, from, ended) in &rounds {
         let into = |p: &&decide::PutIn| p.run == *r && p.at > *from && p.at < *ended && p.at > top;
         if reached(*r, *k) {
-            for p in records.put_in.iter().filter(into).filter(|p| read_kept(&p.block, p.at)) {
+            for p in records
+                .put_in_of(*r)
+                .into_iter()
+                .filter(into)
+                .filter(|p| read_kept(&p.block, p.at))
+            {
                 hold(&mut held, &p.block, p.version);
             }
         }
-        // default: a run with no round counted yet begins at zero.
-        let begun = counted.get(r).copied().unwrap_or(0);
-        let finished = (records.finished.iter()).find(|f| f.run == *r && *k == begun && f.at > *ended);
+        // The run's finish, as the index kept of the records finds it, where this is the run's last round.
+        let begun = records.rounds_of(*r).0;
+        let finished = records.finish_of(*r).filter(|f| *k == begun && f.at > *ended);
         let mut taken = Vec::new();
         if let Some(f) = finished.filter(|f| f.at > top && f.at < began) {
             for w in f.writes.iter().filter(|w| read_kept(&w.block, f.at)) {
@@ -1145,4 +1146,95 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
     // default: no return handed in means an empty `taken`.
     held.taken = last.map(|(_, taken)| taken).unwrap_or_default();
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use work::Why;
+
+    use super::*;
+    use crate::sim::Sim;
+
+    /// A work of a flow of two cells: `talk`, on the line `one`, run by the owner's `request` and writing `said`; and
+    /// `hear`, on the line `two`, run by `said`.
+    fn talking() -> Sim {
+        let flow =
+            "name = \"talking\"\norder = [\"talk\", \"hear\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+        let files = test_support::texts(&[
+            ("lines/one.toml", ""),
+            ("lines/two.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/said.toml", ""),
+        ]);
+        let cell = |title: &str, line: &str, rest: &str| {
+            let head = format!("title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\n");
+            format!("{head}line = \"{line}\"\ntask = \"{title}.\"\n{rest}")
+        };
+        let talk = cell(
+            "Talk",
+            "one",
+            "watches = [\"request\"]\noutputs = [\"said\"]\n\n[kinds]\nrequest = \"latest\"\n",
+        );
+        let hear = cell(
+            "Hear",
+            "two",
+            "watches = [\"said\"]\noutputs = []\n\n[kinds]\nsaid = \"latest\"\n",
+        );
+        let source = flow::Source {
+            flow: flow.to_string(),
+            cells: [("talk".to_string(), talk), ("hear".to_string(), hear)].into(),
+            files,
+        };
+        let compiled = flow::compile(&source, &flow::Has::default()).expect("the flow compiles");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let words = flow::agents::read(&root).expect("the words beside the repository's flows are read");
+        Sim::of(compiled, words)
+    }
+
+    /// The round under way is carried out in its session as it stands, and hands these blocks in.
+    fn carry(sim: &mut Sim, blocks: &[(&str, &str, Option<&str>)]) {
+        let round = sim.round().expect("a round is given");
+        let entered = sim.enter(&round, sim.begins(&round));
+        sim.tries(&round, 1, entered.fills);
+        sim.hands_in(&round, blocks);
+    }
+
+    /// In a new session of the line `one`, two requests, each carried out by `talk` and then `hear`: how many entries
+    /// reading what the session holds as the second request's round of `talk` begins reads.
+    fn held_in_a_new_session(sim: &mut Sim) -> u64 {
+        sim.anew("one", Why::Owner);
+        sim.writes("request", "Say hello.");
+        carry(sim, &[("said", "Hello.", None)]);
+        carry(sim, &[]);
+        sim.writes("request", "Say it again.");
+        let round = sim.round().expect("the talk is given the second request");
+        // default: a round not yet recorded begins at the next place, as `entered` reads it.
+        let began = began_at(&sim.work, round.run, round.number).unwrap_or_else(|| sim.work.tick());
+        let before = decide::entries_read();
+        let held = held(&sim.flow, &sim.work, "one", round.run, began);
+        let read = decide::entries_read() - before;
+        assert!(
+            !held.versions.is_empty(),
+            "the session holds what the first request's round was given and handed in"
+        );
+        carry(sim, &[("said", "Hello again.", None)]);
+        carry(sim, &[]);
+        read
+    }
+
+    // What a session holds is read from the session's start on: the rounds, fills and versions put in since, each run's
+    // rounds and finish through the index kept of the records. So it reads as many entries in a session as long after
+    // four sessions as after two. Fails where it reads every start, round, return or fill of the work, as it did.
+    #[test]
+    fn what_a_session_holds_is_read_from_where_it_began() {
+        let mut sim = talking();
+        let reads: Vec<u64> = (0..4).map(|_| held_in_a_new_session(&mut sim)).collect();
+        assert!(reads[1] > 0, "reading what the session holds reads its rounds");
+        assert_eq!(
+            reads[3], reads[1],
+            "entries read of what a session as long holds, after four sessions and after two"
+        );
+    }
 }
