@@ -1,13 +1,13 @@
 //! What the walk, and the readings the driver takes beside it, give of a work's records as they stood before a place,
 //! read through the index kept of them: the decision, whether the work keeps or comes to the turn, its pauses, where it
-//! ended and what keeps a cell from running, each at every place what the same reading of a copy of the records with
+//! ended, what keeps a cell from running and a cell's line of calls, each at every place what the same reading of a copy of the records with
 //! only the entries before it gives (`Records::before`). Records the index cannot read so, out of order or at fault,
 //! are read through such a copy. The tests compare with the copy themselves, in every build.
 
 use decide::{
-    MergeSettled, Records, Room, TurnWait, comes_to_turn, comes_to_turn_before, decide_before, decide_in, ended_at,
-    ended_at_before, engine_hold, engine_hold_before, entries_read, keeping, keeping_before, keeps_turn,
-    keeps_turn_before, latest_pause, latest_pause_before, pause, pause_before,
+    MergeSettled, Records, Room, TurnWait, calls_line, calls_line_before, comes_to_turn, comes_to_turn_before,
+    decide_before, decide_in, ended_at, ended_at_before, engine_hold, engine_hold_before, entries_read, keeping,
+    keeping_before, keeps_turn, keeps_turn_before, latest_pause, latest_pause_before, pause, pause_before,
 };
 
 use super::*;
@@ -75,6 +75,12 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
         );
     }
     for cell in flow.cells() {
+        assert_eq!(
+            calls_line_before(records, &cell.id, at),
+            calls_line(&copy, &cell.id),
+            "the calls line of {} {what}",
+            cell.id
+        );
         for key in cell.requires.iter().chain(&cell.applies) {
             assert_eq!(
                 keeping_before(flow, records, &cell.id, key, at),

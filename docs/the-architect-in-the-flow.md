@@ -444,6 +444,9 @@ is given are in the data's table above; the page's are in part 2.
     questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
     versions and answers;
   - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
+  - whether every pause made after the engine's own was an architect's (`owner::waits`, `by_architects_alone`), which
+    reads every pause of the work, as the records stand and before a place alike, at each reading of what a work waits
+    on the owner for; a work that never ends gains pauses for good;
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
     nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
