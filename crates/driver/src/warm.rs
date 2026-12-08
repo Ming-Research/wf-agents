@@ -97,11 +97,13 @@ pub fn kept(
     // Whoever reads one work beside the driver reads its rounds and their reports whole.
     let tally = Tally::of_installed(flow, work);
     let mut learned = Learned::default();
-    if let Some(warm) = &policy.warm {
-        learned.catch_up(work, &tally, &*policy.model_of, &warm.shape);
+    if policy.warm_of(item).is_some() {
+        let shape_of = |program: &str| policy.warm.get(program).map(|warm| warm.shape);
+        learned.catch_up(work, &tally, &*policy.model_of, &shape_of);
     }
     let kept = of_records(flow, number, (work, &tally, &learned), item, policy, tally.totals().0);
-    as_of(&kept, keep_warm, accounts, now).cloned().collect()
+    let pin = item.account.as_ref().map(|pin| pin.account.as_str());
+    as_of(&kept, keep_warm, accounts, pin, now).cloned().collect()
 }
 
 /// Each line's session the work of this number keeps warm as its records, its item and the policy say, in the order
@@ -122,7 +124,7 @@ pub fn of_records(
     policy: &Policy,
     spent: f64,
 ) -> Vec<Kept> {
-    let Some(warm) = policy.warm.as_ref() else {
+    let Some(warm) = policy.warm_of(item) else {
         return Vec::new();
     };
     let decision = decide(&flow.flow, &work.records);
@@ -145,20 +147,22 @@ pub fn of_records(
 
 /// Of the sessions a work's records keep warm ([`of_records`]), those kept warm as of `now`: none where `keep_warm`,
 /// the engine's own state, says sessions are not kept warm; none whose last call ran under another account than the
-/// one in use, or under none, and none while none is in use, as the accounts say; and none whose cache has let it go
+/// one the work's item runs under (`pin`: the account it is pinned to, else the one in use), or under none, and none
+/// while there is none, as the accounts say; and none whose cache has let it go
 /// by `now`, which a ping would write again whole, for nothing.
 pub fn as_of<'a>(
     kept: &'a [Kept],
     keep_warm: bool,
     accounts: &'a Accounts,
+    pin: Option<&'a str>,
     now: Time,
 ) -> impl Iterator<Item = &'a Kept> {
     (kept.iter())
         .filter(move |_| keep_warm)
         .filter(move |kept| {
             accounts
-                .in_use()
-                .is_some_and(|in_use| kept.account.as_deref() == Some(in_use))
+                .of_item(pin)
+                .is_some_and(|account| kept.account.as_deref() == Some(account))
         })
         .filter(move |kept| now < kept.life)
 }
@@ -214,7 +218,7 @@ fn next(
     line: &str,
     policy: &Policy,
 ) -> Option<Kept> {
-    let warm = policy.warm.as_ref()?;
+    let warm = policy.warm_of(item)?;
     let session = tally.number_at(line, work.tick());
     // The session's latest round that called the model, by the place it ended, as the tally keeps them. A round whose
     // cost is not known may have called it, and its session is kept warm.

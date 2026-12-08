@@ -365,6 +365,7 @@ impl Refresh {
         cells.protecting.set(Protecting {
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
+            hold: Some(beside.asks.hold.clone()),
             tree: declaration.tree.clone(),
             judging: Some(Judging(self.inputs.clone())),
         });
@@ -588,6 +589,7 @@ mod tests {
             protecting: Swap::new(Protecting {
                 paths: vec!["old/".to_string()],
                 words: None,
+                hold: None,
                 tree: "old-tree/".to_string(),
                 judging: None,
             }),

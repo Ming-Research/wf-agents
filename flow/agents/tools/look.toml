@@ -213,7 +213,8 @@ earlier = "({count} earlier not given: ask `{ask}`.)"
 # `earlier` where any come before the page, its `{ask}` asking with `before` the time of the page's oldest. Each entry
 # `{what}` at `{at}`, by `{by}`, with `why` where a reason was given. `{what}` is one of the `course_` texts: `{block}`
 # a block written, `{cell}` the cell let go on, `{title}`, `{level}`, `{tag}` and `{item}` what a change of the item
-# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`.
+# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`, and `{account}` and `{program}` the
+# account it was pinned to and the agents' program the account was added for.
 course = "Course, {count} entries:"
 entry = "- {at}: {what}, by {by}{why}"
 course_added = "added"
@@ -233,6 +234,10 @@ course_main = "made {item} drawn under it"
 course_tagged = "tagged {tag}"
 course_untagged = "untagged {tag}"
 course_continues = "made to continue {continues}"
+course_account = "pinned to the account {account} of {program}"
+course_no_account = "made to run under the account in use"
+course_holds = "made to stop before the check that precedes the merge"
+course_holds_not = "made to stop before the check that precedes the merge no longer"
 branch = "the branch {name}"
 pull = "PR{number}"
 # The pull request and the files the work changed.

@@ -9,7 +9,8 @@ An account is a name the owner gives and a token kept in the macOS login keychai
 - rejected: an agent proposed keeping a login in the macOS keychain by the program's own setting; the owner rejected it, because the file is simplest and needs no keychain authorisation, and a keychain token is no better kept from an agent, no flow rule refusing its `security` command.
 
 ### decision an-account-belongs-to-the-program-it-was-added-for
-An account is added for the agents' program the engine runs, and the engine uses only that program's accounts; a name is one account's, whichever program it was added for.
+An account is added for one agents' program: work pinned to no account runs under the accounts of the program the engine runs, an item pinned to one under it with its program; a name is one account's.
+- replaced: The engine using only the accounts of the program it runs, for every work, was on main; the owner changed it, because comparing two models means two identical items each pinned to an account, and the accounts belong to two programs.
 - rejected: an agent proposed that accounts stay unnamed by program, the Settings page only saying that the account in use carries over; the owner rejected it, because the gap is then not ended at its root, and switching back finds the old accounts when they are told apart.
 
 ### decision no-default-credential

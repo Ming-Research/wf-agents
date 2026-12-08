@@ -25,3 +25,7 @@ A cancel is refused while a round of a cell that ends the work is under way or a
 A work is ended as merged outside the engine only where the host says its pull request merged into main, and while no round of a cell that ends it is under way and it has not ended.
 - replaced: Refusing it whenever the last cell had a run not abandoned was on main; the owner changed it, because that is wider than a merge under way: a work whose merge failed and waits for the owner could not be ended as merged outside the engine.
 - rejected: an agent proposed holding the request and asking GitHub again by itself for a few minutes; the owner rejected it, because the retries cannot be seen on the chart, the command may be cut by the command line's time limit, and it is a second way beside the engine's recorded waits.
+
+### decision an-items-pinned-account-and-hold-before-its-merge-are-set-by-the-command-line-alone
+An item's pinned account and its hold before its merge are set by the command line, which the overseer runs; the page shows them, and the owner lets a held work merge by answering its question.
+- rejected: an agent proposed a control on the item's card to set and clear the account and the hold; the owner rejected it, because it costs a new control and a list of accounts on the card for something used only now and then.

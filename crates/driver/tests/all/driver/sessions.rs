@@ -287,7 +287,7 @@ fn policy(model: &str) -> Policy {
         compact_at: Box::new(|_, _| Some(COMPACT_AT)),
         model: Box::new(move |_, _| Some(model.clone())),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     }
 }
 
@@ -1339,6 +1339,51 @@ fn a_line_whose_session_another_program_made_begins_a_new_session_and_that_sessi
     assert!(pings(&s, &todos).is_empty(), "{todos:?}");
 }
 
+// A session is kept warm as the program its item runs with says, the account an item is pinned to deciding it, and not
+// as the program the installation names: where the item's program keeps a cache the session is kept warm though the
+// program in use keeps none, and where it keeps none the session is not, though the program in use keeps one. Fails
+// where the policy of keeping warm is the program in use's alone. Milliseconds, in memory.
+#[test]
+fn a_session_is_kept_warm_as_the_program_its_item_runs_with_says_and_not_the_one_in_use() {
+    let (s, _) = waiting(warm("opus"));
+    let held = s.driver.work(s.work).expect("the work");
+    let pinned = |program: &str| {
+        let mut item = held.item.clone();
+        item.account = Some(store::Pin {
+            account: "pinned".to_string(),
+            program: program.to_string(),
+        });
+        item
+    };
+    // The work's rounds read whole, as whoever reads one work beside the driver reads them; no price is learned, and
+    // the work has spent nothing that a budget would hold.
+    let tally = driver::history::Tally::of_installed(held.flow, held.work);
+    let learned = driver::prices::Learned::default();
+    let kept = |policy: &Policy, item: &store::Item| {
+        driver::warm::of_records(held.flow, s.work, (held.work, &tally, &learned), item, policy, 0.0).len()
+    };
+    let in_use_keeps_none = Policy {
+        program: "other".to_string(),
+        warm: [("claude".to_string(), hour())].into(),
+        ..policy("opus")
+    };
+    assert_eq!(
+        kept(&in_use_keeps_none, &pinned("claude")),
+        1,
+        "its item runs with the program that keeps a cache"
+    );
+    let in_use_keeps_one = Policy {
+        program: "other".to_string(),
+        warm: [("other".to_string(), hour())].into(),
+        ..policy("opus")
+    };
+    assert_eq!(
+        kept(&in_use_keeps_one, &pinned("claude")),
+        0,
+        "its item runs with a program that keeps none"
+    );
+}
+
 /// The policy where every round runs on one model, whose carriers say, each time they are asked of a line and of the
 /// session of it the line's next round runs in, what `changed` says: whether a new session of the line would begin with
 /// another system prompt or form of return than that session began with.
@@ -1747,7 +1792,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         model_of: Box::new(|_, model| model.to_string()),
         compact_at: Box::new(|_, _| None),
         changed: None,
-        warm: None,
+        warm: Default::default(),
         model: Box::new(|item, _| {
             let model = if item.level.as_deref() == Some("2") {
                 "sonnet"
@@ -1916,18 +1961,24 @@ fn a_never_ending_works_run_the_guard_stops_twice_is_abandoned_and_the_third_in_
     );
 }
 
+/// How a program that keeps a session an hour in its cache has it pinged: 55 minutes after its last call, at most twice
+/// in a wait, and a work may spend what it likes.
+fn hour() -> driver::Warm {
+    driver::Warm {
+        life_ms: 3_600_000,
+        after_ms: 3_300_000,
+        unmeasured_pings: 2,
+        shape: SHAPE,
+        budget: None,
+    }
+}
+
 /// The policy where every round runs on this model, and a line that waits has its session pinged 55 minutes after its
 /// last call, of an hour the cache keeps it, at most twice in a wait; sessions are kept warm, and a work may spend what
 /// it likes.
 fn warm(model: &str) -> Policy {
     Policy {
-        warm: Some(driver::Warm {
-            life_ms: 3_600_000,
-            after_ms: 3_300_000,
-            unmeasured_pings: 2,
-            shape: SHAPE,
-            budget: None,
-        }),
+        warm: [("claude".to_string(), hour())].into(),
         ..policy(model)
     }
 }
@@ -1935,7 +1986,7 @@ fn warm(model: &str) -> Policy {
 /// The policy of [`warm`] with this much of what a work may spend.
 fn warm_within(model: &str, budget: Option<Budget>) -> Policy {
     let mut policy = warm(model);
-    (policy.warm.as_mut().expect("the sessions are kept warm")).budget = budget;
+    (policy.warm.get_mut("claude").expect("the sessions are kept warm")).budget = budget;
     policy
 }
 

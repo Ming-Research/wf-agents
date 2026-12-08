@@ -944,7 +944,7 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
         compact_at: Box::new(|_, _| None),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     };
     let (mut driver, _) = Driver::open(
         Box::new(store),

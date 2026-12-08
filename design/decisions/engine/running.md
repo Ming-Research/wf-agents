@@ -20,11 +20,13 @@ The engine runs the flows its program carries, built in from the source the prog
 - rejected: an agent proposed that the program carry its commit and the start script take the flow files from that commit; the owner rejected it, because program and flows would stay two things matched by a number, kept by a script outside the repository.
 
 ### decision agents-run-by-their-programs-print-mode
-An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line and `codex exec` for Codex's.
+An agent's round is one run of the print mode of the agents' program its account was added for: `claude -p` for Claude Code's command line and `codex exec` for Codex's.
+- replaced: A round running the print mode of the one program the installation names, for every work, was on main; the owner changed it, because a round of an item pinned to an account of another program runs with that program, to compare models.
 - rejected: an agent proposed running the agents through the Claude Agent SDK; the owner rejected it, because with a print mode he can switch accounts in the terminal or move to another program, since many programs have one, and the SDK showed no advantage that a print mode lacks.
 
 ### decision the-agents-program-is-reached-through-one-interface
-The carrier reaches the agents' program only through the interface of `crates/program`; each program is a crate of its own, the binary registers them, and the installation names the one in use.
+The carrier reaches the agents' program only through the interface of `crates/program`; each program is a crate of its own, the binary registers them, and a round runs with its account's program.
+- replaced: The installation naming the one program in use for every round was on main; the owner changed it, because a pinned item runs with the program of its account, and the installation's program is the one only work pinned to none uses.
 - rejected: an agent proposed the interface and Claude's implementation as two modules of the carrier's crate, with no crate of their own; the owner rejected it, because the compiler would then no longer keep the carrier from calling Claude's details directly.
 - rejected: an agent proposed each level naming its own program and model; the owner rejected it, because no concrete problem it solves could be named.
 

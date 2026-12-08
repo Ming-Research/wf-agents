@@ -544,6 +544,8 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 }
                 Ok(item.continues != *continues)
             }
+            ItemChange::Account(account) => Ok(item.account != *account),
+            ItemChange::HoldsBeforeMerge(holds) => Ok(item.holds_before_merge != *holds),
         },
     }
 }

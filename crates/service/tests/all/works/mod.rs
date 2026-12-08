@@ -890,15 +890,16 @@ const MODEL: &str = "the model";
 /// The account the owner takes where the agents' sessions are kept warm.
 const ACCOUNT: &str = "work";
 
-/// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with.
-fn ran_on(account: Option<String>) -> RanOn {
+/// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with: the program
+/// the account was added for, where that is not the program in use, which is `claude`.
+fn ran_on(account: Option<&service::Account>) -> RanOn {
     RanOn {
-        program: "claude".to_string(),
+        program: (account.and_then(|account| account.program.clone())).unwrap_or_else(|| "claude".to_string()),
         level: "1".to_string(),
         model: MODEL.to_string(),
         effort: None,
         directory: None,
-        account,
+        account: account.map(|account| account.name.clone()),
     }
 }
 
@@ -912,9 +913,7 @@ struct Warm {
 
 impl Rounds for Warm {
     fn give(&self, round: Round, reply: RoundReply) {
-        reply
-            .teller()
-            .ran_on(1, ran_on(round.account.as_ref().map(|account| account.name.clone())));
+        reply.teller().ran_on(1, ran_on(round.account.as_ref()));
         self.recording.give(round, reply);
     }
 
@@ -934,17 +933,23 @@ impl Rounds for Warm {
             compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some(MODEL.to_string())),
             changed: None,
-            warm: Some(driver::Warm {
-                life_ms: 3_600_000,
-                after_ms: 3_300_000,
-                unmeasured_pings: 2,
-                shape: driver::prices::Shape {
-                    written: 2.0,
-                    output: Some(5.0),
-                    read_most: 0.1,
-                },
-                budget: None,
-            }),
+            // Both programs the tests name keep a session an hour in their cache.
+            warm: ["claude", "codex"]
+                .map(|program| {
+                    let warm = driver::Warm {
+                        life_ms: 3_600_000,
+                        after_ms: 3_300_000,
+                        unmeasured_pings: 2,
+                        shape: driver::prices::Shape {
+                            written: 2.0,
+                            output: Some(5.0),
+                            read_most: 0.1,
+                        },
+                        budget: None,
+                    };
+                    (program.to_string(), warm)
+                })
+                .into(),
         })
     }
 

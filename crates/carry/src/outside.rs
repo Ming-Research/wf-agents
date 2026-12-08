@@ -83,18 +83,23 @@ impl Check {
         let levels = settings.levels()?;
         let cheapest =
             (levels.levels().first()).ok_or_else(|| "agents.levels: there is at least one level".to_string())?;
-        let model = (settings.program().models.get(&cheapest.name))
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "agents.programs.{}.models: level {:?} has no model",
-                    settings.agents.program, cheapest.name
-                )
-            })?;
+        let table = (settings.program_named(program.name())).ok_or_else(|| {
+            format!(
+                "agents.programs.{}: the settings give the program no table",
+                program.name()
+            )
+        })?;
+        let model = (table.models.get(&cheapest.name)).cloned().ok_or_else(|| {
+            format!(
+                "agents.programs.{}.models: level {:?} has no model",
+                program.name(),
+                cheapest.name
+            )
+        })?;
         Ok(Check {
             network: Arc::new(failure::Look(program.clone())),
             program,
-            command: settings.program().command.clone(),
+            command: table.command.clone(),
             agents: settings.agents.clone(),
             data: data.to_path_buf(),
             engine: crate::programs::engine().to_vec(),
@@ -286,6 +291,65 @@ impl Check {
     }
 }
 
+/// The checks of the outside of every agents' program the settings name, by the program's name: a check under an
+/// account is the check of the program the account was added for, the one in use where it names none.
+pub struct Checks {
+    in_use: String,
+    by_program: BTreeMap<String, Check>,
+}
+
+impl Checks {
+    /// The check of each program, `in_use` being the name of the one the installation names.
+    pub fn new(in_use: &str, by_program: BTreeMap<String, Check>) -> Checks {
+        Checks {
+            in_use: in_use.to_string(),
+            by_program,
+        }
+    }
+
+    /// The check of the program of this name, or the one in use where none is named; none where it has none.
+    fn of(&self, program: Option<&str>) -> Option<&Check> {
+        // default: a check of no program named is the one of the program in use.
+        self.by_program.get(program.unwrap_or(&self.in_use))
+    }
+}
+
+impl Outside for Checks {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        let program = account.as_ref().and_then(|account| account.program.clone());
+        match self.of(program.as_deref()) {
+            Some(check) => check.check(account),
+            None => {
+                // default: the program of no name is the program in use, whose check is the one that is not there.
+                let named = program.unwrap_or_else(|| self.in_use.clone());
+                Box::pin(async move {
+                    Check::cannot(format!(
+                        "the settings give the agents' program {named} no table, so no check is made under its account"
+                    ))
+                })
+            }
+        }
+    }
+
+    fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        match self.of(None) {
+            Some(check) => check.check_token(token),
+            None => {
+                Box::pin(async { Check::cannot("the settings give the agents' program in use no table".to_string()) })
+            }
+        }
+    }
+
+    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        match self.of(None) {
+            Some(check) => check.check_login(account),
+            None => {
+                Box::pin(async { Check::cannot("the settings give the agents' program in use no table".to_string()) })
+            }
+        }
+    }
+}
+
 impl Outside for Check {
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(self.under(account))
@@ -314,6 +378,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind: store::AccountKind::Token,
+            program: None,
         }
     }
 
@@ -437,6 +502,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind: store::AccountKind::Login,
+            program: None,
         }
     }
 

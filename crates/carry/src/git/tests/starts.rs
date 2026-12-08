@@ -306,6 +306,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
         words: Some(crate::acts::beside().asks.protected),
+        hold: None,
         tree: "design/".to_string(),
         judging: None,
     };
@@ -322,6 +323,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
         reviewed: None,
         protecting: &protecting,
         work: &work,
+        holds: false,
         tree: &tree,
     };
     let mut stop = crate::held::Stop::never();

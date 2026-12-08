@@ -704,7 +704,11 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             Some(model),
             "level {level}"
         );
-        assert_eq!(settings.compact_at(level), Ok(at), "level {level}");
+        assert_eq!(
+            settings.compact_at(&settings.agents.program, level),
+            Ok(at),
+            "level {level}"
+        );
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

@@ -64,7 +64,7 @@ use crate::programs::Git;
 use crate::protected;
 use crate::settings::Project;
 
-use flow::agents::{AskProtected, fill};
+use flow::agents::{AskHold, AskProtected, fill};
 
 /// The acts' words, and those of the check, as `flow::agents` reads them.
 pub use flow::agents::{Acts as Words, Check as CheckWords, CheckValues, Deliver};
@@ -123,14 +123,20 @@ pub struct Checked {
     /// What the engine asks the owner of the work's change under the paths the project protects, where it asks
     /// anything ([`crate::protected`]).
     pub asks: Option<Question>,
+    /// The question the engine asks of the work whose item holds before its merge, where the check asks it: the check
+    /// goes no further, and hands in nothing but this ([`crate::hold`]).
+    pub hold: Option<Question>,
 }
 
 /// What the project's declaration gives the acts: the paths the project protects, the words of the question the engine
-/// asks of a change to them, and the directory of its design tree. None protected where the acts were not told of any.
+/// asks of a change to them, and the directory of its design tree; and, beside them, the words of the question the
+/// engine asks of a work whose item holds before its merge ([`crate::hold`]). None protected where the acts were not
+/// told of any.
 #[derive(Clone, Debug, Default)]
 pub struct Protecting {
     pub paths: Vec<String>,
     pub words: Option<AskProtected>,
+    pub hold: Option<AskHold>,
     pub tree: String,
     /// What says whether the engine can use the declaration a work's change leaves; none where the acts were not told.
     pub judging: Option<crate::refresh::Judging>,
@@ -559,6 +565,7 @@ impl<H: Host> Inner<H> {
                     reviewed: reviewed.as_deref(),
                     protecting: &protecting,
                     work: &round.kept,
+                    holds: round.item.holds_before_merge,
                     tree: &words.tree,
                 };
                 let asking = Asking::Round(round.run, round.number);
@@ -594,6 +601,14 @@ impl<H: Host> Inner<H> {
                         // names, and the host's verdict may have taken long: the configuration is refused again first.
                         git::configuration(project, &place).await?;
                         looking.tell(&place, teller, false).await?;
+                        // The question of the hold is all a check that asks it hands in: nothing it found of the
+                        // work, and no cell of an agent to deal with it.
+                        if let Some(hold) = checked.hold {
+                            return Ok(Done::HandsIn(Box::new(Came {
+                                engine: vec![hold],
+                                ..Came::hands_in(Vec::new())
+                            })));
+                        }
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
                         // A check that holds the work waits for main to move: the work waits for main, not the owner.
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
@@ -900,6 +915,8 @@ pub(crate) struct Gate<'a> {
     pub(crate) reviewed: Option<&'a [Option<String>]>,
     pub(crate) protecting: &'a Protecting,
     pub(crate) work: &'a Work,
+    /// Whether the work's item holds before its merge, which the check waits for the owner's yes for ([`crate::hold`]).
+    pub(crate) holds: bool,
     /// The tree's rules, which the files of the design tree are held to.
     pub(crate) tree: &'a flow::agents::Tree,
 }
@@ -964,6 +981,7 @@ pub(crate) async fn check(
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            hold: None,
         };
         let tree = match merged_tree(project, &main, &head, words).await? {
             Ok(tree) => tree,
@@ -998,6 +1016,7 @@ pub(crate) async fn check(
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
+        hold: None,
     };
     // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
     // asked while it does, nor where it cannot be looked at.
@@ -1026,6 +1045,13 @@ pub(crate) async fn check(
                 &[("question", &ask.name), ("files", &files.join("\n"))],
             );
             checked.failed = Some(failed);
+            return Ok(Some(checked));
+        }
+    }
+    // A work whose item holds before its merge waits for the owner's yes before the host is asked.
+    if let Some(words) = &gate.protecting.hold {
+        checked.hold = crate::hold::asking(gate.work, words, gate.holds);
+        if checked.hold.is_some() {
             return Ok(Some(checked));
         }
     }
@@ -1494,6 +1520,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            hold: None,
         }
     }
 
@@ -1800,6 +1827,7 @@ pub(crate) mod tests {
             reviewed: None,
             protecting: &protecting,
             work: &work,
+            holds: false,
             tree: &tree,
         };
         check(
@@ -1839,6 +1867,7 @@ pub(crate) mod tests {
             reviewed: Some(reviewed),
             protecting: &protecting,
             work: &work,
+            holds: false,
             tree: &words.tree,
         };
         let checked = check(
@@ -1955,6 +1984,7 @@ pub(crate) mod tests {
         Protecting {
             paths: paths.iter().map(|p| p.to_string()).collect(),
             words: Some(beside.asks.protected),
+            hold: Some(beside.asks.hold),
             tree: "design/".to_string(),
             judging: None,
         }
@@ -1963,6 +1993,16 @@ pub(crate) mod tests {
     /// Checks the work with the host, which must give a verdict where it is asked, holding a change to the protected
     /// paths to what the owner answered in the work, and its head to nothing.
     async fn check_held(repo: &Repo, host: &impl Host, protecting: &Protecting, work: &Work) -> Checked {
+        check_holding(repo, host, protecting, (work, false)).await
+    }
+
+    /// As [`check_held`], for a work whose item holds before its merge where `holds` says so.
+    async fn check_holding(
+        repo: &Repo,
+        host: &impl Host,
+        protecting: &Protecting,
+        (work, holds): (&Work, bool),
+    ) -> Checked {
         let place = repo.place(WORK);
         let tree = words().tree;
         let mut looking = Looking::nothing();
@@ -1972,6 +2012,7 @@ pub(crate) mod tests {
             reviewed: None,
             protecting,
             work,
+            holds,
             tree: &tree,
         };
         let (repository, mut stop) = (Mutex::new(()), Stop::never());
@@ -2150,6 +2191,36 @@ pub(crate) mod tests {
         let checked = check_held(&repo, &host, &protecting, &work).await;
         assert_eq!(checked.failed, None, "{checked:?}");
         assert!(matches!(&checked.asks, Some(Question::Withdrawn { .. })), "{checked:?}");
+    }
+
+    // A work whose item holds before its merge is asked about at the check, before the host is asked for anything but
+    // main, and fails nothing: the check hands in the question alone. Asked once, it is not asked again, and the check
+    // goes on to the host; an item that does not hold asks nothing. Fails where the host is asked, the check fails the
+    // work, or a second ask is made.
+    #[tokio::test]
+    async fn the_check_of_a_work_whose_item_holds_asks_the_owner_once_before_the_host() {
+        let repo = Repo::new("true");
+        let (_, main) = changing_a_protected_file(&repo).await;
+        let protecting = protecting(&["flow/"]);
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let checked = check_holding(&repo, &host, &protecting, (&Work::default(), true)).await;
+        assert_eq!(checked.failed, None, "{checked:?}");
+        assert!(
+            matches!(&checked.hold, Some(Question::Asked { name, waits: true, .. }) if name == "hold_before_merge"),
+            "{checked:?}"
+        );
+        assert!(!checked.made, "{checked:?}");
+        assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
+        // Asked, answered or not, the check goes on to the host.
+        let work = crate::protected::tests::asked_with(checked.hold.clone().unwrap(), None);
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let checked = check_holding(&repo, &host, &protecting, (&work, true)).await;
+        assert_eq!((&checked.failed, &checked.hold), (&None, &None), "{checked:?}");
+        assert!(checked.made, "{checked:?}");
+        // An item that does not hold is not asked.
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let checked = check_holding(&repo, &host, &protecting, (&Work::default(), false)).await;
+        assert_eq!(checked.hold, None, "{checked:?}");
     }
 
     #[tokio::test]
@@ -2581,6 +2652,7 @@ pub(crate) mod tests {
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                hold: None,
             }
         );
         assert_eq!(

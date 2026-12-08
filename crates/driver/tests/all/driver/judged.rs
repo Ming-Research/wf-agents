@@ -21,7 +21,7 @@ fn policy() -> driver::Policy {
         compact_at: Box::new(|_, _| None),
         model: Box::new(|_, _| Some(on().model)),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     }
 }
 

@@ -7,6 +7,7 @@
 //! program whose sign-in is a file, the program's own, are not here: each is a login directory ([`crate::account::Logins`]),
 //! and it is let go of with the account through the same [`Tokens`].
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
@@ -42,6 +43,9 @@ pub struct Keychain {
     /// The login directories of the accounts the program is signed in in, where it has accounts of that kind; they are
     /// let go of with the account, as a token is.
     logins: Option<Arc<Logins>>,
+    /// The login directories of the accounts of each program that has accounts of that kind, by the program's name,
+    /// which an account added for a program other than the one in use is run in: an item may be pinned to it.
+    logins_of: BTreeMap<String, Arc<Logins>>,
     /// Whether the program says the usage of an account.
     usage_reported: bool,
     /// How long the program is given to answer, [`WAIT`] but in a test.
@@ -58,6 +62,7 @@ impl Keychain {
             adding,
             life_ms,
             logins: None,
+            logins_of: BTreeMap::new(),
             usage_reported: true,
             wait: WAIT,
         }
@@ -73,6 +78,15 @@ impl Keychain {
     /// This keychain, the accounts also being the login directories these keep.
     pub fn with_logins(mut self, logins: Option<Arc<Logins>>) -> Keychain {
         self.logins = logins;
+        self
+    }
+
+    /// This keychain, the accounts of the program of this name being run in these login directories, where it has
+    /// accounts of that kind.
+    pub fn with_logins_of(mut self, program: &str, logins: Option<Arc<Logins>>) -> Keychain {
+        if let Some(logins) = logins {
+            self.logins_of.insert(program.to_string(), logins);
+        }
         self
     }
 
@@ -286,6 +300,18 @@ impl Tokens for Keychain {
             Some(logins) => logins.enter(name),
             None => Err(format!(
                 "the agents' program has no login accounts, so {name} cannot be one"
+            )),
+        }
+    }
+
+    fn enter_login_of(&self, name: &str, program: Option<&str>) -> Result<Login, String> {
+        let Some(program) = program else {
+            return self.enter_login(name);
+        };
+        match self.logins_of.get(program) {
+            Some(logins) => logins.enter(name),
+            None => Err(format!(
+                "the agents' program {program} has no login accounts, so {name} cannot be one"
             )),
         }
     }
@@ -617,5 +643,30 @@ esac
         assert!(plain.usage_reported());
         assert!(plain.enter_login("plan").is_err());
         assert!(plain.prepare_login("plan").is_err());
+    }
+
+    // Each takes a few milliseconds: a shell script that is not run. An account of a login directory added for a program
+    // other than the one in use is run in the login directory of its own program: where the program in use has no
+    // logins, the account named for Codex is entered through Codex's, and one named for a program with none, or for a
+    // program the keychain was not given, is refused naming it. Fails where such an account cannot be entered, or is
+    // entered through the program in use.
+    #[test]
+    fn an_account_of_a_login_directory_added_for_another_program_is_run_in_that_programs_login_directory() {
+        let (dir, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let codex: std::sync::Arc<dyn program::Program> = std::sync::Arc::new(codex::Codex);
+        let logins = Logins::new(data.path(), &codex, "codex").expect("codex has logins");
+        logins.prepare("plan").expect("its directory is made");
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "make".into(), None)
+            .with_logins_of("codex", Some(logins));
+        assert!(keychain.enter_login_of("plan", Some("codex")).is_ok());
+        let none = keychain
+            .enter_login_of("plan", None)
+            .expect_err("the program in use has none");
+        assert!(none.contains("has no login accounts"), "{none}");
+        let claude = keychain
+            .enter_login_of("plan", Some("claude"))
+            .expect_err("claude has none");
+        assert!(claude.contains("claude has no login accounts"), "{claude}");
     }
 }

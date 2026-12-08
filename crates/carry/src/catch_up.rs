@@ -425,6 +425,7 @@ mod tests {
             reviewed: Some(&seen),
             protecting: &protecting,
             work: &work,
+            holds: false,
             tree: &tree,
         };
         let checked = crate::acts::check(

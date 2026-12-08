@@ -34,7 +34,6 @@ struct Expected {
     in_use: Option<String>,
     moves: Vec<(u64, Option<String>, String, Option<u64>)>,
     taken_at: Option<u64>,
-    kinds: BTreeMap<String, AccountKind>,
 }
 
 fn expected(records: &[AccountRecord], program: &str) -> Expected {
@@ -53,7 +52,6 @@ fn expected(records: &[AccountRecord], program: &str) -> Expected {
                 let kind = r.kind.expect("an added row says its kind");
                 out.live.retain(|(n, _, _)| *n != r.name);
                 out.live.push((r.name.clone(), r.at.0, kind));
-                out.kinds.insert(r.name.clone(), kind);
             }
             AccountAct::Removed => {
                 out.live.retain(|(n, _, _)| *n != r.name);
@@ -76,6 +74,16 @@ fn expected(records: &[AccountRecord], program: &str) -> Expected {
     out.moves.reverse();
     out.in_use = takes.last().cloned();
     out
+}
+
+/// The kind each name was added with, the latest time it was, for whichever program it was added: an item may be pinned
+/// to an account of any program, so its credential is known whichever the engine runs.
+fn kinds(records: &[AccountRecord]) -> BTreeMap<String, AccountKind> {
+    let mut kinds = BTreeMap::new();
+    for r in records.iter().filter(|r| r.what == AccountAct::Added) {
+        kinds.insert(r.name.clone(), r.kind.expect("an added row says its kind"));
+    }
+    kinds
 }
 
 /// The program of the account of each name that is added and not removed since, of whichever program.
@@ -213,7 +221,7 @@ fn the_accounts_of_each_program_are_those_the_rule_of_the_records_gives_over_his
                 );
                 assert_eq!(
                     accounts.kind_of(name),
-                    want.kinds.get(name).copied(),
+                    kinds(&records).get(name).copied(),
                     "kind of {name}: {context}"
                 );
                 assert_eq!(

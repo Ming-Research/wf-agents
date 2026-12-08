@@ -105,6 +105,15 @@ impl Continues {
     }
 }
 
+/// The account an item is pinned to: its name, and the agents' program it was added for, which the rounds of the item's
+/// work run with. The driver keeps the program as the item is pinned, so that what runs the work reads it of the item
+/// alone; an account pinned to is not removed while the item's work has not ended, so it is the account's program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub account: String,
+    pub program: String,
+}
+
 /// A thing to be done, as it stands: what it was added as, with each change made to it since, in turn. What it stands
 /// as is worked out of those by [`Item::new`] and [`Item::changed`] alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +138,11 @@ pub struct Item {
     /// What it continues: the latest it was given, or the one it was added with; none where it continues nothing and
     /// its work starts from the head of main.
     pub continues: Option<Continues>,
+    /// The account every round, keep-warm ping and fork of its work runs under: the latest it was pinned to; none where
+    /// it is pinned to none, and its work runs under the account in use.
+    pub account: Option<Pin>,
+    /// Whether its work stops before the check that precedes the merge, until the owner lets it merge.
+    pub holds_before_merge: bool,
     /// What it was as it was added.
     pub first: First,
     /// Each change made to it since it was added, in the order they were made, read by [`Item::changes()`]. Only
@@ -195,6 +209,11 @@ pub enum ItemChange {
     Untagged(String),
     /// It comes to continue this, or, with none, to continue nothing.
     Continues(Option<Continues>),
+    /// Its work's rounds come to run under this account, or, with none, under the account in use.
+    Account(Option<Pin>),
+    /// Its work comes to stop, or comes no more to stop, before the check that precedes the merge, until the owner lets
+    /// it merge.
+    HoldsBeforeMerge(bool),
 }
 
 impl Item {
@@ -209,6 +228,8 @@ impl Item {
             depends_on: first.depends_on.clone(),
             tags: first.tags.clone(),
             continues: first.continues.clone(),
+            account: None,
+            holds_before_merge: false,
             first,
             changes: Vec::new(),
             by_time: Vec::new(),
@@ -263,7 +284,21 @@ impl Item {
             }
             ItemChange::Untagged(tag) => self.tags.retain(|kept| kept != tag),
             ItemChange::Continues(continues) => self.continues.clone_from(continues),
+            ItemChange::Account(account) => self.account.clone_from(account),
+            ItemChange::HoldsBeforeMerge(holds) => self.holds_before_merge = *holds,
         }
+    }
+
+    /// The account its work was pinned to at this time: the latest change made by then that pinned it or took the pin
+    /// away says it; none where none was made, and the item was pinned to none.
+    pub fn pin_at(&self, at: Time) -> Option<&str> {
+        (self.changes.iter().rev())
+            .filter(|change| change.at <= at)
+            .find_map(|change| match &change.what {
+                ItemChange::Account(pin) => Some(pin.as_ref().map(|pin| pin.account.as_str())),
+                _ => None,
+            })
+            .flatten()
     }
 
     /// When each of its dependencies was made, by the item it depends on: as it was added, or as it last came to

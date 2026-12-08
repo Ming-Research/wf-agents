@@ -169,7 +169,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
         format!(
             "{given:?} is no change: {why}. A change is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT, \
              level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, \
-             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL and reopen"
+             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, account=ACCOUNT, no-account, \
+             hold-before-merge, no-hold-before-merge, cancel, merged-outside=PULL and reopen"
         )
     };
     let mut changes = Vec::new();
@@ -243,6 +244,22 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             "no-longer-continues" => {
                 none(&value)?;
                 ChangeAsked::Continues { item, continues: None }
+            }
+            "account" => ChangeAsked::Account {
+                item,
+                account: Some(text(value)?),
+            },
+            "no-account" => {
+                none(&value)?;
+                ChangeAsked::Account { item, account: None }
+            }
+            "hold-before-merge" => {
+                none(&value)?;
+                ChangeAsked::HoldsBeforeMerge { item, holds: true }
+            }
+            "no-hold-before-merge" => {
+                none(&value)?;
+                ChangeAsked::HoldsBeforeMerge { item, holds: false }
             }
             "cancel" => {
                 none(&value)?;
@@ -656,6 +673,47 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
             }
             (ChangeAsked::Continues { item, continues: None }, false) => {
                 format!("{item} continued nothing already.", item = item_number(*item))
+            }
+            (
+                ChangeAsked::Account {
+                    item,
+                    account: Some(account),
+                },
+                true,
+            ) => format!(
+                "{item} is pinned to the account {account}: every round of its work, its keep-warm pings and its forks run under it and the program it was added for, and wait for it alone at its usage limit.",
+                item = item_number(*item)
+            ),
+            (
+                ChangeAsked::Account {
+                    item,
+                    account: Some(account),
+                },
+                false,
+            ) => format!(
+                "{item} was pinned to the account {account} already.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::Account { item, account: None }, true) => format!(
+                "{item} is pinned to no account: its work runs under the account in use from now on.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::Account { item, account: None }, false) => {
+                format!("{item} was pinned to no account already.", item = item_number(*item))
+            }
+            (ChangeAsked::HoldsBeforeMerge { item, holds: true }, true) => format!(
+                "{item} holds its work before its merge: once everything before the check has passed, the work waits for your answer to the question it asks, and cancelling the item merges nothing.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::HoldsBeforeMerge { item, holds: true }, false) => {
+                format!("{item} held its work before its merge already.", item = item_number(*item))
+            }
+            (ChangeAsked::HoldsBeforeMerge { item, holds: false }, true) => format!(
+                "{item} no longer holds its work before its merge; a question it asked already stays until it is answered.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::HoldsBeforeMerge { item, holds: false }, false) => {
+                format!("{item} did not hold its work before its merge already.", item = item_number(*item))
             }
             (ChangeAsked::Cancel { item }, _) => format!("{item} is cancelled.", item = item_number(*item)),
             (ChangeAsked::MergedOutside { item, pull }, _) => format!(
@@ -1109,6 +1167,46 @@ mod tests {
             "3:continue-pull=x",
             "3:continue-pull",
             "3:no-longer-continues=x",
+        ] {
+            let refused = changes(&[wrong.to_string()]).expect_err(wrong);
+            assert!(
+                refused.contains("A change is ITEM:KIND or ITEM:KIND=VALUE"),
+                "{refused}"
+            );
+        }
+    }
+
+    // The account an item runs under, and whether it stops before its merge, are changed by four kinds; the two that take
+    // no value refuse one, and the one that takes an account refuses none. Fails where a kind is read as another or a
+    // wrong one is taken.
+    #[test]
+    fn the_account_and_the_hold_of_an_item_are_changed_by_four_kinds() {
+        let given: Vec<String> = [
+            "3:account=gpt-2",
+            "#4:no-account",
+            "5:hold-before-merge",
+            "6:no-hold-before-merge",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            changes(&given),
+            Ok(vec![
+                ChangeAsked::Account {
+                    item: 3,
+                    account: Some("gpt-2".to_string())
+                },
+                ChangeAsked::Account { item: 4, account: None },
+                ChangeAsked::HoldsBeforeMerge { item: 5, holds: true },
+                ChangeAsked::HoldsBeforeMerge { item: 6, holds: false },
+            ])
+        );
+        for wrong in [
+            "3:account",
+            "3:no-account=x",
+            "3:hold-before-merge=yes",
+            "3:no-hold-before-merge=x",
         ] {
             let refused = changes(&[wrong.to_string()]).expect_err(wrong);
             assert!(

@@ -43,3 +43,19 @@ follows = "the change merges with the work as it stands."
 [[protected.options]]
 does = "Take it back"
 follows = "the work takes the change back. It does not merge while it changes these files, unless you let a change to them merge."
+
+# Asked by the check before the merge of a work whose item holds before its merge: once for the work, after every
+# review, test and look at the change that comes before the merge has passed and before the host is asked, so that
+# nothing is built, tested or merged while it stands unanswered. It waits for the owner and wakes no agent to change
+# anything: the work stays at the check. It is answered, with the option `merges` names, to let the check go on; asked
+# once, it is not asked again where the check is made again, as where main moved or the work's head changed, and an
+# item that holds no more does not withdraw it, the check not being run while it waits. Cancelling the item merges
+# nothing.
+[hold]
+name = "hold_before_merge"
+ask = "This work is held before its merge, as its item says. Everything that comes before the check has passed. The host has not been asked to build or test it and nothing has merged. Let it merge, or cancel the item to merge nothing."
+merges = 1
+
+[[hold.options]]
+does = "Let it merge"
+follows = "the check before the merge goes on, and the work merges once it passes."
