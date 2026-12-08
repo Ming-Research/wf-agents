@@ -291,8 +291,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
 }
 
 // A part of a work's history is read by its own route: the latest, or the steps before a place, with what comes
-// before them, and the same steps as the work's page gives where the work is short; a request it cannot read, or of a
-// work there is none of, is refused. Fails where the route gives other steps than the page, or a step after the place.
+// before them, and the same steps as the work's page gives where the work is short, with the versions they name as the
+// page gives them; a request it cannot read, or of a work there is none of, is refused. Fails where the route gives
+// other steps or versions than the page, or a step after the place.
 #[tokio::test(start_paused = true)]
 async fn a_part_of_a_works_history_is_read_by_its_own_route() {
     let running = running();
@@ -302,6 +303,20 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
     let latest = get_json(router, "/api/v1/works/2/steps").await;
     assert_eq!(latest["steps"], page["steps"]);
     assert_eq!(latest["earlier"], Value::Null);
+    // The part holds the versions its steps name, each as the page gives it, its blocks counted as the page counts them.
+    let blocks = latest["blocks"].as_array().expect("the part's blocks");
+    assert!(!blocks.is_empty(), "the run started from a request");
+    for block in blocks {
+        let whole = (page["blocks"].as_array().unwrap().iter())
+            .find(|whole| whole["name"] == block["name"])
+            .expect("the page gives the block");
+        for key in ["count", "held", "writer"] {
+            assert_eq!(block[key], whole[key], "{key} of {}", block["name"]);
+        }
+        for version in block["versions"].as_array().unwrap() {
+            assert!(whole["versions"].as_array().unwrap().contains(version), "{version}");
+        }
+    }
     let places = |part: &Value| -> Vec<u64> {
         (part["steps"].as_array().unwrap().iter())
             .map(|step| step["at"].as_u64().unwrap())

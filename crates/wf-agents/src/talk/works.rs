@@ -6,8 +6,8 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::record::{Entry, RecordPart};
 use web::works::{
-    Act, Back, CellState, Dependency, Earlier, FirstItem, Halt, Message, Now, Pauser, QuestionPage, Region, Run, Said,
-    SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, Block, CellState, Dependency, Earlier, FirstItem, Halt, Message, Now, Pauser, QuestionPage, Region, Run,
+    Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
@@ -116,10 +116,11 @@ pub(super) async fn ask_show(
             let record: RecordPart = send(address, Method::GET, &latest, None::<&()>).await?;
             let first = StepsPart {
                 steps: std::mem::take(&mut page.steps),
+                blocks: std::mem::take(&mut page.blocks),
                 earlier: page.earlier.take(),
             };
             let read = read_back(first, |steps| placed_of(steps, Placed::Runs) >= SHOWN, fetch).await?;
-            (page.steps, page.earlier) = (read.steps, read.earlier);
+            (page.steps, page.blocks, page.earlier) = (read.steps, read.blocks, read.earlier);
             Ok(match whole {
                 true => show_as(&page, &record, clock(), Fit::Whole),
                 false => show(&page, &record, clock()),
@@ -157,7 +158,8 @@ const PARTS_READ: usize = 10;
 /// The work's history read from this part back, a part before the oldest read at a time as `fetch` reads the part
 /// before a place, until `enough` holds of what was read, nothing comes before it, or [`PARTS_READ`] parts were read:
 /// the steps, each once, in the order of their places, a run still open read twice kept as the first read gave it, that
-/// of the later part of the history; and what comes before the oldest part read.
+/// of the later part of the history; the versions the parts name ([`blocks_joined`]); and what comes before the oldest
+/// part read, with what the rows of every part read read from before it ([`earlier_joined`]).
 async fn read_back<F, R>(first: StepsPart, enough: impl Fn(&[Step]) -> bool, mut fetch: F) -> Result<StepsPart, String>
 where
     F: FnMut(u64) -> R,
@@ -179,10 +181,54 @@ where
         steps.sort_by_key(Step::at);
         read = StepsPart {
             steps,
-            earlier: part.earlier,
+            blocks: blocks_joined(read.blocks, part.blocks),
+            earlier: earlier_joined(read.earlier, part.earlier),
         };
     }
     Ok(read)
+}
+
+/// The versions of a part read and of the part before it, by block in the order of their names, each version once, as
+/// the later part gave it where both did; how many versions a block has and whose they are as the later part says.
+fn blocks_joined(later: Vec<Block>, before: Vec<Block>) -> Vec<Block> {
+    let mut joined: std::collections::BTreeMap<String, Block> =
+        later.into_iter().map(|block| (block.name.clone(), block)).collect();
+    for block in before {
+        match joined.get_mut(&block.name) {
+            Some(held) => {
+                for version in block.versions {
+                    if !held.versions.iter().any(|was| was.number == version.number) {
+                        held.versions.push(version);
+                    }
+                }
+                held.versions.sort_by_key(|version| version.number);
+            }
+            None => {
+                joined.insert(block.name.clone(), block);
+            }
+        }
+    }
+    joined.into_values().collect()
+}
+
+/// What comes before a part read and the part before it, as the part before says, with what the rows of both read from
+/// before them: of each cell, when its run before began as the part before says where it says it, else as the later
+/// part does, a cell's first run in both being in the part before where it has one there; and the calls each names,
+/// once. None where nothing comes before the part before.
+fn earlier_joined(later: Option<Earlier>, before: Option<Earlier>) -> Option<Earlier> {
+    let mut before = before?;
+    if let Some(later) = later {
+        for (cell, began) in later.began {
+            before.began.entry(cell).or_insert(began);
+        }
+        for halt in later.halts {
+            if !before.halts.iter().any(|was| was.halt == halt.halt) {
+                before.halts.push(halt);
+            }
+        }
+        before.halts.sort_by_key(|halt| halt.halt);
+    }
+    Some(before)
 }
 
 /// Acts on a work.
@@ -1624,6 +1670,8 @@ mod tests {
             before: 41,
             runs: 40,
             sessions: 0,
+            began: Default::default(),
+            halts: Vec::new(),
         };
         let shown = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, SHOWN);
         assert_eq!(shown[0], "  And 50 earlier: wf-agents show 1 runs --before 51");
@@ -1640,6 +1688,8 @@ mod tests {
             before: 102,
             runs: 101,
             sessions: 0,
+            began: Default::default(),
+            halts: Vec::new(),
         };
         let hundred = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, LISTED);
         assert_eq!(hundred[0], "  And 100 earlier: wf-agents show 1 runs --before 102");
@@ -1659,6 +1709,8 @@ mod tests {
             before: 10,
             runs: 0,
             sessions: 9,
+            began: Default::default(),
+            halts: Vec::new(),
         };
         let shown = latest_placed(&steps, Some(&earlier), 1, Placed::Sessions, SHOWN);
         assert_eq!(shown[0], "  And 9 earlier: wf-agents show 1 sessions --before 10");
@@ -1689,8 +1741,91 @@ mod tests {
             before: below[from].at(),
             runs: from as u64,
             sessions: 0,
+            began: Default::default(),
+            halts: Vec::new(),
         });
-        StepsPart { steps, earlier }
+        StepsPart {
+            steps,
+            blocks: Vec::new(),
+            earlier,
+        }
+    }
+
+    // Two parts read back are joined: each block's versions once, the later part's copy of one both hold kept, its
+    // counts the later part's, and a block only the part before names taken whole; of what comes before them, the part
+    // before's place and counts, when a cell ran before them as the part before says where it says it and else as the
+    // later part does, and each call once. Fails where a version or a call is held twice or lost, the later part's word
+    // on a block or a version is not kept, or a cell's run before is taken from the later part where the part before
+    // says it.
+    #[test]
+    fn two_parts_read_back_are_joined_each_version_and_call_once_and_the_part_before_says_what_came_before() {
+        use web::works::{Block, HaltRow, Version};
+        let version = |number: u64, read: bool| Version {
+            at: number * 10,
+            number,
+            time: number * 10,
+            by: Writer::Owner,
+            meaning: Some(number),
+            value: None,
+            said_to: None,
+            chars: 5,
+            empty: false,
+            reply: false,
+            read,
+            taken: false,
+        };
+        let block = |name: &str, count: u64, versions: Vec<Version>| Block {
+            name: name.to_string(),
+            count,
+            held: count,
+            writer: None,
+            lines: None,
+            versions,
+        };
+        let later = vec![block("text", 9, vec![version(7, true), version(9, true)])];
+        let before = vec![
+            block("text", 7, vec![version(3, false), version(7, false)]),
+            block("request", 2, vec![version(2, false)]),
+        ];
+        let joined = blocks_joined(later, before);
+        assert_eq!(
+            joined,
+            vec![
+                block("request", 2, vec![version(2, false)]),
+                block("text", 9, vec![version(3, false), version(7, true), version(9, true)]),
+            ]
+        );
+        let halt = |halt: u64| HaltRow {
+            halt,
+            what: Halt::Tool {
+                name: "run_tests".to_string(),
+                input: String::new(),
+            },
+            made: halt,
+            done: Some(halt + 1),
+            chars: None,
+            sent_in: None,
+            time: None,
+            size: None,
+        };
+        let earlier = |before: u64, began: &[(&str, u64)], halts: &[u64]| Earlier {
+            before,
+            runs: before / 10,
+            sessions: 0,
+            began: (began.iter()).map(|(cell, at)| (cell.to_string(), *at)).collect(),
+            halts: halts.iter().map(|at| halt(*at)).collect(),
+        };
+        let later = earlier(500, &[("plan", 450), ("build", 300)], &[40, 70]);
+        let before = earlier(100, &[("plan", 50)], &[40, 20]);
+        assert_eq!(
+            earlier_joined(Some(later.clone()), Some(before)),
+            Some(earlier(100, &[("plan", 50), ("build", 300)], &[20, 40, 70]))
+        );
+        assert_eq!(
+            earlier_joined(Some(later), None),
+            None,
+            "nothing comes before the part before"
+        );
     }
 
     // A work's history is read back a part at a time until what is read is enough, nothing comes before it, or ten parts

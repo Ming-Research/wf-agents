@@ -702,6 +702,15 @@ pub struct Detail {
     /// what the architect's view of an item gives beside its record, the engine's own pauses being no person's. A pause
     /// whose time the records do not keep was kept before times were, and is none of them.
     pub engine_pauses: Vec<(u64, decide::Seq, usize)>,
+    /// The places of each cell's starts, in the order of their places, whatever order the list holds them in: when the
+    /// run of a cell before a part of the work's history began is read from here by halving, as a row of the part names
+    /// what was written since. It grows by an entry for each start, for the work's life, as the records do.
+    pub cell_starts: BTreeMap<CellId, Vec<decide::Seq>>,
+    /// Of each block with a version that holds something, the one cell whose runs wrote every such version, by the one
+    /// rule of who wrote a version (an ask written into a cell's questions is the asking run's), none where two cells
+    /// did or one is no run's: whom a section of the card is, read without passing over the block's versions
+    /// ([`Detail::writer`]).
+    pub writers: BTreeMap<decide::BlockId, Option<CellId>>,
 }
 
 /// An entry of an item's record that its work holds, by its position in its list of the work's records: a write a
@@ -722,6 +731,24 @@ pub enum ByAPerson {
 }
 
 impl Detail {
+    /// The one cell whose runs wrote every version of the block that holds something; none where two cells did, a person
+    /// or the outside wrote one, or none holds anything.
+    pub fn writer(&self, block: &decide::BlockId) -> Option<&CellId> {
+        self.writers.get(block).and_then(Option::as_ref)
+    }
+
+    /// Takes in a version of the block that holds something, written by a run of `cell`, or by a person or the outside
+    /// where `cell` is none ([`Detail::writers`]).
+    fn take_writer(&mut self, block: &decide::BlockId, cell: Option<&CellId>) {
+        match self.writers.get_mut(block) {
+            None => {
+                self.writers.insert(block.clone(), cell.cloned());
+            }
+            Some(was) if was.as_ref() != cell => *was = None,
+            Some(_) => {}
+        }
+    }
+
     /// Takes in the doings and the ends of runs a catch-up of the records read, in the order of their places, so that
     /// a catch-up of many entries at once, as when the driver holds a work anew, orders the runs as one entry at a time
     /// does: a run that did something again is taken out of [`Detail::did`] at its earlier place and stands at the end.
@@ -781,6 +808,28 @@ fn keep_all_in_order<T: Ord>(kept: &mut Vec<T>, mut new: Vec<T>) {
 fn pause_by_a_person(pause: &decide::Pause, reopened: &dyn Fn(decide::Seq) -> bool) -> bool {
     let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened(decide::Seq(before)));
     !pause.paused || (pause.by == decide::Pauser::Person && !reopening)
+}
+
+/// The cell of the run whose version a write of the work's records is, by the one rule of who wrote a version from
+/// outside ([`engine::asked::outside_author`]), each block's source as `from` gives it: of a cell's questions, the cell
+/// of the run that asked, found by halving; none of a person's write, the owner's answer, the engine's own question or
+/// any other write from outside, which are no cell's. `cell_of` gives the cell of a run, as its first start read says.
+fn asking_cell<'c>(
+    work: &Work,
+    written: &decide::Written,
+    from: &dyn Fn(&decide::BlockId) -> Option<String>,
+    cell_of: &dyn Fn(RunId) -> Option<&'c CellId>,
+) -> Option<CellId> {
+    match written.by {
+        decide::Outsider::Person => None,
+        decide::Outsider::Outside => {
+            let source = from(&written.block);
+            match engine::asked::outside_author(source.as_deref(), &work.records, written.at) {
+                engine::asked::Author::Run(run) => cell_of(run).cloned(),
+                engine::asked::Author::Owner | engine::asked::Author::Nobody => None,
+            }
+        }
+    }
 }
 
 /// Whether a write of the work's records is the owner's, an entry of the item's record ([`ByAPerson::Wrote`]): every
@@ -1395,9 +1444,16 @@ impl Tally {
         }
         for (j, s) in started.iter().enumerate() {
             self.detail.started.entry(s.run).or_insert(m.started.len + j);
+            let starts = self.detail.cell_starts.entry(s.cell.clone()).or_default();
+            starts.insert(starts.partition_point(|at| *at <= s.at), s.at);
         }
         for (j, f) in finished.iter().enumerate() {
             self.detail.finished.entry(f.run).or_insert(m.finished.len + j);
+            for write in f.writes.iter().filter(|write| !write.empty) {
+                // default: a finish whose run has no start read has no cell, and its version is taken as no one cell's.
+                let cell = self.cells.get(&f.run).cloned();
+                self.detail.take_writer(&write.block, cell.as_ref());
+            }
         }
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
@@ -1428,6 +1484,10 @@ impl Tally {
                 decide::Outsider::Outside => self.detail.outside.entry(w.block.clone()).or_default(),
             };
             kept.insert(kept.partition_point(|(at, _)| *at <= w.at), (w.at, m.written.len + j));
+            if !w.empty {
+                let cell = asking_cell(work, w, from, &|run| self.cells.get(&run));
+                self.detail.take_writer(&w.block, cell.as_ref());
+            }
         }
         // The entries of the item's record, and the engine's pauses: the reopens first, which say of a pause one place
         // after one that it is the reopen's.
@@ -2636,6 +2696,19 @@ pub(crate) fn detail_read(
     for (j, s) in r.started.iter().enumerate() {
         detail.started.entry(s.run).or_insert(j);
         cells.entry(s.run).or_insert(&s.cell);
+        detail.cell_starts.entry(s.cell.clone()).or_default().push(s.at);
+    }
+    for starts in detail.cell_starts.values_mut() {
+        starts.sort();
+    }
+    for f in &r.finished {
+        for write in f.writes.iter().filter(|write| !write.empty) {
+            detail.take_writer(&write.block, cells.get(&f.run).copied());
+        }
+    }
+    for w in r.written.iter().filter(|w| !w.empty) {
+        let cell = asking_cell(work, w, from, &|run| cells.get(&run).copied());
+        detail.take_writer(&w.block, cell.as_ref());
     }
     for (j, h) in r.halted.iter().enumerate() {
         detail.calls.entry(h.run).or_default().push(j);
@@ -4685,6 +4758,58 @@ mod tests {
         let mut once = Tally::default();
         record_agrees(&mut once, &grown.work, "1", &from_of_block, "caught up once");
         assert_eq!(once.detail, tally.detail, "caught up once and entry by entry");
+    }
+
+    // Of each block, the one cell whose runs wrote every version of it that holds something is kept as the work grows,
+    // and each cell's starts in the order of their places, caught up after each entry as reading every entry gives them:
+    // `text` written by `plan` alone, `notes` by `plan` and then by `build`, `merged` by `build` and by a person, and
+    // `review` by `plan` and by `build` with a version that holds nothing; `plan` started three times and `build` once.
+    // Fails where a version that holds nothing, a person's write or a second cell is not taken in, or where a cell's
+    // starts are lost or kept out of the order of their places.
+    #[test]
+    fn the_one_writer_of_each_block_and_each_cells_starts_are_kept_as_every_entry_gives_them() {
+        fn finish(grown: &mut Grown, run: u64, writes: &[(&str, bool)]) {
+            let at = grown.next();
+            grown.work.records.push_finished(decide::Finished {
+                run: RunId(run),
+                at,
+                writes: (writes.iter())
+                    .map(|&(block, empty)| decide::Write {
+                        block: block.into(),
+                        meaning_unchanged: false,
+                        value: None,
+                        empty,
+                    })
+                    .collect(),
+                dealt_with: None,
+                waits_for: None,
+            });
+        }
+        let steps: Vec<Step> = vec![
+            Box::new(|g: &mut Grown| g.start(1, "plan")),
+            Box::new(|g: &mut Grown| finish(g, 1, &[("text", false), ("notes", false), ("review", false)])),
+            Box::new(|g: &mut Grown| g.start(2, "build")),
+            Box::new(|g: &mut Grown| finish(g, 2, &[("notes", false), ("merged", false), ("review", true)])),
+            Box::new(|g: &mut Grown| g.wrote("merged", decide::Outsider::Person)),
+            Box::new(|g: &mut Grown| g.start(3, "plan")),
+            Box::new(|g: &mut Grown| finish(g, 3, &[("text", false)])),
+            Box::new(|g: &mut Grown| g.start(4, "plan")),
+        ];
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        for (n, step) in steps.iter().enumerate() {
+            step(&mut grown);
+            record_agrees(&mut tally, &grown.work, "1", &from_of_block, &format!("after step {n}"));
+        }
+        let writer = |block: &str| tally.detail.writer(&decide::BlockId::from(block)).map(CellId::as_str);
+        assert_eq!(
+            [writer("text"), writer("notes"), writer("merged"), writer("review")],
+            [Some("plan"), None, None, Some("plan")]
+        );
+        let starts = |cell: &str| tally.detail.cell_starts.get(&CellId::from(cell)).cloned();
+        let plan = starts("plan").expect("the starts of plan");
+        assert!(plan.is_sorted() && plan.len() == 3, "{plan:?}");
+        assert_eq!(starts("build").map(|starts| starts.len()), Some(1));
     }
 
     // What starts the tally over starts the item's record over with it: on a version where the block `notes` comes from
