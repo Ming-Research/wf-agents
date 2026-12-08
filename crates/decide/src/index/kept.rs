@@ -230,9 +230,11 @@ fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
 }
 
 /// The latest place of the entries added to each list of the records since it was read, read where they stand, without
-/// counting and with no copy: none where a list does not go on from where it was read, being shorter than it was or
-/// holding another entry at the last position read, as [`Kept::added`] finds; and none of its own where nothing was
-/// added.
+/// counting and with no copy: none where a list that grew does not go on from where it was read, holding another entry
+/// at the last position read, or where a list is shorter than it was, as [`Kept::added`] finds; and none of its own
+/// where nothing was added. A list as long as it was read is passed by its length alone, as [`unchanged`] passes the
+/// records: a list changes only by entries added at its end or through [`Records::change_in_place`], which empties the
+/// index kept.
 fn latest_after(r: &Records, read: &[ListRead; LISTS]) -> Option<Option<Seq>> {
     /// The latest place of the list's entries after the first `read.len`, or none where the list does not go on from
     /// them.
@@ -254,7 +256,11 @@ fn latest_after(r: &Records, read: &[ListRead; LISTS]) -> Option<Option<Seq>> {
     }
     macro_rules! latest_of {
         ($list:expr, $position:expr, $at:expr) => {
-            of($list, read[$position], $at)
+            if $list.len() == read[$position].len {
+                Some(None)
+            } else {
+                of($list, read[$position], $at)
+            }
         };
     }
     let mut latest = None;

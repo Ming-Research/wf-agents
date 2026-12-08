@@ -274,15 +274,18 @@ macro_rules! chained_places {
 }
 
 /// The latest place of every entry of the lists, each list read whole in turn: the latest over all of a list's entries,
-/// not its last entry alone. A loop for each list, with no iterator chained over them, as a chain passes each entry up
-/// through every list after it, which a build with debug assertions pays for at every step.
+/// not its last entry alone, an empty list passed by its length. A loop for each list, with no iterator chained over
+/// them, as a chain passes each entry up through every list after it, which a build with debug assertions pays for at
+/// every step.
 #[cfg(debug_assertions)]
 macro_rules! latest_of_every_entry {
     (; $($list:expr),*) => {{
         let mut latest: Option<Seq> = None;
         $(
-            for entry in $list.after(0) {
-                latest = latest.max(Some(entry.at));
+            if !$list.is_empty() {
+                for entry in $list.after(0) {
+                    latest = latest.max(Some(entry.at));
+                }
             }
         )*
         latest
