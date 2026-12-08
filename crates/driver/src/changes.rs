@@ -545,31 +545,14 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
 }
 
-/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened. An item
-/// the items do not hold is refused, and the change made to the others before that is no part of an outcome: a refusal
-/// leaves no change made.
+/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened, and
+/// the main dependency it makes known or not known. An item the items do not hold is refused, and nothing is made.
 fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<(), Refused> {
-    // Which dependency is the main one of an item is known while no change can move it, and a dependency made the main
-    // one is known to be. A dependency on the item made, the main one taken away, and a cancel or a reopen of the item
-    // or of an item that depends on it can move it: it is not known then, and what the store makes of it is judged by
-    // what the whole act leaves ([`not_main`]).
-    let Some(depends_on) = (items.get(&number)).map(|planned| planned.item.depends_on.clone()) else {
-        return Err(Refused::NoSuchItem(number));
-    };
-    for other in items.values_mut() {
-        let main = other.main_dependent == Some(number);
-        let of = other.item.number;
-        match asked {
-            Asked::Item(ItemChange::Main(on)) if *on == of => other.main_dependent = Some(number),
-            Asked::Item(ItemChange::DependsOn(on)) if *on == of => other.main_dependent = None,
-            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == of => other.main_dependent = None,
-            Asked::Cancel | Asked::Reopen if of == number || depends_on.contains(&of) => other.main_dependent = None,
-            _ => {}
-        }
-    }
     let Some(planned) = items.get_mut(&number) else {
         return Err(Refused::NoSuchItem(number));
     };
+    // What the item depends on, which a cancel or a reopen leaves as it is.
+    let depends_on = planned.item.depends_on.clone();
     match asked {
         Asked::Item(change) => planned.item.is(change),
         // Cancelled, its work lets go of what it held, now or once what it has under way has ended: a reopen asked
@@ -584,6 +567,21 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
             planned.letting_go = true;
         }
         Asked::Reopen => planned.ended = None,
+    }
+    // Which dependency is the main one of an item is known while no change can move it, and a dependency made the main
+    // one is known to be. A dependency on the item made, the main one taken away, and a cancel or a reopen of the item
+    // or of an item that depends on it can move it: it is not known then, and what the store makes of it is judged by
+    // what the whole act leaves ([`not_main`]).
+    for other in items.values_mut() {
+        let main = other.main_dependent == Some(number);
+        let of = other.item.number;
+        match asked {
+            Asked::Item(ItemChange::Main(on)) if *on == of => other.main_dependent = Some(number),
+            Asked::Item(ItemChange::DependsOn(on)) if *on == of => other.main_dependent = None,
+            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == of => other.main_dependent = None,
+            Asked::Cancel | Asked::Reopen if of == number || depends_on.contains(&of) => other.main_dependent = None,
+            _ => {}
+        }
     }
     Ok(())
 }
