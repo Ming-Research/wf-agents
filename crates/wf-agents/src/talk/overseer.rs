@@ -150,10 +150,21 @@ fn messages_said(page: &OverseerMessagesPage, from: Option<u64>, limit: usize, w
             last.n + 1
         ));
     }
-    lines.push(format!(
-        "The latest message is {latest}: `wf-agents tell {project} --after {latest} --text TEXT` tells the architect \
-         something as having read up to it."
-    ));
+    // The words answer what they say they read: the hint names the latest message shown, so that a request left out of
+    // the page is not answered unread.
+    match shown.last().map(|last| last.n) {
+        Some(n) if n == latest => lines.push(format!(
+            "The latest message is {latest}: `wf-agents tell {project} --after {latest} --text TEXT` tells the \
+             architect something as having read up to it."
+        )),
+        Some(n) => lines.push(format!(
+            "The latest message shown is {n} of {latest}: `wf-agents tell {project} --after {n} --text TEXT` tells the \
+             architect something as having read up to it; read the later ones before answering them."
+        )),
+        None => lines.push(format!(
+            "No message is shown: read them before `wf-agents tell {project} --after N --text TEXT` answers any."
+        )),
+    }
     lines.join("\n")
 }
 
@@ -258,6 +269,31 @@ mod tests {
             messages_said(&none, None, 20, false),
             "The messages between the overseer and the architect of wf: none yet."
         );
+    }
+
+    // Where later messages are left out of what is shown, the command that answers names the latest message shown, so
+    // that requests left out are not answered unread. Fails where it names the latest of all.
+    #[test]
+    fn the_command_that_answers_names_the_latest_message_shown_where_later_ones_are_left_out() {
+        let page = OverseerMessagesPage {
+            project: "wf".to_string(),
+            latest: 3,
+            read: 0,
+            messages: vec![request(1, 1_000, "Install the linker.", false)],
+        };
+        let said = messages_said(&page, Some(1), 1, false);
+        assert!(
+            said.contains("2 messages later, left out: wf-agents overseer-messages wf --from 2"),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(
+                "The latest message shown is 1 of 3: `wf-agents tell wf --after 1 --text TEXT` tells the architect \
+                 something as having read up to it; read the later ones before answering them."
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("--after 3"), "{said}");
     }
 
     // The overseer's words say how far it had read, and the command has no default for it; the messages are given

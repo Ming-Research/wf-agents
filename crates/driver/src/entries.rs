@@ -35,15 +35,15 @@ pub const ARCHITECTS: &str = "architects";
 
 /// The text the engine fills for an entry of [`ARCHITECTS`] that carries the overseer's words: `{words}` in it what the
 /// overseer said.
-pub const OVERSEER: &str = "overseer";
+pub const OVERSEER_TEXT: &str = "overseer";
 
 /// The texts the engine fills for an entry of [`TALKS`]: `text`, `{item}` in it the item by its number, and `{message}`
 /// the number of the owner's message in the item's talk.
 pub const TALKS_WORDS: [&str; 1] = [TEXT];
 
 /// The texts the engine fills for an entry of [`ARCHITECTS`]: `text`, `{project}` in it the project whose architect
-/// said it, and `{words}` what it said; and [`OVERSEER`], for what the overseer said.
-pub const ARCHITECTS_WORDS: [&str; 2] = [TEXT, OVERSEER];
+/// said it, and `{words}` what it said; and [`OVERSEER_TEXT`], for what the overseer said.
+pub const ARCHITECTS_WORDS: [&str; 2] = [TEXT, OVERSEER_TEXT];
 
 /// Who tells a project's architect something from outside its works ([`Driver::tell`]): the architect of the project of
 /// this name; or the overseer, the session outside the engine that does for the projects' architects what they cannot,
@@ -109,7 +109,7 @@ impl Driver {
         self.going()?;
         let said = |block: &flow::Block| match sayer {
             Sayer::Architect(from) => fill(block.writes.must(TEXT), &[("project", from), ("words", words)]),
-            Sayer::Overseer { .. } => fill(block.writes.must(OVERSEER), &[("words", words)]),
+            Sayer::Overseer { .. } => fill(block.writes.must(OVERSEER_TEXT), &[("words", words)]),
         };
         if self.keeping(project, ARCHITECTS, &said).is_empty() {
             return Err(Failed::NoArchitect(project.to_string()));

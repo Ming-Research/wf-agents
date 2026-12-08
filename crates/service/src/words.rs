@@ -68,8 +68,8 @@ impl fmt::Display for Refusal {
             ),
             Refusal::TooLong { bytes, most } => write!(
                 f,
-                "The words are {bytes} bytes, more than the {most} an architect is told at once: say what you ask or \
-                 answer, and name the items that say the rest."
+                "The words are {bytes} bytes, more than the {most} an architect is told at once: say what was done or \
+                 why not in fewer words."
             ),
             Refusal::Gone => f.write_str("The engine is not running."),
         }
