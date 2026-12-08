@@ -36,6 +36,7 @@ import { VERSIONS } from '../works/pages';
 import type { Reader } from '../works/source';
 import {
   ACT_BIG,
+  ACT_PROSE,
   ACT_WORDS,
   ACTOR_WORDS,
   DID_WORDS,
@@ -232,18 +233,20 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
 }
 
 /// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, with its
-/// title as the page holds it, an add's with the title the add gave it, but where the act set the title, which follows;
-/// what it names as written where it reaches none, another project as its architect, and of an add of a batch made
-/// whose item's number was not kept, that it was not; what it set beside the item; and its own words, what a pause waits
-/// for after `until`, any other after a colon.
+/// title as the page holds it today, which pointing at it says, else an add's with the title the add gave it, but where
+/// the act set the title, which follows; what it names as written where it reaches none, in the page's font where that
+/// is words (`ACT_PROSE`), another project as its architect, and of an add of a batch made whose item's number was not
+/// kept, that it was not; what it set beside the item; and its own words, what a pause waits for after `until`, any
+/// other after a colon.
 function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
   const name = act.act.text;
   const verb = ACT_WORDS.get(name);
   const add = name === 'add';
   const titled = act.sets.some((set) => set.key === 'title');
-  // default: an item whose title the page does not hold is said by the title an add gave it, or by its number alone.
-  const held = act.item === null ? undefined : (titles.get(act.item) ?? (add ? act.names.text : undefined));
-  const title = titled ? undefined : held;
+  // The item's title as the page holds it today, else the title an add gave it; none where the act set the title,
+  // which follows, or the page holds none.
+  const today = act.item === null || titled ? undefined : titles.get(act.item);
+  const given = act.item === null || titled || today !== undefined || !add ? undefined : act.names.text;
   return (
     <>
       {verb === undefined ? (
@@ -256,12 +259,18 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
       )}{' '}
       {act.item !== null ? (
         <>
-          <ItemLink item={act.item} title={title} />
-          {title !== undefined && (
+          <ItemLink item={act.item} title={today} />
+          {today !== undefined && (
             <>
               {' '}
-              {title}
-              {add && <CutMark cut={act.names} />}
+              <span title={DID_WORDS.titleToday}>{today}</span>
+            </>
+          )}
+          {given !== undefined && (
+            <>
+              {' '}
+              <span title={DID_WORDS.titleGiven}>{given}</span>
+              <CutMark cut={act.names} />
             </>
           )}
         </>
@@ -272,7 +281,7 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
         </>
       ) : (
         <>
-          <span className={add ? undefined : 'mono'}>{act.names.text}</span>
+          <span className={ACT_PROSE.has(name) ? undefined : 'mono'}>{act.names.text}</span>
           <CutMark cut={act.names} />
           {add && made === true && <span className="muted"> · {DID_WORDS.notKept}</span>}
         </>
