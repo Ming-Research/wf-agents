@@ -98,7 +98,8 @@ pub(crate) fn words() -> Words {
 /// What the check before the merge found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {
-    /// The commit checked: the head of the work's branch.
+    /// The commit checked: the one a merge of the work would land, which the check made ([`Checked::made`]); where what
+    /// failed was found before it was made, the head of the work's branch.
     pub commit: String,
     /// The head of the main branch it was checked against.
     pub main: String,
@@ -109,11 +110,8 @@ pub struct Checked {
     pub held: Option<String>,
     /// What judged it, where the host says.
     pub by: Option<String>,
-    /// Whether the engine made the commit, merging main into the branch for the check.
-    pub took_in: bool,
-    /// Where the files the engine set aside from the worktree for that merge now stand, because they stood where it
-    /// writes a file and no commit holds them ([`git::set_aside_for`]); none where it set none aside.
-    pub set_aside: Vec<String>,
+    /// Whether the commit checked is the one the check made for a merge to land, which is on no branch of the work's.
+    pub made: bool,
     /// What the host says of the checks beside its verdict.
     pub notes: Vec<String>,
     /// What the host found beyond the work, each worth an item of its own, which the check hands in as observations.
@@ -267,6 +265,12 @@ impl<H: Host> Acts<H> {
 /// run's `number`th. None where the records do not hold it, or have no time for its entry.
 fn began(round: &Round) -> Option<work::Time> {
     work::sessions::began_at(&round.kept, round.run, round.number).and_then(|at| round.kept.time_of(at))
+}
+
+/// When the round's run began, as the work's records say it: the time of the entry that recorded its first round. None
+/// where the records do not hold it, or have no time for its entry.
+fn run_began(round: &Round) -> Option<work::Time> {
+    work::sessions::began_at(&round.kept, round.run, 1).and_then(|at| round.kept.time_of(at))
 }
 
 /// How long a round of an act may run before it is stopped, given the line of what the rounds of its cell took before,
@@ -517,8 +521,17 @@ impl<H: Host> Inner<H> {
                     tree: &words.tree,
                 };
                 let asking = Asking::Round(round.run, round.number);
-                // The round reads main at the head the check takes in, which it is told of, so that main's block at
-                // that head runs the check no more.
+                // The commit the check makes is dated by when its run began, so that each round of the run makes the
+                // same one.
+                let Some(at) = run_began(round) else {
+                    return Err(Failed::refused(format!(
+                        "the work's records hold no time for the first round of the check's run {}, which the commit it \
+                         makes to be landed is dated by",
+                        round.run.0
+                    )));
+                };
+                // The round reads main at the head the check is made against, which it is told of, so that main's
+                // block at that head runs the check no more.
                 let main_at = main_at(&round.flow, &project.main);
                 let reads = |head: &str| {
                     if let Some((block, said)) = main_at(head) {
@@ -530,15 +543,14 @@ impl<H: Host> Inner<H> {
                     &host,
                     &branch,
                     &self.repository,
-                    (asking, stop, &reads),
+                    (asking, at, stop, &reads),
                     &words.check,
                     &mut gate,
                 );
                 match checked.await {
                     Ok(Some(checked)) => {
-                        // The check may have taken main in. The read of the work's head works out merges, which runs
-                        // the merge drivers the configuration names, and the host's verdict may have taken long: the
-                        // configuration is refused again first.
+                        // The read of the work's head works out merges, which runs the merge drivers the configuration
+                        // names, and the host's verdict may have taken long: the configuration is refused again first.
                         git::configuration(project, &place).await?;
                         looking.tell(&place, teller, false).await?;
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
@@ -735,10 +747,10 @@ async fn same_tree(repo: &std::path::Path, one: &str, other: &str) -> Result<boo
     }
 }
 
-/// Merges the work's branch on the host, holding the repository: the host finds a merge made already, and refuses a
-/// main the commit the check passed does not hold ([`Host::merge`]). Before it gives the merge, it reads the head of
-/// main, which the merge moved, so that the work that merged ends only once the reference that holds main's head has
-/// the merge: a work that waited for it and goes on at once takes main in from that reference. A read that fails fails
+/// Merges the work's branch on the host, holding the repository: the host finds a merge made already, and refuses the
+/// commit the check passed where main's head is not its first parent ([`Host::merge`]). Before it gives the merge, it
+/// reads the head of main, which the merge moved, so that the work that merged ends only once the reference that holds
+/// main's head has the merge: a work that waited for it and goes on at once takes main in from that reference. A read that fails fails
 /// the merge, which is found made already when it is tried again.
 pub(crate) async fn merge(
     host: &impl Host,
@@ -820,83 +832,60 @@ fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
         .then_some(head)
 }
 
-/// Checks the work before its merge: that no merge begun in its worktree is left uncommitted, which the work waits for
-/// the owner for. What the worktree holds besides the commits is no part of what is judged. Then that its branch merges
-/// into the head of main the host gives with no conflict (worked out without changing anything); then that the work's
-/// head, read of the branch for the round, is the one each judge that takes it dealt with last ([`Gate`]), which fails
-/// the round in passing otherwise, so that the judge runs first on the new head and the check is taken again after it;
-/// all found holding the repository. Then main's head is merged into the branch, where it does not hold it, as a commit
-/// of the engine's (a file git does not track that stands where the merge writes a file is moved out of the worktree
-/// first, and said in [`Checked::set_aside`]), so that what is judged is what a merge would land, which fails the check
-/// where it changes nothing against main, there being nothing to merge; then that, where the work's change changes the
-/// design tree, that commit holds the tree's files in their forms ([`crate::tree::unformed`]), so that a fault only
-/// main and the work together make is found; then that the owner let merge each file of that commit's own change under
-/// the paths the project protects, which fails the check otherwise, with what the engine asks of those he did not, and
-/// fails it too where the change cannot be looked at ([`crate::protected`]); then the host's verdict on the commit,
-/// waited for without the repository, as the round of the check that asks finds it, which may hold the work where what
-/// failed fails on main as well, and may observe what it found beyond the work. The head of main it is checked against
-/// is told to `reads` as it is read, the repository held, so that what the round read is said before any look at main
-/// after it. Says why where it could not check, and gives none where it was stopped; what failed is what was found, not
-/// a reason to fail.
+/// Checks the work before its merge. What is judged is the commit a merge of the work would land, which the check makes
+/// outside the work's branch: neither the branch nor its worktree is changed, and what the worktree holds besides the
+/// commits is no part of what is judged. First, holding the repository: the work's head, read of the branch for the
+/// round, merges into the head of main the host gives with no conflict ([`merged_tree`], worked out without changing
+/// anything); it is the one each judge that takes it dealt with last ([`Gate`]), which fails the round in passing
+/// otherwise, so that the judge runs first on the new head and the check is taken again after it; the merge changes
+/// something against main, there being nothing to merge otherwise; and, where the work's change changes the design tree,
+/// the tree the merge makes holds the tree's files in their forms ([`tree_faults`]), so that a fault only main and the
+/// work together make is found. Then that the owner let merge each file of the merge's change against main under the
+/// paths the project protects, which fails the check otherwise, with what the engine asks of the others, and fails it
+/// too where the change cannot be looked at ([`crate::protected`]). Then the commit is made, of that tree, as the host
+/// says ([`Host::landing`], [`git::land`]), dated `at`, the time the check's run began, so that each round of the run
+/// makes the same; and the host's verdict on it, waited for without the repository, as the round of the check that asks
+/// finds it, which may hold the work where what failed fails on main as well, and may observe what it found beyond the
+/// work. The head of main it is checked against is told to `reads` as it is read, the repository held, so that what the
+/// round read is said before any look at main after it. Says why where it could not check, and gives none where it was
+/// stopped; what failed is what was found, not a reason to fail.
 pub(crate) async fn check(
     project: &Project,
     host: &impl Host,
     branch: &Branch<'_>,
     repository: &Mutex<()>,
-    (asking, stop, reads): (Asking, &mut Stop, ReadsMain<'_>),
+    (asking, at, stop, reads): (Asking, work::Time, &mut Stop, ReadsMain<'_>),
     words: &CheckWords,
     gate: &mut Gate<'_>,
 ) -> Result<Option<Checked>, Failed> {
     let place = branch.place;
-    let dir = git::worktree(place)?;
-    let (commit, took_in, set_aside, main) = {
+    // The branch is read in the worktree, where the reads of the design tree and of the protected paths run too.
+    git::worktree(place)?;
+    let (head, main, tree) = {
         let _held = repository.lock().await;
         git::configuration(project, place).await?;
-        if let Some(off) = git::on_branch(place).await? {
-            return Err(Failed::refused(fill(&words.refused.not_on_branch, &off.slots())));
-        }
         let main = host.main().await?;
         reads(&main);
-        // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out and makes
-        // a merge, which runs the merge drivers and the filters the configuration names, and another work's agent may
-        // have written it while the host was read.
+        // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out a merge,
+        // which runs the merge drivers the configuration names, and another work's agent may have written it while the
+        // host was read.
         git::configuration(project, place).await?;
-        let commit = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
+        let head = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         let found = |failed: String| Checked {
-            commit: commit.clone(),
+            commit: head.clone(),
             main: main.clone(),
             failed: Some(failed),
             held: None,
             by: None,
-            took_in: false,
-            set_aside: Vec::new(),
+            made: false,
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
         };
-        // What is judged is the commit, whatever the worktree holds besides it. A merge begun and not committed stands in
-        // the way of the check's own merge of main, and the engine takes back no merge it did not begin: the work waits
-        // for the owner, and nothing is written into the check's blocks, which no cell could answer by a commit.
-        if git::merging(&dir).await? {
-            let changes = git::uncommitted(&dir).await?;
-            let refused = fill(
-                &words.refused.merging,
-                &[("main", &project.main), ("changes", &changes)],
-            );
-            return Err(Failed::refused(refused));
-        }
-        if let Some(conflict) = git::conflicts(project, &main, &commit).await? {
-            let failed = fill(
-                &words.found.conflict,
-                &[
-                    ("main", &project.main),
-                    ("head", &main),
-                    ("files", &conflict.files),
-                    ("kinds", &conflict.kinds),
-                ],
-            );
-            return Ok(Some(found(failed)));
-        }
+        let tree = match merged_tree(project, &main, &head, words).await? {
+            Ok(tree) => tree,
+            Err(conflict) => return Ok(Some(found(conflict))),
+        };
         // Each datum of the branch is told to the round as it now stands, a new version where none says it: the round
         // consumes the head it judged, so that a version written since its run began runs the check no more.
         gate.branch.read(place).await?;
@@ -906,63 +895,34 @@ pub(crate) async fn check(
         if let Some(head) = unreviewed(gate) {
             return Err(Failed::passing(fill(&words.found.unreviewed, &[("head", head)])));
         }
-        let (commit, took_in) = git::take_in(&dir, &main, project, branch.whose()).await?;
-        // What the engine moved out of the worktree for its merge is read where it stands, so that a check made again
-        // after the engine stopped says it as the first did.
-        let set_aside = if took_in {
-            git::set_aside_for(&dir, &main)?
-        } else {
-            Vec::new()
-        };
-        if same_tree(&project.repo, &commit, &main).await? {
+        if same_tree(&project.repo, &tree, &main).await? {
             let empty = fill(&words.found.empty, &[("main", &project.main), ("head", &main)]);
-            return Ok(Some(Checked {
-                commit,
-                took_in,
-                set_aside,
-                ..found(empty)
-            }));
+            return Ok(Some(found(empty)));
         }
-        // The commit that would merge, with main taken in, is what holds the files of the design tree in their forms
-        // where the work's change changes the tree: a name that main and the work each added, or an entry main took
-        // out that the work names, is a fault of neither alone.
-        // The commit judged holds main, which the check took in: the work's change is taken from main itself, by the look
-        // at the design tree and by the one at the protected paths.
-        let unformed = crate::tree::unformed(place, &main, &gate.protecting.tree, gate.tree, &commit).await?;
-        if !unformed.is_empty() {
-            let faults = unformed.join("\n");
-            let text = fill(
-                &words.found.tree_form,
-                &[("main", project.main.as_str()), ("faults", &faults)],
-            );
-            return Ok(Some(Checked {
-                commit,
-                took_in,
-                set_aside,
-                ..found(text)
-            }));
+        let design = (gate.tree, gate.protecting.tree.as_str());
+        if let Some(faults) = tree_faults(project, place, (&main, &head, &tree), design, words).await? {
+            return Ok(Some(found(faults)));
         }
-        (commit, took_in, set_aside, main)
+        (head, main, tree)
     };
     let mut checked = Checked {
-        commit,
+        commit: head.clone(),
         main,
         failed: None,
         held: None,
         by: None,
-        took_in,
-        set_aside,
+        made: false,
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
     };
-    // The commit's own change under the protected paths waits for the owner's yes: the host is not asked while it
-    // does, nor where it cannot be looked at.
+    // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
+    // asked while it does, nor where it cannot be looked at.
     if let Some(ask) = &gate.protecting.words {
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            file_changes::change(place, &checked.main, &checked.commit, paths).await
+            file_changes::change(place, &checked.main, &tree, paths).await
         };
         let change = match change {
             Ok(change) => change,
@@ -973,7 +933,8 @@ pub(crate) async fn check(
         };
         // The check has no return to say why: it asks with what the question that stands says of each file as it is.
         let held = protected::held(gate.work, ask, &change);
-        let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &checked.commit).await;
+        // The declaration is judged as the tree the merge makes holds it.
+        let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &tree).await;
         checked.asks = protected::asking(gate.work, ask, &change, &Default::default(), &notes);
         if !held.is_empty() {
             let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
@@ -985,6 +946,12 @@ pub(crate) async fn check(
             return Ok(Some(checked));
         }
     }
+    let landing = host.landing(branch, &checked.main, &head, stop).await?;
+    checked.commit = {
+        let _held = repository.lock().await;
+        git::land(project, place, (&checked.main, &head, &tree), &landing, at).await?
+    };
+    checked.made = true;
     let Some(verdict) = host
         .verdict(branch, &checked.commit, &checked.main, asking, repository, stop)
         .await?
@@ -999,10 +966,58 @@ pub(crate) async fn check(
     Ok(Some(checked))
 }
 
+/// The tree the work's head at `head` makes merged into main's head at `main`, worked out with main's attributes and
+/// nothing changed ([`git::merge_of`]); or, where they conflict, the conflict, in the words of the check's `found`. The
+/// check before the merge and the look at whether the work merges both find it so.
+async fn merged_tree(
+    project: &Project,
+    main: &str,
+    head: &str,
+    words: &CheckWords,
+) -> Result<Result<String, String>, String> {
+    Ok(match git::merge_of(project, main, head).await? {
+        git::Merged::Clean(tree) => Ok(tree),
+        git::Merged::Conflict(conflict) => Err(fill(
+            &words.found.conflict,
+            &[
+                ("main", &project.main),
+                ("head", main),
+                ("files", &conflict.files),
+                ("kinds", &conflict.kinds),
+            ],
+        )),
+    })
+}
+
+/// Where the work's change changes the design tree, the faults in the forms of its files in `tree`, the tree the work's
+/// head at `head` merged into main's head at `main` makes ([`crate::tree::unformed`]), in the words of the check's
+/// `found`; none where it has none, or where the work leaves the tree alone. The work's change is taken from where main
+/// and the head last met, so that main's own change to the tree since is not taken for the work's; a name that main and
+/// the work each added, or an entry main took out that the work names, is a fault of neither alone, and is found in the
+/// tree of the merge. `design` is the tree's rules and its directory. The check before the merge and the look at
+/// whether the work merges both find them so.
+async fn tree_faults(
+    project: &Project,
+    place: &git::Place,
+    (main, head, tree): (&str, &str, &str),
+    (rules, dir): (&flow::agents::Tree, &str),
+    words: &CheckWords,
+) -> Result<Option<String>, String> {
+    let base = git::git(Git::Read, &place.dir, &["merge-base", main, head]).await?;
+    let unformed = crate::tree::unformed(place, &base, dir, rules, tree).await?;
+    Ok((!unformed.is_empty()).then(|| {
+        let faults = unformed.join("\n");
+        fill(
+            &words.found.tree_form,
+            &[("main", project.main.as_str()), ("faults", faults.as_str())],
+        )
+    }))
+}
+
 /// Looks at the work's branch against main as the host last gave it, as the branch or main moves: what the check before
 /// the merge finds of it without the host's workflows, the repository held. Whether the branch merges into main with
-/// no conflict, worked out without changing anything, and, where it merges, whether the tree that merge makes has the
-/// design tree's files in their forms ([`crate::tree::unformed`]). What it finds is said in the words of the check's
+/// no conflict ([`merged_tree`]), and, where it merges, whether the tree that merge makes has the design tree's files in
+/// their forms ([`tree_faults`]), each found as the check finds it. What it finds is said in the words of the check's
 /// `found`; none where the branch merges and the design tree is as it should be. It changes neither the branch, nor the
 /// worktree, nor main, and takes no turn of the project's: what is judged is the branch's head, whatever the worktree
 /// holds besides it, so that a merge begun and not committed there is no reason to refuse. `kept_main` is the reference
@@ -1013,35 +1028,18 @@ pub(crate) async fn mergeable(
     kept_main: &str,
     repository: &Mutex<()>,
     words: &CheckWords,
-    (rules, tree): (&flow::agents::Tree, &str),
+    design: (&flow::agents::Tree, &str),
 ) -> Result<Option<String>, Failed> {
     let _held = repository.lock().await;
     git::configuration(project, place).await?;
     // Main's head and the branch's, read in one start of git.
     let kept = format!("{kept_main}^{{commit}}");
-    let (main, commit) = git::two(&project.repo, &kept, &place.reference()).await?;
-    match git::merge_of(project, &main, &commit).await? {
-        git::Merged::Conflict(conflict) => Ok(Some(fill(
-            &words.found.conflict,
-            &[
-                ("main", &project.main),
-                ("head", &main),
-                ("files", &conflict.files),
-                ("kinds", &conflict.kinds),
-            ],
-        ))),
-        git::Merged::Clean(merged) => {
-            let base = git::git(Git::Read, &place.dir, &["merge-base", &main, &place.reference()]).await?;
-            let unformed = crate::tree::unformed(place, &base, tree, rules, &merged).await?;
-            Ok((!unformed.is_empty()).then(|| {
-                let faults = unformed.join("\n");
-                fill(
-                    &words.found.tree_form,
-                    &[("main", project.main.as_str()), ("faults", faults.as_str())],
-                )
-            }))
-        }
-    }
+    let (main, head) = git::two(&project.repo, &kept, &place.reference()).await?;
+    let tree = match merged_tree(project, &main, &head, words).await? {
+        Ok(tree) => tree,
+        Err(conflict) => return Ok(Some(conflict)),
+    };
+    Ok(tree_faults(project, place, (&main, &head, &tree), design, words).await?)
 }
 
 /// What the look at whether the work merges hands in: what it found, in the cell's block; nothing where it found
@@ -1191,15 +1189,8 @@ fn checked_in(
     let said = fill(&words.checked, &[slots.as_slice(), &[("by", by.as_str())]].concat());
     let first = fill(&words.first, &slots);
     let mut after = Vec::new();
-    if checked.took_in {
-        after.push(fill(&words.took_in, &slots));
-    }
-    if !checked.set_aside.is_empty() {
-        let files = checked.set_aside.join("\n");
-        after.push(fill(
-            &words.set_aside,
-            &[slots.as_slice(), &[("files", files.as_str())]].concat(),
-        ));
+    if checked.made {
+        after.push(fill(&words.landing, &slots));
     }
     if !checked.notes.is_empty() {
         let notes: String = (checked.notes.iter())
@@ -1375,8 +1366,7 @@ pub(crate) mod tests {
             failed: failed.map(str::to_string),
             held: None,
             by: None,
-            took_in: false,
-            set_aside: Vec::new(),
+            made: false,
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
@@ -1513,40 +1503,20 @@ pub(crate) mod tests {
         assert!(said.contains(&head), "{said}");
     }
 
+    // The commit the check made to be landed is said to be it, after what the check found, in each block it writes,
+    // and only where one was made: a check that failed before it made one judged the work's head, which is no commit
+    // the merge would land. Fails where the words are left out, or said of the head.
     #[test]
-    fn a_commit_the_engine_made_to_take_main_in_is_said() {
-        let mut took = checked(Some("The check failed."));
-        took.took_in = true;
-        let handed = checked_in(&outputs(), &took, "main", &words().check).unwrap();
-        let said = "\n\nFor the check, the engine merged main at beef into the work's branch in the commit c0ffee, \
-                    which is now in the worktree.";
+    fn the_commit_made_to_be_landed_is_said_and_only_where_one_was_made() {
+        let mut made = checked(Some("The check failed."));
+        made.made = true;
+        let handed = checked_in(&outputs(), &made, "main", &words().check).unwrap();
+        let said = "\n\nThe commit c0ffee is the one the merge would land: main at beef with the work's branch merged \
+                    into it. It is not on the work's branch.";
+        assert_eq!(handed.len(), 2, "{handed:?}");
         assert!(handed.iter().all(|h| h.content.ends_with(said)), "{handed:?}");
-    }
-
-    #[test]
-    fn the_files_the_engine_set_aside_are_said_after_its_merge_and_only_where_there_are_some() {
-        let mut took = checked(Some("The check failed."));
-        took.took_in = true;
-        let handed = checked_in(&outputs(), &took, "main", &words().check).unwrap();
-        assert!(handed.iter().all(|h| !h.content.contains("moved")), "{handed:?}");
-        took.set_aside = vec![
-            "/data/1.aside/beef/a.txt".to_string(),
-            "/data/1.aside/beef/b/c.txt".to_string(),
-        ];
-        let handed = checked_in(&outputs(), &took, "main", &words().check).unwrap();
-        let merged = "which is now in the worktree.";
-        let said = "stood where the merge of main writes a file, and the engine moved them out of the worktree as they \
-                    were. Each now stands at the path below, which ends with the path it had in the worktree:\n\
-                    /data/1.aside/beef/a.txt\n/data/1.aside/beef/b/c.txt";
-        for h in &handed {
-            let (before, after) = h.content.split_once(merged).unwrap_or_else(|| panic!("{}", h.content));
-            assert!(
-                after.starts_with("\n\nFiles of the worktree that no commit holds "),
-                "{}",
-                h.content
-            );
-            assert!(after.ends_with(said), "{before}|{after}");
-        }
+        let head = checked_in(&outputs(), &checked(Some("The check failed.")), "main", &words().check).unwrap();
+        assert!(head.iter().all(|h| !h.content.contains("would land")), "{head:?}");
     }
 
     #[test]
@@ -1668,6 +1638,15 @@ pub(crate) mod tests {
     /// The round of the check that asks for its verdict.
     const ROUND: Asking = Asking::Round(RunId(1), 1);
 
+    /// When the run of the check began, which the commit it makes to be landed is dated by.
+    const AT: work::Time = work::Time(1_765_000_000_000);
+
+    /// The parents of the commit in the repository, in order.
+    fn parents(repo: &Repo, commit: &str) -> Vec<String> {
+        let line = run(&repo.project.repo, &["rev-list", "--parents", "-n", "1", commit]);
+        line.split(' ').skip(1).map(str::to_string).collect()
+    }
+
     /// The work's branch in the repository, as a host is given it.
     fn branch(place: &git::Place) -> Branch<'_> {
         Branch {
@@ -1704,7 +1683,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &Mutex::new(()),
-            (ROUND, stop, &|_| {}),
+            (ROUND, AT, stop, &|_| {}),
             &words().check,
             &mut gate,
         )
@@ -1743,7 +1722,7 @@ pub(crate) mod tests {
             host,
             &branch,
             &lock,
-            (ROUND, &mut stop, &|_| {}),
+            (ROUND, AT, &mut stop, &|_| {}),
             &words.check,
             &mut gate,
         )
@@ -1790,7 +1769,11 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let (checked, told) = check_reviewed(&repo, &host, Some(&built), &seen).await;
         let checked = checked.expect("the work is checked").expect("nothing stopped it");
-        assert_eq!((checked.commit.as_str(), checked.failed), (built.as_str(), None));
+        let landing = |head: &str| vec![main.clone(), head.to_string()];
+        assert_eq!(
+            (parents(&repo, &checked.commit), checked.failed),
+            (landing(&built), None)
+        );
         let head = |at: &str| vec![(BlockId::from("head"), at.to_string())];
         assert_eq!(told, head(&built), "the round is told the head it judged");
         // A commit made outside any round, which no version says yet.
@@ -1818,34 +1801,9 @@ pub(crate) mod tests {
             let host = Fake::new(&main).judges(Ok(Some(passes())));
             let (checked, _) = check_reviewed(&repo, &host, Some(&after), &seen).await;
             let checked = checked.expect("the work is checked").expect("nothing stopped it");
-            assert_eq!((checked.commit, checked.failed), (after.clone(), None), "{seen:?}");
+            let judged = (parents(&repo, &checked.commit), checked.failed);
+            assert_eq!(judged, (landing(&after), None), "{seen:?}");
         }
-    }
-
-    // The engine's merges of main on top of the head the review saw bring only main's code: the work's head is still
-    // the one the review saw, and the branch is checked with main taken in.
-    #[tokio::test]
-    async fn the_engines_merge_of_main_on_the_head_the_review_saw_is_checked_as_it() {
-        let repo = Repo::new("true");
-        let local = run(&repo.project.repo, &["rev-parse", "main"]);
-        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
-        let seen = [Some(built.clone())];
-        let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let head = vec![(BlockId::from("head"), built.clone())];
-        let (first, told) = check_reviewed(&repo, &host, Some(&built), &seen).await;
-        let first = first.expect("the work is checked").expect("nothing stopped it");
-        assert!(first.took_in && first.failed.is_none(), "{first:?}");
-        assert_eq!(told, head);
-        // Main moves again: the branch's head is now the engine's merge, and the work's the one the review saw.
-        let main = commit(&repo.project.repo, "rain.txt", "Rainy.\n");
-        let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let (again, told) = check_reviewed(&repo, &host, Some(&built), &seen).await;
-        let again = again.expect("the work is checked").expect("nothing stopped it");
-        assert!(again.took_in && again.failed.is_none(), "{again:?}");
-        assert_ne!(again.commit, first.commit);
-        assert_eq!(told, head);
     }
 
     /// What the declaration gives the acts of the tests' project where it protects nothing: its design tree is `design/`.
@@ -1898,7 +1856,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &repository,
-            (ROUND, &mut stop, &|_| {}),
+            (ROUND, AT, &mut stop, &|_| {}),
             &words().check,
             &mut gate,
         )
@@ -2002,13 +1960,13 @@ pub(crate) mod tests {
         let again = check_held(&repo, &Fake::new(&main), &protecting, &work).await;
         assert!(again.failed.is_some(), "{again:?}");
         assert!(matches!(&again.asks, Some(Question::Asked { .. })), "{again:?}");
-        // Nor once main moves on and is taken in, nor once the work commits elsewhere.
+        // Nor once main moves on, nor once the work commits elsewhere.
         commit(&repo.project.repo, "greeting.txt", "Hello from main.\n");
         let moved = run(&repo.project.repo, &["rev-parse", "main"]);
         commit(&place.dir, "farewell.txt", "Goodbye.\n");
         let host = Fake::new(&moved).judges(Ok(Some(passes())));
         let later = check_held(&repo, &host, &protecting, &work).await;
-        assert!(later.took_in, "main was taken in");
+        assert!(!later.made, "no commit is made to be landed");
         assert!(later.failed.is_some(), "{later:?}");
         assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
     }
@@ -2028,7 +1986,13 @@ pub(crate) mod tests {
             (None, None),
             "{checked:?}"
         );
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
+        let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let asked = [
+            Asked::Main,
+            Asked::Landing(head),
+            Asked::Verdict(checked.commit.clone()),
+        ];
+        assert_eq!(host.asked(), asked);
         // Another protected file holds the check, which names it alone: the one let merge stays let merge.
         commit(&place.dir, "farewell.md", "Bye.\n");
         let beside = check_held(&repo, &Fake::new(&main), &protecting, &work).await;
@@ -2116,6 +2080,16 @@ pub(crate) mod tests {
                 self.names();
             }
             self.fake.main().await
+        }
+
+        async fn landing(
+            &self,
+            branch: &Branch<'_>,
+            main: &str,
+            head: &str,
+            stop: &mut Stop,
+        ) -> Result<crate::host::Landing, Failed> {
+            self.fake.landing(branch, main, head, stop).await
         }
 
         async fn verdict(
@@ -2212,9 +2186,9 @@ pub(crate) mod tests {
         assert!(!repo.place(WORK).dir.exists(), "no worktree was made");
     }
 
-    // Working out how the branch merges into main, and merging main into it, runs a merge driver the repository's
-    // configuration and attributes name, whatever the settings every git command is given. A driver named while the
-    // check waited for the host refuses the check before it works the merge out, and the driver does not run.
+    // Working out how the branch merges into main runs a merge driver the repository's configuration and attributes
+    // name, whatever the settings every git command is given. A driver named while the check waited for the host
+    // refuses the check before it works the merge out, and the driver does not run.
     #[tokio::test]
     async fn a_merge_driver_named_while_the_host_is_read_refuses_the_check_and_runs_nothing() {
         let repo = Repo::new("true");
@@ -2380,7 +2354,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_hosts_verdict_on_the_branchs_head_is_what_the_check_found() {
+    async fn the_hosts_verdict_on_the_commit_that_lands_is_what_the_check_found() {
         let repo = Repo::new("true");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
@@ -2394,22 +2368,26 @@ pub(crate) mod tests {
         };
         let host = Fake::new(&main).judges(Ok(Some(verdict)));
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
+        let landing = checked.commit.clone();
+        assert_eq!(parents(&repo, &landing), [main.clone(), head.clone()]);
         assert_eq!(
             checked,
             Checked {
-                commit: head.clone(),
+                commit: landing.clone(),
                 main,
                 failed: Some("The check lint failed.".to_string()),
                 held: None,
                 by: Some("the CI of the pull request 7".to_string()),
-                took_in: false,
-                set_aside: Vec::new(),
+                made: true,
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
             }
         );
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)]);
+        assert_eq!(
+            host.asked(),
+            [Asked::Main, Asked::Landing(head), Asked::Verdict(landing)]
+        );
     }
 
     #[tokio::test]
@@ -2436,18 +2414,24 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let local = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
+        let head = commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
         // The main the host gives changed the same line; the repository's own main did not.
         let main = aside(&repo, "greeting.txt", "Good day.\n");
         let host = Fake::new(&main);
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
         assert_eq!(checked.main, main);
+        // No commit is made to be landed: the work's head is what was found to conflict.
+        assert_eq!((checked.commit.as_str(), checked.made), (head.as_str(), false));
         let failed = checked.failed.expect("the check fails");
         assert!(
             failed.contains("conflict") && failed.contains("greeting.txt"),
             "{failed}"
         );
         assert_eq!(host.asked(), [Asked::Main]);
+        assert_eq!(
+            run(&repo.project.repo, &["for-each-ref", "refs/wf-agents/checked/"]),
+            ""
+        );
     }
 
     /// A work started in the repository whose branch changes a file outside the design tree; and main's head it
@@ -2497,11 +2481,17 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
+        let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let asked = [
+            Asked::Main,
+            Asked::Landing(head),
+            Asked::Verdict(checked.commit.clone()),
+        ];
+        assert_eq!(host.asked(), asked);
     }
 
-    // Main and the work each add an entry of one name, each file in its forms and each branch clean: it is the commit
-    // that would merge, with main taken in, that holds two of the name, which only the check on it finds. Well under a
+    // Main and the work each add an entry of one name, each file in its forms and each branch clean: it is the tree of
+    // the merge that holds two of the name, which only the check on it finds. Well under a
     // second alone: a repository on disk and the fake host; it catches a check made on the work's head alone.
     #[tokio::test]
     async fn a_fault_only_main_and_the_work_together_make_in_the_design_tree_fails_the_check() {
@@ -2516,15 +2506,15 @@ pub(crate) mod tests {
         let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         let fault = "design/decisions/b.md:5: decision keep-it: the name is taken by design/decisions/a.md:5";
         assert_eq!(checked.failed, Some(not_in_form(&[fault])), "{checked:?}");
-        assert!(
-            checked.took_in,
-            "it is the commit with main taken in that was looked at"
-        );
+        assert!(!checked.made, "no commit is made to be landed");
         assert_eq!(host.asked(), [Asked::Main]);
     }
 
-    // The work's change leaves the design tree alone, though main's holds a fault: nothing is said of what main holds,
-    // and the check goes on to the host. Well under a second alone: a repository on disk and the fake host.
+    // The work's change leaves the design tree alone, though main's holds a fault, which main's own change since the
+    // work started brought in and the work's branch does not hold: nothing is said of what main holds, and the check
+    // goes on to the host. The work's change is taken from where main and the branch last met; taken from main's head,
+    // the branch would seem to take main's file out, and the fault would be laid to the work. Well under a second
+    // alone: a repository on disk and the fake host.
     #[tokio::test]
     async fn a_fault_in_the_design_tree_the_work_does_not_change_holds_nothing_back() {
         let repo = Repo::new("true");
@@ -2540,7 +2530,13 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
+        let head = run(&repo.project.repo, &["rev-parse", &started.place.reference()]);
+        let asked = [
+            Asked::Main,
+            Asked::Landing(head),
+            Asked::Verdict(checked.commit.clone()),
+        ];
+        assert_eq!(host.asked(), asked);
     }
 
     /// What the look at whether the work merges finds of the work's branch against this main.
@@ -2744,119 +2740,113 @@ pub(crate) mod tests {
         assert!(handed[0].matters && handed[0].value.is_none());
     }
 
+    // The check judges the commit the merge would land, made outside the work's branch where main moved since the work
+    // started: main's head its first parent and the work's head its second, the tree git's merge of the two gives, the
+    // words the host gives, by the installation's identity though the repository is configured as someone else since,
+    // dated when the check's run began, and kept under the engine's reference. The work's branch and its worktree are as
+    // they were. Fails where the check merges main into the work's branch, as it did before.
     #[tokio::test]
-    async fn the_check_takes_in_a_main_that_moved_and_judges_the_commit_that_merges_it() {
+    async fn the_check_judges_the_commit_that_lands_and_leaves_the_branch_and_worktree_as_they_were() {
+        let repo = Repo::new("true");
+        let local = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
+        let dir = &started.place.dir;
+        let built = commit(dir, "farewell.txt", "Bye.\n");
+        let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        run(&repo.project.repo, &["config", "user.name", "Someone"]);
+        run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
+        let host = passing(&main, 1);
+        let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
+        let landing = checked.commit.clone();
+        let found = (checked.main.as_str(), checked.made, checked.failed.as_deref());
+        assert_eq!(found, (main.as_str(), true, None));
+        assert_eq!(parents(&repo, &landing), [main.clone(), built.clone()]);
+        let merged = run(&repo.project.repo, &["merge-tree", "--write-tree", &main, &built]);
+        let tree = run(&repo.project.repo, &["rev-parse", &format!("{landing}^{{tree}}")]);
+        assert_eq!(tree, merged);
+        let said = |format: &str| {
+            run(
+                &repo.project.repo,
+                &["log", "-1", &format!("--format={format}"), &landing],
+            )
+        };
+        assert_eq!(said("%B"), "Greet the user", "in the host's words");
+        let identity = repo.project.identity.written();
+        assert_eq!(said("%an <%ae>|%cn <%ce>"), format!("{identity}|{identity}"));
+        assert_eq!(said("%at|%ct"), format!("{0}|{0}", AT.0 / 1000));
+        let kept = git::checked_reference(&started.place);
+        assert_eq!(run(&repo.project.repo, &["rev-parse", &kept]), landing);
+        let asked = [Asked::Main, Asked::Landing(built.clone()), Asked::Verdict(landing)];
+        assert_eq!(host.asked(), asked);
+        assert_eq!(
+            run(&repo.project.repo, &["rev-parse", &started.place.reference()]),
+            built
+        );
+        assert_eq!(
+            run(dir, &["rev-parse", "HEAD"]),
+            built,
+            "the worktree is on the work's head"
+        );
+        assert_eq!(run(dir, &["status", "--porcelain"]), "");
+        assert!(
+            !dir.join("weather.txt").exists(),
+            "the worktree holds none of main's change"
+        );
+    }
+
+    // A merge begun and not committed in the worktree is whoever's: the check, which works outside the worktree, neither
+    // stops for it nor touches it. Fails where the check refuses it, as it did while it merged main in the worktree.
+    #[tokio::test]
+    async fn a_merge_under_way_in_the_worktree_stops_no_check() {
         let repo = Repo::new("true");
         let local = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
         let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        // The repository is configured as someone else since: the engine's merge is by the installation's identity.
-        run(&repo.project.repo, &["config", "user.name", "Someone"]);
-        run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
-        let host = Fake::new(&main).judges(Ok(Some(Verdict {
-            failed: None,
-            held: None,
-            by: None,
-            notes: Vec::new(),
-            observations: Vec::new(),
-        })));
+        run(&started.place.dir, &["merge", "--no-commit", "--no-ff", &main]);
+        let status = run(&started.place.dir, &["status", "--porcelain"]);
+        let host = passing(&main, 1);
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
-        // The commit judged is the branch's new head, which merges main into what was built.
-        let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
-        assert_eq!(checked.commit, head);
-        assert_eq!(checked.main, main);
-        let parents = run(&repo.project.repo, &["rev-list", "--parents", "-n", "1", &head]);
-        assert_eq!(parents, format!("{head} {built} {main}"));
-        assert!(
-            started.place.dir.join("weather.txt").is_file(),
-            "the worktree holds main's change"
-        );
-        let by = run(
-            &repo.project.repo,
-            &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &head],
-        );
-        let identity = repo.project.identity.written();
-        assert_eq!(by, format!("{identity}|{identity}"), "the engine made the commit");
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)]);
-        assert!(checked.took_in, "what the check writes says so");
-    }
-
-    // A merge begun and not committed is whoever's, and only they can finish it, so the check, whose own merge of main it
-    // would stand in the way of, takes nothing back and does not write it into the check's blocks, which no cell could
-    // answer by a commit: the work waits for the owner, with what git says of the merge.
-    #[tokio::test]
-    async fn an_unfinished_merge_in_the_worktree_is_refused_and_never_taken_back() {
-        let repo = Repo::new("true");
-        let local = run(&repo.project.repo, &["rev-parse", "main"]);
-        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        commit(&started.place.dir, "farewell.txt", "Bye.\n");
-        let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        // A merge left unfinished, with the very words the engine's own merge has: whoever began it, what it holds
-        // may be someone's work, which only they can finish.
-        let message = format!("Merge main at {main} into the work's branch");
-        run(
-            &started.place.dir,
-            &["merge", "--no-commit", "--no-ff", "-m", &message, &main],
-        );
-        let host = Fake::new(&main);
-        let failed = check_failing(&repo, &host, &mut Stop::never())
-            .await
-            .expect_err("the check is refused");
-        let changes = run(&started.place.dir, &["status", "--porcelain", "--untracked-files=no"]);
-        let words = fill(
-            &words().check.refused.merging,
-            &[("main", "main"), ("changes", &changes)],
-        );
-        assert_eq!(failed, Failed::refused(words));
-        assert!(failed.why.contains("weather.txt"), "{failed}");
-        assert_eq!(host.asked(), [Asked::Main]);
+        assert_eq!((checked.made, checked.failed), (true, None));
+        assert_eq!(parents(&repo, &checked.commit), [main, built]);
         run(&started.place.dir, &["rev-parse", "--verify", "MERGE_HEAD"]);
+        assert_eq!(run(&started.place.dir, &["status", "--porcelain"]), status);
     }
 
+    // The worktree checked out on another branch is the agent's to put right: the check reads the work's branch, not the
+    // worktree, and goes on. Fails where the check refuses it, as it did while it merged main in the worktree.
     #[tokio::test]
-    async fn a_worktree_off_the_works_branch_fails_the_check() {
+    async fn a_worktree_off_the_works_branch_stops_no_check() {
         let repo = Repo::new("true");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
+        let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         run(&started.place.dir, &["switch", "-q", "-c", "elsewhere"]);
-        let host = Fake::new(&main);
-        let failed = check_failing(&repo, &host, &mut Stop::never())
-            .await
-            .expect_err("it fails");
-        let (dir, branch) = (started.place.dir.display().to_string(), started.place.reference());
-        let words = fill(
-            &words().check.refused.not_on_branch,
-            &[("dir", &dir), ("at", "refs/heads/elsewhere"), ("branch", &branch)],
-        );
-        assert_eq!(failed, Failed::refused(words));
-        assert!(host.asked().is_empty(), "the host is not asked: {:?}", host.asked());
+        commit(&started.place.dir, "draft.txt", "Not this.\n");
+        let host = passing(&main, 1);
+        let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
+        assert_eq!((checked.made, checked.failed), (true, None));
+        assert_eq!(parents(&repo, &checked.commit), [main, built]);
+        let on = run(&started.place.dir, &["symbolic-ref", "HEAD"]);
+        assert_eq!(on, "refs/heads/elsewhere", "the worktree is left where it is");
     }
 
+    // A round of the check tried again, as after the engine stopped, makes the very commit the round before it made, as
+    // it is made of the same and dated when the run began, so that it finds the runs that round asked for on it. Fails
+    // where anything of the commit differs from one making to the next; its date is held to the run's start by
+    // `the_check_judges_the_commit_that_lands_and_leaves_the_branch_and_worktree_as_they_were`.
     #[tokio::test]
-    async fn a_check_given_again_takes_main_in_once() {
+    async fn two_rounds_of_one_check_run_make_the_same_commit() {
         let repo = Repo::new("true");
         let local = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        let judged = || {
-            Ok(Some(Verdict {
-                failed: None,
-                held: None,
-                by: None,
-                notes: Vec::new(),
-                observations: Vec::new(),
-            }))
-        };
-        let host = Fake::new(&main).judges(judged()).judges(judged());
+        let host = passing(&main, 2);
         let first = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
         let again = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
+        assert!(first.made && again.made, "{first:?} {again:?}");
         assert_eq!(again.commit, first.commit);
-        assert!(
-            again.took_in,
-            "the commit an earlier check made is still said to be the engine's"
-        );
     }
 
     #[tokio::test]
@@ -2864,14 +2854,14 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let local = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        // Nothing built, main moved on: the branch, main taken in, holds only what main does.
+        // Nothing built, main moved on: the branch merged into main holds only what main does.
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
         let host = Fake::new(&main);
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
         let empty = fill(&words().check.found.empty, &[("main", "main"), ("head", &main)]);
         assert_eq!(checked.failed.as_deref(), Some(empty.as_str()));
         assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
-        assert!(checked.took_in);
+        assert!(!checked.made, "no commit is made to be landed");
         // A file added and taken back again changes nothing either.
         commit(&started.place.dir, "draft.txt", "Soon.\n");
         run(&started.place.dir, &["rm", "-q", "draft.txt"]);
@@ -2880,21 +2870,19 @@ pub(crate) mod tests {
         assert_eq!(checked.failed.as_deref(), Some(empty.as_str()));
     }
 
+    // A branch that holds main's head is landed all the same by a commit of its own, main's head its first parent, with
+    // the tree of the work's head: what lands is a commit on main's line, whatever the branch holds.
     #[tokio::test]
-    async fn a_branch_that_holds_main_is_judged_as_it_is() {
+    async fn a_branch_that_holds_main_is_landed_by_a_commit_whose_first_parent_is_mains_head() {
         let repo = Repo::new("true");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
         let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
-        let host = Fake::new(&main).judges(Ok(Some(Verdict {
-            failed: None,
-            held: None,
-            by: None,
-            notes: Vec::new(),
-            observations: Vec::new(),
-        })));
+        let host = passing(&main, 1);
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
-        assert_eq!(checked.commit, built, "no commit is made");
+        assert_eq!(parents(&repo, &checked.commit), [main, built.clone()]);
+        let tree = |commit: &str| run(&repo.project.repo, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        assert_eq!(tree(&checked.commit), tree(&built));
     }
 
     /// A host whose head of main is `main` and that passes the `n` commits it is asked a verdict on.
@@ -2903,7 +2891,7 @@ pub(crate) mod tests {
     }
 
     // What the check judges is the commit: a file git does not track is in no commit, whoever left it, and neither
-    // holds the check back nor is touched by it, where main has not moved and where its merge is made.
+    // holds the check back nor is touched by it, where main has not moved and where it has.
     #[tokio::test]
     async fn a_file_git_does_not_track_stops_nothing_and_is_left_where_it_is() {
         for moved in [false, true] {
@@ -2919,178 +2907,78 @@ pub(crate) mod tests {
             let host = passing(&main, 1);
             let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
             assert_eq!(checked.failed, None, "main moved: {moved}");
-            assert_eq!(checked.took_in, moved);
-            let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
-            assert_eq!(checked.commit, head);
-            assert_eq!((head == built), !moved, "the merge of main is made where it moved");
-            assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)], "main moved: {moved}");
+            assert_eq!(
+                parents(&repo, &checked.commit),
+                [main, built.clone()],
+                "main moved: {moved}"
+            );
+            let asked = [Asked::Main, Asked::Landing(built), Asked::Verdict(checked.commit)];
+            assert_eq!(host.asked(), asked, "main moved: {moved}");
             let draft = std::fs::read_to_string(started.place.dir.join("draft.txt"));
             assert_eq!(draft.as_deref().ok(), Some("Not yet.\n"), "main moved: {moved}");
         }
     }
 
-    // The same of a change to a file git tracks that is not committed, where main changed no file it touches: it is no
-    // part of the commit judged, and the check's own merge, where main moved, leaves it in the worktree.
+    // The same of a change to a file git tracks that is not committed, staged or not, where main changed no file it
+    // touches and where it changed that very file: it is no part of the commit judged, and the check leaves it in the
+    // worktree. Fails where the check stops for it, as it did where its merge of main in the worktree was refused.
     #[tokio::test]
     async fn a_change_to_a_tracked_file_that_is_not_committed_is_no_part_of_what_is_judged() {
-        for (moved, staged) in [(false, false), (true, false), (false, true)] {
-            let repo = Repo::new("true");
-            let local = run(&repo.project.repo, &["rev-parse", "main"]);
-            let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-            let dir = &started.place.dir;
-            commit(dir, "farewell.txt", "Bye.\n");
-            let main = match moved {
-                true => commit(&repo.project.repo, "weather.txt", "Sunny.\n"),
-                false => local,
-            };
-            std::fs::write(dir.join("farewell.txt"), "Goodbye.\n").unwrap();
-            if staged {
-                run(dir, &["add", "farewell.txt"]);
-            }
-            let host = passing(&main, 1);
-            let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
-            let case = format!("main moved: {moved}, staged: {staged}");
-            assert_eq!(checked.failed, None, "{case}");
-            let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
-            assert_eq!(checked.commit, head, "{case}");
-            assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)], "{case}");
-            let kept = if staged { "M  farewell.txt" } else { " M farewell.txt" };
-            assert_eq!(
-                git::uncommitted(dir).await.unwrap(),
-                kept,
-                "the change is left as it was: {case}"
-            );
-            let said = std::fs::read_to_string(dir.join("farewell.txt"));
-            assert_eq!(said.as_deref().ok(), Some("Goodbye.\n"), "{case}");
-        }
-    }
-
-    // Where main moved, the check's own merge is the git's to refuse for what is not residue: a staged change and a
-    // change to a file main changed would each be lost or mixed into it. The check takes nothing back and asks the host
-    // nothing: it fails with git's own words, which the work waits on, and the worktree is as it was.
-    #[tokio::test]
-    async fn a_merge_of_main_that_git_refuses_for_what_the_worktree_holds_fails_the_check_with_git_s_words() {
-        type Case = (&'static str, &'static str, fn(&std::path::Path, &std::path::Path));
-        let cases: [Case; 2] = [
-            ("a staged change", "would be overwritten by merge", |dir, _| {
-                std::fs::write(dir.join("farewell.txt"), "Goodbye.\n").unwrap();
-                run(dir, &["add", "farewell.txt"]);
-            }),
-            (
-                "a change to a file main changed",
-                "would be overwritten by merge",
-                |dir, repo| {
-                    commit(repo, "greeting.txt", "Good day.\n");
-                    std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
-                },
-            ),
+        let cases = [
+            (false, false, "farewell.txt"),
+            (true, false, "farewell.txt"),
+            (false, true, "farewell.txt"),
+            (true, true, "farewell.txt"),
+            (true, false, "greeting.txt"),
         ];
-        for (name, git_says, hold) in cases {
+        for (moved, staged, file) in cases {
             let repo = Repo::new("true");
             let local = run(&repo.project.repo, &["rev-parse", "main"]);
             let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
             let dir = &started.place.dir;
             let built = commit(dir, "farewell.txt", "Bye.\n");
-            // Main moves on, by a file the case's change does not touch where it adds none of its own.
-            if name == "a staged change" {
-                commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+            let main = match (moved, file) {
+                (false, _) => local,
+                (true, "greeting.txt") => commit(&repo.project.repo, "greeting.txt", "Good day.\n"),
+                (true, _) => commit(&repo.project.repo, "weather.txt", "Sunny.\n"),
+            };
+            std::fs::write(dir.join(file), "Mine.\n").unwrap();
+            if staged {
+                run(dir, &["add", file]);
             }
-            hold(dir, &repo.project.repo);
-            let main = run(&repo.project.repo, &["rev-parse", "main"]);
-            let (before, status) = (run(dir, &["rev-parse", "HEAD"]), run(dir, &["status", "--porcelain"]));
-            let host = Fake::new(&main);
-            let failed = check_failing(&repo, &host, &mut Stop::never()).await.expect_err(name);
-            assert!(failed.why.contains(git_says), "{name}: {failed}");
-            assert_eq!(host.asked(), [Asked::Main], "{name}: the host is asked no verdict");
-            assert!(!git::merging(dir).await.unwrap(), "{name}: no merge is left under way");
-            assert_eq!(
-                run(dir, &["rev-parse", "HEAD"]),
-                before,
-                "{name}: the branch is as it was"
-            );
-            assert_eq!(before, built, "{name}");
-            assert_eq!(
-                run(dir, &["status", "--porcelain"]),
-                status,
-                "{name}: the worktree is as it was"
-            );
+            let status = run(dir, &["status", "--porcelain"]);
+            let host = passing(&main, 1);
+            let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
+            let case = format!("main moved: {moved}, staged: {staged}, {file}");
+            assert_eq!(checked.failed, None, "{case}");
+            assert_eq!(parents(&repo, &checked.commit), [main, built.clone()], "{case}");
+            let asked = [Asked::Main, Asked::Landing(built), Asked::Verdict(checked.commit)];
+            assert_eq!(host.asked(), asked, "{case}");
+            assert_eq!(run(dir, &["status", "--porcelain"]), status, "left as it was: {case}");
+            let said = std::fs::read_to_string(dir.join(file));
+            assert_eq!(said.as_deref().ok(), Some("Mine.\n"), "{case}");
         }
     }
 
-    // A file git does not track at a path main adds is no commit's: the check moves it out of the worktree as it is,
-    // makes its merge and goes on to the host, saying where the file now stands. Checked again, as after the engine
-    // stopped, it says the same.
+    // A file git does not track at a path main adds is no commit's, and the check leaves it where it is, sets nothing
+    // aside, and goes on to the host. Fails where the check moves it out of the worktree, as its merge of main did.
     #[tokio::test]
-    async fn an_untracked_file_at_a_path_main_adds_is_set_aside_and_the_check_goes_on() {
+    async fn an_untracked_file_at_a_path_main_adds_is_left_where_it_is_and_the_check_goes_on() {
         let repo = Repo::new("true");
         let local = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
         let dir = &started.place.dir;
-        commit(dir, "farewell.txt", "Bye.\n");
+        let built = commit(dir, "farewell.txt", "Bye.\n");
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
         std::fs::write(dir.join("weather.txt"), "Mine.\n").unwrap();
         let host = passing(&main, 1);
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();
-        assert_eq!(checked.failed, None);
-        assert!(checked.took_in);
-        let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
-        assert_eq!(checked.commit, head);
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)]);
-        assert!(!git::merging(dir).await.unwrap());
+        assert_eq!((checked.made, checked.failed), (true, None));
+        assert_eq!(parents(&repo, &checked.commit), [main.clone(), built]);
         let said = std::fs::read_to_string(dir.join("weather.txt"));
-        assert_eq!(said.as_deref().ok(), Some("Sunny.\n"), "the worktree holds main's file");
-        let [kept] = checked.set_aside.as_slice() else {
-            panic!("{:?}", checked.set_aside);
-        };
-        assert!(kept.ends_with("weather.txt"), "{kept}");
-        assert_eq!(
-            std::fs::read_to_string(kept).unwrap(),
-            "Mine.\n",
-            "the file is kept as it was"
-        );
-        let again = check_with(&repo, &passing(&main, 1), &mut Stop::never())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(again.took_in);
-        assert_eq!(
-            again.set_aside, checked.set_aside,
-            "said again after the engine stopped"
-        );
-    }
-
-    // Where the check's merge is then refused for a change to a file main changed, the file set aside goes back where it
-    // was: the worktree is as it was, and the check's words name no file as moved.
-    #[tokio::test]
-    async fn a_file_set_aside_goes_back_where_the_checks_merge_is_refused_for_a_change_not_committed() {
-        let repo = Repo::new("true");
-        let local = run(&repo.project.repo, &["rev-parse", "main"]);
-        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        let dir = &started.place.dir;
-        commit(dir, "farewell.txt", "Bye.\n");
-        commit(&repo.project.repo, "greeting.txt", "Good day.\n");
-        let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
-        std::fs::write(dir.join("weather.txt"), "Mine.\n").unwrap();
-        let status = run(dir, &["status", "--porcelain"]);
-        let host = Fake::new(&main);
-        let failed = check_failing(&repo, &host, &mut Stop::never())
-            .await
-            .expect_err("git refuses");
-        assert!(failed.why.contains("would be overwritten by merge"), "{failed}");
-        assert_eq!(host.asked(), [Asked::Main]);
-        assert_eq!(
-            run(dir, &["status", "--porcelain"]),
-            status,
-            "the worktree is as it was"
-        );
-        let said = std::fs::read_to_string(dir.join("weather.txt"));
-        assert_eq!(said.as_deref().ok(), Some("Mine.\n"));
-        assert!(
-            git::set_aside_for(dir, &main)
-                .expect("the aside directory is read")
-                .is_empty()
-        );
+        assert_eq!(said.as_deref().ok(), Some("Mine.\n"), "the file is left as it was");
+        let aside = git::set_aside_for(dir, &main).expect("the aside directory is read");
+        assert!(aside.is_empty(), "{aside:?}");
     }
 
     #[tokio::test]
@@ -3110,8 +2998,14 @@ pub(crate) mod tests {
         let checked = checked_locally(&repo).await;
         assert_eq!(checked.failed, None);
         assert_eq!(checked.by, None);
-        assert_eq!(checked.commit, head);
-        assert_eq!(checked.main, run(&repo.project.repo, &["rev-parse", "main"]));
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        assert_eq!(parents(&repo, &checked.commit), [main.clone(), head]);
+        assert_eq!(checked.main, main);
+        let said = run(&repo.project.repo, &["log", "-1", "--format=%B", &checked.commit]);
+        assert_eq!(
+            said, "Greet the user\n\nItem: 36\nWork: W1",
+            "in the words of the local merge"
+        );
     }
 
     // The command judges the commit, which is what a merge would land: a file left in the worktree and committed in no
@@ -3452,7 +3346,8 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let host = Local::new(repo.project.clone(), repo.check.clone());
         let started = start_with(&repo, &host).await.unwrap();
-        let checked = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        let checked = checked_locally(&repo).await.commit;
         let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
         let place = repo.place(WORK);
         let refused = merge(
@@ -3512,13 +3407,15 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let host = Local::new(repo.project.clone(), repo.check.clone());
         let started = start_with(&repo, &host).await.unwrap();
-        let checked = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        let checked = checked_locally(&repo).await.commit;
         let place = repo.place(WORK);
         let lock = Mutex::new(());
         let merged = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never())
             .await
             .expect("it merges");
-        // Main moved by that very merge: the commit checked does not hold it.
+        assert_eq!(merged, checked);
+        // Main is at that very commit: it is found landed.
         let again = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
         assert_eq!(again, Ok(merged));
     }
@@ -3977,18 +3874,20 @@ pub(crate) mod tests {
         let host = Local::new(repo.project.clone(), repo.check.clone());
         assert_eq!(host.main().await, Ok(run(&repo.project.repo, &["rev-parse", "main"])));
         let started = start_with(&repo, &host).await.unwrap();
-        let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        let checked = checked_locally(&repo).await.commit;
         let place = repo.place(WORK);
-        let merged = (host.merge(&branch(&place), Some(&head), &mut Stop::never()).await).expect("it merges");
+        let merged = (host.merge(&branch(&place), Some(&checked), &mut Stop::never()).await).expect("it merges");
+        assert_eq!(merged, checked);
         assert_eq!(merged, run(&repo.project.repo, &["rev-parse", "main"]));
         assert!(repo.project.repo.join("farewell.txt").is_file());
         let subject = run(&repo.project.repo, &["log", "-1", "--format=%s", "main"]);
         assert_eq!(subject, "Greet the user", "the merge is named as the branch says");
     }
 
-    // The local host refuses to merge a branch that holds a commit not on main by another than the installation's
-    // identity, saying it and leaving main as it was; the branch made again by the identity merges by the identity,
-    // whatever the repository is configured with by then. Fails where the other's commit is merged, or where the merge
+    // The local host refuses to land a commit that brings one not on main by another than the installation's identity,
+    // saying it and leaving main as it was; the branch made again by the identity lands by the identity, whatever the
+    // repository is configured with by then. Fails where the other's commit is merged, or where the commit that lands
     // is by the identity git is configured with.
     #[tokio::test]
     async fn the_local_host_merges_by_the_installations_identity_and_refuses_a_commit_by_another() {
@@ -4003,9 +3902,10 @@ pub(crate) mod tests {
             &[&by_other[..], &["commit", "-q", "--allow-empty", "-m", "Other's"]].concat(),
         );
         let other = run(dir, &["rev-parse", "HEAD"]);
-        let head = commit(dir, "farewell.txt", "Bye.\n");
+        commit(dir, "farewell.txt", "Bye.\n");
+        let checked = checked_locally(&repo).await.commit;
         let place = repo.place(WORK);
-        let refused = host.merge(&branch(&place), Some(&head), &mut Stop::never()).await;
+        let refused = host.merge(&branch(&place), Some(&checked), &mut Stop::never()).await;
         let Err(NotMerged::Failed(failed)) = refused else {
             panic!("{refused:?}");
         };
@@ -4017,10 +3917,12 @@ pub(crate) mod tests {
         );
         assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), main, "it merged");
         run(dir, &["reset", "-q", "--hard", &main]);
-        let head = commit(dir, "farewell.txt", "Bye.\n");
+        commit(dir, "farewell.txt", "Bye.\n");
         run(&repo.project.repo, &["config", "user.name", "Someone"]);
         run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
-        let merged = (host.merge(&branch(&place), Some(&head), &mut Stop::never()).await).expect("it merges");
+        let checked = checked_locally(&repo).await.commit;
+        let merged = (host.merge(&branch(&place), Some(&checked), &mut Stop::never()).await).expect("it merges");
+        assert_eq!(merged, checked);
         let identity = repo.project.identity.written();
         let by = run(
             &repo.project.repo,

@@ -18,9 +18,15 @@ Before every fetch, push and listing that carries the token, the GitHub host rea
 The engine merges a work's pull request itself once the check before the merge passes; the owner reviews no pull request.
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
-### decision the-check-takes-main-in
-The check merges main's head into the work's branch in a commit of the engine's own and judges that commit, and the merge lands only a commit that holds the version of main the check took in.
+### decision the-check-judges-the-commit-that-lands
+The check makes, outside the work's branch, the commit the merge would land, main's head its first parent and its tree main merged with the work's head, and the merge lands that very commit.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
+- replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
+- rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
+
+### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
+On GitHub the check pushes the commit it judges, forced, to a branch only the engine writes, `wf-check/<the work's branch>/run/<run>`, and deletes it once it has a verdict.
+- rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
 The check before the merge runs the project's full workflows together by hand on the exact commit, each once or twice where a job is red with no failed test, and judges them by JUnit and jobs.
@@ -123,7 +129,7 @@ The engine counts a machine's idle runners from the lists it can read, takes non
 - rejected: an agent proposed only adding the reason to the queue, hold and beside observations, with no observation of its own; the owner rejected it, because runs go to github and no longer queue, so those observations would seldom appear and the fault would be unseen again.
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
-On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.
+The engine makes the commit a merge lands, by the installation's identity, before the check judges it, and the merge puts that very commit on main, never forced; only main settles a merge request.
 - replaced: Asking GitHub to merge the pull request (`merge-async`) was on main; the owner changed it, because GitHub's API takes no author or committer, and its merge commit is by the App and committed by `GitHub <noreply@github.com>`.
 - rejected: an agent proposed keeping GitHub's merge, so that the App needs no bypass of the rules of main; the owner rejected it, because every merge commit on main would stay GitHub's, and the identity would hold for the works' branches alone.
 - replaced: Accepting `rebase` as a project's merge method was on main; the owner changed it, because a rebase may land a tree other than the one the check judged, and GitHub's rebase writes itself as every commit's committer.

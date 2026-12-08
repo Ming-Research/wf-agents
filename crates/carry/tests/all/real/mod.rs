@@ -146,8 +146,6 @@ pub struct Fake {
     /// Whether the build, with [`Fake::build_changes_expected_values`], says why in the first round that changes the
     /// file, and in no later round, whatever the round is told.
     pub build_explains_the_expected_values: bool,
-    /// Whether the build, once, commits a file of the design tree to main.
-    pub moves_main: bool,
     /// Whether the build, once, commits to main the file it then commits itself, with other content, so that its
     /// branch and main each add it.
     pub moves_main_into_a_conflict: bool,
@@ -283,7 +281,6 @@ impl Default for Fake {
             build_explains_the_guide: false,
             build_changes_expected_values: false,
             build_explains_the_expected_values: false,
-            moves_main: false,
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
             build_then_asks: false,
@@ -934,14 +931,6 @@ case "$first" in
                 git add '{entry_file}'
             fi
             ill_formed_tree
-            if [ '{moves}' = yes ] && [ ! -f "$log/moved" ]; then
-                : > "$log/moved"
-                r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-                mkdir -p "$r/design"
-                printf 'Good day.\n' > "$r/design/main.md"
-                git -C "$r" add design/main.md
-                git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main moved'
-            fi
             if [ '{conflicts}' = yes ] && [ ! -f "$log/conflicted" ]; then
                 : > "$log/conflicted"
                 r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -1081,7 +1070,6 @@ fi
         changes_expected = yes(fake.build_changes_expected_values),
         explains_expected = yes(fake.build_explains_the_expected_values),
         expected_file = EXPECTED_FILE,
-        moves = yes(fake.moves_main),
         conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),

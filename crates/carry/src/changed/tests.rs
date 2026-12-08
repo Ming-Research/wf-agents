@@ -107,7 +107,8 @@ async fn once_its_worktree_and_branch_are_gone_a_merged_work_changed_what_its_ke
     commit(&place.dir, "greeting.txt", "Hello, you.\n");
     let head = commit(&place.dir, "farewell.txt", "Bye.\n");
     crate::head::keep(&place, &head).await.unwrap();
-    // Merged by a commit of the merge, as the local repository merges, after which main moves on.
+    // Merged by the commit of the merge the check made, as the local repository merges, after which main moves on.
+    let checked = crate::git::tests::landing(&repo).await;
     git::merge(
         &repo.project,
         &place,
@@ -116,7 +117,7 @@ async fn once_its_worktree_and_branch_are_gone_a_merged_work_changed_what_its_ke
             item: store::ItemNumber(36),
             work: WORK,
         },
-        Some(&head),
+        Some(&checked),
     )
     .await
     .unwrap();

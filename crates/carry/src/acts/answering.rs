@@ -8,7 +8,7 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use crate::held::Stop;
-use crate::host::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict};
+use crate::host::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Verdict};
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
 /// tells the round that the host answered it ([`Teller::answered`]), as an agent's round tells the first message of the
@@ -44,6 +44,12 @@ impl<H: Host> Host for Answering<H> {
         let main = self.host.main().await;
         self.tell(main.is_ok());
         main
+    }
+
+    async fn landing(&self, branch: &Branch<'_>, main: &str, head: &str, stop: &mut Stop) -> Result<Landing, Failed> {
+        let landing = self.host.landing(branch, main, head, stop).await;
+        self.tell(landing.is_ok());
+        landing
     }
 
     async fn verdict(

@@ -17,10 +17,10 @@ use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::Mutex as Held;
 
-use super::{Repo, WHOSE, WORK, commit, run};
+use super::{Repo, WHOSE, WORK, commit, landing, run};
 use crate::git::{self, Place};
 use crate::host::fake::Fake;
-use crate::host::{Asking, Branch, Host, Local, Named};
+use crate::host::{Asking, Branch, Host, Local, Named, Verdict};
 use crate::programs::{Git, Purpose};
 
 /// A start the entry made: its purpose and its program, and, where its caller gives them, its directory and its
@@ -192,10 +192,10 @@ async fn the_start_of_a_work_given_again() {
     made(&starts, &[("git read", 7)]);
 }
 
-/// The check of a work whose branch merges, main taken in by the check's own merge, the work's change holding a
-/// protected file, which the owner has not let merge.
+/// The check of a work whose branch merges into a main that moved, the work's change holding a protected file, which
+/// the owner has not let merge: no commit is made for it to land. The one change is the work's head kept as it is read.
 #[tokio::test]
-async fn the_check_that_takes_main_in() {
+async fn the_check_of_a_change_held_for_the_owner() {
     let repo = Repo::new("true");
     let main = begun(&repo).await;
     let place = repo.place(WORK);
@@ -203,36 +203,37 @@ async fn the_check_that_takes_main_in() {
     let host = Fake::new(&main);
     let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
     let checked = checked.expect("the work is checked").expect("it is not stopped");
-    assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
-    made(&starts, &[("git read", 18), ("git change", 2)]);
+    assert!(!checked.made && checked.asks.is_some(), "{checked:?}");
+    made(&starts, &[("git read", 14), ("git change", 1)]);
 }
 
-/// The check given again after its merge of main was made: the merge is found, and not made again.
+/// The check of a work whose branch merges into a main that moved: the commit the merge would land is made and kept,
+/// and judged. The changes are the work's head kept as it is read, the commit made and the reference that keeps it.
+#[tokio::test]
+async fn the_check_that_makes_the_commit_to_land() {
+    let repo = Repo::new("true");
+    let main = begun(&repo).await;
+    let place = repo.place(WORK);
+    let host = Fake::new(&main).judges(Ok(Some(Verdict::default())));
+    let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
+    let checked = checked.expect("the work is checked").expect("it is not stopped");
+    assert!(checked.made && checked.failed.is_none(), "{checked:?}");
+    made(&starts, &[("git read", 13), ("git change", 3)]);
+}
+
+/// The check given again in a later round of its run: the same commit is made again, as the run began at the same time.
 #[tokio::test]
 async fn the_check_given_again() {
     let repo = Repo::new("true");
     let main = begun(&repo).await;
     let place = repo.place(WORK);
-    commit(&place.dir, "AGENTS.md", "Rules.\n");
-    let host = Fake::new(&main);
-    checked(&repo, &host, &place).await.expect("the work is checked");
+    let passes = || Ok(Some(Verdict::default()));
+    let host = Fake::new(&main).judges(passes()).judges(passes());
+    let first = checked(&repo, &host, &place).await.expect("the work is checked");
     let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
     let checked = checked.expect("the work is checked").expect("it is not stopped");
-    assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
-    made(&starts, &[("git read", 22), ("git change", 1)]);
-}
-
-/// The check refused for a merge left unfinished in the worktree.
-#[tokio::test]
-async fn the_check_refused_for_a_merge_under_way() {
-    let repo = Repo::new("true");
-    let main = begun(&repo).await;
-    let place = repo.place(WORK);
-    run(&place.dir, &["merge", "--no-commit", "--no-ff", &main]);
-    let host = Fake::new(&main);
-    let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
-    checked.expect_err("the check is refused");
-    made(&starts, &[("git read", 8)]);
+    assert_eq!(Some(&checked.commit), first.as_ref().map(|first| &first.commit));
+    made(&starts, &[("git read", 13), ("git change", 3)]);
 }
 
 /// The check of the work, as a flow with the design tree and the work's head reads its branch, in a project that
@@ -265,7 +266,12 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
         host,
         &branch(place),
         &Held::new(()),
-        (Asking::Round(decide::RunId(1), 1), &mut stop, &|_| {}),
+        (
+            Asking::Round(decide::RunId(1), 1),
+            work::Time(1_765_000_000_000),
+            &mut stop,
+            &|_| {},
+        ),
         &crate::acts::words().check,
         &mut gate,
     )
@@ -305,7 +311,7 @@ async fn the_merge_on_the_local_host() {
         .await
         .expect("the work starts");
     commit(&place.dir, "farewell.txt", "Bye.\n");
-    let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let checked = landing(&repo).await;
     let host = local(&repo);
     let (merged, starts) = counted(
         &repo,
@@ -319,10 +325,10 @@ async fn the_merge_on_the_local_host() {
     )
     .await;
     merged.expect("the work merges");
-    made(&starts, &[("git read", 11), ("git change", 1)]);
+    made(&starts, &[("git read", 9), ("git change", 1)]);
 }
 
-/// The worktree of an ended work taken away.
+/// The worktree of an ended work taken away, with the reference that kept the commit its check made to be landed.
 #[tokio::test]
 async fn the_removal_of_a_works_worktree() {
     let repo = Repo::new("true");
@@ -330,7 +336,7 @@ async fn the_removal_of_a_works_worktree() {
     let place = repo.place(WORK);
     let (removed, starts) = counted(&repo, git::remove(&repo.project, &place)).await;
     removed.expect("the worktree is taken away");
-    made(&starts, &[("git read", 3), ("git change", 2)]);
+    made(&starts, &[("git read", 3), ("git change", 3)]);
 }
 
 /// One look of the watch of main on the local host: the repository's configuration, then main's head.

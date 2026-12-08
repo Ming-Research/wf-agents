@@ -1,12 +1,13 @@
-//! GitHub as the host: main is the repository's main branch on GitHub, fetched into the local repository; the verdict
-//! on a commit is the project's full workflows run by hand on it, each once, or twice where a job of its run did not
-//! pass with no failed test of its own to explain it (the run again is judged in place of the first), and judged by the
-//! JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a log, where only tests
-//! failed the fast workflow running them again, on the commit and on main's head; the work's pull request, which the
-//! check pushes the commit to and opens where the branch has none, as a draft whose title it keeps to the name of the
-//! work's merge and whose body to what the work says of itself, is what is merged: by a commit of that name the engine
-//! makes by the installation's identity and pushes to main itself (`merging`). A work that has ended has, where it did
-//! not merge, its pull request closed.
+//! GitHub as the host: main is the repository's main branch on GitHub, fetched into the local repository; the commit a
+//! work's merge lands is titled by the name of the work's merge and the number of its pull request, which the check
+//! pushes the work's head to and opens where the branch has none, as a draft whose title it keeps to that name and whose
+//! body to what the work says of itself; the verdict on that commit, which is pushed to a branch of the engine's own for
+//! the check and never to the work's, is the project's full workflows run by hand on it, each once, or twice where a job
+//! of its run did not pass with no failed test of its own to explain it (the run again is judged in place of the
+//! first), and judged by the JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a
+//! log, where only tests failed the fast workflow running them again, on the commit and on main's head; and the merge
+//! pushes that very commit to main itself (`merging`). A work that has ended has, where it did not merge, its pull
+//! request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
 //! run of a workflow by the value its name holds, worked out from what asked for it. A check given again after the
@@ -78,7 +79,7 @@ pub use looking::{Looked, look_together};
 pub use machines::Machines;
 pub use nightly::{NIGHTLY_EVERY, Nightly};
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};
 use crate::held::Stop;
 use crate::live::Swap;
@@ -575,15 +576,16 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, as their names there; the branches a
-    /// call deleted already are not among them.
+    /// The branches on GitHub that calls of `run_tests` and runs of the check of the work pushed commits to, as their
+    /// names there; the branches a call or a run deleted already are not among them.
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
-        let pattern = format!("refs/heads/{}", trial_pattern(branch));
-        let args = ["ls-remote", "--heads", &self.config.url, &pattern];
+        let (trials, checks) = (trial_pattern(branch), check_pattern(branch));
+        let (trials, checks) = (format!("refs/heads/{trials}"), format!("refs/heads/{checks}"));
+        let args = ["ls-remote", "--heads", &self.config.url, &trials, &checks];
         let listed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if !listed.ok {
             return Err(format!(
-                "the branches of the work's calls of run_tests could not be listed on GitHub: {}",
+                "the branches of the work's calls of run_tests and runs of the check could not be listed on GitHub: {}",
                 if listed.err.is_empty() { listed.out } else { listed.err }
             ));
         }
@@ -605,8 +607,9 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// Deletes the branches the work's calls of `run_tests` left on GitHub: those of calls the engine stopped before it
-    /// read the result, which it found no more to delete. They are the work's, whether or not it merged.
+    /// Deletes the branches the work's calls of `run_tests` and runs of the check left on GitHub: those of calls and runs
+    /// the engine stopped before it read the result, or whose deletion failed. They are the work's, whether or not it
+    /// merged.
     async fn sweep_trials(&self, branch: &Branch<'_>) -> Result<(), String> {
         for left in self.trials(branch).await? {
             (self.api.delete(&left).await).map_err(|why| format!("GitHub did not delete the branch {left}: {why}"))?;
@@ -665,6 +668,37 @@ impl<A: Api> Host for GitHub<A> {
         fetched_into(&fetched.out, &tracking)
     }
 
+    /// The work's head is pushed to its branch, never forcing it, and its pull request opened where it has none, so that
+    /// the commit is titled by the name of the work's merge and the pull request's number written `PR<n>`; under the
+    /// title, [`GitHub::message`]. For the merge method `merge`, the work's head is its second parent, so that GitHub
+    /// sees the pull request's head reach main; for a squash it has main's head alone.
+    async fn landing(&self, branch: &Branch<'_>, main: &str, head: &str, stop: &mut Stop) -> Result<Landing, Failed> {
+        let merges = match self.method()? {
+            merging::Method::Squash => false,
+            merging::Method::Merge => true,
+        };
+        self.push(branch, head).await?;
+        let pull = self.pull_request(branch).await?;
+        self.supersede(branch, &pull).await?;
+        stop.pulled(pull.number, &pull.url);
+        let number = pull.number.to_string();
+        let title = fill(
+            &self.config.words.merged,
+            &[("name", &self.title(branch)), ("number", &number)],
+        );
+        let message = self.message(branch, main, head).await?;
+        let message = match message.is_empty() {
+            true => title,
+            false => format!("{title}\n\n{message}"),
+        };
+        Ok(Landing { message, merges })
+    }
+
+    /// The commit is pushed, forced, to a branch of the engine's own for the run of the check
+    /// (`wf-check/<the work's branch>/run/<run>`), never to the work's branch, and judged there. Forced, as a later
+    /// round of the same run may make another commit, main having moved meanwhile. The branch is deleted once a verdict
+    /// is read; where none is, as for a round stopped or failed, the runs it asked for may still check the commit out,
+    /// and the branch is left to the next round, or to the end of the work ([`Host::end`]).
     async fn verdict(
         &self,
         branch: &Branch<'_>,
@@ -674,10 +708,8 @@ impl<A: Api> Host for GitHub<A> {
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        self.push(branch, commit).await?;
-        let pull = self.pull_request(branch).await?;
-        self.supersede(branch, &pull).await?;
-        stop.pulled(pull.number, &pull.url);
+        let checking = check_branch(branch, asking);
+        self.push_to(commit, &format!("refs/heads/{checking}"), true).await?;
         let given = self.given();
         let request = fast::Request {
             work: branch.work,
@@ -686,7 +718,12 @@ impl<A: Api> Host for GitHub<A> {
             again: 0,
             given: &given,
         };
-        self.judge_full(request, main, stop).await
+        let verdict = self.judge_full(request, main, stop).await?;
+        if verdict.is_some() {
+            // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
+            let _ = self.api.delete(&checking).await;
+        }
+        Ok(verdict)
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
@@ -817,6 +854,18 @@ fn trial_pattern(branch: &Branch<'_>) -> String {
 /// each call, so that calls asked together do not take each other's branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-try/{}/{}", branch.place.branch, asking.name())
+}
+
+/// The pattern of git's that takes the name of every branch the check of the work pushes a commit to, a place no work's
+/// own branch is in: `wf-check/<the work's branch>/` and anything after it.
+fn check_pattern(branch: &Branch<'_>) -> String {
+    format!("wf-check/{}/*", branch.place.branch)
+}
+
+/// The branch on GitHub that the commit a run of the check judges is pushed to, which its workflows check out: one for
+/// each run of the check, which every round of the run pushes to, `wf-check/<the work's branch>/run/<run>`.
+fn check_branch(branch: &Branch<'_>, asking: Asking) -> String {
+    format!("wf-check/{}/{}", branch.place.branch, asking.call_name())
 }
 
 /// Whether what git said of a push GitHub refused is GitHub failing on its own, which passes: the push is asked again
@@ -1090,9 +1139,10 @@ impl<A: Api> GitHub<A> {
     /// it, made [`neutral`] as what the work writes is; the co-authors its commits name, which are read from the commits'
     /// messages alone; and the lines that name its item and its work ([`crate::commit_lines::squashed`]). It is given,
     /// for the repository's settings not to choose it, which would leave the lines out. What the commits say is not in
-    /// it, so a commit that was a scratch, a revert or work in progress leaves nothing there.
-    async fn message(&self, branch: &Branch<'_>, main: &str, checked: &str) -> Result<String, String> {
-        let messages = git::work_messages(&self.project.repo, main, checked).await?;
+    /// it, so a commit that was a scratch, a revert or work in progress leaves nothing there. The work's commits are
+    /// those its head `head` holds and main's head `main` does not.
+    async fn message(&self, branch: &Branch<'_>, main: &str, head: &str) -> Result<String, String> {
+        let messages = git::work_messages(&self.project.repo, main, head).await?;
         let tidy = |text: &str| neutral(text, &self.config.withheld, &self.config.words.cut);
         Ok(crate::commit_lines::squashed(
             &self.project.commits,

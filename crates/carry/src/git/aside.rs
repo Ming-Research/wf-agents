@@ -357,8 +357,8 @@ fn prune(at: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::tests::{Repo, WHOSE, commit, run};
-    use crate::git::{remove, start, take_in, uncommitted};
+    use crate::git::tests::{Repo, WHOSE, commit, run, take_main_in};
+    use crate::git::{remove, start, uncommitted};
     use store::WorkNumber;
 
     const WORK: WorkNumber = WorkNumber(1);
@@ -416,7 +416,7 @@ mod tests {
         let main = on_main(&repo, "weather.txt", "Sunny.\n");
         leave(&dir, "weather.txt", "Mine.\n");
         leave(&dir, "scratch.txt", "Not in the way.\n");
-        let (made, ours) = take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        let (made, ours) = take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(ours);
         assert_eq!(run(&dir, &["rev-parse", "HEAD"]), made);
         assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
@@ -441,7 +441,7 @@ mod tests {
         let (repo, dir) = begun().await;
         let main = on_main(&repo, "weather.txt", "Sunny.\n");
         leave(&dir, "scratch.txt", "Not in the way.\n");
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(
             set_aside_for(&dir, &main)
                 .expect("the aside directory is read")
@@ -463,7 +463,7 @@ mod tests {
         run(&repo.project.repo, &["commit", "-q", "-m", "Write weather.txt"]);
         let main = run(&repo.project.repo, &["rev-parse", "HEAD"]);
         leave(&dir, "weather.txt", "Mine.\n");
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(
             set_aside_for(&dir, &main)
                 .expect("the aside directory is read")
@@ -485,7 +485,7 @@ mod tests {
         leave(&dir, "docs", "A file where a directory goes.\n");
         leave(&dir, "notes/a.txt", "A directory where a file goes.\n");
         leave(&dir, "hello.txt", "The new name.\n");
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let moved: Vec<String> = ["docs", "hello.txt", "notes/a.txt"]
             .iter()
             .map(|file| stands(&dir, &main, file))
@@ -518,7 +518,7 @@ mod tests {
         std::fs::create_dir_all(&before).unwrap();
         std::fs::write(before.join("older.txt"), "Older.\n").unwrap();
         leave(&dir, "weather.txt", "Mine.\n");
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let second = text(&aside_of(&dir).join(format!("{main}-2")).join("weather.txt"));
         assert_eq!(std::fs::read_to_string(&second).unwrap(), "Mine.\n");
         assert_eq!(
@@ -543,7 +543,7 @@ mod tests {
         std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
         leave(&dir, "weather.txt", "Mine.\n");
         let (head, status) = (run(&dir, &["rev-parse", "HEAD"]), run(&dir, &["status", "--porcelain"]));
-        let failed = take_in(&dir, &main, &repo.project, WHOSE)
+        let failed = take_main_in(&dir, &main, &repo.project, WHOSE)
             .await
             .expect_err("git refuses the change");
         assert!(failed.contains("would be overwritten by merge"), "{failed}");
@@ -573,7 +573,7 @@ mod tests {
         // The engine stopped after the move; a file has come to stand at the path since.
         set_aside(&dir, &main).await.unwrap();
         leave(&dir, "weather.txt", "Second.\n");
-        let failed = take_in(&dir, &main, &repo.project, WHOSE)
+        let failed = take_main_in(&dir, &main, &repo.project, WHOSE)
             .await
             .expect_err("git refuses the change");
         assert!(failed.contains("would be overwritten by merge"), "{failed}");
@@ -677,7 +677,7 @@ mod tests {
         std::fs::create_dir(dir.join("tools")).unwrap();
         run(&dir.join("tools"), &["init", "-q"]);
         std::fs::write(dir.join("tools/note.txt"), "Mine.\n").unwrap();
-        take_in(&dir, &main, &repo.project, WHOSE)
+        take_main_in(&dir, &main, &repo.project, WHOSE)
             .await
             .expect_err("git refuses the change");
         assert_eq!(run(&dir.join("tools"), &["rev-parse", "--git-dir"]), ".git");
@@ -699,7 +699,7 @@ mod tests {
         for name in names {
             leave(&dir, name, &format!("Mine {name}.\n"));
         }
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let mut moved: Vec<String> = names.iter().map(|name| stands(&dir, &main, name)).collect();
         moved.sort();
         assert_eq!(set_aside_for(&dir, &main).expect("the aside directory is read"), moved);
@@ -722,7 +722,7 @@ mod tests {
         // Stopped after the move, before the merge.
         set_aside(&dir, &main).await.unwrap();
         assert!(!dir.join("weather.txt").exists());
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let kept = stands(&dir, &main, "weather.txt");
         assert_eq!(
             set_aside_for(&dir, &main).expect("the aside directory is read"),
@@ -730,7 +730,7 @@ mod tests {
             "after the merge made over what was moved"
         );
         // Stopped after the merge, before its result was kept.
-        let again = take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        let again = take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(again.1, "the merge is the engine's");
         assert_eq!(set_aside_for(&dir, &main).expect("the aside directory is read"), [kept]);
         assert!(!aside_of(&dir).join(format!("{main}-2")).exists());
@@ -742,7 +742,7 @@ mod tests {
         let (repo, dir) = begun().await;
         let main = on_main(&repo, "weather.txt", "Sunny.\n");
         leave(&dir, "weather.txt", "Mine.\n");
-        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(aside_of(&dir).exists());
         remove(&repo.project, &repo.place(WORK)).await.unwrap();
         assert!(!aside_of(&dir).exists());

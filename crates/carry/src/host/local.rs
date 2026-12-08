@@ -1,6 +1,7 @@
-//! The local repository as the host: main is its own main branch, the verdict is the project's check command run on a
-//! checkout of the commit to merge and of nothing else, taken away as the command ends, and the merge is made in the
-//! repository's checkout. An agent's `run_tests` runs the same command on a checkout of the commit it names, or else of
+//! The local repository as the host: main is its own main branch, the commit a merge lands merges the work's head into
+//! main by the words of the engine's merge, the verdict is the project's check command run on a checkout of that commit
+//! and of nothing else, taken away as the command ends, and the merge moves main on to it in the repository's checkout.
+//! An agent's `run_tests` runs the same command on a checkout of the commit it names, or else of
 //! the last commit of the work's branch, made and taken away as the verdict's is, and says what it said, whether it passed
 //! or not.
 
@@ -11,7 +12,7 @@ use flow::agents::{CommitWords, LocalWords, Tool, fill};
 use store::Continues;
 use tokio::sync::Mutex;
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git;
 use crate::held::Stop;
 use crate::live::Swap;
@@ -122,6 +123,21 @@ impl Host for Local {
         };
         let found = continuing::local_head(&self.project.repo, name).await?;
         found.ok_or_else(|| Failed::refused(format!("the local repository has no branch {name}")))
+    }
+
+    /// The commit merges the work's head into main, as a merge made in the checkout would: its two parents, and the
+    /// words of the engine's merge, named by the branch's title and ending with the lines that name the item and the
+    /// work.
+    async fn landing(&self, branch: &Branch<'_>, _: &str, _: &str, _: &mut Stop) -> Result<Landing, Failed> {
+        let commits = &self.project.commits;
+        let words = fill(
+            &commits.merge,
+            &[("branch", &branch.place.branch), ("name", branch.title)],
+        );
+        Ok(Landing {
+            message: branch.whose().ending(commits, &words),
+            merges: true,
+        })
     }
 
     /// The command runs on a checkout of the commit alone, which the verdict is on and which is what a merge would

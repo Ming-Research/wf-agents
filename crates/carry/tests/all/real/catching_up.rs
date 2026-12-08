@@ -53,13 +53,13 @@ async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_mak
     for run in &builds {
         assert!(rounds.join(format!("{}.main.json", run.0)).is_file());
     }
-    // The check after the run took main in, main not having moved, took nothing in of its own.
+    // The check after the run took main in judged the commit the merge would land, and says so.
     let check = real.run_of(work, "check");
     let finished = (kept.records.finished.iter())
         .find(|f| f.run == check)
         .expect("the check finished");
     let passed = &kept.contents[&("passed".into(), finished.at)];
-    assert!(!passed.contains("for the check"), "{passed}");
+    assert!(passed.contains("is the one the merge would land"), "{passed}");
     // The branch holds the engine's merge of main, and the work merged it.
     let place = real.place(work);
     let log = git_in(&real.repo, &["log", &place.reference(), "--format=%s %ae"]);
@@ -105,7 +105,7 @@ async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_
         panic!("the merge did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Passing);
-    assert!(why.contains("has moved to"), "{why}");
+    assert!(why.contains("as its parent, so the merge cannot land it"), "{why}");
     let main = git_in(&real.repo, &["rev-parse", "main"]);
     real.outside("main", &format!("Main is at {main}."));
     let checks = |real: &Real| real.finished(work).iter().filter(|cell| *cell == "check").count();

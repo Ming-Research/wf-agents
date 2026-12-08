@@ -56,6 +56,11 @@ the one before it held; the first three change nothing:
    is; see [the decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it fails, saying so
    and where the kept program is. It does not roll back.
 
+Install a build that changes how the check before a merge or the merge works only while no work stands between a
+check that passed and its merge. Such a work's check passed a commit made as the earlier build makes it, which the new
+build does not land: its merge fails in passing until its tries run out and then waits for the owner, and its check runs
+again only once main moves.
+
 The store is not copied by the command: the program makes a copy of the store as it first opens one that its migrations
 change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
@@ -186,15 +191,21 @@ Every commit of the works is by one identity, the table `[commits]` of the insta
 committer (`crates/carry/install.sample.toml`): the engine does not start without it, nor with a name or an email git
 would not write as it is, as no commit would ever be by it. The engine gives every agents' round its git's
 `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, which no git configuration and no
-`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files, a
-local project's merge into main, and the commit each work's merge lands on main on GitHub. The end of every round of a
+`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files,
+the commit the check before a work's merge makes for that merge to land on main, and a local project's merge into main
+where its flow has no check. The end of every round of a
 line that may change the work reads who made each commit of the work's branch that main does not hold, and sends the
 return back where one is by another. Before it pushes a commit to GitHub, or merges a branch into a local main, the
 engine refuses one that holds such a commit. The engine's git reads each commit as it is stored, never through a
 replacement (`git replace`), so what it reads of a commit is what a push sends.
 
-The engine lands a work's merge on main itself: it makes the commit, with the tree the check judged, and pushes it to
-main, never forced, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
+The engine lands a work's merge on main itself, and what lands is the commit the check before the merge judged. The
+check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
+project merges by `merge` or the repository is local, and its tree is the two merged. On GitHub the check pushes it to
+a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the
+branch once it has the verdict; a workflow of the project that runs on every push runs on that branch too, as on the
+`wf-try/…` branches of `run_tests`. The merge pushes that very commit to main, never forced, only while main's head is
+still its parent, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
 request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
 `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
 

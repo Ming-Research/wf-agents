@@ -2886,9 +2886,8 @@ pub struct Writes {
 pub struct Commits {
     /// A run's merge of main into the work's branch.
     pub run: String,
-    /// The check's merge of main into the work's branch.
-    pub check: String,
-    /// The merge of the work's branch into main.
+    /// The merge of the work's branch into main where the local repository is the host: the commit the check makes for
+    /// the merge to land, and the merge of a flow that has no check.
     pub merge: String,
     /// The name of a work's merge, where the work has written none.
     pub unnamed: String,
@@ -3021,11 +3020,9 @@ pub struct Check {
     pub why: String,
     /// What fails the work fails on the head of main as well: the choice alone is written, and the work waits for main.
     pub held: String,
-    pub took_in: String,
-    /// Said after `took_in` where the engine moved files out of the worktree to merge main in, because they stood where
-    /// the merge writes a file and no commit holds them: `{files}` where each now stands, a line to a file, each
-    /// ending with the path it had in the worktree; `{main}`, `{head}` and `{commit}` as in `took_in`.
-    pub set_aside: String,
+    /// Said where the commit checked is the one the check made for a merge to land, main's head with the work's branch
+    /// merged into it, which is on no branch of the work's: `{commit}`, `{main}` and `{head}` as in `first`.
+    pub landing: String,
     pub notes: String,
     pub note: String,
     /// The project declares no full workflows for the check to run: nothing was run.
@@ -3091,7 +3088,6 @@ pub struct Check {
     pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,
-    pub refused: CheckRefused,
 }
 
 /// The values the check writes in its choice.
@@ -3105,9 +3101,9 @@ pub struct CheckValues {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Found {
     pub conflict: String,
-    /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
-    /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
-    /// it.
+    /// The tree the work's head merged into main makes has these faults in the forms of the design tree's files, where
+    /// the work's own change, from where it and main last met, changes the tree: `{faults}` each, a line to a fault, as
+    /// `agents/tree.toml` words it.
     pub tree_form: String,
     /// The work's own change touches paths the project protects, and the owner has not let it merge.
     pub protected: String,
@@ -3117,17 +3113,6 @@ pub struct Found {
     pub unreviewed: String,
     /// The commit checked changes nothing against main: there is nothing to merge.
     pub empty: String,
-}
-
-/// What the check says where it cannot go on: shown to the owner, whom the work waits for, and written into no block.
-#[derive(Clone, Debug, Deserialize)]
-pub struct CheckRefused {
-    /// A merge begun in the worktree is not committed, and the engine takes back no merge it did not begin: `{main}` the
-    /// main branch's name, `{changes}` what git says the worktree holds uncommitted.
-    pub merging: String,
-    /// The worktree is not on the work's branch, where the check commits: `{dir}` the worktree, `{at}` where it is,
-    /// `{branch}` the work's branch.
-    pub not_on_branch: String,
 }
 
 /// A piece of a text of the engine's words: what is sent as written, or a place filled in a run, by its name.

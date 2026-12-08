@@ -192,20 +192,15 @@ async fn a_pull_request_github_has_not_is_refused_naming_it() {
     assert!(refused.why.contains("no pull request 9"), "{}", refused.why);
 }
 
-/// The check of the work's head, given the continued branch or pull request, which has the work's own pull request open.
-async fn checked_continuing(hub: &Hub, head: &str, continues: &Continues) {
-    hub.green(head);
+/// What the check asks the host before it judges the work, given the continued branch or pull request, which has the
+/// work's own pull request open.
+async fn checked_continuing(hub: &Hub, continues: &Continues) {
     let place = hub.place();
     let branch = Branch {
         continues: Some(continues),
         ..branch(&place)
     };
-    let main = hub.main_on_github();
-    hub.host
-        .verdict(&branch, head, &main, hub.round(), &Mutex::new(()), &mut Stop::never())
-        .await
-        .expect("the check runs")
-        .expect("nothing stopped it");
+    hub.landing_said(&branch, &mut Stop::never()).await;
 }
 
 #[tokio::test]
@@ -213,15 +208,15 @@ async fn the_open_pull_request_of_the_continued_branch_is_closed_naming_the_work
     let hub = Hub::new();
     github_branch(&hub, "old", "old.txt");
     let old = hub.github().pull_of("old", "main", State::Open, false);
-    let head = hub.committed().await;
-    checked_continuing(&hub, &head, &branch_named("old")).await;
+    hub.committed().await;
+    checked_continuing(&hub, &branch_named("old")).await;
     let own = hub.github().pull_requests().len() as u64;
     assert_eq!(own, old + 1, "the work's own pull request was opened");
     let url = format!("https://github.example/pull/{own}");
     let said = fill(&hub.host.config.words.superseded, &[("url", &url)]);
     assert_eq!(hub.github().closed_with(), [(old, said)]);
     // Given again, the old one is closed and nothing is closed twice.
-    checked_continuing(&hub, &head, &branch_named("old")).await;
+    checked_continuing(&hub, &branch_named("old")).await;
     assert_eq!(hub.github().closed_with().len(), 1);
 }
 
@@ -232,8 +227,8 @@ async fn the_comment_the_continued_pull_request_is_closed_with_is_the_words_of_i
     hub.config_mut().words.superseded = "SUPERSEDED BY {url}.".to_string();
     github_branch(&hub, "old", "old.txt");
     let old = hub.github().pull_of("old", "main", State::Open, false);
-    let head = hub.committed().await;
-    checked_continuing(&hub, &head, &branch_named("old")).await;
+    hub.committed().await;
+    checked_continuing(&hub, &branch_named("old")).await;
     let own = hub.github().pull_requests().len() as u64;
     assert_eq!(
         hub.github().closed_with(),
@@ -246,8 +241,8 @@ async fn the_pull_request_an_item_continues_by_number_is_closed_as_well() {
     let hub = Hub::new();
     github_branch(&hub, "old", "old.txt");
     let old = hub.github().pull_of("old", "main", State::Open, false);
-    let head = hub.committed().await;
-    checked_continuing(&hub, &head, &Continues::Pull(old)).await;
+    hub.committed().await;
+    checked_continuing(&hub, &Continues::Pull(old)).await;
     let closed: Vec<u64> = hub
         .github()
         .closed_with()
@@ -265,9 +260,9 @@ async fn a_pull_request_that_is_not_open_into_main_or_is_a_works_own_is_left_as_
     hub.github().pull_of("old", "main", State::Merged, false);
     hub.github().pull_of("old", "next", State::Open, false);
     let theirs = hub.github().pull_of("work-7-0a1b2c3d", "main", State::Open, false);
-    let head = hub.committed().await;
-    checked_continuing(&hub, &head, &branch_named("old")).await;
-    checked_continuing(&hub, &head, &Continues::Pull(theirs)).await;
+    hub.committed().await;
+    checked_continuing(&hub, &branch_named("old")).await;
+    checked_continuing(&hub, &Continues::Pull(theirs)).await;
     assert_eq!(hub.github().closed_with(), []);
 }
 

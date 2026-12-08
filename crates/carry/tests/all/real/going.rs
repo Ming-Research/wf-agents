@@ -128,7 +128,9 @@ async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
     assert!(place.branch.starts_with("work-2-"), "{}", place.branch);
     let head = git_in(&real.repo, &["rev-parse", &place.reference()]);
 
-    // The check says the commit it checked first, and the merge merged that commit.
+    // The check says first the commit it made to be landed and checked, and main is now that very commit: the work's
+    // head merged into main, the branch left at the work's head.
+    let landed = git_in(&real.repo, &["rev-parse", "main"]);
     let kept = real.work(work);
     let check = real.run_of(work, "check");
     let finished = kept
@@ -140,7 +142,7 @@ async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
     let passed = &kept.contents[&("passed".into(), finished.at)];
     assert_eq!(
         passed.lines().next(),
-        Some(format!("Checked commit {head}").as_str()),
+        Some(format!("Checked commit {landed}").as_str()),
         "{passed}"
     );
     let parents = git_in(&real.repo, &["rev-list", "--parents", "-n", "1", "main"]);

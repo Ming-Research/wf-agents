@@ -1,7 +1,7 @@
 //! The design tree on the work's branch as a block of the work: a version where the start made the branch, where the
-//! branch took main in, and where a round of the work committed to the tree, which that round's run hands in; and a
-//! block whose lines name entries of the tree, checked as it is handed in and given as the entries it names; and a
-//! change of the tree held to the forms of the tree's rules.
+//! branch took main in as a run started, and where a round of the work committed to the tree, which that round's run
+//! hands in; and a block whose lines name entries of the tree, checked as it is handed in and given as the entries it
+//! names; and a change of the tree held to the forms of the tree's rules.
 
 use decide::run::Unmet;
 use decide::{RunId, Writer};
@@ -56,27 +56,6 @@ async fn the_start_and_a_round_that_commits_to_the_design_tree_each_make_a_versi
     assert_eq!(commit(&real, &versions[1].0), ("Build the greeting".to_string(), 1));
     assert_ne!(versions[1].1, tree);
     assert!(versions[1].2, "{versions:?}");
-}
-
-#[tokio::test]
-async fn the_check_that_takes_main_in_makes_a_version() {
-    let fake = Fake {
-        moves_main: true,
-        ..Fake::default()
-    };
-    let mut real = Real::open(On::Acts, fake, None, "true");
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| ended(&real.decision(work))).await;
-    let versions = versions(&real, work);
-    assert_eq!(versions.len(), 2, "{versions:?}");
-    // The build moved main after it took main in, and committed nothing of the tree; the check merged main.
-    let (subject, parents) = commit(&real, &versions[1].0);
-    assert!(
-        subject.starts_with("Merge main at ") && !subject.contains(" as run "),
-        "{subject}"
-    );
-    assert_eq!(parents, 2);
 }
 
 // The build commits a decision of the design tree that has no line of an approach turned down, which the tree's rules

@@ -1,16 +1,16 @@
-//! The host of the project's repository: where the head of its main branch is, what gives the verdict on a commit of
-//! a work's branch, how the commit the check passed is merged, how the agents' tool `run_tests` runs the tests of
+//! The host of the project's repository: where the head of its main branch is, what the commit a work's merge lands is
+//! made with, what gives the verdict on that commit, how it lands, how the agents' tool `run_tests` runs the tests of
 //! their work, and what it lets go of once a work has ended. The rest of the acts (a work's branch and worktree, the
-//! repository's configuration, a conflict with main) is done in the project's local repository whatever the host, and the installation's settings say which
-//! host it is.
+//! repository's configuration, a conflict with main, the commit a merge lands) is done in the project's local
+//! repository whatever the host, and the installation's settings say which host it is.
 //!
-//! - [`Local`]: the local repository is the host: its own main branch, the project's check command, and a merge in its
-//!   checkout; an agent's check runs the command on a checkout of the commit it names, or else of the last commit of its
-//!   work's branch.
+//! - [`Local`]: the local repository is the host: its own main branch, the project's check command, and main moved on to
+//!   the commit the check passed, in its checkout; an agent's check runs the command on a checkout of the commit it
+//!   names, or else of the last commit of its work's branch.
 //! - [`GitHub`]: the repository on GitHub is the host: its main branch, the full workflows the engine runs by hand on
-//!   the commit that its pull request merges, and that merge; an agent's `run_tests` runs the tests it names by the
-//!   fast workflow, on the commit it names or else the last commit of its work's branch, which the engine pushes to a
-//!   branch of its own.
+//!   the commit the work's merge lands, which it pushes to a branch of its own for the check, and the push of that
+//!   commit to main; an agent's `run_tests` runs the tests it names by the fast workflow, on the commit it names or else
+//!   the last commit of its work's branch, which the engine pushes to a branch of its own.
 //! - `fake`: a host for the tests, which gives what it is told to.
 //!
 //! Each operation can be asked again after the engine started again, and finds what it did already rather than doing
@@ -184,11 +184,20 @@ impl std::fmt::Display for Failed {
     }
 }
 
+/// What a host says of the commit a merge of the work lands, which the check makes before it is judged: the words it
+/// is made with, its title on the first line, and whether the work's head is its second parent, beside main's head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub message: String,
+    pub merges: bool,
+}
+
 /// Why a work's branch was not merged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotMerged {
-    /// Main has moved to this head since the check passed the commit, which does not hold it: merged, it would land
-    /// what nothing checked. The check is to be taken again on main's new head.
+    /// Main's head is not the first parent of the commit the check passed, `checked`, and does not hold it: main moved
+    /// to this head since the check made it, or it is no commit made to be landed. Landed, it would put on main what
+    /// nothing checked. The check is to be taken again on main's new head.
     Moved { main: String, checked: String },
     /// Anything else, as git or the host said it.
     Failed(Failed),
@@ -241,11 +250,23 @@ pub trait Host: Send + Sync + 'static {
     /// from and is checked against.
     fn main(&self) -> impl Future<Output = Result<String, String>> + Send;
 
-    /// The verdict on the commit, the head of the work's branch, which is committed and merges into main without a
-    /// conflict and holds the head of main `main`, as the round of the check that asks finds it; none where it was told
-    /// to stop. A failure fails it, whatever else passes, but where the host runs tests by name and only tests failed:
-    /// those are run on the commit again, a test that passes there no longer failing it and being observed, and what
-    /// fails again is run on `main`, a commit whose every such test fails there too being held
+    /// What the commit a merge of the work lands is made with ([`Landing`]), the work's head being `head` and main's
+    /// `main`, as the round of the check that asks finds them: the check makes that commit, outside the work's branch,
+    /// and asks for its verdict. A host whose merge goes through a pull request makes sure the work's has it first, as
+    /// the merge's words name it, and tells the `stop` of it.
+    fn landing(
+        &self,
+        branch: &Branch<'_>,
+        main: &str,
+        head: &str,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<Landing, Failed>> + Send;
+
+    /// The verdict on the commit, the one a merge of the work would land ([`Host::landing`]), whose first parent is the
+    /// head of main `main`, as the round of the check that asks finds it; none where it was told to stop. The work's
+    /// branch is not changed. A failure fails it, whatever else passes, but where the host runs tests by name and only
+    /// tests failed: those are run on the commit again, a test that passes there no longer failing it and being
+    /// observed, and what fails again is run on `main`, a commit whose every such test fails there too being held
     /// ([`Verdict::held`]). Checks that could not be run fail the round, with the kind of the cause where the host
     /// tells it ([`Failed`]). `repository` is the lock the acts hold while they work in the project's repository: a
     /// host whose verdict works there holds it for that work alone, never while it waits for the verdict.
@@ -259,12 +280,12 @@ pub trait Host: Send + Sync + 'static {
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
 
-    /// Merges the work's branch into main, by a commit named by the branch's title, and gives the commit the merge made
-    /// main's head with. Where `checked` names the commit the check passed, only that commit is merged, and only onto
-    /// a main it holds ([`NotMerged::Moved`]); a merge made already, before the engine stopped, is found first and
-    /// gives its commit. With none, the flow has no check, and what the branch holds is merged. The request to merge is
-    /// kept by the `stop` before it is sent, and what comes of it is said to the `stop` as it is known for certain
-    /// ([`Stop::merge_sent`], [`Stop::merge_settled`]): a request the engine did not keep is not sent.
+    /// Merges the work into main, and gives the commit the merge made main's head with. Where `checked` names the commit
+    /// the check passed, which it made to be landed, that very commit lands, and only where its first parent is main's
+    /// head ([`NotMerged::Moved`]); a merge made already, before the engine stopped, is found first and gives it. With
+    /// none, the flow has no check, and what the branch holds is merged by a commit named by the branch's title. The
+    /// request to merge is kept by the `stop` before it is sent, and what comes of it is said to the `stop` as it is
+    /// known for certain ([`Stop::merge_sent`], [`Stop::merge_settled`]): a request the engine did not keep is not sent.
     fn merge(
         &self,
         branch: &Branch<'_>,
@@ -299,9 +320,10 @@ pub trait Host: Send + Sync + 'static {
 
     /// Lets go of what the host holds for the work, which has ended with nothing of it under way: its pull request
     /// where it did not merge, closed with a word that its work ended, as the words beside the flows say it
-    /// (`agents/pull_request.toml`), and, merged or not, the branches that calls of [`Host::run_tests`] left
-    /// (`wf-try/<the work's branch>/…`), deleted after the pull request is closed, whether or not that went well. What is gone, closed or merged already is left as it is, and the work's own branch
-    /// stays.
+    /// (`agents/pull_request.toml`), and, merged or not, the branches that calls of [`Host::run_tests`] and runs of the
+    /// check ([`Host::verdict`]) left (`wf-try/<the work's branch>/…`, `wf-check/<the work's branch>/…`), deleted after
+    /// the pull request is closed, whether or not that went well. What is gone, closed or merged already is left as it
+    /// is, and the work's own branch stays.
     fn end(&self, branch: &Branch<'_>, merged: bool) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Takes up again what the host held for a work that was cancelled and reopened, as the work makes its place
@@ -470,6 +492,10 @@ pub(crate) fn kept_main(project: &crate::settings::Project) -> String {
 impl<H: Host> Host for Arc<H> {
     async fn main(&self) -> Result<String, String> {
         (**self).main().await
+    }
+
+    async fn landing(&self, branch: &Branch<'_>, main: &str, head: &str, stop: &mut Stop) -> Result<Landing, Failed> {
+        (**self).landing(branch, main, head, stop).await
     }
 
     async fn verdict(

@@ -47,18 +47,7 @@ async fn the_pull_request_is_opened_a_draft_saying_what_the_work_wrote_and_follo
     // The work wrote of itself anew: the pull request says it.
     let place = hub.place();
     let branch = about(&place, "Greets the user by name, and by title where one is known.");
-    hub.host
-        .verdict(
-            &branch,
-            &head,
-            &hub.main_on_github(),
-            hub.round(),
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    hub.landing_said(&branch, &mut Stop::never()).await;
     assert_eq!(edits(&hub), 1);
     let body = &hub.github().pull_requests()[0].body;
     assert!(
@@ -105,12 +94,7 @@ async fn each_check_says_the_pull_request_it_checks_the_work_through_for_the_wor
     let place = hub.place();
     // Opened by the first check and found again by the second, it is said by each: the loop keeps it once.
     for _ in 0..2 {
-        let main = hub.main_on_github();
-        (hub.host
-            .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
-            .await)
-            .expect("checked")
-            .expect("nothing stopped it");
+        hub.landing_said(&branch(&place), &mut stop).await;
     }
     let pull = hub.github().pull_requests()[0].clone();
     let pulled = engine::Event::Pulled {
@@ -565,17 +549,19 @@ fn named<'a>(place: &'a Place, title: &'a str) -> Branch<'a> {
     Branch { title, ..branch(place) }
 }
 
+// The pull request is named as the work's merge is, checked before the work wrote that name and then after, and follows
+// it when it is named anew after its check. The commit that lands is named as the merge was as the check made it.
 #[tokio::test]
-async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_commit_its_merge_makes() {
+async fn the_pull_request_is_named_as_the_works_merge_is_and_the_commit_that_lands_as_it_was_at_the_check() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
-    hub.green(&checked);
+    hub.committed().await;
     // Checked before the work wrote the name of its merge, then after.
     for name in ["Work W1", "Greet the user by name"] {
-        assert_eq!(titled(&hub, &checked, name).await, name);
+        assert_eq!(titled(&hub, name).await, name);
     }
-    // Named anew after its check, it merges by the name it has now.
     let place = hub.place();
+    let checked = hub.landing_of(&named(&place, "Greet the user by name")).await;
+    // Named anew after its check, its pull request takes the name it has now.
     let name = "Greet the user by name, and by title where one is known";
     (hub.host
         .merge(&named(&place, name), Some(&checked), &mut Stop::never())
@@ -584,8 +570,8 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
     assert_eq!(hub.github().pull_requests()[0].title, name);
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%s", "main"]),
-        format!("{name} (PR1)"),
-        "the squash is named as the merge is"
+        "Greet the user by name (PR1)",
+        "the commit that lands is named as the merge was at the check"
     );
     let titles: Vec<String> = (hub.github().asked().into_iter())
         .filter_map(|asked| match asked {
@@ -606,33 +592,22 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
 #[tokio::test]
 async fn the_name_of_a_merge_is_published_with_no_mention_reference_or_closing_word_and_cut_to_a_bound() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
-    hub.green(&checked);
+    hub.committed().await;
     let z = '\u{200B}';
     assert_eq!(
-        titled(&hub, &checked, "Fixes #12 for @octocat").await,
+        titled(&hub, "Fixes #12 for @octocat").await,
         format!("F{z}ixes #{z}12 for @{z}octocat")
     );
-    let title = titled(&hub, &checked, &"word ".repeat(100)).await;
+    let title = titled(&hub, &"word ".repeat(100)).await;
     assert_eq!(title.chars().count(), 200, "{title}");
     assert!(title.ends_with('…'), "{title}");
 }
 
-/// The title of the work's pull request once the work, its merge named so, is checked at the commit.
-async fn titled(hub: &Hub, commit: &str, name: &str) -> String {
+/// The title of the work's pull request once the check of the work, its merge named so, asked what the commit to land
+/// is made with.
+async fn titled(hub: &Hub, name: &str) -> String {
     let place = hub.place();
-    (hub.host
-        .verdict(
-            &named(&place, name),
-            commit,
-            &hub.main_on_github(),
-            hub.round(),
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await)
-        .unwrap()
-        .unwrap();
+    hub.landing_said(&named(&place, name), &mut Stop::never()).await;
     hub.github().pull_requests()[0].title.clone()
 }
 
@@ -648,18 +623,7 @@ async fn what_the_work_wrote_is_published_with_no_mention_reference_closing_word
          {repo}/src.\n```\nA fence of its own.\n```"
     );
     let place = hub.place();
-    hub.host
-        .verdict(
-            &about(&place, &wrote),
-            &head,
-            &hub.main_on_github(),
-            hub.round(),
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    hub.landing_said(&about(&place, &wrote), &mut Stop::never()).await;
     let body = &hub.github().pull_requests()[0].body;
     let z = '\u{200B}';
     for kept_from_acting in [
@@ -682,18 +646,7 @@ async fn what_the_work_wrote_is_published_with_no_mention_reference_closing_word
     assert!(body.contains("\n````text\n") && body.contains("\n````\n"), "{body}");
     // A long text is cut, saying so.
     let long = "word ".repeat(10_000);
-    hub.host
-        .verdict(
-            &about(&place, &long),
-            &head,
-            &hub.main_on_github(),
-            hub.round(),
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    hub.landing_said(&about(&place, &long), &mut Stop::never()).await;
     let body = &hub.github().pull_requests()[0].body;
     assert!(body.chars().count() < 25_000, "{} characters", body.chars().count());
     assert!(body.contains("(cut: the whole is on the engine's page)"), "{body}");
@@ -785,8 +738,9 @@ async fn two_rounds_of_the_check_at_once_go_through_one_pull_request() {
     assert_eq!(hub.opened(), 1);
 }
 
-// The work's branches on GitHub under `wf-try/` go when the work ends, merged or not, whatever other works have left: the
-// branch a call of `run_tests` that the engine stopped before it read the result left.
+// The work's branches on GitHub under `wf-try/` and `wf-check/` go when the work ends, merged or not, whatever other
+// works have left: the branch a call of `run_tests` that the engine stopped before it read the result left, and the
+// branch a run of the check left that way. Fails where either is left behind, or another work's is deleted.
 #[tokio::test]
 async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_not() {
     for merged in [true, false] {
@@ -795,19 +749,20 @@ async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_
         let place = hub.place();
         let bare = hub.github().bare.display().to_string();
         let left = format!("wf-try/{}/call/9", place.branch);
-        for name in [left.as_str(), "wf-try/another-work/call/1"] {
+        let checking = format!("wf-check/{}/run/3", place.branch);
+        let others = ["wf-try/another-work/call/1", "wf-check/another-work/run/1"];
+        for name in [left.as_str(), checking.as_str()].into_iter().chain(others) {
             run(
                 &hub.repo.project.repo,
                 &["push", "-q", &bare, &format!("{head}:refs/heads/{name}")],
             );
         }
         hub.host.end(&branch(&place), merged).await.expect("it ends");
-        let mut deleted: Vec<Asked> = (hub.github().asked().into_iter())
-            .filter(|a| matches!(a, Asked::Delete(_)))
-            .collect();
-        deleted.sort_by_key(|a| format!("{a:?}"));
-        assert_eq!(deleted, [Asked::Delete(left)], "merged: {merged}");
+        let mut deleted = hub.deleted();
+        deleted.sort();
+        assert_eq!(deleted, [checking, left], "merged: {merged}");
         assert_eq!(hub.trials(), ["wf-try/another-work/call/1"], "merged: {merged}");
+        assert_eq!(hub.checks(), ["wf-check/another-work/run/1"], "merged: {merged}");
     }
 }
 
@@ -917,24 +872,17 @@ async fn what_the_engine_writes_on_the_pull_request_is_the_words_of_its_file_and
     let data = hub.repo.data.display().to_string();
     let place = hub.place();
     let long = format!("See {data}/x. {}", "word ".repeat(10_000));
-    hub.host
-        .verdict(
-            &about(&place, &long),
-            &head,
-            &hub.main_on_github(),
-            hub.round(),
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let described = Branch {
+        title: "Greet",
+        ..about(&place, &long)
+    };
+    let checked = hub.landing_of(&described).await;
     let body = &hub.github().pull_requests()[0].body;
     assert!(body.starts_with("ABOUT\n```text\nSee <D>/x. word"), "{body}");
     assert!(body.ends_with("\nCUT\n```\nEND\nBODY W1."), "{body}");
     assert!(!body.contains(&data), "{body}");
     (hub.host
-        .merge(&named(&place, "Greet"), Some(&head), &mut Stop::never())
+        .merge(&named(&place, "Greet"), Some(&checked), &mut Stop::never())
         .await)
         .expect("it merges");
     assert_eq!(
@@ -1003,18 +951,7 @@ async fn a_work_that_wrote_nothing_of_itself_has_a_pull_request_body_of_its_own_
     hub.green(&head);
     let place = hub.place();
     for wrote in ["", "  \n\t "] {
-        hub.host
-            .verdict(
-                &about(&place, wrote),
-                &head,
-                &hub.main_on_github(),
-                hub.round(),
-                &Mutex::new(()),
-                &mut Stop::never(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        hub.landing_said(&about(&place, wrote), &mut Stop::never()).await;
         assert_eq!(hub.github().pull_requests()[0].body, "BODY W1.", "{wrote:?}");
     }
 }

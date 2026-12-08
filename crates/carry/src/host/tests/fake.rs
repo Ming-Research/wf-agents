@@ -1,4 +1,5 @@
-//! A host for the tests of the acts: it gives the head of main it is set to and the verdicts it is given, in order,
+//! A host for the tests of the acts: it gives the head of main it is set to, the branch's title as the words of the
+//! commit a merge lands, with the work's head as its second parent, and the verdicts it is given, in order,
 //! each once it is let go where it is told to hold them; merges by saying main is where it is; and keeps what it was
 //! asked, the title of each branch it was given, what asked for each verdict and each run of the tests, what the
 //! stop it was given told it of the head of main, and when each began. It runs no test for the agents' tool, and keeps
@@ -12,7 +13,7 @@ use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Verdict};
 use crate::held::Stop;
 
 /// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
@@ -83,6 +84,8 @@ impl Told {
 pub(crate) enum Asked {
     /// The head of main.
     Main,
+    /// What the commit a merge lands is made with, the work's head being this commit.
+    Landing(String),
     /// The verdict on this commit.
     Verdict(String),
     /// The agents' request to run these tests and checks, as they named them.
@@ -225,6 +228,16 @@ impl Host for Fake {
             Some(why) => Err(why),
             None => Ok(lock(&self.main).clone()),
         }
+    }
+
+    /// The commit a merge lands is titled by the branch's title alone, and has the work's head as its second parent.
+    async fn landing(&self, branch: &Branch<'_>, _: &str, head: &str, _: &mut Stop) -> Result<Landing, Failed> {
+        self.given(branch);
+        lock(&self.asked).push(Asked::Landing(head.to_string()));
+        Ok(Landing {
+            message: branch.title.to_string(),
+            merges: true,
+        })
     }
 
     async fn verdict(

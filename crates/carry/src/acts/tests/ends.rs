@@ -276,8 +276,9 @@ fn the_merge_is_named_by_the_first_line_of_the_latest_name_the_work_wrote_and_el
 }
 
 // The host is given the name of the work's merge, the line the work wrote for it or, where it wrote none, the work's
-// number, and never the title of its item, which is in the owner's language. Its verdict is asked for by the round of
-// the check, which it finds what it ran for again by after the engine started again.
+// number, and never the title of its item, which is in the owner's language: as it says what the commit the merge lands
+// is made with, as it judges that commit, and as the work ends. Its verdict is asked for by the round of the check, which
+// it finds what it ran for again by after the engine started again.
 #[tokio::test]
 async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_merge_never_its_items_title() {
     let owners = "向用户问好";
@@ -308,7 +309,8 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         ..release(End::Cancelled)
     };
     acts.inner.release(&ended).await.expect("it lets go");
-    assert_eq!(acts.inner.host.titles(), ["Greet the user by name", "Work W1"]);
+    let named = "Greet the user by name";
+    assert_eq!(acts.inner.host.titles(), [named, named, "Work W1"]);
     assert_eq!(acts.inner.host.askings(), [Asking::Round(RunId(4), 2)]);
 }
 
@@ -370,8 +372,19 @@ async fn the_start_says_what_the_item_continues_and_the_start_of_one_that_contin
     assert!(!said.contains("continues"), "{said}");
 }
 
-/// The second round of the check's run 4 of the work as it is kept.
-fn checking(item: Item, kept: Work) -> Round {
+/// The second round of the check's run 4 of the work as it is kept. Where the records hold no first round of the run,
+/// one is put in them, with its time: the check dates the commit it makes to be landed by when its run began.
+fn checking(item: Item, mut kept: Work) -> Round {
+    if work::sessions::began_at(&kept, RunId(4), 1).is_none() {
+        let at = kept.tick();
+        kept.records.rounds.push(decide::Round { run: RunId(4), at });
+        let moment = work::Moment {
+            from: at,
+            at: Time(1_765_000_000_000),
+            launch: None,
+        };
+        kept.moments.push(moment);
+    }
     let flow = Arc::new(acts_flow());
     let check = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     Round {
@@ -389,11 +402,11 @@ fn checking(item: Item, kept: Work) -> Round {
     }
 }
 
-// The check's round is told of the head of main the check takes in, in the words the watch of main writes it, as the
-// check reads it: main's block at that head is then what the round read, and runs the check no more. A check that
-// waited for its turn while main moved, and took that main in, was run again for it (work 5).
+// The check's round is told of the head of main the check is made against, in the words the watch of main writes it,
+// as the check reads it: main's block at that head is then what the round read, and runs the check no more. A check
+// that waited for its turn while main moved, and took that main in, was run again for it (work 5).
 #[tokio::test]
-async fn the_checks_round_is_told_of_the_head_of_main_it_takes_in() {
+async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
     let repo = Repo::new("true");
     started(&repo).await;
     let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
@@ -426,6 +439,29 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_takes_in() {
         }
     }
     assert_eq!(said, [(RunId(4), "main".to_string(), format!("Main is at {main}."))]);
+}
+
+// The check dates the commit it makes to be landed by when its run began, which the work's records say: where they hold
+// no time for the run's first round, the round fails saying so, and the host is asked nothing. Fails where the check
+// dates the commit by another time, which a round tried again would not make again.
+#[tokio::test]
+async fn a_check_whose_run_has_no_time_in_the_records_fails_saying_so() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let mut round = checking(item("Greet the user"), Work::default());
+    round.kept = Arc::new(Work::default());
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(4), to).teller();
+    let Err(failed) = acts.inner.act(&round, &teller, &mut Stop::never()).await else {
+        panic!("the check went on");
+    };
+    assert!(
+        failed.why.contains("no time for the first round of the check's run 4"),
+        "{failed:?}"
+    );
+    assert_eq!(acts.inner.host.asked(), []);
 }
 
 // A verdict that holds the work, what failed failing on main as well, writes the check's choice alone, saying so, and
@@ -462,9 +498,13 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
         .collect();
     assert_eq!(written, [("passed".to_string(), Some("no".to_string()))]);
     let content = &came.writes[0].content;
+    // What failed, then the commit the check made to be landed and judged.
+    let landing =
+        format!("would land: main at {main} with the work's branch merged into it. It is not on the work's branch.");
     assert!(
         content.contains("and what fails here also fails on main. The work waits for main to pass, and is checked")
-            && content.ends_with("Failed on main as well: `b`."),
+            && content.contains("Failed on main as well: `b`.\n\nThe commit ")
+            && content.ends_with(&landing),
         "{content}"
     );
     assert_eq!(came.said.observations, ["The test `a` may be flaky."]);
@@ -755,8 +795,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         failed: None,
         held: None,
         by: None,
-        took_in: false,
-        set_aside: Vec::new(),
+        made: false,
         notes: vec!["test: its latest run on this commit passed; its earlier runs on it: failure.".to_string()],
         observations: Vec::new(),
         asks: None,

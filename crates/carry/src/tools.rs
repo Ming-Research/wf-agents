@@ -1093,11 +1093,9 @@ pub(crate) mod tests {
         }
         let github = tool.github.as_ref().expect("the file says it");
         let lock = tool.lock.as_ref().expect("the file says it");
-        let check = &beside.acts.check.refused;
         for (key, text) in [
             ("github.not_on_branch", &github.not_on_branch),
             ("lock.not_on_branch", &lock.not_on_branch),
-            ("check refused.not_on_branch", &check.not_on_branch),
         ] {
             assert_eq!(places(text), ["at", "branch", "dir"], "{key}: {text}");
         }
