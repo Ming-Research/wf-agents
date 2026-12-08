@@ -408,7 +408,18 @@ is given are in the data's table above; the page's are in part 2.
   context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
   (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
   returns, the records cost what happened since the run began: the cost is bounded by how long a run lives, not by the
-  work's history. What still reads the whole records on the engine's paths, each to be brought to the kept index:
+  work's history. Each list of the records can hold its entries from a place on (`Records::hold_from`, crate `decide`,
+  type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
+  each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
+  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The
+  index kept of the records and its check are brought up to them before they are held, so that they have read what is
+  dropped, and the entries added after are checked alone. Only records in order and at no fault are held, as others
+  are read through their whole lists. An index built anew reads every entry, so it is refused of records held: after a
+  change in place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the
+  start or the returns of a run that finishes after, or the earlier versions of a question answered after. Nothing
+  holds the records so yet: W2-6b6 drops what lies before the window after each save, keeps the entries still to be
+  read back to, and reads the work whole again from the store where the index must be built anew. What still reads the whole
+  records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
     that began in it (W2-8b);
@@ -429,9 +440,10 @@ is given are in the data's table above; the page's are in part 2.
     Keeping each version's meaning needs the flow, and is a piece of its own, after W2-6b7;
   - what the judgments of a flow's rounds and calls read (`judged::Part::of`, `judged::judged`): every round and call
     of each work on the flow, worked out when the judgments are read, once for each time a work grew: by the page and
-    the command line, and by the architect's watching as a step of a work it watches ends, which reads the works of
-    that work's flow and never the architect's own, on a flow of its own. Each round and call is to be worked out once,
-    as it ends (W2-8a2);
+    the command line; by the architect's own `look` at items (crate `web`, `look/items.rs`), which reads every flow's,
+    its own whole history among them, at each look after its work grew, about once a round; and by the architect's
+    watching as a step of a work it watches ends, which reads the works of that work's flow and never the architect's
+    own, on a flow of its own. Each round and call is to be worked out once, as it ends (W2-8a2);
   - of a work that has ended, where it ended (`decide::ended_at`), which reads every finish, and, of a merge that
     landed, every return and abandon; and whether letting go of what it holds failed, read back through every pause
     (engine `letting_go_failed`): each read as the ended work takes a thing and as the driver works it out (W2-6a).
