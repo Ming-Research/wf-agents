@@ -780,7 +780,10 @@ pub fn author(flow: &Compiled, records: &Records, block: &BlockId, version: &Ver
 }
 
 /// Who wrote a version, as [`author`] says, where each block written from outside the work comes from as `from` says:
-/// the flow of the version a work is on, read where that version is no longer installed.
+/// the flow of the version a work is on, read where that version is no longer installed. Of a version of a block of
+/// answers, the latest question and answer before it are found by halving where the records are in order
+/// ([`Records::asked_and_answered_before`]), so that who wrote one version reads no more of a long history than of a
+/// short one.
 pub fn author_from(
     from: &dyn Fn(&BlockId) -> Option<String>,
     records: &Records,
@@ -795,13 +798,7 @@ pub fn author_from(
             match source.as_deref() {
                 Some(flow::WORDS) => Author::Owner,
                 Some(flow::ANSWER) => {
-                    let asked = (records.questions.iter())
-                        .filter(|q| q.at < version.at)
-                        .max_by_key(|q| q.at);
-                    let answered = (records.answers.iter())
-                        .filter(|a| a.at < version.at)
-                        .map(|a| a.at)
-                        .max();
+                    let (asked, answered) = records.asked_and_answered_before(version.at);
                     match asked {
                         Some(q) if answered.is_none_or(|a| a < q.at) => match q.engine {
                             true => Author::Nobody,

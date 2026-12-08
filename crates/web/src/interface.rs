@@ -28,6 +28,7 @@ use store::WorkNumber;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::attention::{Times, Wanted};
+use crate::did::{Asked, DidPart};
 use crate::items_cache::{Failure, ItemsCache};
 use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
@@ -76,6 +77,12 @@ pub fn router_over(
             crate::attention::attention(handle, cache.clone(), times, talks.clone(), asked)
         }
     };
+    let did = {
+        let talks = talks.clone();
+        move |handle: State<Handle>,
+              path: Result<Path<u64>, PathRejection>,
+              asked: Result<Query<DidAsked>, QueryRejection>| { did(handle, talks.clone(), path, asked) }
+    };
     let talking = crate::talks::router(handle.clone(), talks);
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
         work(handle, cache.clone(), to_show.clone(), path)
@@ -109,6 +116,7 @@ pub fn router_over(
         .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
         .route("/api/v1/works/{work}", get(work))
         .route("/api/v1/works/{work}/steps", get(steps))
+        .route("/api/v1/works/{work}/did", get(did))
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
         .route("/api/v1/works/{work}/blocks/{block}/versions", get(versions))
         .route("/api/v1/works/{work}/words/{block}", get(words))
@@ -493,6 +501,73 @@ async fn steps(
     let part =
         handle.read_at(move |driver, now| driver.work(number).map(|_| StepsPart::of(driver, number, before, now)));
     found(part.await, number, missing)
+}
+
+/// Which page of what a work did is asked for: the first, back to the oldest run the owner has not read, where neither
+/// place is given; the latest runs whose latest doing stands before `before`, or at `since` or after it; at most `count`
+/// of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DidAsked {
+    before: Option<u64>,
+    since: Option<u64>,
+    count: Option<usize>,
+}
+
+/// A page of what a work did ([`DidPart`]), its runs that did something newest first, each with what woke it and what
+/// it did; the owner's words in a talk that woke a run read from the talks.
+async fn did(
+    State(handle): State<Handle>,
+    talks: Talks,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<DidAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds the page's number of runs.
+    let count = asked.count.unwrap_or(crate::did::PAGE);
+    if count == 0 || count > crate::did::MOST {
+        let most = crate::did::MOST;
+        let words = format!("A page of what a work did holds from 1 to {most} runs, and {count} were asked for.");
+        return fail(StatusCode::BAD_REQUEST, words);
+    }
+    let which = match (asked.before, asked.since) {
+        (None, None) => Asked::First,
+        (Some(before), None) => Asked::Before(before),
+        (None, Some(since)) => Asked::Since(since),
+        (Some(_), Some(_)) => {
+            let words = "A page of what a work did is asked for before a place or since one, not both.".to_string();
+            return fail(StatusCode::BAD_REQUEST, words);
+        }
+    };
+    let read = handle.read(move |driver| driver.work(number).map(|_| DidPart::of(driver, number, which, count)));
+    let mut part = match read.await {
+        Ok(Some(Ok(Some(part)))) => part,
+        other => return found(other, number, format!("There is no work {number}.")),
+    };
+    // The messages the talks' entries of the page name, read in one read of the talks.
+    let asked: Vec<(store::ItemNumber, u64)> = (part.talks())
+        .map(|(item, message, _)| (store::ItemNumber(item), message))
+        .collect();
+    let said = match talks.messages(asked).await {
+        Ok(said) => said,
+        Err(fault) => {
+            let words = format!("It cannot be shown: the messages of the talks it names cannot be read: {fault}.");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, words);
+        }
+    };
+    for (item, message, text) in part.talks() {
+        // A message the talk does not hold is said by its item and number alone, with no words.
+        let text_said = said.get(&(store::ItemNumber(item), message));
+        *text = text_said.map(|said| crate::did::Cut::of(said, crate::did::TEXT_CHARS));
+    }
+    Json(part).into_response()
 }
 
 /// Which page of a block's versions is asked for: the latest that hold something numbered below `before`, the latest

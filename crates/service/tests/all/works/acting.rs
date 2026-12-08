@@ -137,6 +137,20 @@ async fn until_acted(trial: &mut Trial, work: WorkNumber, calls: usize) -> Vec<S
     }
 }
 
+/// Whether each of the work's calls of the tool `act` made its batch, in the order made, as the store kept it with the
+/// call's answer; none where it kept nothing.
+fn made_of(trial: &Trial, work: WorkNumber) -> Vec<Option<bool>> {
+    let calls: Vec<HaltId> = calls_of(&trial.work(work), "act")
+        .into_iter()
+        .map(|(halt, _)| halt)
+        .collect();
+    let kept = (trial.service.driver().batch_outcomes(work, &calls)).expect("what came of the batches is read");
+    calls
+        .iter()
+        .map(|call| kept.get(call).map(|outcome| outcome.made))
+        .collect()
+}
+
 /// How many works the driver holds.
 fn works(trial: &Trial) -> usize {
     trial.service.driver().works().count()
@@ -196,6 +210,11 @@ async fn a_second_batch_in_one_return_is_refused_and_makes_nothing() {
         ]
     );
     assert_eq!(works(&trial), before + 1, "only the first batch's item was added");
+    assert_eq!(
+        made_of(&trial, work),
+        [Some(true), Some(false)],
+        "the second is kept as refused"
+    );
 }
 
 // A request whose acts cannot be read is answered with every fault, each by the act it is of, and nothing of it is
@@ -218,6 +237,7 @@ async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
              - act 4, `talk`: `talk` needs `after`."]
     );
     assert_eq!(works(&trial), before, "nothing was added");
+    assert_eq!(made_of(&trial, work), [Some(false)], "the batch is kept as refused");
 }
 
 // A batch the driver refuses is answered with every refusal at once, in the tool's words, and makes nothing: here a

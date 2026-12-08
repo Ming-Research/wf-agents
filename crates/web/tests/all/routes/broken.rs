@@ -255,12 +255,21 @@ impl Storage for Unreadable {
         self.store.pull_closings()
     }
 
-    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), Fault> {
-        self.store.keep_adds(work, call, items)
+    fn keep_batch_outcome(
+        &mut self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        outcome: &store::BatchOutcome,
+    ) -> Result<(), Fault> {
+        self.store.keep_batch_outcome(work, call, outcome)
     }
 
-    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, Fault> {
-        self.store.adds_of(work, call)
+    fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[decide::HaltId],
+    ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, Fault> {
+        self.store.batch_outcomes(work, calls)
     }
 }
 

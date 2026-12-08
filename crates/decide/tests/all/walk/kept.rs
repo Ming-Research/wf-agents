@@ -512,6 +512,125 @@ fn one_more_version_is_numbered_reading_as_many_entries_of_a_long_history_as_of_
     assert_eq!(long, short);
 }
 
+/// The latest question before the place, and the place of the latest answer before it, read entry by entry.
+fn asked_and_answered_read(records: &Records, at: Seq) -> (Option<&Questioned>, Option<Seq>) {
+    let asked = (records.questions.iter()).filter(|q| q.at < at).max_by_key(|q| q.at);
+    let answered = (records.answers.iter()).filter(|a| a.at < at).map(|a| a.at).max();
+    (asked, answered)
+}
+
+/// Run 1 of cell `a` asks question `q<n>`, the engine asking every third, and the owner answers it, the answer written
+/// as a version of the block of answers from outside: the version's place.
+fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
+    let asked = Seq(3 * n + 1);
+    records.questions.push(Questioned {
+        name: format!("q{n}"),
+        cell: "a".into(),
+        run: RunId(1),
+        engine: n % 3 == 2,
+        waits: true,
+        withdrawn: false,
+        at: asked,
+    });
+    records.answers.push(Answered {
+        question: format!("q{n}"),
+        version: asked,
+        option: 1,
+        why: None,
+        at: Seq(asked.0 + 1),
+    });
+    let written = Seq(asked.0 + 2);
+    records.written.push(Written {
+        block: "answers".into(),
+        by: decide::Outsider::Outside,
+        matters: true,
+        value: None,
+        empty: false,
+        said_to: None,
+        at: written,
+    });
+    written
+}
+
+/// Records of run 1 of cell `a`, started first, that asked this many questions, each answered ([`ask_and_answer`]).
+fn asked_and_answered(questions: u64) -> Records {
+    let mut records = Records {
+        started: vec![Started {
+            run: RunId(1),
+            cell: "a".into(),
+            at: Seq(0),
+            because: vec![Cause::NoRecord],
+            basis: BTreeMap::new(),
+        }]
+        .into(),
+        ..Records::default()
+    };
+    for n in 0..questions {
+        ask_and_answer(&mut records, n);
+    }
+    records
+}
+
+// The latest question before each place, and the latest answer's place before it, read by halving the questions and
+// the answers where both are in order, are those the records read entry by entry give: of records in order, and of
+// records whose cancels alone are out of order, which are halved all the same; and so are they of records whose
+// questions and answers are out of order, which are read whole. Fails where the halving gives another question or
+// answer than the whole reading, halves lists that are not in order, or reads whole questions and answers in order
+// because another list is not.
+#[test]
+fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_order_or_not() {
+    let in_order = asked_and_answered(4);
+    assert!(in_order.orderly());
+    // Each built anew, so that no index was read of them in order.
+    let mut cancels_out_of_order = asked_and_answered(4);
+    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)].into();
+    assert!(!cancels_out_of_order.orderly());
+    let mut out_of_order = asked_and_answered(4);
+    out_of_order.questions.reverse();
+    out_of_order.answers.reverse();
+    assert!(!out_of_order.orderly());
+    for (records, halved) in [(&in_order, true), (&cancels_out_of_order, true), (&out_of_order, false)] {
+        for at in 0..=14 {
+            let before = decide::entries_read();
+            let read = records.asked_and_answered_before(Seq(at));
+            let counted = decide::entries_read() - before;
+            assert_eq!(read, asked_and_answered_read(records, Seq(at)), "before {at}");
+            // Halved, the question and the answer found are what is read, besides the index built at the first reading.
+            if halved && at > 0 {
+                assert!(counted <= 2, "{counted} read before {at}");
+            }
+        }
+    }
+}
+
+/// How many entries reading the question and answer before one more version of answers read, once that version and
+/// its question and answer are added after these records were read: the three brought into the index, and the question
+/// and answer found.
+fn read_for_one_more_answer(mut records: Records, questions: u64) -> u64 {
+    assert!(records.orderly(), "the records' index is built");
+    let at = ask_and_answer(&mut records, questions);
+    let before = decide::entries_read();
+    let (asked, answered) = records.asked_and_answered_before(at);
+    let read = decide::entries_read() - before;
+    assert_eq!(asked.map(|q| q.name.clone()), Some(format!("q{questions}")));
+    assert_eq!(answered, Some(Seq(at.0 - 1)));
+    read
+}
+
+// One more version of answers is read for who wrote it reading as many entries of records of a thousand questions and
+// answers as of ten: the entries added, brought into the index, and the question and the answer found by halving.
+// Fails where the reading goes through the questions or the answers one by one.
+#[test]
+fn one_more_version_of_answers_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let short = read_for_one_more_answer(asked_and_answered(10), 10);
+    let long = read_for_one_more_answer(asked_and_answered(1_000), 1_000);
+    assert_eq!(
+        short, 5,
+        "the three entries added, and the question and the answer found"
+    );
+    assert_eq!(long, short);
+}
+
 // Records at fault, a run having written a block twice at its finish, number the block's versions as the records read
 // entry by entry do: the run's place once. Fails where the versions the index keeps of the block, the run's twice, are
 // numbered as they stand.

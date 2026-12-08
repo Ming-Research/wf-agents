@@ -503,6 +503,11 @@ pub struct Summary {
     /// the talk again when it changes, and only then: the talk of a project's root grows for as long as it runs.
     #[serde(default)]
     pub talked: u64,
+    /// Of a work whose card shows what it did (`@did`), the place of the latest change of what it did: a run's doing,
+    /// or the end of a run that did something (`history::Detail::did_changed`). The item window reads what the work did
+    /// again where it moves, and only then. None of any other work, and before a run did anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did_changed: Option<u64>,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
     /// the default where its item has none; none where that rule refuses it, the item's level being none an item may
     /// be at.
@@ -691,6 +696,9 @@ pub enum Region {
     Reply { block: String, at: u64, version: u64 },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
+    /// A part the page shows of every work that the card names and that is new: what the work did, by the part's word
+    /// as the card names it after its mark (`did`).
+    Part { part: String },
 }
 
 impl Region {
@@ -2891,6 +2899,22 @@ pub struct Refusal {
     pub kept: Option<bool>,
 }
 
+/// What a work's summary says of what the work did, where its card shows it (`@did`): the place of its latest change,
+/// and the part as new where its latest doing stands after what the owner read of an item they follow; neither where
+/// the card does not show it, so that no other work's summary changes.
+pub(crate) fn did_of(kept: &Kept<'_>, detail: &driver::history::Detail) -> (Option<u64>, Option<Region>) {
+    let card = driver::news::card_of(kept);
+    let did = flow::CardPart::Did;
+    if !card.contains(&flow::CardEntry::Part(did)) {
+        return (None, None);
+    }
+    let latest = detail.did.last().map(|(at, _)| *at);
+    let new = driver::news::part_is_new(kept.work, &card, did, latest).then(|| Region::Part {
+        part: did.name().trim_start_matches(flow::CardPart::MARK).to_string(),
+    });
+    (detail.did_changed.map(|at| at.0), new)
+}
+
 /// What a work's records name and the work does not hold, in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Broken(pub String);
@@ -3199,6 +3223,7 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let news = driver::news::of_work(&kept);
+        let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
         Ok(Summary {
@@ -3216,12 +3241,13 @@ impl Summary {
             waits,
             ahead,
             followed: news.followed,
-            news: (news.sections.iter()).map(Region::section).collect(),
+            news: (news.sections.iter().map(Region::section)).chain(did_new).collect(),
             unread_messages: (news.unread.iter())
                 .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
             talked: work::talk::latest(work),
+            did_changed,
             now,
             state,
             cells,
@@ -3288,6 +3314,7 @@ impl Summary {
             unread_messages: Vec::new(),
             seen: 0,
             talked: work::talk::latest(work),
+            did_changed: None,
             level,
             cell_level,
             raise,

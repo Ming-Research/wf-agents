@@ -364,3 +364,18 @@ fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() 
     let line = said(&acting.tool, "at", &[("n", "1"), ("act", "tell"), ("why", &long)]);
     assert_eq!(refused(&tell(most + 1)), refusals(&acting.tool, &[line]));
 }
+
+// The owner's page names each act the engine takes in its own words, and its tests hold those words to the list of acts
+// the page keeps beside them (`client/src/console/acts.json`), which this holds to the engine's own list, so that an act
+// added to the engine and not to the page fails here, and then there. Fails where the two lists differ, in an act or in
+// its place.
+#[test]
+fn the_page_keeps_the_list_of_the_acts_the_engine_takes() {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/src/console/acts.json"
+    ));
+    let kept: Vec<String> = serde_json::from_str(file).expect("the page's list of acts reads");
+    let taken: Vec<&str> = ACTS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(kept, taken);
+}

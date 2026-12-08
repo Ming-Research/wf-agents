@@ -2371,6 +2371,39 @@ describe('the talk with the architect in the window', () => {
     expect(told).toEqual([true]);
   });
 
+  // A page before the oldest drawn that could not be read as m walked back is read again as m walks once the work has
+  // changed since, though nothing new was said in the talk, which reads nothing again by itself: m then reaches the
+  // message the blue number counts, and the line that said the page could not be read goes. Fails where the failure
+  // stands until someone speaks, m passing the message by at every press.
+  it('reads a page before the oldest again as m walks once the work changed since it could not be read', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-talk') ?? '');
+    });
+    let fails = true;
+    const t: Talking = {
+      ...talking(long(30)),
+      loadTalk: (item, a) =>
+        a?.before !== undefined && fails
+          ? Promise.reject(new Error('the engine is down'))
+          : talking(long(30)).loadTalk(item, a),
+    };
+    const told: boolean[] = [];
+    const { el, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 10 }], talk: t, told });
+    render(item, { way: 1, begin: true, seq: 1 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    expect(text(architect(el), 'p.failed')).toHaveLength(1);
+    // The engine is up again and the work changed, nothing being said in the talk; the owner presses m again.
+    fails = false;
+    render({ ...item, work: { ...item.work, seen: 31 } }, { way: 1, begin: true, seq: 2 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(10, 30));
+    expect(scrolled).toEqual(['10']);
+    expect(told.at(-1)).toBe(true);
+    expect(text(architect(el), 'p.failed')).toEqual([]);
+  });
+
   it('brings a message of the architect not read into view as m walks, opening the section where the owner folded it', async () => {
     localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.talk]));
     const scrolled: string[] = [];

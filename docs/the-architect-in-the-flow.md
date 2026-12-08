@@ -417,6 +417,17 @@ is given are in the data's table above; the page's are in part 2.
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
   was given and took, each call and its result) it keeps in the order the keys came, which is the order the store
   numbers its rows in.
+- What the work did: the runs that did something, a call of `act` or a finish that wrote a version holding something,
+  are kept by the tally in the order of each one's latest doing, as the records grow (`history::Detail::did`). The page
+  reads them a page at a time (`GET /api/v1/works/{work}/did`), found by halving that list, each with what woke it, its
+  batches and its writes; the first page reaches back to the oldest run the owner has not read, at most a hundred, and
+  three read before them. A run that did something again moves to the end, which moves only the runs that did something
+  during its own life, and a catch-up of many entries at once orders them as one entry at a time does. Whether a batch
+  was made, and the item each of its adds made, the store keeps under the call as the engine answers it (tables
+  `act_batches` and `act_adds`), never read from the words of its answer, which change as the tool's file is reworded; a
+  page reads them, and the owner's words its talks' entries name, once for the whole page. Every text an agent wrote is
+  cut, a block gives at most ten batches and thirty acts across them, and so a block at every bound takes about 80 KB
+  and a first page of a hundred and three about 8 MB, which a test holds under 9 MB; a page is a few KB as a rule.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
@@ -488,11 +499,22 @@ engine counts them for `most_lines`, and when it was written.
 
 The project's root item opens like any item, and its Item tab shows, in this order:
 
-1. **What it does now**: the round under way and what it deals with, or, between rounds, that it is idle at its last
-   cell until something new comes, or what it waits on the owner for.
-2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
-   it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
-   said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.
+1. **What it did**: a block for each run that did something, newest first, a run that only read doing nothing and
+   standing in none. A block says when the run did its latest thing, which opens the run on the Step tab; what woke it:
+   the owner's words in an item's talk, after the item ("You said in #43: …"), an entry of what happened or another
+   architect's words as the engine wrote them, or a new version of a datum in the words its block's file gives, the
+   first three and how many more; every batch of acts it asked for, the latest first, each act on a line in the page's
+   words with the item it reaches as a link and its title ("Added #45 Show the policy on the page, under #40"), with
+   what it set beside the item, adding, pausing and cancelling semibold, at most thirty acts across the run, the batch's
+   reason, and the engine's answer only where the batch was not made; and each version it wrote, in the words its
+   block's file gives ("Proposed a new policy", semibold whole), a link to the section of the card that draws it. The
+   runs new to the owner stand on the ground of what is new, the head counts them, and the line "Read up to here, 3h
+   ago" stands under them; the page reads them back to the oldest the owner has not read, at most a hundred, and three
+   read before them, and the ten before the oldest at each press. As the engine says what the work did changed, the runs
+   from the oldest one held that was under way are read again: a run that did more stands once, at the top, and the run
+   the owner sees stays where it stands. A text an agent wrote is cut at the engine's bound, and says so; the whole is
+   on the Step tab.
+2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
    not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
    the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
@@ -502,12 +524,13 @@ The project's root item opens like any item, and its Item tab shows, in this ord
 4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
    notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
    agent keeps for its own use (principle what-an-agent-keeps-is-readable).
-5. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
 
-There is no Agents section: the only cell that takes the owner's words is P1, whose box stands by the draft. The flow's
-`card` names these in this order: `@now`, `@rounds`, the section `Policy` of `policy`, `policy_draft`, `p1_questions`
-and `p1_words`, the section `Notes` of `notes`, folded, and `@talk`; the words of the policy section are in the files
-of `policy` and `policy_draft`.
+There is no Now, Rounds or Agents section: the round under way and the state stand in the window's head, and what
+waits on the owner in the counts at the top of the page; what the architect did replaces every run; and the only cell
+that takes the owner's words is P1, whose box stands by the draft. The flow's `card` names these in this order:
+`@did`, `@talk`, the section `Policy` of `policy`, `policy_draft`, `p1_questions` and `p1_words`, and the section
+`Notes` of `notes`, folded; the words of the policy section are in the files of `policy` and `policy_draft`. A version
+of the flow kept while its card named `@now` and `@rounds` reads them as naming nothing.
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
 of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,
