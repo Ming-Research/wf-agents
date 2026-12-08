@@ -116,6 +116,34 @@ fn two_entries_at_one_place_are_a_fault() {
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
 }
 
+// Of two places each taken twice, the fault names the one met twice first as the entries are read list by list, and not
+// the lower of the two: a follow at each of two places, then a clear at the later and one at the earlier. Fails where
+// the check finds the places taken twice in another order than the entries'.
+#[test]
+fn of_two_places_each_taken_twice_the_fault_names_the_first_met_in_the_order_of_the_entries() {
+    let mut w = World::with_gate(vec![cell("a", &["p"], &[])]);
+    w.person_writes("p");
+    let follow = |at| decide::Follow {
+        at,
+        followed: true,
+        cause: decide::FollowCause::Added,
+        baseline: None,
+    };
+    let clear = |at| decide::Cleared {
+        at,
+        upto: at,
+        reach: decide::Reach::Everything,
+    };
+    let earlier = w.tick();
+    w.records.push_follows(follow(earlier));
+    let later = w.tick();
+    w.records.push_follows(follow(later));
+    w.records.push_clears(clear(later));
+    w.records.push_clears(clear(earlier));
+    assert!(earlier < later);
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(later)));
+}
+
 // What the owner cleared and whether they follow take a place of their own like every other entry of the records.
 #[test]
 fn a_clear_or_a_follow_at_the_place_of_another_entry_or_of_another_clear_is_a_fault() {

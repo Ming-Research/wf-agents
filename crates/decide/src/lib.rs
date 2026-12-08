@@ -41,7 +41,7 @@ pub use flow::{
 };
 #[cfg(debug_assertions)]
 pub use index::uncounted;
-pub use index::{KeptIndex, entries_read, indexes_built};
+pub use index::{KeptIndex, alike_but_nothing, entries_read, indexes_built};
 pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{

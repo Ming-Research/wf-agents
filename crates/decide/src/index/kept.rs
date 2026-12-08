@@ -219,6 +219,35 @@ macro_rules! each_list {
     };
 }
 
+/// The latest place of every entry of the records, each list read in turn, without counting and with no iterator
+/// chained over the lists, as an unoptimised build pays for each step of a chain at every list after it: the latest of
+/// `Records::entry_places`, and refused, as it is, of records held from a place on.
+pub(super) fn latest_of_every_entry(r: &Records) -> Option<Seq> {
+    let mut latest = None;
+    macro_rules! latest_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            for entry in $list.tail_from(0) {
+                latest = latest.max(Some($at(entry)));
+            }
+        };
+    }
+    let _each: [(); LISTS] = each_list!(r, latest_of);
+    latest
+}
+
+/// The place of every entry of the records, list by list, read in turn as [`latest_of_every_entry`] reads them: the
+/// places `Records::entry_places` gives, in its order.
+pub(super) fn every_place(r: &Records) -> Vec<Seq> {
+    let mut places = Vec::new();
+    macro_rules! places_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            places.extend($list.tail_from(0).iter().map($at));
+        };
+    }
+    let _each: [(); LISTS] = each_list!(r, places_of);
+    places
+}
+
 /// Each list of the records as it stands against how far it was read, in the order `Records::entry_places` reads them.
 fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
     macro_rules! tail_of {
@@ -254,19 +283,17 @@ fn latest_after(r: &Records, read: &[ListRead; LISTS]) -> Option<Option<Seq>> {
         }
         Some(latest)
     }
+    let mut latest = None;
+    // Each list in turn, a list as long as it was read passed by its length, with no array of the lists' latest places
+    // gathered and gone through after.
     macro_rules! latest_of {
         ($list:expr, $position:expr, $at:expr) => {
-            if $list.len() == read[$position].len {
-                Some(None)
-            } else {
-                of($list, read[$position], $at)
+            if $list.len() != read[$position].len {
+                latest = latest.max(of($list, read[$position], $at)?);
             }
         };
     }
-    let mut latest = None;
-    for list in each_list!(r, latest_of) {
-        latest = latest.max(list?);
-    }
+    let _each: [(); LISTS] = each_list!(r, latest_of);
     Some(latest)
 }
 

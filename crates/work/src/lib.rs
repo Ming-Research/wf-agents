@@ -428,36 +428,33 @@ impl Work {
     /// Whether the work holds every entry of its records and of its lists and maps kept by place, none held from a place
     /// on ([`Work::hold_from`]).
     pub fn holds_every_entry(&self) -> bool {
-        let lists = [
-            self.moments.held_from(),
-            self.filled.held_from(),
-            self.made_again.held_from(),
-            self.sessions.held_from(),
-            self.ran.held_from(),
-            self.measured.held_from(),
-            self.left_behind.held_from(),
-            self.said_sessions.held_from(),
-            self.pinged.held_from(),
-            self.forked.held_from(),
-            self.fork_began.held_from(),
-            self.began_on.held_from(),
-            self.timed.held_from(),
-            self.short_of_time.held_from(),
-            self.pulls.held_from(),
-            self.merges.held_from(),
-            self.flows.held_from(),
-            self.readings.held_from(),
-            self.kept_time.held_from(),
-            self.talked.held_from(),
-            self.remarks.held_from(),
-        ];
-        let maps = [
-            self.asked_at_finish.held_from(),
-            self.why_cancelled.held_from(),
-            self.why_reopened.held_from(),
-            self.acted.held_from(),
-        ];
-        self.records.holds_every_entry() && lists.iter().all(|from| *from == 0) && maps.iter().all(Option::is_none)
+        // Each list and map in turn, with no array gathered first, as an unoptimised build pays for every step of one.
+        self.records.holds_every_entry()
+            && self.moments.held_from() == 0
+            && self.filled.held_from() == 0
+            && self.made_again.held_from() == 0
+            && self.sessions.held_from() == 0
+            && self.ran.held_from() == 0
+            && self.measured.held_from() == 0
+            && self.left_behind.held_from() == 0
+            && self.said_sessions.held_from() == 0
+            && self.pinged.held_from() == 0
+            && self.forked.held_from() == 0
+            && self.fork_began.held_from() == 0
+            && self.began_on.held_from() == 0
+            && self.timed.held_from() == 0
+            && self.short_of_time.held_from() == 0
+            && self.pulls.held_from() == 0
+            && self.merges.held_from() == 0
+            && self.flows.held_from() == 0
+            && self.readings.held_from() == 0
+            && self.kept_time.held_from() == 0
+            && self.talked.held_from() == 0
+            && self.remarks.held_from() == 0
+            && self.asked_at_finish.held_from().is_none()
+            && self.why_cancelled.held_from().is_none()
+            && self.why_reopened.held_from().is_none()
+            && self.acted.held_from().is_none()
     }
 
     /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
