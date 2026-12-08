@@ -3665,14 +3665,14 @@ mod tests {
         }
 
         /// So many stretches in order, none overlapping the next, from near 0, each up to 60 long and up to 40 after the
-        /// one before, the last open now and then.
-        fn stretches(&mut self, count: u64) -> Vec<(Time, Option<Time>)> {
+        /// one before, the last open where `open` says.
+        fn stretches(&mut self, count: u64, open: bool) -> Vec<(Time, Option<Time>)> {
             let mut at = self.below(50);
             let mut out = Vec::new();
             for i in 0..count {
                 let from = at + 1 + self.below(40);
                 let until = from + 1 + self.below(60);
-                let open = i + 1 == count && self.below(3) == 0;
+                let open = i + 1 == count && open;
                 out.push((Time(from), (!open).then_some(Time(until))));
                 at = until;
             }
@@ -3682,9 +3682,9 @@ mod tests {
 
     /// What holds every work at once, as the driver gives it, generated from a seed: the retired stretches, the stops,
     /// the outside stretches of the agents' service and then of the host's, each list in the order of its starts and
-    /// none overlapping the next, the last of each open now and then, each outside stretch with up to three failures in
-    /// the order of their times; and the stretches of the turn of 30 works of the project and of the work's own, in
-    /// order.
+    /// none overlapping the next, the last of each open, each outside stretch with up to three failures in the order of
+    /// their times; and the stretches of the turn of 11 works of the project and of the work's own, in order, the last
+    /// of a work open now and then.
     #[allow(clippy::type_complexity)]
     fn generated(
         seed: u64,
@@ -3695,15 +3695,15 @@ mod tests {
         Vec<(WorkNumber, Vec<TurnSpan>)>,
     ) {
         let mut draw = Draw(seed);
-        let retired = (draw.stretches(20).into_iter())
+        let retired = (draw.stretches(10, true).into_iter())
             .map(|(from, until)| Span { from, until })
             .collect();
-        let stops = (draw.stretches(30).into_iter())
+        let stops = (draw.stretches(12, true).into_iter())
             .map(|(from, until)| StopSpan { from, until })
             .collect();
         let mut outside = Vec::new();
         for service in [Service::Agents, Service::Host] {
-            for (from, until) in draw.stretches(40) {
+            for (from, until) in draw.stretches(15, true) {
                 let mut failures = vec![(from, Failure::UsageLimit, "the first".to_string())];
                 // default: an open stretch has its failures in its first 60.
                 let last = until.map_or(from.0 + 60, |until| until.0);
@@ -3723,10 +3723,11 @@ mod tests {
                 });
             }
         }
-        let turns = (1..=31)
+        let turns = (1..=12)
             .map(|work| {
-                let count = draw.below(9);
-                let spans = (draw.stretches(count).into_iter())
+                let count = draw.below(6);
+                let open = draw.below(3) == 0;
+                let spans = (draw.stretches(count, open).into_iter())
                     .map(|(from, until)| {
                         let stand = match draw.below(2) {
                             0 => Stand::Holds,
@@ -3802,38 +3803,84 @@ mod tests {
         points
     }
 
+    /// Every edge of what holds every work in the lists the waits were given: each stretch's start and end, and each
+    /// failure's time, in order, each once.
+    fn edges(waits: &Waits<'_>) -> Vec<Time> {
+        let mut edges: Vec<Time> = Vec::new();
+        edges.extend(
+            (waits.spans.iter())
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        edges.extend(
+            (waits.stops.iter())
+                .flat_map(|stop| [Some(stop.from), stop.until])
+                .flatten(),
+        );
+        for span in waits.outside {
+            edges.extend([Some(span.from), span.until].into_iter().flatten());
+            edges.extend(span.failures.iter().map(|(at, _, _)| *at));
+        }
+        edges.extend(
+            (waits.turns.iter())
+                .flat_map(|(_, spans)| spans.iter())
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        edges.sort();
+        edges.dedup();
+        edges
+    }
+
     // What holds every work at once, found by halving within the times a reading asks about, is what a scan of every
-    // stretch of the lists gives: at every ninth millisecond the lists cover, within the time alone and within a
-    // stretch of times around it; and the edges a reading lists over a span. On lists generated as the driver gives
-    // them. Fails where halving misses a stretch, a failure or a work that holds or wants the turn, or where cutting a
-    // list to the times leaves out one that reaches them. Milliseconds: no wait is decided.
+    // stretch of the lists gives, where halving goes wrong if it does: at each stretch's start and end and each
+    // failure's time, and a millisecond either side of each, within the time alone, within the times from the edge to
+    // the time and from the time to the edge, and within longer times that begin or end on the edge; and the edges a
+    // reading lists over spans that begin or end on an edge. On lists generated as the driver gives them, the last
+    // stretch of each list open. Fails where halving misses a stretch, a failure or a work that holds or wants the
+    // turn, or where cutting a list to the times leaves out one that reaches them. Milliseconds: no wait is decided.
     #[test]
     fn what_holds_every_work_found_by_halving_is_what_a_scan_of_every_stretch_gives() {
         let flow = flow();
         // What holds every work is read of the lists alone, and of the work only its number: a work with no records.
         let work = Work::default();
-        let seed = 1;
-        let (retired, stops, outside, turns) = generated(seed);
+        let (retired, stops, outside, turns) = generated(1);
+        assert!(
+            retired.last().is_some_and(|s| s.until.is_none())
+                && stops.last().is_some_and(|s| s.until.is_none())
+                && [Service::Agents, Service::Host].iter().all(|service| {
+                    (outside.iter().rev())
+                        .find(|span| span.service == *service)
+                        .is_some_and(|span| span.until.is_none())
+                }),
+            "the last stretch of each list is open"
+        );
         with_kept(&flow, &work, |kept| {
             let waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
-            // The lists end before 4,050: they begin by 49, and each stretch ends at most 100 after the one before.
-            for i in 0..460 {
-                let at = Time(i * 9 + seed);
-                for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
+            for edge in edges(&waits) {
+                for at in [Time(edge.0.saturating_sub(1)), edge, Time(edge.0 + 1)] {
+                    let (near, far) = (edge.min(at), edge.max(at));
+                    let cuts = [
+                        (at, at),
+                        (near, far),
+                        (Time(near.0.saturating_sub(50)), far),
+                        (near, Time(far.0 + 50)),
+                    ];
+                    for (lo, hi) in cuts {
+                        assert_eq!(
+                            waits.held_at(at, &waits.within(lo, hi)),
+                            held_at_by_scan(&waits, at),
+                            "at {at:?} within {lo:?} to {hi:?}"
+                        );
+                    }
+                }
+                for (start, until) in [(edge, Time(edge.0 + 120)), (Time(edge.0.saturating_sub(120)), edge)] {
                     assert_eq!(
-                        waits.held_at(at, &waits.within(lo, hi)),
-                        held_at_by_scan(&waits, at),
-                        "seed {seed}, at {at:?} within {lo:?} to {hi:?}"
+                        waits.others(start, until, &waits.within(start, until)),
+                        others_by_scan(&waits, start, until),
+                        "from {start:?} to {until:?}"
                     );
                 }
-            }
-            for (start, until) in [(0, 9000), (200, 1400), (617, 618), (1990, 2000)] {
-                let (start, until) = (Time(start), Time(until));
-                assert_eq!(
-                    waits.others(start, until, &waits.within(start, until)),
-                    others_by_scan(&waits, start, until),
-                    "seed {seed}, from {start:?} to {until:?}"
-                );
             }
         });
     }
