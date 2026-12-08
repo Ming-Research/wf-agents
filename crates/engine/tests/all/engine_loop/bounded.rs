@@ -81,18 +81,8 @@ fn reading(call: HaltId) -> Reading {
     }
 }
 
-/// One turn of the work, from rest back to rest, which takes every kind of thing the engine takes of a work that never
-/// ends: the owner's request, which begins a round; a try of it and what its calls to the model came to; the round
-/// failing, which pauses the work, and the owner letting it on; a return that asks for a call of the tests, which the
-/// host holds, the wait it is held until, the budget's cut of its tests, the run of CI it asked for, and its result,
-/// which runs the writer again; a return that asks the owner a question, and the owner's answer; the owner's words to
-/// the writer and its answer in them; and the owner's pause and letting on. How many entries the engine read for each,
-/// and for a read of the host's that asks whether the call waits for its answer.
-fn turn(w: &mut W) -> Reads {
-    let mut reads = Reads::new();
-    let r = &mut reads;
-    let request = wrote("request", Outsider::Person, true, None);
-    let (run, ..) = round(&w.counted(r, "a request, which begins a round", request));
+/// A try of a round, on the model the turns run on.
+fn ran(run: RunId) -> Event {
     let on = engine::RanOn {
         program: "claude".to_string(),
         level: "1".to_string(),
@@ -101,7 +91,31 @@ fn turn(w: &mut W) -> Reads {
         directory: None,
         account: None,
     };
-    w.counted(r, "a try of the round", Event::Ran { run, attempt: 1, on });
+    Event::Ran { run, attempt: 1, on }
+}
+
+/// A return of the writer that hands in its text.
+fn writes(run: RunId) -> Event {
+    Event::Returned {
+        run,
+        came: hands_in(&[("text", None)]),
+        spent: spent(1),
+    }
+}
+
+/// The owner's request, which begins a round of the writer: the run of that round.
+fn requested(w: &mut W, r: &mut Reads) -> RunId {
+    let request = wrote("request", Outsider::Person, true, None);
+    round(&w.counted(r, "a request, which begins a round", request)).0
+}
+
+/// A turn of rounds: the owner's request, a try of its round and what the try's calls to the model came to, and the
+/// round's return, which hands in the text.
+fn rounds(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
+    let run = requested(w, r);
+    w.counted(r, "a try of the round", ran(run));
     let measures = Measures {
         model_calls: 1,
         ..Measures::default()
@@ -112,6 +126,16 @@ fn turn(w: &mut W) -> Reads {
         measures,
     };
     w.counted(r, "what the try's calls came to", measured);
+    w.counted(r, "a return that hands in", writes(run));
+    reads
+}
+
+/// A turn of pauses: the owner's request, whose round fails, which pauses the work; the owner lets it on, and the round
+/// tried again hands in; then the owner pauses the work and lets it on.
+fn pauses(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
+    let run = requested(w, r);
     let failed = Event::Failed {
         run,
         why: "The service refused the request.".to_string(),
@@ -124,6 +148,25 @@ fn turn(w: &mut W) -> Reads {
     assert!(decide::paused(&w.work.records), "the failure paused the work");
     let (again, ..) = round(&w.counted(r, "the work let on after the failure", Event::Resumed));
     assert_eq!(again, run, "the round is tried again");
+    w.counted(r, "a return that hands in", writes(run));
+    let paused = Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    w.counted(r, "the owner's pause", paused);
+    w.counted(r, "the owner's letting on", Event::Resumed);
+    reads
+}
+
+/// A turn of calls: the owner's request, whose round asks for a call of the tests, which the host holds; the wait it is
+/// held until, the budget's cut of its tests, the run of CI it asked for, and its result, which runs the writer again to
+/// hand in. With what the host's question whether the call waits for its answer reads.
+fn calls(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
+    let run = requested(w, r);
     let asks = Event::Returned {
         run,
         came: Came::asks(vec![tool("run_tests")]),
@@ -161,10 +204,21 @@ fn turn(w: &mut W) -> Reads {
         result: "passed".to_string(),
     };
     let (given, ..) = round(&w.counted(r, "the result of the call", result));
+    w.counted(r, "a return that hands in", writes(given));
+    reads
+}
+
+/// A turn of questions: the owner's request, whose round hands in and asks a question the writer does not wait for; the
+/// owner's answer, which takes the other option than the one it recommends, and so runs the writer, which hands in
+/// again.
+fn questions(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
+    let run = requested(w, r);
     let mut came = hands_in(&[("text", None)]);
     came.said.questions = vec![asked("scope", false)];
     let asks = Event::Returned {
-        run: given,
+        run,
         came,
         spent: spent(1),
     };
@@ -173,9 +227,17 @@ fn turn(w: &mut W) -> Reads {
     let answer = Event::Answer {
         question: "scope".to_string(),
         version,
-        option: 1,
+        option: 2,
     };
-    w.counted(r, "the owner's answer", answer);
+    let (answered, ..) = round(&w.counted(r, "the owner's answer", answer));
+    w.counted(r, "a return that hands in for the answer", writes(answered));
+    reads
+}
+
+/// A turn of words: the owner's words to the writer, which run it, and its answer in them.
+fn words(w: &mut W) -> Reads {
+    let mut reads = Reads::new();
+    let r = &mut reads;
     let said = Event::Said {
         to: To::Cell("write".into()),
         words: "Keep it short.".to_string(),
@@ -193,39 +255,70 @@ fn turn(w: &mut W) -> Reads {
         spent: spent(1),
     };
     w.counted(r, "a return that answers the owner's words", answers);
-    let paused = Event::Paused {
-        by: Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-    };
-    w.counted(r, "the owner's pause", paused);
-    w.counted(r, "the owner's letting on", Event::Resumed);
     reads
 }
 
-// Each kind of thing the engine takes of a work that never ends reads as many entries in its third turn as in its second,
-// after a history twice as long: the request that begins a round, a try and its measures, a failure and the pause it
-// makes, a letting on, a return that asks for a call, the call held, its wait, its cut and its run of CI read, its
-// result, a question and its answer, the owner's words and the answer in them, and a pause. The first turn is no
-// measure, as it asks the question and follows the item for the first time. Every list of the work a turn adds to holds
-// twice as many entries in the third turn as in the second, so that a reading of a whole list reads more. Fails where
-// taking any of them reads a whole list of the records or of the work, or a part of one that grows with the work: a scan
-// of every start for a run's cell, of every holding for a wait, of every question for the ones unanswered, of every run
-// of CI read for one already kept.
-#[test]
-fn each_thing_the_engine_takes_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+/// The entries read for each thing taken in the third turn of a work and in its second, after a history twice as long.
+/// The first turn is no measure, as it does some things for the first time: it asks the question and follows the item.
+fn second_and_third(turn: fn(&mut W) -> Reads) -> (Reads, Reads) {
     let mut w = W {
         flow: endless(),
         work: Work::default(),
         clock: START,
     };
     turn(&mut w);
-    let after_one = turn(&mut w);
-    let after_two = turn(&mut w);
-    assert!(after_one.iter().any(|(_, read)| *read > 0), "the engine read nothing");
-    assert_eq!(
-        after_two, after_one,
-        "entries read for each thing taken after two turns and after one"
-    );
+    let second = turn(&mut w);
+    let third = turn(&mut w);
+    assert!(second.iter().any(|(_, read)| *read > 0), "the engine read nothing");
+    (second, third)
+}
+
+// Each kind of thing the engine takes of a work that never ends reads as many entries in its third turn as in its second,
+// after a history twice as long: every list of the work that a turn adds to holds twice as many entries, so that a
+// reading of a whole list reads more. Each test takes the things of one kind; the turns of each add to the lists those
+// things read. Each fails where taking any of them reads a whole list of the records or of the work, or a part of one that
+// grows with the work.
+
+// The request that begins a round, a try and its measures, and a return that hands in. Fails where a run's start or its
+// rounds are found by a scan of every start or every round.
+#[test]
+fn a_round_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (second, third) = second_and_third(rounds);
+    assert_eq!(third, second, "entries read in the third turn and in the second");
+}
+
+// A failure and the pause it makes, a letting on, and the owner's pause. Fails where the run's log as its round failed is
+// read of every run's returns and halts.
+#[test]
+fn a_failure_and_a_pause_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (second, third) = second_and_third(pauses);
+    assert_eq!(third, second, "entries read in the third turn and in the second");
+}
+
+// A return that asks for a call, the host's question whether it waits, the call held, its wait, its cut and its run of
+// CI read, and its result. Fails where a call's entry, its holdings or the calls held until a wait are found by a scan
+// of every halt or every holding, or a run of CI already kept by a scan of every one read.
+#[test]
+fn a_call_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (second, third) = second_and_third(calls);
+    assert_eq!(third, second, "entries read in the third turn and in the second");
+}
+
+// A question asked and the owner's answer, which runs the writer. Fails where the questions that stand unanswered, or a
+// question's latest version, are found by a scan of every question. The answer takes the option the question does not
+// recommend, which changes the meaning of the writer's questions: an answer that took the one it recommends would leave
+// each version of them read back to the first as the walk looks for the meaning they have, which is to be bounded on its
+// own.
+#[test]
+fn a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (second, third) = second_and_third(questions);
+    assert_eq!(third, second, "entries read in the third turn and in the second");
+}
+
+// The owner's words and the writer's answer in them. Fails where the run of the writer's round under way is found by a
+// scan of every start.
+#[test]
+fn the_owners_words_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (second, third) = second_and_third(words);
+    assert_eq!(third, second, "entries read in the third turn and in the second");
 }
