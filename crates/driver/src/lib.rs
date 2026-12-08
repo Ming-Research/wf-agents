@@ -953,6 +953,36 @@ struct Held {
     /// The calls whose results the work held as it was last read from the store, which the store keeps the texts of
     /// whatever their tools' files say: none is dropped from memory ([`Held::drop_given`]).
     stored: BTreeSet<HaltId>,
+    /// The results held in memory alone that are not dropped yet, and how far what tells them was read
+    /// ([`Held::drop_given`]): set again each time `stored` is.
+    alone: HeldAlone,
+}
+
+/// The results of a work held in memory alone, which [`Held::drop_given`] drops once no round will be given them again,
+/// kept from one save to the next so that a save reads only what the work added since the last one.
+#[derive(Clone, Debug, Default)]
+struct HeldAlone {
+    /// Each result held alone not dropped yet, with the runs found so far to have been given it.
+    pending: BTreeMap<HaltId, BTreeSet<decide::RunId>>,
+    /// How many of the records' results (`done`), of the calls made again, of the rounds and of the starts were read.
+    done: usize,
+    made_again: usize,
+    rounds: usize,
+    started: usize,
+}
+
+impl HeldAlone {
+    /// Of a work as it was read from the store: nothing held alone, every entry it has read.
+    fn of(work: &Work) -> HeldAlone {
+        let records = &work.records;
+        HeldAlone {
+            pending: BTreeMap::new(),
+            done: records.done.len(),
+            made_again: work.made_again.len(),
+            rounds: records.rounds.len(),
+            started: records.started.len(),
+        }
+    }
 }
 
 /// How a work stands, for the driver: whether it is still to be written to and looked at.
@@ -5436,6 +5466,7 @@ impl Held {
         launch: Option<LaunchId>,
     ) -> Held {
         let stored = work.results.keys().copied().collect();
+        let alone = HeldAlone::of(&work);
         Held {
             head,
             item,
@@ -5457,6 +5488,7 @@ impl Held {
             revision: 0,
             launch,
             stored,
+            alone,
         }
     }
 
@@ -5466,6 +5498,7 @@ impl Held {
     /// held, and holding it fails never.
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.stored = kept.results.keys().copied().collect();
+        self.alone = HeldAlone::of(&kept);
         self.work = kept;
         self.tally = history::Tally::default();
         self.words = news::Words::default();
@@ -5506,21 +5539,76 @@ impl Held {
     /// store keeps such a text nowhere, so the work as the store keeps it does not change; held, it would stay for as
     /// long as the process runs, in a work that never ends for good. A page that shows the call reads the result from
     /// the message of the round it was given in.
+    ///
+    /// It reads only what the work added since it last ran ([`HeldAlone`]): a result comes with its call's `done`
+    /// entry, or, made again for an open run that lacked it, with a `made_again` entry and no new `done`. A result that
+    /// came with its `done` is given only to a round that begins after it, which is read as the round's entry comes,
+    /// with what it was given, written in the same step. A result made again is given at once to the round of each open
+    /// run that lacked it, already under way ([`engine`]'s `given_again`), so it starts with the open runs given it. A
+    /// result is dropped where a run given it finished and none given it is open, as `given_for_good` says, each run
+    /// read through the index kept of the records.
     fn drop_given(&mut self, not_kept: &BTreeSet<String>) {
         let work = &self.work;
-        let held_alone: BTreeSet<HaltId> = (work.results.keys())
-            .filter(|call| !self.stored.contains(*call) && !work.brought.contains_key(*call))
-            .filter(|call| {
-                matches!(work.halts.get(*call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
-            })
-            .copied()
-            .collect();
-        if held_alone.is_empty() {
-            return;
+        let records = &work.records;
+        let stored = &self.stored;
+        let alone = |call: &HaltId| {
+            work.results.contains_key(call)
+                && !stored.contains(call)
+                && !work.brought.contains_key(call)
+                && matches!(work.halts.get(call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
+        };
+        let mut kept = std::mem::take(&mut self.alone);
+        for done in records.done.after(kept.done) {
+            if alone(&done.halt) {
+                kept.pending.entry(done.halt).or_default();
+            }
         }
-        for call in work.given_for_good(&held_alone) {
+        for made in work.made_again.after(kept.made_again) {
+            if alone(&made.halt) {
+                let runs = kept.pending.entry(made.halt).or_default();
+                for run in records.open_runs() {
+                    if work.given_results(run).contains(&made.halt) {
+                        runs.insert(run);
+                    }
+                }
+            }
+        }
+        // The runs given each result held alone, by the rounds and the starts added since.
+        let mut given = |run: decide::RunId, halts: &[HaltId]| {
+            for halt in halts {
+                if let Some(runs) = kept.pending.get_mut(halt) {
+                    runs.insert(run);
+                }
+            }
+        };
+        for round in records.rounds.after(kept.rounds) {
+            let number = records.round_number(round.run, round.at);
+            if let Some(work::Given::Results(halts)) = number.and_then(|number| work.given.get(&(round.run, number))) {
+                given(round.run, halts);
+            }
+        }
+        for started in records.started.after(kept.started) {
+            for cause in &started.because {
+                if let decide::Cause::Results { halts } = cause {
+                    given(started.run, halts);
+                }
+            }
+        }
+        let dropped: Vec<HaltId> = (kept.pending.iter())
+            .filter(|(_, runs)| {
+                runs.iter().any(|run| records.run_finished(*run)) && !runs.iter().any(|run| records.run_open(*run))
+            })
+            .map(|(call, _)| *call)
+            .collect();
+        kept.done = records.done.len();
+        kept.made_again = work.made_again.len();
+        kept.rounds = records.rounds.len();
+        kept.started = records.started.len();
+        for call in dropped {
+            kept.pending.remove(&call);
             self.work.results.remove(&call);
         }
+        self.alone = kept;
     }
 
     /// What the work adds to the judgments of its flow ([`Held::part`]), worked out where it was not since the work last
@@ -5779,6 +5867,7 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
     kept.read_through(&held.work.readings);
     held.stored = kept.results.keys().copied().collect();
+    held.alone = HeldAlone::of(&kept);
     held.work = kept;
     held.tally = history::Tally::default();
     held.learned = prices::Learned::default();
@@ -7321,6 +7410,11 @@ mod tests {
         let calls: [(u64, &str); 4] = [(901, "query"), (902, "run_tests"), (903, "look"), (904, "query")];
         for (call, name) in calls {
             held.work.halts.insert(HaltId(call), tool(name));
+            // A result comes with its call's entry of having had it.
+            held.work.records.push_done(decide::Done {
+                halt: HaltId(call),
+                at: Seq(8_000 + call),
+            });
             held.work
                 .results
                 .insert(HaltId(call), format!("what call {call} came to").into());
@@ -7351,6 +7445,211 @@ mod tests {
         held.drop_given(&not_kept);
         let left: BTreeSet<HaltId> = [HaltId(902), HaltId(903), HaltId(904)].into();
         assert_eq!(results(&held), left);
+    }
+
+    /// Script steps of a work's records that `drop_given` reads, each entry at the next place from 10,000 on.
+    struct Script {
+        place: u64,
+    }
+
+    impl Script {
+        fn at(&mut self) -> Seq {
+            self.place += 1;
+            Seq(self.place)
+        }
+
+        /// The run starts, for these results where any are given, and its first round begins, given its task or them.
+        fn starts(&mut self, held: &mut Held, run: u64, for_results: &[u64]) {
+            let halts: Vec<HaltId> = for_results.iter().copied().map(HaltId).collect();
+            let because = match halts.is_empty() {
+                true => Vec::new(),
+                false => vec![decide::Cause::Results { halts: halts.clone() }],
+            };
+            let at = self.at();
+            held.work.records.push_started(decide::Started {
+                run: decide::RunId(run),
+                cell: "write".into(),
+                at,
+                because,
+                basis: Default::default(),
+            });
+            let given = match halts.is_empty() {
+                true => work::Given::Task,
+                false => work::Given::Results(halts),
+            };
+            self.round(held, run, 1, given);
+        }
+
+        /// The round of this number of the run begins, given this.
+        fn round(&mut self, held: &mut Held, run: u64, number: usize, given: work::Given) {
+            let at = self.at();
+            held.work.records.push_rounds(decide::Round {
+                run: decide::RunId(run),
+                at,
+            });
+            held.work.given.insert((decide::RunId(run), number), given);
+        }
+
+        /// The run asks the tool `query`, whose results the store does not keep, in the call of this number, and the
+        /// call has its result.
+        fn asks(&mut self, held: &mut Held, run: u64, call: u64) {
+            let halt = HaltId(call);
+            held.work.halts.insert(
+                halt,
+                Halt::Asked(Ask::Tool {
+                    name: "query".to_string(),
+                    input: String::new(),
+                }),
+            );
+            let at = self.at();
+            held.work.records.push_halted(decide::Halted {
+                halt,
+                run: decide::RunId(run),
+                on: None,
+                at,
+            });
+            let at = self.at();
+            held.work.records.push_done(decide::Done { halt, at });
+            held.work
+                .results
+                .insert(halt, format!("what call {call} came to").into());
+        }
+
+        fn finishes(&mut self, held: &mut Held, run: u64) {
+            let at = self.at();
+            held.work.records.push_finished(decide::Finished {
+                run: decide::RunId(run),
+                at,
+                writes: Vec::new(),
+                dealt_with: Some(Vec::new()),
+                waits_for: None,
+            });
+        }
+    }
+
+    /// The results the work holds in memory.
+    fn results(held: &Held) -> BTreeSet<HaltId> {
+        held.work.results.keys().copied().collect()
+    }
+
+    // A result held in memory alone is dropped at each save as the whole reading of the work drops it (every result
+    // held alone, and of them those given for good, `Work::given_for_good`), after every step of a script. A call's
+    // result is given to the next round of the run that asked for it, which began before the result came, and the run
+    // finishes. The work loses the text of a call as it is read again from the store; the call is made again for the
+    // run still open that lacked it, and given at once to that run's round already under way, with no new round; and
+    // the run finishes. A run is abandoned with a result held alone, which is never dropped. A run is started for a
+    // result, and finishes. Fails where a save keeps a result the whole reading drops, or drops one a run still open is
+    // given.
+    #[test]
+    fn results_held_alone_are_dropped_as_the_whole_reading_drops_them_after_every_step() {
+        let (_dir, driver, one, _) = two_works();
+        let mut held = driver.works[&one].clone();
+        let not_kept: BTreeSet<String> = ["query".to_string()].into();
+        let mut script = Script { place: 10_000 };
+        // Each step, then the save: what is left is what the whole reading leaves.
+        let mut saved = |held: &mut Held, step: &str| {
+            let work = &held.work;
+            let alone: BTreeSet<HaltId> = (work.results.keys())
+                .filter(|call| !held.stored.contains(*call) && !work.brought.contains_key(*call))
+                .filter(|call| {
+                    let tool = work.halts.get(*call);
+                    matches!(tool, Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
+                })
+                .copied()
+                .collect();
+            let wanted: BTreeSet<HaltId> = results(held)
+                .difference(&work.given_for_good(&alone))
+                .copied()
+                .collect();
+            held.drop_given(&not_kept);
+            assert_eq!(results(held), wanted, "after {step}");
+        };
+        script.starts(&mut held, 1, &[]);
+        script.asks(&mut held, 1, 501);
+        saved(&mut held, "the first run asked");
+        script.round(&mut held, 1, 2, work::Given::Results(vec![HaltId(501)]));
+        saved(&mut held, "its next round was given the result");
+        assert!(results(&held).contains(&HaltId(501)), "an open run is given it");
+        script.finishes(&mut held, 1);
+        saved(&mut held, "the first run finished");
+        assert!(!results(&held).contains(&HaltId(501)), "dropped once its run finished");
+        // The second run asks, its next round is given the result, and the work is read again from the store, which
+        // keeps no text of it: the run still open lacks it, and it is made again and given to that round at once.
+        script.starts(&mut held, 2, &[]);
+        script.asks(&mut held, 2, 502);
+        script.round(&mut held, 2, 2, work::Given::Results(vec![HaltId(502)]));
+        saved(&mut held, "the second run's next round was given its result");
+        held.work.results.remove(&HaltId(502));
+        held.stored = results(&held);
+        held.alone = HeldAlone::of(&held.work);
+        saved(&mut held, "the work was read again");
+        let at = script.at();
+        held.work.made_again.push(work::MadeAgain { at, halt: HaltId(502) });
+        held.work
+            .results
+            .insert(HaltId(502), "what call 502 came to again".into());
+        saved(&mut held, "the call was made again for the round under way");
+        assert!(results(&held).contains(&HaltId(502)), "the open run is given it");
+        script.finishes(&mut held, 2);
+        saved(&mut held, "the second run finished");
+        assert!(
+            !results(&held).contains(&HaltId(502)),
+            "dropped once the run given it again finished"
+        );
+        // The third run asks twice, its next round is given the first, and it is abandoned.
+        script.starts(&mut held, 3, &[]);
+        script.asks(&mut held, 3, 503);
+        script.asks(&mut held, 3, 504);
+        script.round(&mut held, 3, 2, work::Given::Results(vec![HaltId(503)]));
+        let at = script.at();
+        held.work.records.push_abandoned(decide::Abandoned {
+            run: decide::RunId(3),
+            at,
+            guarded: false,
+        });
+        saved(&mut held, "the third run was abandoned");
+        assert!(
+            results(&held).contains(&HaltId(503)),
+            "a run abandoned gives no result for good"
+        );
+        // A fourth run is started for the result the third did not get, and finishes.
+        script.starts(&mut held, 4, &[504]);
+        saved(&mut held, "a run was started for the result");
+        script.finishes(&mut held, 4);
+        saved(&mut held, "that run finished");
+        assert!(!results(&held).contains(&HaltId(504)));
+    }
+
+    // A save reads the results, the calls made again, the rounds and the starts the work added since the last save, and
+    // the runs of the results it holds alone: as many entries after 1,000 calls whose results were dropped as after 10.
+    // Fails where a save reads every result the work holds, or every round or start it ever had.
+    #[test]
+    fn a_save_reads_the_results_and_rounds_added_since_the_last_one() {
+        let not_kept: BTreeSet<String> = ["query".to_string()].into();
+        let read = |calls: u64| {
+            let (_dir, driver, one, _) = two_works();
+            let mut held = driver.works[&one].clone();
+            let mut script = Script { place: 10_000 };
+            script.starts(&mut held, 1, &[]);
+            for call in 0..calls {
+                script.asks(&mut held, 1, 1_000 + call);
+                let number = call as usize + 2;
+                script.round(&mut held, 1, number, work::Given::Results(vec![HaltId(1_000 + call)]));
+            }
+            script.finishes(&mut held, 1);
+            held.drop_given(&not_kept);
+            assert_eq!(held.alone.pending.len(), 0, "every result was dropped");
+            // One more run asks once, is given the result, and finishes.
+            script.starts(&mut held, 2, &[]);
+            script.asks(&mut held, 2, 5_000);
+            script.round(&mut held, 2, 2, work::Given::Results(vec![HaltId(5_000)]));
+            script.finishes(&mut held, 2);
+            let before = decide::entries_read();
+            held.drop_given(&not_kept);
+            assert!(!results(&held).contains(&HaltId(5_000)));
+            decide::entries_read() - before
+        };
+        assert_eq!(read(10), read(1_000));
     }
 
     /// A copy of the work as the driver holds it, paused by the owner at this time, in memory alone.
