@@ -355,6 +355,16 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     // A job seen beside a measurement is a kind of its own: the latest observation of the other kinds does not hold it.
     assert_eq!(say(&mut store, "14900k", "beside", 15), Ok(Some(7)));
     assert_eq!(say(&mut store, "14900k", "beside", 16), Ok(None));
+    // The fast requests of a project that took more of the machine than its history is a kind of its own too, read as the
+    // engine's own, and kept once until it is handled.
+    assert_eq!(say(&mut store, "14900k", "requests", 17), Ok(Some(8)));
+    assert_eq!(say(&mut store, "14900k", "requests", 18), Ok(None));
+    assert!(
+        store.engine_observations().expect("read").iter().any(|o| o.number == 8),
+        "the engine reads it as its own, so that `wait` counts it"
+    );
+    change(8, ObservationChange::Deleted, 19);
+    assert_eq!(say(&mut store, "14900k", "requests", 20), Ok(Some(9)));
 }
 
 // The turns a measurement asked for on a machine, kept as they ended, are read back in the order they were asked for, and

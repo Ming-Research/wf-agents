@@ -176,6 +176,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
+            .fast_usual(call.fast_usual.clone(), call.queue_lines.clone())
             .red_on_main(call.red_on_main.clone())
             .red_checks_on_main(call.red_checks_on_main.clone())
             .built_on_machine(call.built_on.clone())
@@ -1279,6 +1280,8 @@ pub(crate) mod tests {
             kept: Arc::new(work::Work::default()),
             test_time: None,
             fast_medians: Arc::default(),
+            fast_usual: Arc::default(),
+            queue_lines: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             built_on: None,

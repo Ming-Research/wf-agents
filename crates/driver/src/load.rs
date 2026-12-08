@@ -224,6 +224,24 @@ impl Loads {
         lengths
     }
 
+    /// How long measurements held the machine in each hour, in milliseconds, by the number of the hour: each turn that
+    /// began, from when it began to when it ended, cut at the hours it spans. A turn that never began holds nothing.
+    pub fn held_by_hour(&self, machine: &str) -> BTreeMap<u64, u64> {
+        let mut by_hour: BTreeMap<u64, u64> = BTreeMap::new();
+        for hold in self.holds.iter().filter(|hold| hold.machine == machine) {
+            let Some(began) = hold.began else {
+                continue;
+            };
+            for hour in began.0 / HOUR..=hold.ended.0 / HOUR {
+                let held = (hold.ended.0.min((hour + 1) * HOUR)).saturating_sub(began.0.max(hour * HOUR));
+                if held > 0 {
+                    *by_hour.entry(hour).or_default() += held;
+                }
+            }
+        }
+        by_hour
+    }
+
     /// What its runners last said, and when.
     pub fn runners_of(&self, machine: &str) -> Option<(Time, RunnersSeen)> {
         self.runners.get(machine).copied()
@@ -270,7 +288,7 @@ pub fn queue_worst_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machin
 const HISTORY_HOURS: usize = HISTORY_SAMPLES;
 
 /// An hour, in milliseconds, the length of one occasion of a history.
-const HOUR: u64 = 3_600_000;
+pub(crate) const HOUR: u64 = 3_600_000;
 
 /// What a history says of a value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -286,20 +304,23 @@ pub enum Judgment {
     Past(f64),
 }
 
-/// What the history, each of whose values comes with the time it was met, says of the value, in milliseconds.
-pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
+/// The line of the history, each of whose values comes with the time it was met: none where the history is too young to
+/// give one ([`Judgment::TooYoung`]).
+pub fn line_of(history: &[(Time, f64)]) -> Option<f64> {
     let hours: BTreeSet<u64> = history.iter().map(|(at, _)| at.0 / HOUR).collect();
     if history.len() < HISTORY_SAMPLES || hours.len() < HISTORY_HOURS {
-        return Judgment::TooYoung;
+        return None;
     }
     let values: Vec<f64> = history.iter().map(|(_, value)| *value).collect();
-    // default: a history of values has a line; none only for no value, which is too young already.
-    let Some(line) = line(&values) else {
-        return Judgment::TooYoung;
-    };
-    match value as f64 > line {
-        true => Judgment::Past(line),
-        false => Judgment::Within,
+    line(&values)
+}
+
+/// What the history, each of whose values comes with the time it was met, says of the value, in milliseconds.
+pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
+    match line_of(history) {
+        None => Judgment::TooYoung,
+        Some(line) if value as f64 > line => Judgment::Past(line),
+        Some(_) => Judgment::Within,
     }
 }
 
@@ -315,6 +336,13 @@ pub fn queue_past(wait: u64, history: &[(Time, f64)]) -> Judgment {
         Judgment::Past(line) if wait as f64 <= line + RESOLUTION as f64 => Judgment::Within,
         judged => judged,
     }
+}
+
+/// The longest a wait for a runner of a machine may be before it is past the line of the machine's worst waits of earlier
+/// hours ([`queue_past`]), in milliseconds: the line and the resolution; none where the history is too young. A wait
+/// longer than it is past, and no other is.
+pub fn queue_threshold(history: &[(Time, f64)]) -> Option<u64> {
+    line_of(history).map(|line| (line + RESOLUTION as f64) as u64)
 }
 
 /// A time of milliseconds as the words of an observation say it: seconds under two minutes, and minutes after.
@@ -358,6 +386,8 @@ pub struct Queue {
     pub waiting: Vec<(WorkNumber, u64)>,
     /// The line of the machine's worst waits of earlier hours that the longest wait is past, in milliseconds, whole.
     pub line: u64,
+    /// What the machine's latest hour held, said as the words of the flow say it ([`crate::requests::cause`]).
+    pub cause: String,
 }
 
 /// What the engine says to the architect of runs that wait too long for a runner, as the title and the text of an
@@ -381,6 +411,7 @@ pub fn say_queue(
         ("oldest", oldest.as_str()),
         ("line", line.as_str()),
         ("runners", runners.as_str()),
+        ("cause", queue.cause.as_str()),
     ];
     Some((fill(&words.queue_title, &slots), fill(&words.queue_text, &slots)))
 }
@@ -794,6 +825,7 @@ mod tests {
             machine: "14900k".to_string(),
             waiting: vec![(WorkNumber(12), 14 * 60_000), (WorkNumber(15), 5_000)],
             line: 300_000,
+            cause: String::new(),
         };
         let (title, text) = say_queue(&words(), Time(1_000_000), None, &queue).expect("a run waits");
         assert_eq!(title, "Queue on 14900k");
@@ -810,6 +842,55 @@ mod tests {
         };
         assert_eq!(say_queue(&words(), Time(1_000_000), seen, &none), None);
         assert!(text.ends_with("8 of 8 busy 60 s ago"), "{text}");
+    }
+
+    // The threshold a call of `run_tests` is given for a machine is where a wait is past the line of the machine's worst
+    // waits: the line and a stamp of GitHub's clock. Nineteen hours of 2 s draw the line 2 s, so the threshold is 3 s: a
+    // wait is past it exactly where `queue_past` says it is, and a history of eighteen hours has none. Fails where the
+    // host would judge a wait by another line than the observation.
+    #[test]
+    fn the_threshold_a_call_is_given_is_where_a_wait_is_past_the_line_of_the_machines_worst_waits() {
+        let hours = history(HISTORY_SAMPLES, 2_000.0, HOUR);
+        assert_eq!(queue_threshold(&hours), Some(3_000));
+        for wait in [2_999, 3_000, 3_001, 60_000] {
+            assert_eq!(
+                wait > 3_000,
+                matches!(queue_past(wait, &hours), Judgment::Past(_)),
+                "a wait of {wait} ms"
+            );
+        }
+        assert_eq!(queue_threshold(&history(HISTORY_SAMPLES - 1, 2_000.0, HOUR)), None);
+    }
+
+    // What measurements held of a machine is cut at the hours a turn spans: a turn that began 10 min before an hour ended and
+    // ended 20 min into the next holds 10 min in the first and 20 in the second; a turn that never began holds nothing, and
+    // another machine's turn is not counted. Fails where a turn is counted whole in the hour it began, or where one that
+    // never began is counted.
+    #[test]
+    fn what_measurements_held_of_a_machine_is_cut_at_the_hours_a_turn_spans() {
+        let turn = |machine: &str, began: Option<u64>, ended: u64| MachineHold {
+            work: WorkNumber(1),
+            asking: "call/1".to_string(),
+            measure: "m".to_string(),
+            again: 0,
+            machine: machine.to_string(),
+            asked: Time(0),
+            began: began.map(Time),
+            ended: Time(ended),
+            cores: None,
+            how: store::HoldEnd::Finished,
+            unseen: false,
+            disturbed: false,
+        };
+        let mut loads = Loads::default();
+        for hold in [
+            turn("m", Some(HOUR - 600_000), HOUR + 1_200_000),
+            turn("m", None, 5 * HOUR),
+            turn("other", Some(0), 3 * HOUR),
+        ] {
+            loads.seen(hold.ended, "m", WorkNumber(1), Seen::Held(hold));
+        }
+        assert_eq!(loads.held_by_hour("m"), BTreeMap::from([(0, 600_000), (1, 1_200_000)]));
     }
 
     // A hold says since when it has gone on, who holds the turn with which measurement, and who waits for it.

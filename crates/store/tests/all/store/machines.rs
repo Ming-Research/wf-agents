@@ -424,3 +424,51 @@ fn a_file_before_the_failed_step_of_a_job_was_kept_is_migrated_and_then_keeps_a_
         1
     );
 }
+
+// Reference: the migration's own words (db/migrations/202612071200-keep-an-observation-of-a-projects-slow-fast-requests-among-a-machines-loads.sql):
+// a file made before it holds the observations of a machine's load of the kinds `queue`, `hold` and `beside`; opened,
+// each reads as it was, and the file has the table a new file has, so that a load of the kind `requests` is kept, and a
+// kind that is none is still refused. Fails where the migration loses a row, refuses the new kind, allows another kind
+// or leaves the table otherwise than a new file's.
+#[test]
+fn a_file_before_the_kind_requests_of_a_machines_load_is_migrated_and_then_keeps_that_kind() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612071200", &d.work);
+    assert_eq!(done(&old.path), done_before("202612071200"));
+    // An observation is added, and the load it said is kept with its kind: the kind is what the table checks.
+    let load = |file: &rusqlite::Connection, number: u32, kind: &str| {
+        file.execute(
+            &format!(
+                "INSERT OR IGNORE INTO observations (number, text, project, reported_by, added_at, title) \
+                 VALUES ({number}, 'text', 'one', 'one', 1, 'title')"
+            ),
+            [],
+        )
+        .expect("an observation");
+        file.execute(
+            &format!("INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', '{kind}', {number})"),
+            [],
+        )
+    };
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        for (number, kind) in [(1, "queue"), (2, "hold"), (3, "beside")] {
+            load(&file, number, kind).expect("a load of a kind kept before");
+        }
+        assert!(
+            load(&file, 4, "requests").is_err(),
+            "the file before the migration does not know the kind"
+        );
+    }
+    drop(old.open());
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    let loads = "SELECT group_concat(machine || ' ' || kind || ' ' || observation, ', ') \
+                 FROM (SELECT * FROM reported_loads ORDER BY observation)";
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    let said: String = file.query_row(loads, [], |row| row.get(0)).expect("the loads are read");
+    assert_eq!(said, "14900k queue 1, 14900k hold 2, 14900k beside 3");
+    load(&file, 4, "requests").expect("the kind `requests` is a kind of load");
+    assert!(load(&file, 5, "other").is_err(), "a kind that is none is refused");
+}

@@ -715,3 +715,182 @@ fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed(
     );
     assert_eq!(h.d().built_on(b), None, "another work's runs are not this work's");
 }
+
+/// A job of the machine that GitHub created at this time, which waited and ran this long.
+fn ran_job(name: &str, created: u64, queued: u64, millis: u64) -> Job {
+    Job {
+        millis: Some(millis),
+        ..job(name.to_string(), Some(MACHINE), queued, created)
+    }
+}
+
+/// A run of the fast workflow of one job.
+fn fast_run(n: u64, created: u64, millis: u64) -> Reading {
+    Reading {
+        jobs: vec![ran_job("tests", created, 2_000, millis)],
+        ..reading(&format!("call/{n}"))
+    }
+}
+
+/// A run of the full workflows of one job.
+fn full_run(n: u64, created: u64, millis: u64) -> Reading {
+    Reading {
+        source: Source::Full,
+        workflow: "ci.yml".to_string(),
+        jobs: vec![ran_job("full", created, 2_000, millis)],
+        ..reading(&format!("run/{n}/round/1"))
+    }
+}
+
+/// The twenty hours of fast jobs of a machine that a queue is judged against: in each a fast request of 10 s that began
+/// 1 s into it, which waited 2 s for a runner.
+fn twenty_fast_hours(h: &mut H, work: WorkNumber) {
+    for hour in 0..20u64 {
+        let reading = fast_run(hour, hour * HOUR + 1_000, 10_000);
+        h.on(work, Event::Timed { reading });
+    }
+}
+
+/// The twenty hours of jobs of the full workflows of a machine: in each a job of 10 s that began 2 s into it, which waited
+/// 2 s for a runner.
+fn twenty_full_hours(h: &mut H, work: WorkNumber) {
+    for hour in 0..20u64 {
+        let reading = full_run(hour, hour * HOUR + 2_000, 10_000);
+        h.on(work, Event::Timed { reading });
+    }
+}
+
+// A queue's observation says what the machine held in its latest hour, each figure against the machine's earlier hours of
+// its own kind: here the fast jobs of the project took 50 s in five requests, against hours of one request of 10 s (the
+// line of the seconds is 10 s, that of the number of requests 1, and the median run, 10 s, is within the line of 10 s); the
+// jobs of the full workflows and the measurements, which held the machine 15 min, have no earlier hour of their own, so
+// are not judged. The full job and the turn came after the last fast run was read, so the cause is worked out from the
+// records as they stand. Fails where a figure is said against another's history, where a young history is judged, or
+// where what came after the last fast run is not in it.
+#[test]
+fn a_queue_says_the_fast_jobs_of_its_latest_hour_against_the_hours_before_and_what_came_after_them() {
+    let (mut h, a, _) = two_works();
+    twenty_fast_hours(&mut h, a);
+    for n in 0..5u64 {
+        let reading = fast_run(20 + n, 20 * HOUR + n * MINUTE, 10_000);
+        h.on(a, Event::Timed { reading });
+    }
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE),
+        },
+    );
+    let ended = 20 * HOUR + 50 * MINUTE;
+    assert_eq!(
+        says_the_turn_ended(&mut h, a, turn_of(a, ended - 15 * MINUTE, ended, false)),
+        0
+    );
+    let now = Time(20 * HOUR + 55 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    for part in [
+        "What the machine held in its latest hour:",
+        "the fast jobs of one took 50 s in 5 request(s) with a median run of 10 s",
+        "the seconds are past the line of 10 s that its earlier hours draw",
+        "the number of requests is past the line of 1 that its earlier hours draw",
+        "the median run is within the line of its earlier hours",
+        "the jobs of the full workflows took 20 min (not judged, as its earlier hours are too few)",
+        "the measurements that held the machine took 15 min (not judged, as its earlier hours are too few)",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+}
+
+// The jobs of the full workflows are judged against the earlier hours of their own kind: a job of 20 min in an hour after
+// twenty hours of jobs of 10 s is past the line of 10 s, while the one fast request of the hour has no earlier hour of its
+// own and is not judged. Fails where the full jobs are judged by the fast jobs' hours, or the fast jobs by theirs.
+#[test]
+fn a_queue_says_the_full_jobs_of_its_latest_hour_against_their_own_earlier_hours() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: fast_run(20, 20 * HOUR + 1_000, 10_000),
+        },
+    );
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    for part in [
+        "the jobs of the full workflows took 20 min (past the line of 10 s that its earlier hours draw)",
+        "the seconds are not judged, as its earlier hours are too few",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+}
+
+// In an hour like the ones before it every figure of the fast jobs is within its line, and says so; no turn of a
+// measurement was kept in it, and the text names none. An hour of which the records hold no job is said so, not said
+// idle. Fails where a figure within its line is said past it, a measurement is named that held nothing, or an hour with no
+// job is said to hold nothing.
+#[test]
+fn a_queue_in_an_ordinary_hour_says_the_fast_figures_within_their_lines_and_an_empty_hour_says_so() {
+    let (mut h, a, _) = two_works();
+    twenty_fast_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: fast_run(20, 20 * HOUR + 1_000, 10_000),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("the seconds are within the line of its earlier hours; the number of requests is within the line of its earlier hours; the median run is within the line of its earlier hours"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("measurements that held"),
+        "no turn was kept in the hour: {text}"
+    );
+    // Ten hours later the engine's records hold no job of the machine in the hour.
+    let observed = h.reader.engine_observations().expect("read")[0].number;
+    handle(&mut h, observed);
+    let later = Time(30 * HOUR + 10 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("The engine's records hold no job of the machine in its latest hour, which is not that the machine was idle."),
+        "{text}"
+    );
+}
+
+// In an hour like the ones before it the jobs of the full workflows are within their line, and say so. Fails where a job of
+// an ordinary hour is said past its line.
+#[test]
+fn a_queue_in_an_ordinary_hour_says_the_full_jobs_within_their_line() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 2_000, 10_000),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("the jobs of the full workflows took 10 s (within the line of its earlier hours)"),
+        "{text}"
+    );
+}

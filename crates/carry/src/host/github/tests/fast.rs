@@ -2797,3 +2797,164 @@ async fn a_declaration_read_again_that_names_a_machine_has_the_project_listed_th
     reshare();
     assert_eq!(machines.sharing("newbox"), 1);
 }
+
+/// What a request of the fast workflow, whose one job `test` took 60 s and waited 5 s for a runner of the machine
+/// `github`, tells the agent that asked for these tests, the results of its run being these files, when the project's
+/// earlier fast requests usually take what `usual` says and the machines' lines of waits are these (milliseconds). The
+/// commit the run was on is written `<head>`.
+async fn told_of_time(
+    usual: driver::requests::FastUsual,
+    queue_lines: &[(&str, u64)],
+    files: Vec<(String, Vec<u8>)>,
+    asked: &Named,
+) -> String {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let test = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        created: Some(super::super::fake::CLOCK_START),
+        ..job("test", Outcome::Passed, 5)
+    };
+    hub.github().fast(&head, vec![test], Some(("test-results", files)));
+    let place = hub.place();
+    let call = hub.call();
+    let (stop, _) = hosted(call, &[]);
+    let lines: BTreeMap<String, u64> = (queue_lines.iter())
+        .map(|(machine, line)| (machine.to_string(), *line))
+        .collect();
+    let mut stop = stop.fast_usual(std::sync::Arc::new(usual), std::sync::Arc::new(lines));
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    result.replace(&head, "<head>")
+}
+
+/// What the earlier fast requests of a project took, as a call is given it: the line of their run times and their
+/// median, in milliseconds, and for each test how many asked for it and the median run time of those.
+fn usual(line: f64, median: f64, names: &[(&str, usize, f64)]) -> driver::requests::FastUsual {
+    driver::requests::FastUsual {
+        line: Some(line),
+        median: Some(median),
+        names: (names.iter())
+            .map(|(name, requests, with)| (name.to_string(), (*requests, *with)))
+            .collect(),
+    }
+}
+
+/// The result with the lines of a request's time put after what it opens with, as the result of a request whose time was
+/// as usual has no such lines.
+fn with_time_after_the_head(ordinary: &str, said: &str) -> String {
+    let (head, rest) = ordinary.split_once("\n\n").expect("the result has more than its head");
+    format!("{head}\n\n{said}\n\n{rest}")
+}
+
+// The result of a request whose run took longer than the line the project's earlier requests draw says how long it ran
+// against the line and the median, and, for each test it named that earlier requests asked for, the median run time of
+// those requests and how many they were, right after the head; any other part of the result is as it is where the host
+// is given no history. Fails where the lines are missing, put elsewhere, or tell something else.
+#[tokio::test]
+async fn the_result_of_a_request_that_ran_past_the_projects_line_says_what_the_requests_that_asked_for_its_tests_took()
+{
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let past = usual(
+        30_000.0,
+        12_000.0,
+        &[("tools::tests::a", 3, 45_000.0), ("tools::tests::other", 2, 9_000.0)],
+    );
+    let said = told_of_time(past, &[], junit_green(), &asked).await;
+    let slow = "This request ran 60 s. This project's earlier fast requests rarely ran past 30 s; their median is 12 s.\n\
+                Earlier fast requests that asked for the tests you named:\n\
+                - tools::tests::a: 3 request(s) that asked for it ran a median of 45 s";
+    assert_eq!(said, with_time_after_the_head(&ordinary, slow));
+}
+
+// The result of a request that waited for a runner longer than the line of the machine's worst waits of earlier hours
+// says so, whatever its run time, right after the head; the rest is as it is where the host is given no line of waits.
+// Fails where a wait past the line is not said.
+#[tokio::test]
+async fn the_result_of_a_request_that_waited_past_its_machines_line_says_so() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let past = told_of_time(
+        usual(120_000.0, 12_000.0, &[]),
+        &[("github", 2_000)],
+        junit_green(),
+        &asked,
+    )
+    .await;
+    let slow = "It waited 5 s for a runner. On this machine the worst waits of earlier hours rarely passed 2 s.";
+    assert_eq!(past, with_time_after_the_head(&ordinary, slow));
+}
+
+// A request that ran within the project's line and waited no longer than the line of its machine (a wait at the line is
+// within it, and the line of a machine the job did not run on says nothing of it) gets the result it gets where the host is
+// given no history. Fails where a request within its lines is told anything.
+#[tokio::test]
+async fn the_result_of_a_request_within_both_its_lines_is_as_it_is_without_a_history() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let within = usual(120_000.0, 12_000.0, &[("tools::tests::a", 3, 45_000.0)]);
+    let said = told_of_time(within, &[("github", 5_000), ("14900k", 1)], junit_green(), &asked).await;
+    assert_eq!(said, ordinary);
+}
+
+// Where the results of a request past the line give no test a time, the result says so, and that the seconds it names are
+// those of the requests that asked for the tests. Fails where the note is missing, or is said where a test has a time.
+#[tokio::test]
+async fn the_result_of_a_slow_request_says_where_its_results_give_no_test_a_time() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let untimed = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite></testsuites>"#;
+    let files = vec![("test.xml".to_string(), untimed.as_bytes().to_vec())];
+    let past = || usual(30_000.0, 12_000.0, &[("tools::tests::a", 3, 45_000.0)]);
+    let said = told_of_time(past(), &[], files, &asked).await;
+    assert!(
+        said.contains(
+            "- tools::tests::a: 3 request(s) that asked for it ran a median of 45 s\n\
+             The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
+        ),
+        "{said}"
+    );
+    let timed = told_of_time(past(), &[], junit_green(), &asked).await;
+    assert!(!timed.contains("give no test a time"), "{timed}");
+}
+
+// A result names at most the bound of tests the existing lists of tests use, the ones whose requests took longest, and
+// says how many it left out and where to read all of them. Fails where it names more, or does not say how many it left.
+#[tokio::test]
+async fn the_result_of_a_slow_request_names_no_more_tests_than_the_bound_and_says_how_many_it_left_out() {
+    let names: Vec<String> = (0..25).map(|n| format!("tools::tests::t{n:02}")).collect();
+    let cases: String = (names.iter())
+        .map(|name| format!(r#"<testcase name="{name}" time="0.1"/>"#))
+        .collect();
+    let xml = format!(r#"<testsuites><testsuite name="carry">{cases}</testsuite></testsuites>"#);
+    let files = vec![("test.xml".to_string(), xml.into_bytes())];
+    let each: Vec<(&str, usize, f64)> = (names.iter().enumerate())
+        .map(|(n, name)| (name.as_str(), 1, 1_000.0 * (n as f64 + 1.0)))
+        .collect();
+    let asked = named(&names.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let said = told_of_time(usual(30_000.0, 12_000.0, &each), &[], files, &asked).await;
+    let listed = said
+        .lines()
+        .filter(|line| line.contains(" request(s) that asked for it"))
+        .count();
+    assert_eq!(listed, driver::timed::LISTED, "{said}");
+    assert!(
+        said.contains("- tools::tests::t24: 1 request(s) that asked for it ran a median of 25 s"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("- tools::tests::t04: 1 request(s) that asked for it ran a median of 5 s"),
+        "the five that took least are left out: {said}"
+    );
+    assert!(
+        said.contains(
+            "5 more tests you named are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of \
+             the project's fast runs, with `query`."
+        ),
+        "{said}"
+    );
+}

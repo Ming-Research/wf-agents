@@ -1796,15 +1796,20 @@ impl<A: Api> GitHub<A> {
             checks: stop.red_checks(),
         };
         let limit = request.given.ci.as_ref().and_then(Ci::test_limit_millis);
-        Ok(Some(said(
-            words,
-            &role,
-            request.commit,
-            &ran,
-            named,
-            Some(&on_main),
-            limit,
-        )))
+        let mut lines = said_lines(words, &role, request.commit, &ran, named, Some(&on_main), limit);
+        // Where the request took longer than the project's own history says, the result says so, after what it opens with.
+        if let Role::Fast(fast) = &role
+            && let Some(first) = ran.first()
+        {
+            let checks = Self::fast_checks(request.given);
+            let read = reading(first, Source::Fast, &fast.workflow, request, &checks, None);
+            if let Some(this) = driver::requests::Request::of(request.work, &read, named.tests.clone())
+                && let Some(slow) = slow_said(words, stop, &this, &named.tests, &ran)
+            {
+                lines.insert(1, slow);
+            }
+        }
+        Ok(Some(lines.join("\n\n")))
     }
 
     /// The jobs of the full workflows that did not pass may be let through with no failed test of their own, as the
@@ -3111,6 +3116,95 @@ fn said(
     on_main: Option<&OnMain<'_>>,
     limit: Option<u64>,
 ) -> String {
+    said_lines(words, role, commit, ran, named, on_main, limit).join("\n\n")
+}
+
+/// What a result of the fast workflow says of how long the request took, where it took longer than the project's own
+/// earlier requests did or waited for a runner longer than the machine's worst waits of earlier hours: which line each is
+/// past, and the median run time of the earlier requests that asked for the tests the request named. None where it is
+/// past neither, and so for a request of a project whose history is too young to judge by.
+fn slow_said(
+    words: &ResultWords,
+    stop: &Stop,
+    this: &driver::requests::Request,
+    named: &[String],
+    ran: &[Ran],
+) -> Option<String> {
+    let usual = stop.usual();
+    let ran_past = (usual.line.zip(usual.median)).filter(|(line, _)| this.ran as f64 > *line);
+    let queued_past = (this.machine.as_deref())
+        .and_then(|machine| stop.queue_line(machine))
+        .filter(|line| this.queued > *line);
+    if ran_past.is_none() && queued_past.is_none() {
+        return None;
+    }
+    let span = driver::load::span;
+    let mut parts: Vec<String> = Vec::new();
+    if let Some((line, median)) = ran_past {
+        parts.push(fill(
+            &words.slow_ran,
+            &[
+                ("ran", span(this.ran).as_str()),
+                ("line", span(line as u64).as_str()),
+                ("median", span(median as u64).as_str()),
+            ],
+        ));
+    }
+    if let Some(line) = queued_past {
+        parts.push(fill(
+            &words.slow_queued,
+            &[("queued", span(this.queued).as_str()), ("line", span(line).as_str())],
+        ));
+    }
+    let names: BTreeSet<&String> = named.iter().collect();
+    let mut asked: Vec<(&String, usize, f64)> = (names.into_iter())
+        .filter_map(|name| usual.names.get(name).map(|(requests, with)| (name, *requests, *with)))
+        .collect();
+    asked.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+    if !asked.is_empty() {
+        let lines: Vec<String> = (asked.iter())
+            .take(driver::timed::LISTED)
+            .map(|(name, requests, with)| {
+                fill(
+                    &words.slow_name,
+                    &[
+                        ("name", name.as_str()),
+                        ("with", span(*with as u64).as_str()),
+                        ("requests", requests.to_string().as_str()),
+                    ],
+                )
+            })
+            .collect();
+        let mut listed = lines.join("\n");
+        if let Some(left) = asked.len().checked_sub(driver::timed::LISTED).filter(|left| *left > 0) {
+            listed = format!(
+                "{listed}\n{}",
+                fill(&words.slow_more, &[("left", left.to_string().as_str())])
+            );
+        }
+        parts.push(format!("{}\n{listed}", words.slow_names_title));
+    }
+    let cases: Vec<&Case> = (ran.iter())
+        // default: a run whose results could not be read has no test to say a time of; the result says that beside this.
+        .filter_map(|one| one.results.as_ref().ok())
+        .flat_map(|run| run.cases.iter())
+        .collect();
+    if !cases.is_empty() && cases.iter().all(|case| case.millis.is_none()) {
+        parts.push(words.slow_untimed.clone());
+    }
+    Some(parts.join("\n"))
+}
+
+/// The lines [`said`] joins: what it opens with, then the rest.
+fn said_lines(
+    words: &ResultWords,
+    role: &Role<'_>,
+    commit: &str,
+    ran: &[Ran],
+    named: &Named,
+    on_main: Option<&OnMain<'_>>,
+    limit: Option<u64>,
+) -> Vec<String> {
     let which = match role {
         Role::Fast(_) => &words.which_fast,
         Role::Full(_) => &words.which_full,
@@ -3242,7 +3336,7 @@ fn said(
     if !green.is_empty() {
         lines.push(format!("{}\n{}", words.passed_title, green.join("\n")));
     }
-    lines.join("\n\n")
+    lines
 }
 
 /// How a measurement's run ended, which is how its turn ended where it took one: the ways a run that was read ends.

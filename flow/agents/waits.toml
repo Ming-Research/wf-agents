@@ -165,7 +165,21 @@ no_halt = "the work has no halt {halt}"
 # measurements it is not run for on the machine, and `{failed}` each failed job said by `fault_failure`, joined by `; `,
 # which has `{work}`, `{measure}`, `{commit}` and `{run}`; `load_runners` where the engine listed
 # the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and `load_runners_unlisted` where
-# it has listed none.
+# it has listed none. `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
+# (`{figures}`, each said by `queue_cause_fast` for the fast jobs of a project, with `{project}`, `{took}`,
+# `{requests}`, `{median}` and the three states `{took_state}`, `{requests_state}` and `{median_state}`, or by
+# `queue_cause_other` for `{what}` (`queue_what_full`, `queue_what_held`), `{took}` and `{took_state}`; a state is said
+# by `queue_state_past` (`{line}`), `queue_state_within` or `queue_state_young`), or by `queue_cause_empty` where the
+# records hold nothing of the hour. `requests_title` (`{project}`, `{machine}`) and the parts of the text beneath it, each
+# only where it holds, are said where a project's fast request ran past the line of its own earlier requests, or its
+# fast jobs took of a machine in an hour more than the line of its own earlier hours: `requests_request` (`{asking}`,
+# `{work}`, `{ran}`, `{queued}`, `{line}`, `{median}`, and `{jobs}` each as `requests_job` says it, `{name}` and
+# `{took}`), `requests_hour` (`{ago}`, `{took}`, `{line}`, and `{kind}`, as `requests_kind_more`,
+# `requests_kind_heavier`, `requests_kind_both` or `requests_kind_neither` say it with `{requests}`,
+# `{requests_line}`, `{median}` and `{median_line}`), `requests_names_title` and one `requests_name` for each test
+# asked for (`{name}`, `{requests}`, `{works}`, `{with}`, and `{versus}` as `requests_versus` (`{without}`) or
+# `requests_alone` says it; `requests_works_more` with `{shown}` and `{left}` where the works are many),
+# `requests_more` (`{left}`) where tests are left out, and `requests_untimed` where no test has a time.
 [observed]
 ended = "had ended"
 stopping = "was being stopped"
@@ -183,7 +197,7 @@ slower_text_unowned = "On the machine {machine}, the step {step} of the command 
 declaration_title = "The declaration of {project} on main cannot be used by this engine"
 declaration_text = "The declaration (`wf-agents.toml`) of the project {project} at the commit {commit} of its main cannot be used by the engine that is running: {why} The engine goes on with the last declaration of the project it could use. Start the engine again, on a program that reads the declaration, to use this one."
 queue_title = "Runs wait for a runner of the machine {machine}"
-queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the worst waits of the machine's earlier hours draw. {runners} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
+queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the worst waits of the machine's earlier hours draw. {runners} {cause} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
 hold_title = "Measurements hold the machine {machine}"
 hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
 beside_title = "A job began beside a measurement on the machine {machine}"
@@ -193,6 +207,30 @@ fault_text = "On the machine {machine}, the job {job} of the workflow {workflow}
 fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
+requests_title = "The fast checks of {project} are slow on the machine {machine}"
+requests_request = "The fast request {asking} of the work {work} ran {ran} after it waited {queued} for a runner. That is past the line of {line} that the run times of the project's earlier requests draw; their median is {median}. Its jobs, the longest first:\n{jobs}"
+requests_job = "- {name}: {took}"
+requests_hour = "In the hour that began {ago} ago, the fast jobs of the project took {took} of the machine, past the line of {line} that its earlier hours draw: {kind}"
+requests_kind_more = "there were more requests, {requests}, past the line of {requests_line} that the numbers of its earlier hours draw."
+requests_kind_heavier = "the requests ran longer, a median run of {median}, past the line of {median_line} that the median runs of its earlier hours draw."
+requests_kind_both = "there were more requests, {requests}, past the line of {requests_line}, and they ran longer, a median run of {median}, past the line of {median_line}."
+requests_kind_neither = "neither the number of requests, {requests}, nor their median run, {median}, is past the line of its own earlier hours, so many requests of the usual weight add up."
+requests_names_title = "The tests asked for in these requests, those that lengthen a request most first, each with the median run time of the requests that asked for it against the others:"
+requests_name = "- `{name}`: {requests} request(s) of the works {works}; they ran a median of {with}, {versus}"
+requests_versus = "against {without} for the others."
+requests_alone = "and no other request was made in the hour."
+requests_works_more = "{shown} and {left} more"
+requests_more = "{left} more tests are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of the project's fast runs, with `query`."
+requests_untimed = "No test of this project's fast runs has a time in its results, so what each test took is not known; only the seconds of the requests that asked for it are."
+queue_cause = "What the machine held in its latest hour: {figures}."
+queue_cause_empty = "The engine's records hold no job of the machine in its latest hour, which is not that the machine was idle."
+queue_cause_fast = "the fast jobs of {project} took {took} in {requests} request(s) with a median run of {median} (the seconds are {took_state}; the number of requests is {requests_state}; the median run is {median_state})"
+queue_cause_other = "{what} took {took} ({took_state})"
+queue_what_full = "the jobs of the full workflows"
+queue_what_held = "the measurements that held the machine"
+queue_state_past = "past the line of {line} that its earlier hours draw"
+queue_state_within = "within the line of its earlier hours"
+queue_state_young = "not judged, as its earlier hours are too few"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

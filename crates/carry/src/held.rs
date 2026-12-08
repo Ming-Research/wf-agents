@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
+use driver::requests::FastUsual;
 use driver::timed::Suites;
 use service::{Along, Hosting, Saying};
 use tokio::sync::watch;
@@ -65,6 +66,12 @@ pub(crate) struct Stop {
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
+    /// What the earlier fast requests of the work's project usually take, which the result of a request that took longer
+    /// says; nothing where none was given.
+    fast_usual: Arc<FastUsual>,
+    /// For each machine, how long a run may wait for a runner before it is past the line of the machine's worst waits;
+    /// empty where none was given.
+    queue_lines: Arc<BTreeMap<String, u64>>,
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
     /// a merge that is not among them is new to the project. Empty where none was given.
     known_tests: Arc<BTreeSet<(String, String)>>,
@@ -116,6 +123,8 @@ impl Stop {
             test_time: None,
             suites: Suites::default(),
             fast_medians: Arc::default(),
+            fast_usual: Arc::default(),
+            queue_lines: Arc::default(),
             known_tests: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
@@ -159,6 +168,25 @@ impl Stop {
     pub(crate) fn fast_medians(mut self, fast_medians: Arc<BTreeMap<String, f64>>) -> Stop {
         self.fast_medians = fast_medians;
         self
+    }
+
+    /// The stop, which gives the host what the project's earlier fast requests usually take and how long a wait for a
+    /// runner of each machine may be before it is past its line.
+    pub(crate) fn fast_usual(mut self, usual: Arc<FastUsual>, queue_lines: Arc<BTreeMap<String, u64>>) -> Stop {
+        self.fast_usual = usual;
+        self.queue_lines = queue_lines;
+        self
+    }
+
+    /// What the project's earlier fast requests usually take.
+    pub(crate) fn usual(&self) -> &FastUsual {
+        &self.fast_usual
+    }
+
+    /// How long a wait for a runner of the machine may be, in milliseconds, before it is past the line of the machine's
+    /// worst waits of earlier hours; none where the machine has none.
+    pub(crate) fn queue_line(&self, machine: &str) -> Option<u64> {
+        self.queue_lines.get(machine).copied()
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.

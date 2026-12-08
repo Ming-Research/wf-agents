@@ -340,6 +340,18 @@ pub fn millis_of(seconds: &str) -> Result<Option<u64>, String> {
     }
 }
 
+/// The names a request of `run_tests` asks for, as the request the call kept says them: the strings of its `tests`. A
+/// request that is not a JSON object with a list of strings as `tests` names none: the call that asked it ran nothing.
+pub fn asked_tests(input: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(default)]
+        tests: Vec<String>,
+    }
+    // default: input that is no such request names no test, as a request the engine refused ran no test.
+    serde_json::from_str::<Asked>(input).map_or_else(|_| Vec::new(), |asked| asked.tests)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

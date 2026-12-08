@@ -111,6 +111,18 @@ all_skipped = "each test it names was skipped"
 short_title = "The tests the fast check's time did not let finish:"
 stopped = "stopped: the fast check's time ran out"
 not_started = "not run: the fast check's time was used up"
+# What a fast run is told of how long it took, only where it ran past the line of the project's earlier fast requests
+# (`slow_ran`: `{ran}` how long it ran, `{line}` the line their run times draw, `{median}` their median) or waited for a
+# runner past the line of the machine's worst waits of earlier hours (`slow_queued`: `{queued}`, `{line}`), then the tests
+# it named that earlier requests asked for (`slow_names_title`, and `slow_name` for each: `{name}`, `{with}` the median run
+# time of the earlier requests that asked for it, `{requests}` how many; `slow_more` with `{left}` where more are left
+# out than the list holds), and `slow_untimed` where the results give no test a time.
+slow_ran = "This request ran {ran}. This project's earlier fast requests rarely ran past {line}; their median is {median}."
+slow_queued = "It waited {queued} for a runner. On this machine the worst waits of earlier hours rarely passed {line}."
+slow_names_title = "Earlier fast requests that asked for the tests you named:"
+slow_name = "- {name}: {requests} request(s) that asked for it ran a median of {with}"
+slow_more = "{left} more tests you named are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of the project's fast runs, with `query`."
+slow_untimed = "The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
 
 # What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
 # and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how

@@ -133,6 +133,8 @@ pub mod prices;
 
 pub mod red_main;
 
+pub mod requests;
+
 mod refused;
 
 pub mod sessions;
@@ -406,6 +408,30 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.fault_failure", &waits.observed.fault_failure),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
+        ("observed.requests_title", &waits.observed.requests_title),
+        ("observed.requests_request", &waits.observed.requests_request),
+        ("observed.requests_job", &waits.observed.requests_job),
+        ("observed.requests_hour", &waits.observed.requests_hour),
+        ("observed.requests_kind_more", &waits.observed.requests_kind_more),
+        ("observed.requests_kind_heavier", &waits.observed.requests_kind_heavier),
+        ("observed.requests_kind_both", &waits.observed.requests_kind_both),
+        ("observed.requests_kind_neither", &waits.observed.requests_kind_neither),
+        ("observed.requests_names_title", &waits.observed.requests_names_title),
+        ("observed.requests_name", &waits.observed.requests_name),
+        ("observed.requests_versus", &waits.observed.requests_versus),
+        ("observed.requests_alone", &waits.observed.requests_alone),
+        ("observed.requests_works_more", &waits.observed.requests_works_more),
+        ("observed.requests_more", &waits.observed.requests_more),
+        ("observed.requests_untimed", &waits.observed.requests_untimed),
+        ("observed.queue_cause", &waits.observed.queue_cause),
+        ("observed.queue_cause_empty", &waits.observed.queue_cause_empty),
+        ("observed.queue_cause_fast", &waits.observed.queue_cause_fast),
+        ("observed.queue_cause_other", &waits.observed.queue_cause_other),
+        ("observed.queue_what_full", &waits.observed.queue_what_full),
+        ("observed.queue_what_held", &waits.observed.queue_what_held),
+        ("observed.queue_state_past", &waits.observed.queue_state_past),
+        ("observed.queue_state_within", &waits.observed.queue_state_within),
+        ("observed.queue_state_young", &waits.observed.queue_state_young),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -585,6 +611,13 @@ pub struct Driver {
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
+    /// The fast requests of each project as they were last worked out from the works' records, by the project's name
+    /// ([`Driver::fast_requests`]), with how many readings the project's works held then: worked out again only once a
+    /// work of the project holds another.
+    fast: RefCell<BTreeMap<Option<String>, WorkedOut<FastRequests>>>,
+    /// How long a run may wait for a runner of each machine before it is past the line of the machine's worst waits of
+    /// earlier hours ([`Driver::queue_thresholds`]), with how many readings the works held then.
+    queue_lines: RefCell<Option<WorkedOut<BTreeMap<String, u64>>>>,
     /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
     /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
     stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
@@ -620,8 +653,21 @@ struct Checks {
     suites: Option<(usize, timed::Suites)>,
 }
 
+/// What was worked out of the works' readings, and how many readings the works held then: it is worked out again only
+/// once they hold more.
+type WorkedOut<T> = (usize, Arc<T>);
+
+/// The fast requests of a project as they were last worked out ([`Driver::fast_requests`]), with what they usually take.
+struct FastRequests {
+    requests: Vec<requests::Request>,
+    usual: Arc<requests::FastUsual>,
+}
+
 #[cfg(test)]
 thread_local! {
+    /// How many times the fast requests of a project were worked out from the works' records on this thread
+    /// ([`Driver::fast_requests`]).
+    static FAST_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times the merged checks of a project were worked out from the works' records on this thread
     /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
     static CHECKS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1254,6 +1300,8 @@ impl Driver {
             loads,
             usage: Usages::default(),
             checks: RefCell::default(),
+            fast: RefCell::default(),
+            queue_lines: RefCell::default(),
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
@@ -2069,6 +2117,72 @@ impl Driver {
         (self.works.get(&number))
             .filter(|_| self.fault.is_none())
             .map(|held| held.revision)
+    }
+
+    /// The fast requests of the project, and what they usually take, worked out from the records of its works again only
+    /// where its works hold more readings than they did when it was last worked out: every call of `run_tests` asks.
+    fn fast_requests(&self, project: Option<&str>) -> Arc<FastRequests> {
+        let of_project = |held: &&Held| held.item.project.as_deref() == project;
+        let readings: usize = (self.works.values())
+            .filter(of_project)
+            .map(|held| held.work.timed.len())
+            .sum();
+        let key = project.map(str::to_string);
+        let mut kept = self.fast.borrow_mut();
+        if let Some((held, requests)) = kept.get(&key)
+            && *held == readings
+        {
+            return requests.clone();
+        }
+        #[cfg(test)]
+        FAST_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
+        let works = (self.works.iter())
+            .filter(|(_, held)| of_project(held))
+            .map(|(number, held)| (*number, &held.work));
+        let requests = requests::requests_of(works);
+        let worked = Arc::new(FastRequests {
+            usual: Arc::new(requests::usual(&requests)),
+            requests,
+        });
+        kept.insert(key, (readings, worked.clone()));
+        worked
+    }
+
+    /// What the earlier fast requests of the work's project usually take, which a call of `run_tests` is given so that
+    /// its result says where the request stands; none of them where the work is not held.
+    pub fn fast_usual(&self, work: WorkNumber) -> Arc<requests::FastUsual> {
+        let Some(held) = self.works.get(&work) else {
+            return Arc::default();
+        };
+        self.fast_requests(held.item.project.as_deref()).usual.clone()
+    }
+
+    /// For each machine the jobs of any work ran on, how long a wait for a runner may be, in milliseconds, before it is
+    /// past the line of the machine's worst waits of earlier hours ([`load::queue_threshold`]): the line a queue's
+    /// observation judges a run's wait by, which a call of `run_tests` is given so that its result judges a request's
+    /// wait by the same. A machine whose history is too young has none. Worked out again only where the works hold more
+    /// readings than they did.
+    pub fn queue_thresholds(&self) -> Arc<BTreeMap<String, u64>> {
+        let readings: usize = self.works.values().map(|held| held.work.timed.len()).sum();
+        let mut kept = self.queue_lines.borrow_mut();
+        if let Some((held, thresholds)) = &*kept
+            && *held == readings
+        {
+            return thresholds.clone();
+        }
+        let all = || (self.works.values()).flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
+        let machines: BTreeSet<&str> = all()
+            .flat_map(|reading| reading.jobs.iter().filter_map(|job| job.machine.as_deref()))
+            .collect();
+        let thresholds: BTreeMap<String, u64> = (machines.into_iter())
+            .filter_map(|machine| {
+                let history = load::queue_worst_waits(all(), machine);
+                Some((machine.to_string(), load::queue_threshold(&history)?))
+            })
+            .collect();
+        let thresholds = Arc::new(thresholds);
+        *kept = Some((readings, thresholds.clone()));
+        thresholds
     }
 
     /// How many values a history is judged from at least, as the installation says; none where it says nothing.
@@ -3964,13 +4078,14 @@ impl Driver {
             let load::Judgment::Past(line) = load::queue_past(longest, &history) else {
                 continue;
             };
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
             let queue = load::Queue {
                 machine: machine.clone(),
                 waiting: waits,
                 line: line as u64,
-            };
-            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
-                continue;
+                cause: self.queue_cause(&words, now, &machine),
             };
             let Some(said) = load::say_queue(&words, now, self.loads.runners_of(&machine), &queue) else {
                 continue;
@@ -4066,6 +4181,94 @@ impl Driver {
                 Err(fault)
             }
         }
+    }
+
+    /// What a machine held in its latest hour, as the words of a queue's observation say it ([`requests::cause`]): the
+    /// fast jobs of each project, the jobs of the full workflows and the measurements' turns, worked out from the works'
+    /// records and the turns kept now.
+    fn queue_cause(&self, words: &flow::agents::ObservedWords, now: Time, machine: &str) -> String {
+        let projects: BTreeSet<Option<&str>> = (self.works.values()).map(|held| held.item.project.as_deref()).collect();
+        let kept: Vec<(String, Arc<FastRequests>)> = (projects.into_iter())
+            // default: a work of no project is named by no project in the words.
+            .map(|project| (project.unwrap_or_default().to_string(), self.fast_requests(project)))
+            .collect();
+        let fast: Vec<(String, Vec<&requests::Request>)> = (kept.iter())
+            .map(|(project, kept)| {
+                let here = (kept.requests.iter()).filter(|request| request.machine.as_deref() == Some(machine));
+                (project.clone(), here.collect())
+            })
+            .collect();
+        let mut full: BTreeMap<u64, u64> = BTreeMap::new();
+        for held in self.works.values() {
+            let readings = work::timed::each_run_once(held.work.timed.iter().map(|timed| &timed.reading));
+            for reading in readings.filter(|reading| reading.source == work::timed::Source::Full) {
+                for job in reading
+                    .jobs
+                    .iter()
+                    .filter(|job| job.machine.as_deref() == Some(machine))
+                {
+                    if let (Some(created), Some(millis)) = (job.created_at, job.millis) {
+                        *full.entry(created / load::HOUR).or_default() += millis;
+                    }
+                }
+            }
+        }
+        requests::cause(words, now, &fast, &full, &self.loads.held_by_hour(machine))
+    }
+
+    /// Says, in one observation of the engine's own project, that the fast requests of the project of the work's last
+    /// fast run were slow on the machine it ran on, where they were: the request ran past the line of the project's
+    /// earlier requests, or the project's fast jobs took more of the machine in the hour it began in than the line of its
+    /// earlier hours there ([`requests`]). It names the jobs, the tests asked for and the works. Not added while the
+    /// latest of the machine and kind is not handled. Gives how many it said. Where the store fails, the driver stops.
+    pub fn note_fast_load(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.timed.last() else {
+            return Ok(0);
+        };
+        let reading = &last.reading;
+        if reading.source != work::timed::Source::Fast {
+            return Ok(0);
+        }
+        let asked = requests::asked_of(&held.work, &reading.asking);
+        let Some(request) = requests::Request::of(work, reading, asked) else {
+            return Ok(0);
+        };
+        // A request whose jobs name no machine is of none, so it can be said of none.
+        let Some(machine) = request.machine.clone() else {
+            return Ok(0);
+        };
+        let project = held.item.project.as_deref();
+        let kept = self.fast_requests(project);
+        let judged = requests::judge_arrival(&kept.requests, &request, &machine);
+        if judged.line.is_none() && judged.hour.is_none() {
+            return Ok(0);
+        }
+        let mut names = requests::by_name(&judged.in_hour);
+        // Where only the request is past its line, the tests it asked for are those said.
+        if judged.hour.is_none() {
+            names.retain(|fact| request.names.contains(&fact.name));
+        }
+        let asked_of_it = judged.line.and_then(|line| Some((&request, line, judged.median?)));
+        let untimed = !(kept.requests.iter()).any(|other| other.tests.iter().any(|(_, millis)| millis.is_some()));
+        // default: a work of no project is named by no project in the words.
+        let named = project.unwrap_or_default();
+        let slow = requests::Slow {
+            project: named,
+            machine: &machine,
+            now,
+            request: asked_of_it,
+            hour: judged.hour.as_ref(),
+            names: &names,
+            untimed,
+        };
+        let said = requests::say(&held.flow.waits.observed, &slow);
+        self.say_load(now, engine_project, &machine, "requests", said)
     }
 
     /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
@@ -6011,5 +6214,53 @@ mod tests {
         assert_ne!(driver.suites(next), given, "the merge of another work is in them");
         assert_eq!(driver.suites(next), driver.suites(next));
         assert_eq!(worked_out(), 1, "worked out once for the new merge, not for each ask");
+    }
+
+    // What the fast requests of a project usually take is worked out from the records of its works once, and again only
+    // where a work of the project holds another reading: every call of `run_tests` asks, and a read where nothing came
+    // reads no work's records. Fails where each ask works it out again, or where a reading that came is not worked in.
+    #[test]
+    fn what_the_fast_requests_usually_take_is_worked_out_again_only_where_a_reading_came() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            10,
+            Some(policy),
+            ToolWords::default(),
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
+        let work = added(&mut driver, &mut now);
+        (driver.happened(now, work, reading(work, "call/1", work::Source::Fast))).expect("the reading is taken");
+        let worked_out = || FAST_WORKED_OUT.with(|worked_out| worked_out.replace(0));
+        worked_out();
+        let first = driver.fast_usual(work);
+        for _ in 0..5 {
+            assert_eq!(driver.fast_usual(work), first);
+            assert_eq!(driver.queue_thresholds(), driver.queue_thresholds());
+        }
+        assert_eq!(worked_out(), 1, "worked out once for six asks, with no reading between");
+        now.0 += 1_000;
+        (driver.happened(now, work, reading(work, "call/2", work::Source::Fast))).expect("the reading is taken");
+        driver.fast_usual(work);
+        driver.fast_usual(work);
+        assert_eq!(worked_out(), 1, "worked out once more for the reading that came");
+        assert_eq!(
+            driver.fast_usual(WorkNumber(999)),
+            std::sync::Arc::default(),
+            "a work that is not held has nothing usual"
+        );
     }
 }

@@ -777,6 +777,10 @@ impl Service {
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
                     if reading.source == work::Source::Fast && !reading.steps.is_empty());
+                // A run of the fast workflow that gave the times of its jobs may be slow for its project, or may make the
+                // project's fast jobs take more of the machine in an hour than they usually do.
+                let jobs = matches!(&event, Event::Timed { reading }
+                    if reading.source == work::Source::Fast && !reading.jobs.is_empty());
                 // A slice of a measurement that failed may make a step fail for a second work.
                 let measured = matches!(&event, Event::Timed { reading } if reading.source == work::Source::Measure);
                 let mut todos = self.give_event(now, work, event)?;
@@ -791,6 +795,12 @@ impl Service {
                         .note_slow_steps(now, &self.carriers.engine_project, work)
                         .map_err(Fault::Driver)?;
                     // The observations changed, which whoever listens is told as with any the engine adds.
+                    self.observed |= said > 0;
+                }
+                if jobs {
+                    let said = (self.driver)
+                        .note_fast_load(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
                     self.observed |= said > 0;
                 }
                 // What was held back for the work's pings goes on once nothing holds it back.
@@ -1820,6 +1830,14 @@ impl Service {
                         true => self.driver.fast_medians(work),
                         false => BTreeMap::new(),
                     }),
+                    fast_usual: match name == driver::timed::RUN_TESTS {
+                        true => self.driver.fast_usual(work),
+                        false => Arc::default(),
+                    },
+                    queue_lines: match name == driver::timed::RUN_TESTS {
+                        true => self.driver.queue_thresholds(),
+                        false => Arc::default(),
+                    },
                     red_on_main: if name == driver::timed::RUN_TESTS {
                         self.driver.red_tests(work)
                     } else {
@@ -1886,6 +1904,8 @@ impl Service {
                         kept: Arc::new(kept.work.clone()),
                         test_time: None,
                         fast_medians: Arc::default(),
+                        fast_usual: Arc::default(),
+                        queue_lines: Arc::default(),
                         red_on_main: Vec::new(),
                         red_checks_on_main: Vec::new(),
                         built_on: None,

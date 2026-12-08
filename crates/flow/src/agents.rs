@@ -298,6 +298,61 @@ pub struct ObservedWords {
     pub load_runners: String,
     /// What it says where it has listed none, which is not that none is busy.
     pub load_runners_unlisted: String,
+    /// The title of the one the engine adds where a project's fast requests ran, or took of a machine in an hour, more
+    /// than the project's own history says, with `{project}` and `{machine}`.
+    pub requests_title: String,
+    /// The part of its text about a request past the line of the project's earlier requests: `{asking}`, `{work}`,
+    /// `{ran}` how long it ran, `{queued}` how long it waited for a runner, `{line}` the line of the earlier requests'
+    /// run times, `{median}` their median, and `{jobs}` each job as `requests_job` says it, one to a line.
+    pub requests_request: String,
+    /// One job of a request: `{name}` and `{took}`.
+    pub requests_job: String,
+    /// The part about an hour past the line of the project's earlier hours: `{ago}` since when the hour began, `{took}`
+    /// the time its fast jobs took of the machine, `{line}` the line of the earlier hours, and `{kind}`, which is one
+    /// of the four that follow.
+    pub requests_hour: String,
+    /// What the hour was where the number of requests was past its own line: `{requests}`, `{requests_line}`.
+    pub requests_kind_more: String,
+    /// Where their median run time was past its own line: `{median}`, `{median_line}`.
+    pub requests_kind_heavier: String,
+    /// Where both were: all four.
+    pub requests_kind_both: String,
+    /// Where neither was: `{requests}` and `{median}`.
+    pub requests_kind_neither: String,
+    /// What opens the list of the tests the requests asked for.
+    pub requests_names_title: String,
+    /// One test asked for: `{name}`, `{requests}` how many requests asked for it, `{works}` their works, `{with}` the
+    /// median run time of those requests, and `{versus}`, as `requests_versus` or `requests_alone` says it.
+    pub requests_name: String,
+    /// What the others ran: `{without}`.
+    pub requests_versus: String,
+    /// Said where every request asked for the test.
+    pub requests_alone: String,
+    /// The works said, past the first few: `{shown}` and `{left}` more.
+    pub requests_works_more: String,
+    /// How many of the tests asked for are not listed, `{left}`, and where to read all of them.
+    pub requests_more: String,
+    /// Said where no test of the project's requests has a time.
+    pub requests_untimed: String,
+    /// What a queue's observation says of the machine's latest hour: `{figures}`, each as `queue_cause_fast` or
+    /// `queue_cause_other` says it, joined by `; `.
+    pub queue_cause: String,
+    /// Said where the engine's records hold nothing of the machine's latest hour.
+    pub queue_cause_empty: String,
+    /// The fast jobs of a project in the hour: `{project}`, `{took}`, `{requests}`, `{median}`, and the three states
+    /// `{took_state}`, `{requests_state}` and `{median_state}`, each as a `queue_state` says it.
+    pub queue_cause_fast: String,
+    /// What else held the machine: `{what}`, as `queue_what_full` or `queue_what_held` says it, `{took}` and
+    /// `{took_state}`.
+    pub queue_cause_other: String,
+    pub queue_what_full: String,
+    pub queue_what_held: String,
+    /// A figure past the line of its own earlier hours: `{line}`.
+    pub queue_state_past: String,
+    /// A figure within it.
+    pub queue_state_within: String,
+    /// A figure whose history is too short to judge by.
+    pub queue_state_young: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
@@ -2227,6 +2282,21 @@ pub struct ResultWords {
     pub stopped: String,
     /// A test the run did not start, its budget used up, said as `{became}` of `test`.
     pub not_started: String,
+    /// Said of a request of the fast workflow that ran past the line of the project's earlier requests: `{ran}`, `{line}`
+    /// and `{median}` of them.
+    pub slow_ran: String,
+    /// Said of one that waited for a runner past the line of the machine's worst waits of earlier hours: `{queued}` and
+    /// `{line}`.
+    pub slow_queued: String,
+    /// What opens the tests it named that earlier requests asked for.
+    pub slow_names_title: String,
+    /// One of them: `{name}`, `{with}` the median run time of the earlier requests that asked for it and `{requests}` how
+    /// many.
+    pub slow_name: String,
+    /// Said where more of them are left out than the list holds: `{left}` how many.
+    pub slow_more: String,
+    /// Said where no test the run's results name has a time.
+    pub slow_untimed: String,
 }
 
 impl ResultWords {

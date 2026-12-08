@@ -1030,11 +1030,13 @@ CREATE TABLE machine_holds (
 -- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,
 -- what kind it was (`queue`: a run waited for a runner longer than the machine's worst waits of earlier hours; `hold`:
 -- the machine was held by measurements longer than it usually is; `beside`: a job that is none of a measurement's began
--- on an engine-only machine the measurement held) and the observation that said it. The engine adds no second
--- observation of a machine and kind while the latest of them is not handled.
+-- on an engine-only machine the measurement held; `requests`: the fast requests of a project took more of the machine
+-- in an hour than the project's own earlier hours did, or one request ran longer than the project's earlier ones) and
+-- the observation that said it. The engine adds no second observation of a machine and kind while the latest of them is
+-- not handled.
 CREATE TABLE reported_loads (
     machine TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside')),
+    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside', 'requests')),
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (observation)
 );

@@ -1111,6 +1111,13 @@ pub struct ToolCall {
     /// fast runs, in milliseconds, by the name a request asks for it by (crate `driver`, module `timed`); empty for
     /// any other call.
     pub fast_medians: Arc<BTreeMap<String, f64>>,
+    /// For a call of the tool that runs the project's tests: what the project's earlier fast requests usually take
+    /// (crate `driver`, module `requests`); nothing for any other call.
+    pub fast_usual: Arc<driver::requests::FastUsual>,
+    /// For a call of the tool that runs the project's tests: for each machine, how long a run may wait for a runner
+    /// before it is past the line of the machine's worst waits of earlier hours, in milliseconds (crate `driver`, module
+    /// `load`); empty for any other call.
+    pub queue_lines: Arc<BTreeMap<String, u64>>,
     /// For a call of the tool that runs the project's tests: the tests that are red on the main of the work's project,
     /// which a failed test of the result is said to be among (crate `driver`, module `red_main`).
     pub red_on_main: Vec<driver::red_main::RedTest>,
