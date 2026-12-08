@@ -5,8 +5,9 @@
 //! reads it through.
 //!
 //! A [`List`] gives its slice, so the code that reads it reads it as a vector, and each use of the whole slice counts
-//! every entry. Its own methods count only the entries they give: by position, the last, those after a position, those
-//! from a place on, and those from the end back, each as it is given. A [`Map`] does the same for an ordered map. The
+//! every entry, as does a copy of the list, a comparison, a printing, its writing out and its vector taken whole. Its
+//! own methods count only the entries they give: by position, the last, those after a position, those from a place on,
+//! and those from the end back, each as it is given. A [`Map`] does the same for an ordered map. The
 //! index in this crate turns positions into entries through an access that does not count ([`List::at`],
 //! [`List::tail_from`]), as it counts each entry it gives by hand; and a debug check, as of the index built anew against
 //! the one kept, reads in a scope that counts nothing ([`crate::uncounted`]), so that a test counts what the engine's
@@ -21,7 +22,7 @@ use std::ops::{
     RangeToInclusive,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::index::count_entries;
 use crate::records::Seq;
@@ -39,7 +40,7 @@ pub fn count_read(entries: usize) {
 }
 
 /// A list of entries that counts what is read of it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(transparent)]
 pub struct List<T>(Vec<T>);
 
@@ -116,6 +117,16 @@ impl<T> List<T> {
         self.0.iter().rev().inspect(|_| counted(1))
     }
 
+    /// Reads from the last entry back to the first the predicate holds of: that entry, where there is one, and the
+    /// entries after it, every entry read counted once.
+    pub fn back_to(&self, mut holds: impl FnMut(&T) -> bool) -> (Option<&T>, &[T]) {
+        let found = self.0.iter().rposition(|entry| holds(entry));
+        // default: where the predicate holds of no entry, every entry was read, and every entry comes after none.
+        let (read, from) = found.map_or((self.0.len(), 0), |i| (self.0.len() - i, i + 1));
+        counted(read);
+        (found.map(|i| &self.0[i]), &self.0[from..])
+    }
+
     /// The entry at this position, which the index of the records turns a position it holds into, counting it itself.
     /// It reads as indexing does, and counts nothing.
     pub(crate) fn at(&self, i: usize) -> &T {
@@ -182,7 +193,9 @@ impl<T> List<T> {
         List(after)
     }
 
+    /// The entries as a vector, every entry counted as read: what reads the vector reads them uncounted.
     pub fn into_vec(self) -> Vec<T> {
+        counted(self.0.len());
         self.0
     }
 }
@@ -259,9 +272,37 @@ index_range!(
     RangeToInclusive<usize>
 );
 
+/// A copy reads every entry, each counted as read.
+impl<T: Clone> Clone for List<T> {
+    fn clone(&self) -> Self {
+        counted(self.0.len());
+        List(self.0.clone())
+    }
+}
+
+/// A comparison reads every entry of both lists, each counted as read.
+impl<T: PartialEq> PartialEq for List<T> {
+    fn eq(&self, other: &Self) -> bool {
+        counted(self.0.len() + other.0.len());
+        self.0 == other.0
+    }
+}
+
+impl<T: Eq> Eq for List<T> {}
+
+/// Every entry is counted as read.
 impl<T: fmt::Debug> fmt::Debug for List<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        counted(self.0.len());
         self.0.fmt(f)
+    }
+}
+
+/// Written as the vector it holds, every entry counted as read.
+impl<T: Serialize> Serialize for List<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        counted(self.0.len());
+        self.0.serialize(serializer)
     }
 }
 
@@ -328,31 +369,35 @@ impl<'a, T> IntoIterator for &'a mut List<T> {
 
 impl<T: PartialEq<U>, U> PartialEq<Vec<U>> for List<T> {
     fn eq(&self, other: &Vec<U>) -> bool {
+        counted(self.0.len());
         self.0 == *other
     }
 }
 
 impl<T: PartialEq<U>, U> PartialEq<[U]> for List<T> {
     fn eq(&self, other: &[U]) -> bool {
+        counted(self.0.len());
         self.0 == other
     }
 }
 
 impl<T: PartialEq<U>, U> PartialEq<&[U]> for List<T> {
     fn eq(&self, other: &&[U]) -> bool {
+        counted(self.0.len());
         self.0 == *other
     }
 }
 
 impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for List<T> {
     fn eq(&self, other: &[U; N]) -> bool {
+        counted(self.0.len());
         self.0 == *other
     }
 }
 
 /// An ordered map that counts what is read of it, as a [`List`] does: its whole map, and each whole iteration, counts
 /// every entry; its own methods count the entries they give.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(transparent)]
 pub struct Map<K: Ord, V>(BTreeMap<K, V>);
 
@@ -454,7 +499,9 @@ impl<K: Ord, V> Map<K, V> {
         self.0.clear();
     }
 
+    /// The entries as an ordered map, every entry counted as read: what reads the map reads them uncounted.
     pub fn into_map(self) -> BTreeMap<K, V> {
+        counted(self.0.len());
         self.0
     }
 }
@@ -492,9 +539,37 @@ impl<K: Ord + Borrow<Q>, Q: Ord + ?Sized, V> Index<&Q> for Map<K, V> {
     }
 }
 
+/// A copy reads every entry, each counted as read.
+impl<K: Ord + Clone, V: Clone> Clone for Map<K, V> {
+    fn clone(&self) -> Self {
+        counted(self.0.len());
+        Map(self.0.clone())
+    }
+}
+
+/// A comparison reads every entry of both maps, each counted as read.
+impl<K: Ord, V: PartialEq> PartialEq for Map<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        counted(self.0.len() + other.0.len());
+        self.0 == other.0
+    }
+}
+
+impl<K: Ord, V: Eq> Eq for Map<K, V> {}
+
+/// Every entry is counted as read.
 impl<K: Ord + fmt::Debug, V: fmt::Debug> fmt::Debug for Map<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        counted(self.0.len());
         self.0.fmt(f)
+    }
+}
+
+/// Written as the ordered map it holds, every entry counted as read.
+impl<K: Ord + Serialize, V: Serialize> Serialize for Map<K, V> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        counted(self.0.len());
+        self.0.serialize(serializer)
     }
 }
 
@@ -555,6 +630,7 @@ impl<'a, K: Ord, V> IntoIterator for &'a mut Map<K, V> {
 
 impl<K: Ord, V: PartialEq> PartialEq<BTreeMap<K, V>> for Map<K, V> {
     fn eq(&self, other: &BTreeMap<K, V>) -> bool {
+        counted(self.0.len());
         self.0 == *other
     }
 }

@@ -2291,11 +2291,10 @@ fn after<'a, T: PartialEq>(
         return Ok(given.after(0));
     };
     let at = place(end);
-    // Read from the list's end back, each entry counted as it is read.
-    let found = (given.back().position(|entry| place(entry) <= at)).map(|back| given.len() - 1 - back);
-    match found.and_then(|i| Some((i, given.get(i)?))) {
-        Some((i, entry)) if place(entry) == at && entry == end => Ok(given.after(i + 1)),
-        Some((_, entry)) if place(entry) == at => Err(diverged(table, Entry::At(at), Divergence::Changed)),
+    // Read from the list's end back to the entry at that place, each entry counted once as it is read.
+    match given.back_to(|entry| place(entry) <= at) {
+        (Some(entry), after) if place(entry) == at && entry == end => Ok(after),
+        (Some(entry), _) if place(entry) == at => Err(diverged(table, Entry::At(at), Divergence::Changed)),
         _ => Err(diverged(table, Entry::At(at), Divergence::Missing)),
     }
 }

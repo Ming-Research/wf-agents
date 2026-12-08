@@ -14,7 +14,6 @@ use decide::count_read;
 /// before it, and is inserted once, as the store keeps each row once; a key taken out leaves the order, and comes last
 /// where it is inserted again. Two are equal where their maps are, whatever order their keys came in, as a work read
 /// from the store is equal to the work it was kept from.
-#[derive(Clone)]
 pub struct Keyed<K, V> {
     map: BTreeMap<K, V>,
     /// Each key, by the number of its coming, counted from nought.
@@ -150,8 +149,23 @@ impl<K, V> Deref for Keyed<K, V> {
     }
 }
 
+/// A copy reads every entry, each counted as read.
+impl<K: Clone, V: Clone> Clone for Keyed<K, V> {
+    fn clone(&self) -> Self {
+        count_read(self.map.len());
+        Keyed {
+            map: self.map.clone(),
+            order: self.order.clone(),
+            came: self.came.clone(),
+            next: self.next,
+        }
+    }
+}
+
+/// A comparison reads every entry of both maps, each counted as read.
 impl<K: PartialEq, V: PartialEq> PartialEq for Keyed<K, V> {
     fn eq(&self, other: &Self) -> bool {
+        count_read(self.map.len() + other.map.len());
         self.map == other.map
     }
 }
@@ -160,12 +174,15 @@ impl<K: Eq, V: Eq> Eq for Keyed<K, V> {}
 
 impl<K: PartialEq, V: PartialEq> PartialEq<BTreeMap<K, V>> for Keyed<K, V> {
     fn eq(&self, other: &BTreeMap<K, V>) -> bool {
+        count_read(self.map.len());
         &self.map == other
     }
 }
 
+/// Every entry is counted as read.
 impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for Keyed<K, V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        count_read(self.map.len());
         self.map.fmt(f)
     }
 }

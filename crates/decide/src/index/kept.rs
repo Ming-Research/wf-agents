@@ -293,7 +293,8 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
         }
         None => anew(records),
     };
-    if cfg!(debug_assertions) {
+    #[cfg(debug_assertions)]
+    {
         crate::index::uncounted(|| {
             let whole = Index::of(records);
             assert!(
