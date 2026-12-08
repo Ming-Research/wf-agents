@@ -915,7 +915,7 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
     ] {
         let result = look(&driver, &two, START + 100 * S, "trial", &view);
         assert!(
-            result.contains("`item` takes no `before` but with the part `course`"),
+            result.contains("`item` takes no `before` without the part `course`"),
             "{view}: {result}"
         );
     }

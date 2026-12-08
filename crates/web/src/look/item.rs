@@ -821,7 +821,7 @@ mod tests {
     // course gives them, leaves out or repeats a line at a page's edge, or reads the record whole.
     #[test]
     fn every_page_of_a_course_is_the_page_cut_from_its_whole_and_read_alone() {
-        let pages = |n: u64| -> Vec<usize> {
+        let pages = |n: u64, merge_at: usize| -> Vec<usize> {
             let first = First {
                 title: "first".to_string(),
                 level: None,
@@ -843,11 +843,11 @@ mod tests {
                 .map(|k| (k * 3_000 + 2_000, Seq(2 * k + 1), ByAPerson::Wrote(k as usize)))
                 .collect();
             // An engine's pause at the time of every other step, and one between the others; the merge at the time of
-            // the latest step.
+            // the step `merge_at`: the latest, or one in the middle, so that pages are read from a time before it too.
             let pauses: Vec<(u64, Seq, usize)> = (0..n)
                 .map(|k| (k * 3_000 + 2_000 + (k % 2) * 500, Seq(2 * k + 2), k as usize))
                 .collect();
-            let merged = steps.last().map(|(time, ..)| *time);
+            let merged = steps.get(merge_at).map(|(time, ..)| *time);
             // The whole course in the order it is given: by time, and of one time the record's entries in their order,
             // then the engine's pauses, then the merge.
             let mut record: Vec<(u64, Found)> = Walk::new(&item, &steps, None).collect();
@@ -911,8 +911,12 @@ mod tests {
             }
             visits
         };
-        let (short, long) = (pages(50), pages(2_000));
+        let (short, long) = (pages(50, 49), pages(2_000, 1_999));
         assert_eq!(short[0], long[0], "the latest page");
         assert!(long.len() > 250, "{} pages", long.len());
+        // With the merge at a middle step, the pages read from a time after it count it among the lines before them,
+        // and those read from a time before it leave it out.
+        let middle = pages(2_000, 1_000);
+        assert!(middle.len() > 250, "{} pages", middle.len());
     }
 }
