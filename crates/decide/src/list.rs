@@ -16,7 +16,10 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::collections::btree_map;
 use std::fmt;
-use std::ops::{Deref, DerefMut, Index, IndexMut, Range, RangeBounds, RangeFrom, RangeFull, RangeInclusive, RangeTo};
+use std::ops::{
+    Deref, DerefMut, Index, IndexMut, Range, RangeBounds, RangeFrom, RangeFull, RangeInclusive, RangeTo,
+    RangeToInclusive,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -252,7 +255,8 @@ index_range!(
     RangeFrom<usize>,
     RangeTo<usize>,
     RangeFull,
-    RangeInclusive<usize>
+    RangeInclusive<usize>,
+    RangeToInclusive<usize>
 );
 
 impl<T: fmt::Debug> fmt::Debug for List<T> {

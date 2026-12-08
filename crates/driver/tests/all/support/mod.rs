@@ -1660,7 +1660,7 @@ impl H {
             .filter(|pause| pause.paused);
         let batches = self.reader.pause_batches().expect("the batches are read").len();
         let kept = self.kept_by_number();
-        let pauses: BTreeMap<WorkNumber, Vec<decide::Pause>> = (kept.iter())
+        let pauses: BTreeMap<WorkNumber, decide::List<decide::Pause>> = (kept.iter())
             .map(|(number, (_, work))| (*number, work.records.pauses.clone()))
             .collect();
         let going_on: Vec<WorkNumber> = (kept.iter())
