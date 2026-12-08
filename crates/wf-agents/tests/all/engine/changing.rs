@@ -511,8 +511,9 @@ fn show_gives_a_long_reason_within_a_bound_and_whole_where_asked_for_it() {
 // What happened to an item is given a hundred entries at a time, the latest first, with how many came before them and
 // the command that gives those: an item tagged a hundred and twenty times in three batches, of twenty, fifty and fifty,
 // gives the latest hundred, then the twenty-two before them, its adding said by `show` alone. A page also takes what
-// was made at the time of its oldest entry, so the hundred end where a batch begins. Fails where `show history` gives more than a hundred at
-// once, loses or repeats an entry between two answers, or says a command that does not give the rest.
+// was made at the time of its oldest entry, so the hundred end where a batch begins. Fails where `show history` gives
+// more than a hundred at once, loses or repeats an entry between two answers, or says a command that does not give the
+// rest.
 #[test]
 fn what_happened_to_an_item_is_given_a_hundred_entries_at_a_time_the_latest_first() {
     let place = Place::new(SCRIPT);
