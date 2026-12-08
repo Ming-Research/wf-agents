@@ -1908,3 +1908,41 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
         .expect("the driver goes on");
     assert_eq!(since(&h, None).lines.len(), 1);
 }
+
+// The engine's move of the agents to another account at a usage limit is a line about no work, since the time it took the
+// account, with the account it left and when its limit resets, and one for each move; the owner's takes are none. The
+// interface tells it once.
+#[test]
+fn an_account_the_engine_moved_to_is_a_line_of_its_own_and_one_the_owner_took_is_none() {
+    let (mut h, a, _) = super::outage::two();
+    for name in ["first", "second"] {
+        h.add_account(name);
+    }
+    h.take_account("first");
+    h.ran_under(a, "first");
+    h.set_moving_on(true);
+    // The wait at the usage limit is a line of its own while it holds: it is the lines of the moves that are read here.
+    let moves = |h: &H| -> Vec<Line> {
+        (since(h, None).lines.into_iter())
+            .filter(|line| matches!(line.heed, Heed::Moved { .. }))
+            .collect()
+    };
+    let resets = Time(h.clock + 3_600_000);
+    super::outage::fails(&mut h, a, decide::run::Failure::UsageLimit, Some(resets));
+    assert_eq!(moves(&h), vec![], "an account the owner took is no line");
+    let wake = h.d().wake().expect("a check is asked for");
+    h.tick_candidate(wake.at, "second", driver::Found::Well);
+    assert_eq!(
+        moves(&h),
+        vec![Line {
+            heed: Heed::Moved {
+                from: Some("first".to_string()),
+                to: "second".to_string(),
+                left_resets: Some(resets),
+            },
+            since: wake.at,
+        }]
+    );
+    h.take_account("first");
+    assert_eq!(moves(&h).len(), 1, "the owner's take adds none, and takes none away");
+}

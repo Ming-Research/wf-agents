@@ -25,6 +25,7 @@ fn week(utilization: f64) -> Said {
         utilization: Some(utilization),
         resets: Some(Time(1_795_399_200_000)),
         allowed: true,
+        lapses: true,
     }])
 }
 

@@ -9,7 +9,7 @@ use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use web::works::{Now, Pauser};
 
 use super::present::{self, reason_clause, shared_wait};
-use super::said::{Fit, cut_title, duration, excerpt, numbers};
+use super::said::{Fit, cut_title, duration, excerpt, numbers, utc};
 use super::{clock, item_number, send, work_number};
 
 /// Waits for what needs whoever plans the work.
@@ -113,6 +113,15 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             reason,
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
+        }
+        // The engine moved the agents to another account at a usage limit: told once, as it comes.
+        Line::Moved {
+            since,
+            from,
+            to,
+            left_resets,
+        } => {
+            return account_moved(from.as_deref(), to, *left_resets, duration(now.saturating_sub(*since)));
         }
         // The engine added an observation, for a work or for none, which stands until handled.
         Line::Observed {
@@ -513,6 +522,22 @@ fn counted(names: &[&str], left_out: u64) -> String {
     }
 }
 
+/// That the engine moved the agents from one account to another, how long ago, and why: the usage limit of the account
+/// it left was reached, which resets at the time said where it was said.
+fn account_moved(from: Option<&str>, to: &str, left_resets: Option<u64>, held: String) -> String {
+    let (left, limit) = match from {
+        Some(from) => (
+            format!("from {from} "),
+            match left_resets {
+                Some(at) => format!("{from}'s usage limit was reached, and resets at {}", utc(at)),
+                None => format!("{from}'s usage limit was reached, and when it resets was not said"),
+            },
+        ),
+        None => (String::new(), "no account was in use".to_string()),
+    };
+    format!("The engine moved the agents {left}to {to}, {held} ago: {limit}.")
+}
+
 /// That a nightly workflow of a project has not run on main as it usually does, or that GitHub refused the engine's read
 /// of it, since when, and why.
 fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since: u64, now: u64) -> String {
@@ -810,6 +835,29 @@ mod tests {
                  it. Also, the nightly workflow nightly.yml failed on commit 0123456789ab"
             ),
             "{said}"
+        );
+    }
+
+    // The engine's move of the agents to another account is said in one sentence: from which account to which, how long
+    // ago, and why, with when the account left resets where that was said and that it was not where it was not.
+    #[test]
+    fn wait_says_the_engines_move_to_another_account_from_which_to_which_how_long_ago_and_why() {
+        let hour = 3_600_000;
+        let line = |from: Option<&str>, left_resets| Line::Moved {
+            since: hour,
+            from: from.map(str::to_string),
+            to: "second".to_string(),
+            left_resets,
+        };
+        assert_eq!(
+            heed(&line(Some("first"), Some(3 * hour)), hour + hour / 2),
+            "The engine moved the agents from first to second, 30m 00s ago: first's usage limit was reached, and resets at \
+             1970-01-01 03:00 UTC."
+        );
+        assert_eq!(
+            heed(&line(Some("first"), None), 2 * hour),
+            "The engine moved the agents from first to second, 1h 00m ago: first's usage limit was reached, and when \
+             it resets was not said."
         );
     }
 

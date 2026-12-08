@@ -5067,6 +5067,7 @@ mod tests {
                 utilization: Some(0.67),
                 resets: Some(work::Time(1_795_129_200_000)),
                 allowed: true,
+                lapses: true,
             }]))
         );
         let mut kept = (*fork.kept).clone();

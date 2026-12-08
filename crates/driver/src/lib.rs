@@ -2876,9 +2876,11 @@ impl Driver {
 
     /// Takes the account of this name as the one the agents run under, at the time the caller's clock gives, and gives
     /// what is to be done: every round handed out from now on runs under it, a round handed out before under the
-    /// account it was handed out with. What the checks of the outside found under another account is no check of this
-    /// one, which is checked at once; every work is looked at again, a wait that held them for another account's usage
-    /// limit ending. Taking the account in use changes nothing; there being no such account, it is refused.
+    /// account it was handed out with. What the checks of the outside found under the account before it was taken, as
+    /// the account in use or as a candidate to move to, is no check of it, and nor is what a record of its usage limit
+    /// says of when it resets, so it is checked at once; every work is looked at again, a wait that held them for
+    /// another account's usage limit ending. Taking the account in use changes nothing; there being no such account, it
+    /// is refused.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if !self.accounts.is_live(name) {
@@ -2888,6 +2890,9 @@ impl Driver {
             return Ok(Vec::new());
         }
         self.keep_account(now, name, AccountAct::Taken, None)?;
+        // What a check found under this account before it was taken, as a candidate to move to or as the account in
+        // use, is of the outside before: it is no check of the account taken, which is checked now.
+        self.checked.remove(&Some(name.to_string()));
         // The check under this account is asked for now: a time told at or after now, as in the same moment, would pass
         // it over as acted on.
         self.ticked = self.ticked.filter(|at| *at < now);
@@ -2934,7 +2939,8 @@ impl Driver {
         let Some(outage) = self.agents_wait() else {
             return Ok(false);
         };
-        let moved = outage::move_on(&outage, &self.accounts, || self.limits(), &self.checked, now);
+        let reset_of = |name: &str| self.usage.resets_of(name, now);
+        let moved = outage::move_on(&outage, &self.accounts, || self.limits(), &self.checked, reset_of, now);
         let Move::Take { name, left_resets } = moved else {
             return Ok(false);
         };
@@ -3208,6 +3214,9 @@ impl Driver {
                     .filter(|(of, _)| *of == outage.since)
                     .map(|(_, checked)| checked.clone());
                 outage.switched = self.accounts.taken_at().filter(|at| *at >= outage.met);
+                // A limit older than the take of the account in use, even of the same account, is no basis for what its
+                // record says of its reset: the account is checked at once ([`Outage::moved`]).
+                outage.moved = outage.moved || (outage.failure == Failure::UsageLimit && outage.switched.is_some());
             }
             Service::Host => {
                 outage.reached = (self.looked_at_host)
@@ -3386,7 +3395,8 @@ impl Driver {
         let outage = agents?;
         // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
         let now = self.ticked.unwrap_or(outage.met);
-        match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, now) {
+        let reset_of = |name: &str| self.usage.resets_of(name, now);
+        match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, reset_of, now) {
             Move::Check { name, at } => Some((at, name)),
             Move::Take { .. } | Move::Stay => None,
         }
@@ -3419,11 +3429,14 @@ impl Driver {
     /// told; one taken while no wait of that account's rounds stands is of none, and is passed over, and so is one that
     /// began before the latest round of the wait failed: it is of the outside before. The time of the check passed over
     /// is not taken as the time the driver was told, since the wait still waits for a check, which is asked for again.
+    /// A check kept of the account in use may let the engine take at once an account found well in the wait, which no
+    /// check of its own is left to ask for ([`Driver::move_if_due`]).
     pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
         let mut passed_over = false;
+        let mut kept = false;
         if let Some(Check { under, began, found }) = check
             && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
         {
@@ -3433,6 +3446,7 @@ impl Driver {
                 let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
                 self.checked
                     .insert(under, (outage.since, Checked { taken, at: now, found }));
+                kept = true;
             } else {
                 passed_over = true;
             }
@@ -3443,6 +3457,12 @@ impl Driver {
         if !passed_over {
             // default: the driver's clock only moves forward, and before any time is told it is the time just told.
             self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        }
+        // The account in use found at its usage limit leaves the engine to take an account found well in this wait
+        // before the in-use account was checked: nothing else asks for that.
+        if kept && let Err(fault) = self.move_if_due(now) {
+            self.stop(fault.clone(), false);
+            return Err(fault);
         }
         match self.look(now) {
             Ok(mut todos) => {

@@ -154,6 +154,18 @@ pub enum Line {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// The engine moved the agents from one account to another, at this time, because the usage limit of the account it
+    /// left was reached, which resets at `left_resets` where that was said. Told once, as it comes, and never again.
+    /// It is about no work.
+    Moved {
+        since: u64,
+        /// The account it left; none where none was in use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_resets: Option<u64>,
+    },
     /// The work's records cannot be those of a work.
     Fault { of: Of, since: u64, now: Now },
     /// The engine cannot work out what the work does now ([`Now::Broken`]), since the last thing that happened to it.
@@ -469,6 +481,14 @@ impl Hash {
         }
     }
 
+    /// A number, or the lack of it.
+    fn option_num(&mut self, number: Option<u64>) -> &mut Hash {
+        match number {
+            Some(number) => self.num(1).num(number),
+            None => self.num(0),
+        }
+    }
+
     /// A value of a type that says what it is in its `Debug` text: a few words that name a kind and what tells it from
     /// the others of its kind, as the type's definition holds them.
     fn kind(&mut self, value: &impl std::fmt::Debug) -> &mut Hash {
@@ -512,6 +532,14 @@ impl Line {
             Line::Unremarked { of, .. } => (18, of.work, ""),
             // An observation is told from the work's others by its number, which the hash takes as the work's.
             Line::Observed { observation, .. } => (19, *observation, ""),
+            Line::Moved { from, to, .. } => {
+                // No account in use before the move leaves the first name empty, which no account's name is.
+                joined = match from {
+                    Some(from) => format!("{from}\n{to}"),
+                    None => format!("\n{to}"),
+                };
+                (21, 0, joined.as_str())
+            }
         };
         Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
     }
@@ -568,6 +596,12 @@ impl Line {
             }
             Line::Observed { observation, .. } => {
                 hash.num(*observation);
+            }
+            // A move is told from another between the same accounts by the time it was made, which `since` holds.
+            Line::Moved {
+                from, to, left_resets, ..
+            } => {
+                hash.option(from.as_deref()).text(to).option_num(*left_resets);
             }
             Line::Fault { .. }
             | Line::Broken { .. }
@@ -647,6 +681,7 @@ impl Line {
             | Line::MainRed { since, .. }
             | Line::NightlyUnknown { since, .. }
             | Line::Observed { since, .. }
+            | Line::Moved { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -841,6 +876,18 @@ pub(crate) fn gather(
                     0,
                     0,
                 ));
+            }
+            Heed::Moved { from, to, left_resets } => {
+                told.push(Told {
+                    line: Line::Moved {
+                        since: since.0,
+                        from,
+                        to,
+                        left_resets: left_resets.map(|at| at.0),
+                    },
+                    came: since,
+                    work: 0,
+                });
             }
             Heed::Observed {
                 observation,
@@ -1546,6 +1593,53 @@ mod tests {
         assert_eq!(works(&new), [6, 7], "what came, at once, and nothing that stood");
         let after = answer(came, told, Some(&new.mark), Time(later.0 + 4));
         assert_eq!(works(&after), Vec::<u64>::new());
+    }
+
+    /// The engine moved the agents from the first account to the second at this time.
+    fn moved(from: &str, to: &str, since: u64) -> Told {
+        Told {
+            line: Line::Moved {
+                since,
+                from: Some(from.to_string()),
+                to: to.to_string(),
+                left_resets: Some(since + 3_600_000),
+            },
+            came: Time(since),
+            work: 0,
+        }
+    }
+
+    // A move of the agents from one account to another is told once, as it comes, to a mark that has not seen it: not
+    // to a call with no mark, which gives what stands, not again to the mark of the answer that told it, and, a second
+    // move between the same two accounts being another event, again when it comes. Fails where a move stands until
+    // someone takes an account, is told again for the time that passes, or is lost to a mark taken before it.
+    // Milliseconds.
+    #[test]
+    fn a_move_of_the_agents_to_another_account_is_told_once_as_it_comes() {
+        let first = answer(Vec::new(), vec![moved("a", "b", 500)], None, Time(1_000));
+        assert!(
+            first.lines.is_empty(),
+            "a call with no mark is given what stands, and no move"
+        );
+        let told = vec![moved("a", "b", 1_500)];
+        let new = answer(Vec::new(), told.clone(), Some(&first.mark), Time(2_000));
+        assert_eq!(new.lines, [told[0].line.clone()]);
+        let week = 7 * 24 * 3_600_000;
+        let again = answer(Vec::new(), told.clone(), Some(&new.mark), Time(2_000 + week));
+        assert!(again.lines.is_empty(), "told, and never again");
+        let back = vec![
+            moved("a", "b", 1_500),
+            moved("b", "a", 3_000 + week),
+            moved("a", "b", 4_000 + week),
+        ];
+        let more = answer(Vec::new(), back.clone(), Some(&again.mark), Time(5_000 + week));
+        assert_eq!(
+            more.lines,
+            [back[1].line.clone(), back[2].line.clone()],
+            "a second move between the same two accounts is another"
+        );
+        let none = answer(Vec::new(), back, Some(&more.mark), Time(6_000 + week));
+        assert!(none.lines.is_empty());
     }
 
     // A thing that changed in what the architect acts on is given again, though it has stood since the same time, and

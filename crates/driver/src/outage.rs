@@ -13,7 +13,9 @@
 //! holds the rounds as any cause does. Once another account is taken, the limit holds the rounds only until that account
 //! is checked, at once and not at the reset, and then one round goes first as after any cause ([`Outage::moved`]); any
 //! round that began after the limit and came back, or that the service answered, ends it for the accounts not in
-//! use. Taking its account back before its reset holds the rounds again. From the first round that failed so, no
+//! use. Taking its account back holds the rounds again until it is checked, at once and not at the reset the limit's
+//! record says, since the owner can reset an account before that: a record of a limit older than the take is no basis
+//! for holding the rounds, nor for moving on from the account taken. From the first round that failed so, no
 //! agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
 //! it well. Then one round goes first: the first to begin, the driver giving the turn first to the work whose round met
@@ -28,7 +30,8 @@
 //! was found under the one before is no check of it. Where the owner has let the engine move, a usage limit of the
 //! account in use is also ended by the engine's taking another account that a check under it found well ([`move_on`]):
 //! the others are checked one at a time, in the order added, each check kept with the `since` of the wait it was taken
-//! in.
+//! in; none is taken until each has been checked in the wait, and then the one found well whose usage resets earliest,
+//! one whose reset is not known after those known.
 //!
 //! The acts' wait stands from the latest act, of any work, that failed for want of the network, until an act that began
 //! after it comes back, or the host answers it while it is under way: an act says so at the first of its requests that
@@ -158,9 +161,11 @@ pub struct Outage {
     /// Whether the owner has let the engine move to another account at a usage limit and some other account may yet be
     /// moved to in this wait ([`may_move`]); the agents' wait alone has it.
     pub may_move: bool,
-    /// Whether the latest round that failed so met the usage limit of an account that is not the one in use: the
-    /// account was taken after it, or while the round was under way, and the limit still holds the rounds, as no round
-    /// began after it has come back. The agents' wait alone has it.
+    /// Whether the latest round that failed so met a usage limit that is from before the account in use was taken: the
+    /// round was of another account, taken after it or while the round was under way, or of this one, taken again after
+    /// the round ended; and the limit still holds the rounds, as no round began after it has come back. What the limit's
+    /// record says of its reset is then no basis, and the account in use is checked at once. The agents' wait alone has
+    /// it.
     pub moved: bool,
 }
 
@@ -387,22 +392,36 @@ pub fn may_move(
 }
 
 /// What the engine does in the wait at the in-use account's usage limit, the owner having let it move to another
-/// account: takes the first of the other accounts, in the order they were added, that a check found well; else asks
-/// for the check of the account whose check is due first, an account never checked in the wait being due when the
-/// wait began, and one that was checked being due when its check says ([`Candidate`]).
+/// account: once no other account is left that was never checked in the wait, takes of those a check found well the one
+/// whose usage resets earliest (`reset_of`), one whose reset is not known after those known, ties in the order added: the
+/// account whose usage resets first loses what it has left unused, at its reset. Until then, and where none was found
+/// well, asks for the check of the account whose check is due first, an account never checked in the wait being due when
+/// the wait began, and one that was checked being due when its check says ([`Candidate`]).
 pub fn move_on(
     outage: &Outage,
     accounts: &Accounts,
     limits: impl FnOnce() -> BTreeMap<String, Limit>,
     checked: &BTreeMap<Option<String>, (Time, Checked)>,
+    reset_of: impl Fn(&str) -> Option<Time>,
     now: Time,
 ) -> Move {
     let candidates = candidates(outage, accounts, limits, checked, now);
-    if let Some((name, _)) = candidates.iter().find(|(_, candidate)| *candidate == Candidate::Well) {
-        return Move::Take {
-            name: name.clone(),
-            left_resets: outage.reset(),
-        };
+    // Each account is checked before one is taken, so that the one taken is the one whose usage resets first of all that
+    // can run: an account that is found at its limit, refused or at a cause that is not its own waits for no check.
+    if !candidates.iter().any(|(_, candidate)| *candidate == Candidate::Open) {
+        let best = (candidates.iter().enumerate())
+            .filter(|(_, (_, candidate))| *candidate == Candidate::Well)
+            // A reset not known sorts after every reset known.
+            .min_by_key(|(at, (name, _))| {
+                let reset = reset_of(name);
+                (reset.is_none(), reset, *at)
+            });
+        if let Some((_, (name, _))) = best {
+            return Move::Take {
+                name: name.clone(),
+                left_resets: outage.reset(),
+            };
+        }
     }
     let due = |candidate: &Candidate| match candidate {
         Candidate::Open => Some(outage.met),
@@ -992,7 +1011,7 @@ mod tests {
         let limits = BTreeMap::new();
         let mut checks = BTreeMap::new();
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, now),
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: Time(2_000)
@@ -1006,7 +1025,7 @@ mod tests {
         checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
         checks.insert(Some("c".to_string()), checked(Found::Well, 3_001, 1));
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, now),
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
             Move::Take {
                 name: "b".to_string(),
                 left_resets: Some(Time(9_000))
@@ -1021,7 +1040,7 @@ mod tests {
             checked(found_down(Failure::CannotRun, None), 3_001, 1),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, now),
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
             Move::Check {
                 name: "b".to_string(),
                 at: Time(7_000)
@@ -1033,7 +1052,7 @@ mod tests {
             checked(found_down(Failure::CannotRun, None), 3_000, 3),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, now),
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: Time(3_000 + spacing(1))
@@ -1045,11 +1064,89 @@ mod tests {
             checked(found_down(Failure::CannotRun, None), 3_000, 2),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, now),
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
             Move::Stay,
             "none is left"
         );
         assert!(!may_move(&outage, &accounts, || limits.clone(), &checks, now));
+    }
+
+    // Microseconds, nothing run: no account is taken while another was never checked in the wait, which is checked
+    // first; then, of those found well, the one whose usage resets earliest, one whose reset is not known after those
+    // known, ties in the order added; an account at its limit, refused or met at a cause that is not its own holds none.
+    // Fails where the first found well is taken whatever the others are, or an account of no known reset is taken before
+    // one whose reset is known.
+    #[test]
+    fn of_the_accounts_found_well_the_one_whose_usage_resets_first_is_taken_once_each_was_checked() {
+        let accounts = accounts(&["use", "a", "b", "c"]);
+        let outage = at_limit(Some(Time(9_000)));
+        let (limits, now) = (BTreeMap::new(), Time(5_000));
+        let resets: BTreeMap<&str, u64> = BTreeMap::from([("a", 8_000), ("b", 6_000), ("c", 7_000)]);
+        let reset_of = |name: &str| resets.get(name).map(|at| Time(*at));
+        let take = |name: &str| Move::Take {
+            name: name.to_string(),
+            left_resets: Some(Time(9_000)),
+        };
+        let mut checks = BTreeMap::new();
+        // Found well while another was never checked: that one is checked first, nothing is taken.
+        checks.insert(Some("a".to_string()), checked(Found::Well, 3_000, 1));
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            Move::Check {
+                name: "b".to_string(),
+                at: Time(2_000)
+            }
+        );
+        checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
+        checks.insert(Some("c".to_string()), checked(Found::Well, 3_000, 1));
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            take("b"),
+            "of three found well, the one whose usage resets first, not the first added"
+        );
+        // An account whose reset is not known goes after those known; with none known, the order added.
+        let some = |name: &str| (name == "c").then_some(Time(7_000));
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, some, now),
+            take("c")
+        );
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            take("a")
+        );
+        // The same reset: the order added.
+        assert_eq!(
+            move_on(
+                &outage,
+                &accounts,
+                || limits.clone(),
+                &checks,
+                |_| Some(Time(6_500)),
+                now
+            ),
+            take("a")
+        );
+        // Those at their limit, refused or met at a cause that is not their own hold no account found well.
+        checks.insert(
+            Some("b".to_string()),
+            checked(found_down(Failure::UsageLimit, Some(Time(3_000 + HOUR))), 3_000, 1),
+        );
+        checks.insert(
+            Some("c".to_string()),
+            checked(found_down(Failure::CannotRun, None), 3_000, 1),
+        );
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            take("a")
+        );
+        checks.insert(
+            Some("c".to_string()),
+            checked(found_down(Failure::Offline, None), 3_000, 1),
+        );
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            take("a")
+        );
     }
 
     // Microseconds, nothing run: nothing moves where the wait is not at the in-use account's usage limit and holding.
@@ -1057,7 +1154,8 @@ mod tests {
     fn nothing_moves_unless_the_wait_is_the_agents_at_the_usage_limit_of_an_account_in_use_and_holds() {
         let accounts = accounts(&["use", "a"]);
         let (limits, checks, now) = (BTreeMap::new(), BTreeMap::new(), Time(5_000));
-        let moves = |outage: &Outage, accounts: &Accounts| move_on(outage, accounts, || limits.clone(), &checks, now);
+        let moves =
+            |outage: &Outage, accounts: &Accounts| move_on(outage, accounts, || limits.clone(), &checks, |_| None, now);
         assert_ne!(moves(&at_limit(None), &accounts), Move::Stay);
         let offline = Outage {
             failure: Failure::Offline,
@@ -1095,12 +1193,12 @@ mod tests {
         // moves, nor where every account has a check of this wait that speaks of it.
         let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };
         for stay in [&offline, &host, &well, &found_offline] {
-            assert_eq!(move_on(stay, &accounts, never, &checks, now), Move::Stay);
+            assert_eq!(move_on(stay, &accounts, never, &checks, |_| None, now), Move::Stay);
             assert!(!may_move(stay, &accounts, never, &checks, now));
         }
         let spoken = BTreeMap::from([(Some("a".to_string()), checked(Found::Well, 3_000, 1))]);
         assert!(matches!(
-            move_on(&at_limit(None), &accounts, never, &spoken, now),
+            move_on(&at_limit(None), &accounts, never, &spoken, |_| None, now),
             Move::Take { name, .. } if name == "a"
         ));
     }
@@ -1128,7 +1226,10 @@ mod tests {
         };
         assert_eq!(before.until(), Until::Checked { at: before.met });
         let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };
-        assert_eq!(move_on(&moved, &accounts, never, &BTreeMap::new(), now), Move::Stay);
+        assert_eq!(
+            move_on(&moved, &accounts, never, &BTreeMap::new(), |_| None, now),
+            Move::Stay
+        );
         assert!(!may_move(&moved, &accounts, never, &BTreeMap::new(), now));
         // Once a check found the account in use at its own limit, it is read as any wait at the limit of the account in
         // use, and the engine moves on: the next account is checked.
@@ -1143,7 +1244,14 @@ mod tests {
         assert!(!at_its_own.unchecked());
         assert_eq!(at_its_own.reset(), Some(Time(9_500)));
         assert_eq!(
-            move_on(&at_its_own, &accounts, || limits.clone(), &BTreeMap::new(), now),
+            move_on(
+                &at_its_own,
+                &accounts,
+                || limits.clone(),
+                &BTreeMap::new(),
+                |_| None,
+                now
+            ),
             Move::Check {
                 name: "a".to_string(),
                 at: at_its_own.met
@@ -1159,7 +1267,10 @@ mod tests {
             ..moved
         };
         assert!(!well.holds());
-        assert_eq!(move_on(&well, &accounts, never, &BTreeMap::new(), now), Move::Stay);
+        assert_eq!(
+            move_on(&well, &accounts, never, &BTreeMap::new(), |_| None, now),
+            Move::Stay
+        );
     }
 
     /// The accounts a round's try runs under in these tests.

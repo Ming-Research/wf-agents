@@ -30,6 +30,7 @@ fn week(utilization: f64, allowed: bool) -> Said {
         utilization: Some(utilization),
         resets: Some(work::Time(START + 7 * 24 * 3_600_000)),
         allowed,
+        lapses: true,
     }])
 }
 

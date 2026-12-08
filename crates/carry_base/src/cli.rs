@@ -437,6 +437,7 @@ pub fn usage(said: program::UsageSaid) -> Said {
                     utilization: window.utilization,
                     resets: window.resets.map(Time),
                     allowed: window.allowed,
+                    lapses: window.lapses,
                 })
                 .collect(),
         ),

@@ -5,7 +5,8 @@
 //! that fails for want of the network to its host holds the acts of every work, and only those, until a look at the
 //! host reaches it and the host answers the act that goes first, or that act comes back. A usage limit is its account's
 //! own: taking another account has the outside checked at once under it, and then one round goes first, as after any
-//! cause every account has; the limit holds the rounds again only if its own account is taken back. A check is of the
+//! cause every account has; the limit holds the rounds again only if its own account is taken back, until that account
+//! is checked, at once and not at the reset its record says, since the owner may have reset it. A check is of the
 //! outside as it was when it began.
 
 use decide::run::{Failure, PASSING};
@@ -427,7 +428,8 @@ fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
 // A usage limit is its account's own (decision a-shared-cause-is-one-wait): met under one account, it holds the rounds
 // while that account is in use; taking another has that checked at once and then lets one round go first; a round
 // coming back under the other ends the first's limit for the accounts not in use, and nothing of the limit's own
-// account; and taking the first back before its reset holds the rounds again, checked at its reset.
+// account; and taking the first back before its reset holds the rounds again until it is checked, at once: the reset
+// its limit's record says is no basis, the owner may have reset the account since.
 #[test]
 fn a_usage_limit_holds_the_rounds_only_until_the_account_taken_is_checked_and_a_round_under_it_comes_back() {
     let (mut h, a, b) = two_under_accounts();
@@ -460,18 +462,23 @@ fn a_usage_limit_holds_the_rounds_only_until_the_account_taken_is_checked_and_a_
         "a round under another account ends nothing of the first's limit"
     );
     assert!(!h.d().limits().contains_key("second"));
-    // Taken back before its reset, the first holds the rounds again, and is checked at its reset and not before.
+    // Taken back before its reset, the first holds the rounds again until it is checked, at once and not at the reset
+    // the limit's record says: the owner may have reset it since.
     h.take_account("first");
-    assert!(h.d().outage().expect("the wait stands again").holds());
-    assert_eq!(next_check(&h), resets);
+    let outage = h.d().outage().expect("the wait stands again");
+    assert!(outage.holds() && outage.moved && outage.unchecked(), "{outage:?}");
+    assert_eq!(outage.reset(), None, "the record's reset is no basis");
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "checked at once");
     // A round under it that comes back ends its limit: the other work's, under way all along, began before it.
     h.hands_in(b, &[("text", None)]);
     assert!(
         h.d().limits().contains_key("first"),
         "a round begun before the limit ends nothing of it"
     );
-    let todos = h.tick(resets, Some(Found::Well));
+    let todos = h.tick(now, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![]);
+    assert!(!h.d().outage().expect("it stands until a round comes back").holds());
 }
 
 // Taking another account drops what the checks found, which was of the account before, and the outside is checked at
@@ -611,7 +618,7 @@ fn the_usage_limit_of_an_account_left_ends_with_a_round_that_came_back_and_holds
     let todos = h.take_account("third");
     assert_eq!(agents_rounds(&todos), vec![]);
     assert_eq!(h.d().outage(), None, "the first's limit holds no round under the third");
-    // Taken back, the first holds the rounds again.
+    // Taken back, the first holds the rounds again, until it is checked.
     h.take_account("first");
     assert!(h.d().outage().expect("the first's own limit holds again").holds());
 }
@@ -649,9 +656,10 @@ fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
 }
 
 // An account the owner removes while its usage limit stands, and adds again, keeps the limit: taken back, it holds the
-// rounds again and is checked at its reset. The reference is the account of the wait in crates/driver/src/outage.rs (a
-// usage limit is its account's own, read from the rounds under it; taking its account back before its reset holds the
-// rounds again). Fails where removing an account forgets its limit. Milliseconds.
+// rounds again until it is checked, at once, since its limit's record is no basis for when it resets. The reference is
+// the account of the wait in crates/driver/src/outage.rs (a usage limit is its account's own, read from the rounds
+// under it; taking its account back holds the rounds again until it is checked). Fails where removing an account
+// forgets its limit. Milliseconds.
 #[test]
 fn an_account_removed_and_added_again_keeps_its_usage_limit() {
     let (mut h, a, _) = two_under_accounts();
@@ -668,7 +676,12 @@ fn an_account_removed_and_added_again_keeps_its_usage_limit() {
     assert!(h.d().limits().contains_key("first"), "the first's own limit stands");
     assert_eq!(agents_rounds(&h.take_account("first")), vec![]);
     assert!(h.d().outage().expect("the first's own limit holds again").holds());
-    assert_eq!(next_check(&h), resets);
+    let now = Time(h.clock);
+    assert_eq!(
+        next_check(&h),
+        now,
+        "checked at once, not at the limit's record's reset"
+    );
 }
 
 // A check speaks only of the account it was taken under: one taken under the account before a switch, which comes

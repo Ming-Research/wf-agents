@@ -17,6 +17,8 @@
 //! its own kind too, for a work that had ended, or whose round is being stopped, and could not take what happened to
 //! it: the engine could not pause it, and the observation stands until an item whose work is not cancelled takes it in,
 //! or it is deleted.
+//! A move of the agents from one account to another that the engine made at a usage limit is a line about no work, told
+//! once as it comes: it is an event that needs no answer, and stands for no one to do anything about.
 //!
 //! Everything here is read from the records (principle state-from-records), but the observations the engine added,
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
@@ -90,6 +92,14 @@ pub enum Heed {
         observation: u64,
         title: Option<String>,
         work: Option<WorkNumber>,
+    },
+    /// The engine moved the agents from one account to another at a usage limit, at the time the line says: told once,
+    /// as it comes, and never again. `from` is the account it left, none where none was in use, and `left_resets` when
+    /// that account's usage limit resets, where that was said. It is about no work.
+    Moved {
+        from: Option<String>,
+        to: String,
+        left_resets: Option<Time>,
     },
     /// The work's records cannot be those of a work: nothing is decided on them.
     Fault { work: WorkNumber },
@@ -228,9 +238,23 @@ impl Driver {
                 };
                 (2, line)
             });
+        let moved = (self.moves().into_iter()).map(|moved| {
+            (
+                0,
+                Line {
+                    heed: Heed::Moved {
+                        from: moved.from,
+                        to: moved.to,
+                        left_resets: moved.left_resets,
+                    },
+                    since: moved.at,
+                },
+            )
+        });
         let mut lines: Vec<(u8, Line)> = (together.into_iter())
             .chain(reds)
             .chain(unknown)
+            .chain(moved)
             .chain(reader.shared(self.outage()))
             .chain(observed)
             .collect();
@@ -413,7 +437,7 @@ pub fn on_items(waited: &Waited) -> bool {
 /// together and a red main.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
-        Heed::Together { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
+        Heed::Together { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } | Heed::Moved { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
         Heed::Observed { work, .. } => *work,
         Heed::Fault { work }

@@ -16,3 +16,12 @@ The agents' program runs under no credential except the owner's accounts: with n
 An account's usage is shown only where the program's stream says it; for a program that says none, the account's row says so, and the engine moves at a usage limit by the words of the failure.
 - rejected: an agent proposed reading a Codex account's usage windows through the program's app-server, in a short start of its own; the owner rejected it, because it is a new way to start the program, and the simplest way needs no new mechanism.
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, which decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends rejected.
+
+### decision an-account-the-owner-took-is-checked-before-its-limit-is-read
+An account the owner takes is checked at once by a short request, whatever its record of a usage limit says, and the engine moves off it only after that check.
+- replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
+
+### decision the-engine-moves-to-the-account-whose-usage-resets-first
+Where the engine moves at a usage limit, it checks every other account and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
+- replaced: Taking the first account added that a check found able to run was on main; the owner changed it, because an account's unused quota lapses at its reset, so the account that resets first is the one to use first.
+- rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.

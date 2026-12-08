@@ -127,6 +127,17 @@ A login's calls are counted in dollars at API prices, as an API key's are: a sub
 so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
 and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
 
+Where the Settings view's switch lets the engine move at a usage limit, it checks every other account with a short
+request, in the order they were added, and takes none until each has been checked. Of those found able to run it takes
+the one whose usage resets first, since what an account has left unused is lost at its reset. Accounts are compared by
+one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as Codex's never
+is, comes after those whose reset is, and accounts that reset together go in the order they were added. The engine says
+each move once in `wf-agents wait`: from which account to which, why, and when the account it left resets, where that
+is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a
+usage limit says, since the owner may have reset it, does not move on from it before that check, and keeps using it
+until it reaches its limit again, after a restart too. The record of the limit lapses once a round under the account
+comes back.
+
 ## The engine's GitHub App
 
 The engine acts on GitHub as a GitHub App of its own, never with a person's sign-in: every call it makes there, through

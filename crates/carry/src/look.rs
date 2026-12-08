@@ -416,12 +416,14 @@ mod tests {
             utilization: Some(0.04),
             resets: Some(Time(NOW.0 + 7_200_000)),
             allowed: true,
+            lapses: true,
         };
         let warned = Window {
             name: "five_hour".to_string(),
             utilization: Some(0.9),
             resets: None,
             allowed: false,
+            lapses: false,
         };
         let well = Heard {
             found: Found::Well,
