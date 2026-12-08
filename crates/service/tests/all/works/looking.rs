@@ -309,8 +309,8 @@ async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_p
 
 /// What a trial whose store keeps no result of `look`, as its file says, shows of a call of `look` made by this request
 /// as the engine stops once the call has its result and starts again: the call and its result before the stop, whether
-/// the store kept that result, the work's result for the call once the run that made it has finished, whether the call
-/// was made again, and what the views and the host were asked.
+/// the store kept that result, the work's result for the call once the run that made it has finished and another has
+/// started, whether the call was made again, and what the views and the host were asked.
 struct Stopped {
     call: HaltId,
     first: String,
@@ -322,7 +322,8 @@ struct Stopped {
 }
 
 /// The work asks `look` by this request; the engine stops once the call has its result, and starts again; the work goes
-/// on until the run that made the call has finished, which is all that is read of it after the stop.
+/// on until the run that made the call has finished and a run has started after it, which is all that is read of it
+/// after the stop: a result the store keeps none of is dropped as the work is saved after the run given it finished.
 async fn stopped_after_the_answer(request: &str) -> Stopped {
     let views = Arc::new(Asked::default());
     let host = Arc::new(HostAsked::new(Ok(Some(Vec::new())), Ok(Some(Vec::new()))));
@@ -361,7 +362,8 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
         .expect("a run made the call");
     let ended = loop {
         let now = trial.work(work);
-        if now.records.finished.iter().any(|finished| finished.run == asked) {
+        let finished = (now.records.finished.iter()).find(|finished| finished.run == asked);
+        if finished.is_some_and(|finished| now.records.started.iter().any(|started| started.at > finished.at)) {
             break now;
         }
         if trial.owners_call(work).is_some() {
@@ -371,7 +373,7 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
         trial
             .step()
             .await
-            .expect("something comes before the run that made the call finishes");
+            .expect("something comes before a run starts after the one that made the call");
     };
     Stopped {
         call,
