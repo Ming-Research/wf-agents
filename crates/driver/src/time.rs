@@ -3812,31 +3812,30 @@ mod tests {
         let flow = flow();
         // What holds every work is read of the lists alone, and of the work only its number: a work with no records.
         let work = Work::default();
-        for seed in [1] {
-            let (retired, stops, outside, turns) = generated(seed);
-            with_kept(&flow, &work, |kept| {
-                let waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
-                // The lists end before 4,050: they begin by 49, and each stretch ends at most 100 after the one before.
-                for i in 0..460 {
-                    let at = Time(i * 9 + seed);
-                    for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
-                        assert_eq!(
-                            waits.held_at(at, &waits.within(lo, hi)),
-                            held_at_by_scan(&waits, at),
-                            "seed {seed}, at {at:?} within {lo:?} to {hi:?}"
-                        );
-                    }
-                }
-                for (start, until) in [(0, 9000), (200, 1400), (617, 618), (1990, 2000)] {
-                    let (start, until) = (Time(start), Time(until));
+        let seed = 1;
+        let (retired, stops, outside, turns) = generated(seed);
+        with_kept(&flow, &work, |kept| {
+            let waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
+            // The lists end before 4,050: they begin by 49, and each stretch ends at most 100 after the one before.
+            for i in 0..460 {
+                let at = Time(i * 9 + seed);
+                for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
                     assert_eq!(
-                        waits.others(start, until, &waits.within(start, until)),
-                        others_by_scan(&waits, start, until),
-                        "seed {seed}, from {start:?} to {until:?}"
+                        waits.held_at(at, &waits.within(lo, hi)),
+                        held_at_by_scan(&waits, at),
+                        "seed {seed}, at {at:?} within {lo:?} to {hi:?}"
                     );
                 }
-            });
-        }
+            }
+            for (start, until) in [(0, 9000), (200, 1400), (617, 618), (1990, 2000)] {
+                let (start, until) = (Time(start), Time(until));
+                assert_eq!(
+                    waits.others(start, until, &waits.within(start, until)),
+                    others_by_scan(&waits, start, until),
+                    "seed {seed}, from {start:?} to {until:?}"
+                );
+            }
+        });
     }
 
     // The looks of a bar of the latest week of a work at the middles of its 96 cells visit as many stretches of what
