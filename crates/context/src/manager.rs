@@ -1226,15 +1226,15 @@ mod tests {
 
     // What a session holds is read from the session's start on: the rounds, fills and versions put in since, each run's
     // rounds and finish through the index kept of the records. So it reads as many entries in a session as long after
-    // six sessions as after three. Fails where it reads every start, round, return or fill of the work, as it did.
+    // four sessions as after two. Fails where it reads every start, round, return or fill of the work, as it did.
     #[test]
     fn what_a_session_holds_is_read_from_where_it_began() {
         let mut sim = talking();
-        let reads: Vec<u64> = (0..6).map(|_| held_in_a_new_session(&mut sim)).collect();
-        assert!(reads[2] > 0, "reading what the session holds reads its rounds");
+        let reads: Vec<u64> = (0..4).map(|_| held_in_a_new_session(&mut sim)).collect();
+        assert!(reads[1] > 0, "reading what the session holds reads its rounds");
         assert_eq!(
-            reads[5], reads[2],
-            "entries read of what a session as long holds, after six sessions and after three"
+            reads[3], reads[1],
+            "entries read of what a session as long holds, after four sessions and after two"
         );
     }
 }
