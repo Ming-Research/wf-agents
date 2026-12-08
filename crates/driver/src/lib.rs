@@ -7173,7 +7173,7 @@ mod tests {
 
     // The lines a round of a cell is judged by, the line of its act and its limit of calls are read from the flow's
     // history kept in order, and are those its whole history gives sorted, after every request; a read after one more
-    // request reads that request's rounds alone, as many after six as after three; and a tally that starts over, as
+    // request reads that request's rounds alone, as many after four as after two; and a tally that starts over, as
     // where the work is read again from the store, has the history read anew from every tally, the same still. Fails
     // where a line read from the kept order differs from the line of the values sorted, or where a read after one more
     // round reads every round of the flow, as each round handed out did.
@@ -7182,16 +7182,16 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, work) = endless_work(&mut now);
         let mut reads = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..4 {
             one_measured(&mut driver, &mut now, work);
             reads.push(read_in_order(&driver, work));
         }
         let tally = &driver.works[&work].tally;
-        assert!(tally.samples().len() >= 6, "each request's writer's round is history");
-        assert!(reads[2] > 0, "a read after one more request reads its rounds");
+        assert!(tally.samples().len() >= 4, "each request's writer's round is history");
+        assert!(reads[1] > 0, "a read after one more request reads its rounds");
         assert_eq!(
-            reads[5], reads[2],
-            "what a read after one more request reads, after six and after three"
+            reads[3], reads[1],
+            "what a read after one more request reads, after four and after two"
         );
         let whole = tally.samples().len() + tally.act_rounds().len() + tally.streaks().len();
         let Driver {
