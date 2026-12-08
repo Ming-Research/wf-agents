@@ -471,8 +471,11 @@ is given are in the data's table above; the page's are in part 2.
   view takes of each part only what its span can show. Each list a part keeps is in the order of its times, put in its
   place by halving as it comes, so that a step back of the clock leaves it in order, and a read halves it from the
   span's start; the stops and the stretches a work held a slot and ran in keep their own order, and are read from the
-  first whose latest end up to it reaches the span. The span of every week since the first thing recorded still reads
-  each part whole, waiting for the owner's choice, and a read still visits every work's part, one entry each.
+  first whose latest end up to it reaches the span. A read visits the parts of works going on and of works whose part
+  holds something at or after the span's start, and no other, the works whose waits are not known counted among those;
+  the list of a project's works that the commits of its main are compared with still names every work
+  (`outside::read`). The span of every week since the first thing recorded still reads each part whole, waiting for
+  the owner's choice.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
