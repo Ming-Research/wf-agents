@@ -2833,23 +2833,38 @@ mod tests {
     }
 
     // A part of a long work read for a span from its latest three runs on reads as many entries with 200 runs before
-    // them as with 20, the clock having stepped back 5 s among the earlier runs: of each list, those of the latest runs
-    // alone. Fails where a list is read whole, from its first entry, or from where the clock stepped back.
+    // them as with 20, the clock having stepped back 5 s among the earlier runs: of each list, the stops the work kept
+    // among them, those of the latest runs alone. Fails where a list is read whole, from its first entry, or from where
+    // the clock stepped back.
     #[test]
     fn a_part_read_for_a_span_of_its_latest_runs_reads_as_much_of_a_long_work_as_of_a_short_one() {
         let writer = PlainWriter::new();
         let read = |runs: u64| -> usize {
             let mut built = Built::default();
+            // Before each run the work waited 400 ms for the owner, as it kept its time.
+            let mut waited = Vec::new();
+            let mut run_after_a_wait = |built: &mut Built, run: u64| {
+                let at = built.now();
+                waited.push(stretch(at, at + 400, work::Went::Owner));
+                long_run(built, run);
+            };
             for run in 1..=runs {
                 if run == runs / 2 {
                     built.step_back(5_000);
                 }
-                long_run(&mut built, run);
+                run_after_a_wait(&mut built, run);
             }
             let from = built.now() + 1;
             for run in runs + 1..=runs + 3 {
-                long_run(&mut built, run);
+                run_after_a_wait(&mut built, run);
             }
+            let at = built.next();
+            built.work.kept_time.push(work::KeptTime {
+                at,
+                stretches: waited,
+                turn: None,
+                separated: true,
+            });
             let part = writer.part_at(&built.work, None, built.now() + 500, None);
             let before = crate::works::DETAIL_READ.with(std::cell::Cell::get);
             let in_span = part.in_span(Some(from));
@@ -2862,8 +2877,8 @@ mod tests {
             assert_eq!((in_span.beside.len(), ci, queued), (4, 3, 3));
             assert!(taking > 0 && running > 0, "the latest runs held a slot and ran");
             assert_eq!(
-                stops, 0,
-                "a work on a version no longer installed has no stops read from the flow"
+                stops, 3,
+                "the waits before the latest three runs, of the stops the work kept"
             );
             read
         };
