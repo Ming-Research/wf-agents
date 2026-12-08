@@ -174,6 +174,7 @@ where
             break;
         }
         let part = fetch(before).await?;
+        let earlier = earlier_joined(read.earlier, part.earlier, &part.steps);
         let mut steps: Vec<Step> = (part.steps.into_iter())
             .filter(|step| !read.steps.iter().any(|held| held.at() == step.at()))
             .collect();
@@ -182,7 +183,7 @@ where
         read = StepsPart {
             steps,
             blocks: blocks_joined(read.blocks, part.blocks),
-            earlier: earlier_joined(read.earlier, part.earlier),
+            earlier,
         };
     }
     Ok(read)
@@ -211,15 +212,23 @@ fn blocks_joined(later: Vec<Block>, before: Vec<Block>) -> Vec<Block> {
     joined.into_values().collect()
 }
 
-/// What comes before a part read and the part before it, as the part before says, with what the rows of both read from
-/// before them: of each cell, when its run before began as the part before says where it says it, else as the later
-/// part does, a cell's first run in both being in the part before where it has one there; and the calls each names,
-/// once. None where nothing comes before the part before.
-fn earlier_joined(later: Option<Earlier>, before: Option<Earlier>) -> Option<Earlier> {
+/// What comes before a part read and the part before it, whose steps are `before_steps`, as the part before says, with
+/// what the rows of both read from before them: of each cell, when its run before its first run read began, as the part
+/// before says of a cell with a run in it, whose first run read is there, and as the later part says of any other; and
+/// the calls each names, once. None where nothing comes before the part before.
+fn earlier_joined(later: Option<Earlier>, before: Option<Earlier>, before_steps: &[Step]) -> Option<Earlier> {
     let mut before = before?;
     if let Some(later) = later {
+        let ran: std::collections::BTreeSet<&str> = (before_steps.iter())
+            .filter_map(|step| match step {
+                Step::Run(run) => Some(run.cell.as_str()),
+                _ => None,
+            })
+            .collect();
         for (cell, began) in later.began {
-            before.began.entry(cell).or_insert(began);
+            if !ran.contains(cell.as_str()) {
+                before.began.insert(cell, began);
+            }
         }
         for halt in later.halts {
             if !before.halts.iter().any(|was| was.halt == halt.halt) {
@@ -1753,10 +1762,10 @@ mod tests {
 
     // Two parts read back are joined: each block's versions once, the later part's copy of one both hold kept, its
     // counts the later part's, and a block only the part before names taken whole; of what comes before them, the part
-    // before's place and counts, when a cell ran before them as the part before says where it says it and else as the
-    // later part does, and each call once. Fails where a version or a call is held twice or lost, the later part's word
-    // on a block or a version is not kept, or a cell's run before is taken from the later part where the part before
-    // says it.
+    // before's place and counts, when a cell ran before its first run read as the part before says of a cell with a run
+    // in it and else as the later part does, and each call once. Fails where a version or a call is held twice or lost,
+    // the later part's word on a block or a version is not kept, or a cell's run before is taken from the later part
+    // where its first run read is in the part before.
     #[test]
     fn two_parts_read_back_are_joined_each_version_and_call_once_and_the_part_before_says_what_came_before() {
         use web::works::{Block, HaltRow, Version};
@@ -1815,14 +1824,23 @@ mod tests {
             began: (began.iter()).map(|(cell, at)| (cell.to_string(), *at)).collect(),
             halts: halts.iter().map(|at| halt(*at)).collect(),
         };
-        let later = earlier(500, &[("plan", 450), ("build", 300)], &[40, 70]);
+        // The part before holds runs of `plan`, and of `review`, whose first run read is there with no run before it.
+        let mut steps: Vec<Step> = (work(2, 0, 0, 0, 0).steps.into_iter())
+            .filter(|step| matches!(step, Step::Run(_)))
+            .collect();
+        let mut review = steps[0].clone();
+        if let Step::Run(run) = &mut review {
+            run.cell = "review".to_string();
+        }
+        steps.push(review);
+        let later = earlier(500, &[("plan", 450), ("build", 300), ("review", 420)], &[40, 70]);
         let before = earlier(100, &[("plan", 50)], &[40, 20]);
         assert_eq!(
-            earlier_joined(Some(later.clone()), Some(before)),
+            earlier_joined(Some(later.clone()), Some(before), &steps),
             Some(earlier(100, &[("plan", 50), ("build", 300)], &[20, 40, 70]))
         );
         assert_eq!(
-            earlier_joined(Some(later), None),
+            earlier_joined(Some(later), None, &steps),
             None,
             "nothing comes before the part before"
         );
