@@ -563,7 +563,7 @@ fn replies_in(work: &Work, block: &str) -> Vec<Seq> {
 fn followed_for_a_reply(work: &Work, earliest: Seq) -> Work {
     let mut work = before_follows_were_kept(work.clone());
     let at = work.tick();
-    work.records.follows.push(decide::Follow {
+    work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Upgraded,

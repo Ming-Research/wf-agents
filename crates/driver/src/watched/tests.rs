@@ -491,7 +491,7 @@ fn held(
 /// A work's records with the pause of a person that holds it, waiting for these items.
 fn paused(waits_for: Vec<u64>) -> Work {
     let mut work = Work::default();
-    work.records.pauses.push(decide::Pause {
+    work.records.push_pauses(decide::Pause {
         paused: true,
         at: Seq(1),
         by: Pauser::Person,

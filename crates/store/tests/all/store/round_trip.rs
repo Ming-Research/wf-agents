@@ -268,7 +268,7 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
     for said_to in [Some("judge"), None] {
         let at = work.tick();
         (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".into());
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "discussion".into(),
             by: Outsider::Outside,
             matters: true,
@@ -995,7 +995,7 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
         });
     }
     let at = d.work.tick();
-    d.work.records.follows.push(decide::Follow {
+    d.work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Said,
@@ -1003,7 +1003,7 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
     });
     d.check_saved();
     let at = d.work.tick();
-    d.work.records.clears.push(decide::Cleared {
+    d.work.records.push_clears(decide::Cleared {
         at,
         upto: Seq(at.0 - 1),
         reach: decide::Reach::Everything,

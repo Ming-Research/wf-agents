@@ -213,7 +213,7 @@ fn written(blocks: &[(&str, &str)]) -> Work {
     let mut work = Work::default();
     for (block, content) in blocks {
         let at = work.tick();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: (*block).into(),
             by: Outsider::Person,
             matters: true,
@@ -790,7 +790,7 @@ fn merging(head: &str) -> Round {
     let merge = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("merge"));
     let mut kept = Work::default();
     let at = kept.tick();
-    kept.records.written.push(Written {
+    kept.records.push_written(Written {
         block: "head".into(),
         by: Outsider::Outside,
         matters: true,
@@ -883,7 +883,7 @@ fn merging_checked(checked: &str) -> Round {
     let check = (round.flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     let run = RunId(4);
     let at = kept.tick();
-    kept.records.started.push(decide::Started {
+    kept.records.push_started(decide::Started {
         run,
         cell: check.expect("the flow has a check").id.clone(),
         at,
@@ -892,7 +892,7 @@ fn merging_checked(checked: &str) -> Round {
     });
     let words = super::words().check;
     let at = kept.tick();
-    kept.records.finished.push(Finished {
+    kept.records.push_finished(Finished {
         run,
         at,
         writes: vec![decide::Write {
@@ -1146,7 +1146,7 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
     let mut kept = (*round.kept).clone();
     for i in 1..=failures + 1 {
         let at = kept.tick();
-        kept.records.rounds.push(decide::Round { run: round.run, at });
+        kept.records.push_rounds(decide::Round { run: round.run, at });
         if i <= failures {
             kept.back.insert(
                 (round.run, i),

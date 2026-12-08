@@ -258,7 +258,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?;
     for (at, run, cell, because) in started {
-        r.started.push(Started {
+        r.push_started(Started {
             run,
             cell,
             at,
@@ -268,7 +268,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         });
     }
 
-    r.rounds = rows(
+    r.extend_rounds(rows(
         db,
         &part.of(
             "SELECT at, run FROM rounds WHERE work = ?1 ORDER BY at",
@@ -281,8 +281,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 run: RunId(row.get(1)?),
             })
         },
-    )?
-    .into();
+    )?);
     let returned = rows(
         db,
         &part.of(
@@ -312,15 +311,17 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok((returned, row.get::<_, String>(5)?))
         },
     )?;
-    r.returned = (returned.into_iter())
-        .map(|(returned, ended)| match Ending::named(&ended) {
-            Some(ended) => Ok(Returned { ended, ..returned }),
-            None => Err(Fault::Value {
-                table: "returned",
-                message: format!("{ended:?} is no way a round ends"),
-            }),
-        })
-        .collect::<Result<_, _>>()?;
+    r.extend_returned(
+        (returned.into_iter())
+            .map(|(returned, ended)| match Ending::named(&ended) {
+                Some(ended) => Ok(Returned { ended, ..returned }),
+                None => Err(Fault::Value {
+                    table: "returned",
+                    message: format!("{ended:?} is no way a round ends"),
+                }),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    );
 
     let called = rows(
         db,
@@ -340,7 +341,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?;
     for (at, call, run, who) in called {
         let on = who.map(|who| from_name("halted", who)).transpose()?;
-        r.halted.push(Halted {
+        r.push_halted(Halted {
             halt: call,
             run,
             on,
@@ -348,7 +349,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         });
     }
 
-    r.done = rows(
+    r.extend_done(rows(
         db,
         &part.of("SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", End::at("done")),
         &values,
@@ -358,8 +359,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 halt: HaltId(row.get(1)?),
             })
         },
-    )?
-    .into();
+    )?);
 
     let held = rows(
         db,
@@ -379,7 +379,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?;
     for (at, call, wait, obstacle) in held {
         let obstacle = from_name("held", obstacle)?;
-        r.held.push(Held {
+        r.push_held(Held {
             halt: call,
             wait,
             at,
@@ -427,7 +427,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         // default: a finish with no rows of writes wrote nothing, which is a legal list.
         let writes = writes.remove(&run).unwrap_or_default();
         let dealt_with = dealt_with.map(|names| parse("finished", &names)).transpose()?;
-        r.finished.push(Finished {
+        r.push_finished(Finished {
             run,
             at,
             writes,
@@ -436,7 +436,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         });
     }
 
-    r.abandoned = rows(
+    r.extend_abandoned(rows(
         db,
         &part.of(
             "SELECT at, run, guarded FROM abandoned WHERE work = ?1 ORDER BY at",
@@ -450,10 +450,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 guarded: row.get(2)?,
             })
         },
-    )?
-    .into();
+    )?);
 
-    r.put_in = rows(
+    r.extend_put_in(rows(
         db,
         &part.of(
             "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
@@ -468,10 +467,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 version: Seq(row.get(3)?),
             })
         },
-    )?
-    .into();
+    )?);
 
-    r.hurried = rows(
+    r.extend_hurried(rows(
         db,
         &part.of(
             "SELECT at, run, block, version FROM hurried WHERE work = ?1 ORDER BY at",
@@ -486,8 +484,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 version: Seq(row.get(3)?),
             })
         },
-    )?
-    .into();
+    )?);
 
     let written = rows(
         db,
@@ -509,7 +506,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?;
     for (at, block, writer, matters, value, said_to, empty) in written {
-        r.written.push(Written {
+        r.push_written(Written {
             block,
             by: from_name("written", writer)?,
             matters,
@@ -520,7 +517,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         });
     }
 
-    r.questions = rows(
+    r.extend_questions(rows(
         db,
         &part.of(
             "SELECT at, name, cell, run, engine, waits, withdrawn FROM questions WHERE work = ?1 ORDER BY at",
@@ -538,9 +535,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 withdrawn: row.get(6)?,
             })
         },
-    )?
-    .into();
-    r.answers = rows(
+    )?);
+    r.extend_answers(rows(
         db,
         &part.of(
             "SELECT at, question, version, option, why FROM answers WHERE work = ?1 ORDER BY at",
@@ -556,10 +552,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 why: row.get(4)?,
             })
         },
-    )?
-    .into();
+    )?);
 
-    r.let_go = rows(
+    r.extend_let_go(rows(
         db,
         &part.of(
             "SELECT at, cell FROM let_go WHERE work = ?1 ORDER BY at",
@@ -572,8 +567,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 cell: CellId(row.get(1)?),
             })
         },
-    )?
-    .into();
+    )?);
     let follows = rows(
         db,
         &part.of(
@@ -592,7 +586,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?;
     for (at, followed, cause, why, baseline) in follows {
-        r.follows.push(Follow {
+        r.push_follows(Follow {
             at,
             followed,
             cause: match cause.as_str() {
@@ -621,7 +615,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| Ok((Seq(row.get(0)?), Seq(row.get(1)?), row.get::<_, String>(2)?)),
     )?;
     for (at, upto, reach) in clears {
-        r.clears.push(Cleared {
+        r.push_clears(Cleared {
             at,
             upto,
             reach: match reach.as_str() {
@@ -668,7 +662,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 });
             }
         };
-        r.read_marks.push(ReadMark { at, of, read });
+        r.push_read_marks(ReadMark { at, of, read });
     }
     let pauses = rows(
         db,
@@ -697,7 +691,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
     for (at, paused, pauser, why, batch) in pauses {
-        r.pauses.push(Pause {
+        r.push_pauses(Pause {
             paused,
             at,
             by: from_name("pauses", pauser)?,
@@ -719,12 +713,12 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| Ok((Seq(row.get(0)?), row.get::<_, Option<String>>(1)?)),
     )?;
     for (at, why) in cancels {
-        r.cancels.push(at);
+        r.push_cancels(at);
         if let Some(why) = why {
             out.why_cancelled.insert(at, why);
         }
     }
-    r.outside_merges = rows(
+    r.extend_outside_merges(rows(
         db,
         &part.of(
             "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
@@ -738,8 +732,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 why: row.get(2)?,
             })
         },
-    )?
-    .into();
+    )?);
     let reopens = rows(
         db,
         &part.of(
@@ -750,10 +743,10 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
     )?;
     for (at, why) in reopens {
-        r.reopens.push(at);
+        r.push_reopens(at);
         out.why_reopened.insert(at, why);
     }
-    r.releases = rows(
+    r.extend_releases(rows(
         db,
         &part.of(
             "SELECT at FROM released WHERE work = ?1 ORDER BY at",
@@ -761,8 +754,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         ),
         &values,
         |row| Ok(Seq(row.get(0)?)),
-    )?
-    .into();
+    )?);
 
     out.contents = rows(
         db,

@@ -2390,20 +2390,20 @@ mod tests {
                     launch: None,
                 })
             };
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run,
                 cell: CellId::from(cell),
                 at: decide::Seq(place),
                 because: Vec::new(),
                 basis: Default::default(),
             });
-            work.records.rounds.push(decide::Round {
+            work.records.push_rounds(decide::Round {
                 run,
                 at: decide::Seq(place + 1),
             });
             moment(place, *began);
             if let Some(returned) = back {
-                work.records.returned.push(decide::Returned {
+                work.records.push_returned(decide::Returned {
                     run,
                     at: decide::Seq(place + 2),
                     ended: decide::Ending::CameBack,
@@ -2457,7 +2457,7 @@ mod tests {
         let mut work = Work::default();
         let run = RunId(1);
         let at = |n: u64| decide::Seq(n);
-        work.records.started.push(decide::Started {
+        work.records.push_started(decide::Started {
             run,
             cell: CellId::from("merge"),
             at: at(1),
@@ -2466,8 +2466,8 @@ mod tests {
         });
         // The first round began at 1,000 ms and failed at 1,040; the second began at 2,000 and came back at 2,090.
         for (round, returned, began, ended) in [(2, 3, 1_000, 1_040), (5, 6, 2_000, 2_090)] {
-            work.records.rounds.push(decide::Round { run, at: at(round) });
-            work.records.returned.push(decide::Returned {
+            work.records.push_rounds(decide::Round { run, at: at(round) });
+            work.records.push_returned(decide::Returned {
                 run,
                 at: at(returned),
                 ended: decide::Ending::CameBack,
@@ -2827,7 +2827,7 @@ mod tests {
 
         fn start(&mut self, run: u64, cell: &str) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: CellId::from(cell),
                 at,
@@ -2840,7 +2840,7 @@ mod tests {
         fn round(&mut self, run: u64, model: &str, measures: Option<Measures>) {
             let at = self.next();
             let run = RunId(run);
-            self.work.records.rounds.push(decide::Round { run, at });
+            self.work.records.push_rounds(decide::Round { run, at });
             let number = self.work.records.rounds.iter().filter(|r| r.run == run).count();
             // A run's first round is given its task, and each after it what the round before handed in, sent back.
             let given = match number {
@@ -2880,7 +2880,7 @@ mod tests {
         fn back(&mut self, run: u64, spent: Option<Spent>, back: Option<Back>) {
             let at = self.next();
             let run = RunId(run);
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at,
                 ended: decide::Ending::CameBack,
@@ -2898,7 +2898,7 @@ mod tests {
         /// The run asks for a call, as its round comes back.
         fn call(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.halted.push(decide::Halted {
+            self.work.records.push_halted(decide::Halted {
                 halt: decide::HaltId(self.place),
                 run: RunId(run),
                 on: None,
@@ -2910,7 +2910,7 @@ mod tests {
         fn done_last(&mut self) {
             let halt = (self.work.records.halted.last()).expect("a call was made").halt;
             let at = self.next();
-            self.work.records.done.push(decide::Done { halt, at });
+            self.work.records.push_done(decide::Done { halt, at });
         }
 
         /// The latest call's result is filled into the first try of the run's latest round.
@@ -2937,7 +2937,7 @@ mod tests {
         /// The run is abandoned, for the run guard where `guarded` says.
         fn abandon_for(&mut self, run: u64, guarded: bool) {
             let at = self.next();
-            self.work.records.abandoned.push(decide::Abandoned {
+            self.work.records.push_abandoned(decide::Abandoned {
                 run: RunId(run),
                 at,
                 guarded,
@@ -2947,7 +2947,7 @@ mod tests {
         /// The run finishes, having dealt with nothing, or with everything it began from.
         fn finish(&mut self, run: u64, nothing: bool) {
             let at = self.next();
-            self.work.records.finished.push(decide::Finished {
+            self.work.records.push_finished(decide::Finished {
                 run: RunId(run),
                 at,
                 writes: Vec::new(),
@@ -2959,7 +2959,7 @@ mod tests {
         /// The owner lets the cell go on.
         fn let_go(&mut self, cell: &str) {
             let at = self.next();
-            self.work.records.let_go.push(decide::LetGo {
+            self.work.records.push_let_go(decide::LetGo {
                 cell: CellId::from(cell),
                 at,
             });
@@ -2968,7 +2968,7 @@ mod tests {
         /// The block is written by a person or from outside the work.
         fn wrote(&mut self, block: &str, by: decide::Outsider) {
             let at = self.next();
-            self.work.records.written.push(decide::Written {
+            self.work.records.push_written(decide::Written {
                 block: block.into(),
                 by,
                 matters: true,
@@ -3388,12 +3388,12 @@ mod tests {
             at: work::Time(1_000 * grown.place),
             launch: None,
         });
-        grown.work.records.rounds.push(decide::Round {
+        grown.work.records.push_rounds(decide::Round {
             run: RunId(7),
             at: from,
         });
         let back = grown.in_step();
-        grown.work.records.returned.push(decide::Returned {
+        grown.work.records.push_returned(decide::Returned {
             run: RunId(7),
             at: back,
             ended: decide::Ending::CameBack,
@@ -3409,7 +3409,7 @@ mod tests {
         );
         // What follows from outside and the walk add more of the step, in the same moment.
         let start = grown.in_step();
-        grown.work.records.started.push(decide::Started {
+        grown.work.records.push_started(decide::Started {
             run: RunId(8),
             cell: CellId::from("plan"),
             at: start,
@@ -3417,7 +3417,7 @@ mod tests {
             basis: Default::default(),
         });
         let round = grown.in_step();
-        grown.work.records.rounds.push(decide::Round {
+        grown.work.records.push_rounds(decide::Round {
             run: RunId(8),
             at: round,
         });

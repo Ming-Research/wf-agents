@@ -66,7 +66,7 @@ fn every_list() -> Work {
     let call = w.records.halted[0].halt;
     let at = |w: &Work| w.tick();
     let asked = at(&w);
-    w.records.questions.push(decide::Questioned {
+    w.records.push_questions(decide::Questioned {
         name: "way".to_string(),
         cell: "judge".into(),
         run,
@@ -83,7 +83,7 @@ fn every_list() -> Work {
         },
     );
     let answered = at(&w);
-    w.records.answers.push(decide::Answered {
+    w.records.push_answers(decide::Answered {
         question: "way".to_string(),
         version: asked,
         option: 1,
@@ -98,7 +98,7 @@ fn every_list() -> Work {
         text: "Take the first.".to_string(),
     });
     let place = at(&w);
-    w.records.held.push(decide::Held {
+    w.records.push_held(decide::Held {
         halt: call,
         wait: call,
         at: place,
@@ -106,7 +106,7 @@ fn every_list() -> Work {
     });
     let abandoned = RunId(w.name());
     let place = at(&w);
-    w.records.started.push(Started {
+    w.records.push_started(Started {
         run: abandoned,
         cell: "judge".into(),
         at: place,
@@ -114,20 +114,20 @@ fn every_list() -> Work {
         basis: BTreeMap::new(),
     });
     let place = at(&w);
-    w.records.abandoned.push(decide::Abandoned {
+    w.records.push_abandoned(decide::Abandoned {
         run: abandoned,
         at: place,
         guarded: false,
     });
     let place = at(&w);
-    w.records.let_go.push(decide::LetGo {
+    w.records.push_let_go(decide::LetGo {
         cell: "judge".into(),
         at: place,
     });
     // A pause written in no batch, which the store keeps apart from the work's, and its letting on.
     for paused in [true, false] {
         let place = at(&w);
-        w.records.pauses.push(decide::Pause {
+        w.records.push_pauses(decide::Pause {
             paused,
             at: place,
             by: Pauser::Person,
@@ -144,46 +144,46 @@ fn every_list() -> Work {
         );
     }
     let place = at(&w);
-    w.records.cancels.push(place);
+    w.records.push_cancels(place);
     w.why_cancelled.insert(place, "joined".to_string());
     let place = at(&w);
-    w.records.reopens.push(place);
+    w.records.push_reopens(place);
     w.why_reopened.insert(place, "split again".to_string());
     let place = at(&w);
-    w.records.releases.push(place);
+    w.records.push_releases(place);
     let place = at(&w);
-    w.records.outside_merges.push(decide::OutsideMerge {
+    w.records.push_outside_merges(decide::OutsideMerge {
         at: place,
         pull: 41,
         why: Some("merged by hand".to_string()),
     });
     let place = at(&w);
-    w.records.follows.push(decide::Follow {
+    w.records.push_follows(decide::Follow {
         at: place,
         followed: true,
         cause: decide::FollowCause::Added,
         baseline: None,
     });
     let place = at(&w);
-    w.records.clears.push(decide::Cleared {
+    w.records.push_clears(decide::Cleared {
         at: place,
         upto: place,
         reach: decide::Reach::Everything,
     });
     let place = at(&w);
-    w.records.read_marks.push(decide::ReadMark {
+    w.records.push_read_marks(decide::ReadMark {
         at: place,
         of: decide::Heard::Talk { n: 1 },
         read: true,
     });
     let sent = at(&w);
-    w.records.merge_sent.push(decide::MergeSent {
+    w.records.push_merge_sent(decide::MergeSent {
         at: sent,
         pull: 41,
         checked: "c0ffee".to_string(),
     });
     let place = at(&w);
-    w.records.merge_settled.push(decide::MergeSettled {
+    w.records.push_merge_settled(decide::MergeSettled {
         at: place,
         sent,
         landed: true,
@@ -423,30 +423,30 @@ fn put(made: &mut Work, part: Work) {
         index: _,
     } = records;
     let r = &mut made.records;
-    r.started.extend(started);
-    r.rounds.extend(rounds);
-    r.returned.extend(returned);
-    r.halted.extend(halted);
-    r.done.extend(done);
-    r.held.extend(held);
-    r.finished.extend(finished);
-    r.abandoned.extend(abandoned);
-    r.put_in.extend(put_in);
-    r.hurried.extend(hurried);
-    r.written.extend(written);
-    r.questions.extend(questions);
-    r.answers.extend(answers);
-    r.let_go.extend(let_go);
-    r.pauses.extend(pauses);
-    r.cancels.extend(cancels);
-    r.reopens.extend(reopens);
-    r.outside_merges.extend(outside_merges);
-    r.releases.extend(releases);
-    r.follows.extend(follows);
-    r.clears.extend(clears);
-    r.read_marks.extend(read_marks);
-    r.merge_sent.extend(merge_sent);
-    r.merge_settled.extend(merge_settled);
+    r.extend_started(started);
+    r.extend_rounds(rounds);
+    r.extend_returned(returned);
+    r.extend_halted(halted);
+    r.extend_done(done);
+    r.extend_held(held);
+    r.extend_finished(finished);
+    r.extend_abandoned(abandoned);
+    r.extend_put_in(put_in);
+    r.extend_hurried(hurried);
+    r.extend_written(written);
+    r.extend_questions(questions);
+    r.extend_answers(answers);
+    r.extend_let_go(let_go);
+    r.extend_pauses(pauses);
+    r.extend_cancels(cancels);
+    r.extend_reopens(reopens);
+    r.extend_outside_merges(outside_merges);
+    r.extend_releases(releases);
+    r.extend_follows(follows);
+    r.extend_clears(clears);
+    r.extend_read_marks(read_marks);
+    r.extend_merge_sent(merge_sent);
+    r.extend_merge_settled(merge_settled);
     made.contents.extend(contents);
     for (key, value) in given.in_order() {
         if !made.given.contains_key(key) {

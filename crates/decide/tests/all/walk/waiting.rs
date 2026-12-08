@@ -18,7 +18,7 @@ fn a_cell_that_asked_for_calls_waits_until_every_result_is_in_and_is_then_entere
     let question = HaltId(91);
     for (call, on) in [(tool, None), (question, Some(Who::Owner))] {
         let at = w.tick();
-        w.records.halted.push(decide::Halted {
+        w.records.push_halted(decide::Halted {
             halt: call,
             run,
             on,

@@ -1469,7 +1469,7 @@ mod tests {
         fn start(&mut self, cell: &str, at: u64) -> RunId {
             let run = RunId(self.work.records.started.len() as u64 + 1);
             let at = self.place(at);
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run,
                 cell: cell.into(),
                 at,
@@ -1482,7 +1482,7 @@ mod tests {
         /// The run's next round begins at this time, its tries under these accounts in turn; gives its number.
         fn begin(&mut self, run: RunId, tries: &[Option<&str>], at: u64) -> usize {
             let place = self.place(at);
-            self.work.records.rounds.push(decide::Round { run, at: place });
+            self.work.records.push_rounds(decide::Round { run, at: place });
             let round = (self.work.records.rounds.iter()).filter(|r| r.run == run).count();
             for (attempt, account) in tries.iter().enumerate() {
                 let at = self.place(at);
@@ -1507,7 +1507,7 @@ mod tests {
         /// The round of the run under way ends at this time, with what came back; none where its run was abandoned.
         fn end(&mut self, run: RunId, round: usize, back: Option<Back>, at: u64) {
             let place = self.place(at);
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at: place,
                 ended: decide::Ending::CameBack,
@@ -2013,7 +2013,7 @@ mod tests {
         // An end placed before the latest entry read.
         let mut early = growing.work.records.returned[0].clone();
         early.at = Seq(growing.next - 1);
-        growing.work.records.returned.push(early);
+        growing.work.records.push_returned(early);
         kept.catch_up(WorkNumber(1), None, Some(&outline()), &growing.work)
             .expect("the rounds are timed");
         assert_eq!(
@@ -2070,20 +2070,20 @@ mod tests {
         };
         let run = RunId(1);
         let at = growing.place(1_000);
-        growing.work.records.rounds.push(decide::Round { run, at });
+        growing.work.records.push_rounds(decide::Round { run, at });
         caught_up(&growing.work, "a round before its start");
         growing.start("a", 1_001);
         let placed = caught_up(&growing.work, "its start");
         assert_eq!(placed.open.len(), 1, "the round read before its start is placed");
         let at = growing.place(1_002);
-        growing.work.records.returned.push(decide::Returned {
+        growing.work.records.push_returned(decide::Returned {
             run,
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
         let at = growing.place(1_003);
-        growing.work.records.returned.push(decide::Returned {
+        growing.work.records.push_returned(decide::Returned {
             run,
             at,
             ended: decide::Ending::CameBack,

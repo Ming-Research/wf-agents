@@ -208,7 +208,7 @@ fn one_more_run(records: &mut Records, k: u64) {
     let place = |offset: u64| Seq(at + offset);
     let p = BlockId::from("p");
     for offset in [0, 3] {
-        records.written.push(Written {
+        records.push_written(Written {
             block: p.clone(),
             by: Outsider::Person,
             matters: true,
@@ -218,37 +218,37 @@ fn one_more_run(records: &mut Records, k: u64) {
             at: place(offset),
         });
     }
-    records.started.push(Started {
+    records.push_started(Started {
         run,
         cell: "a".into(),
         at: place(1),
         because: vec![Cause::NoRecord],
         basis: [(p.clone(), Some(place(0)))].into(),
     });
-    records.rounds.push(Round { run, at: place(2) });
-    records.put_in.push(PutIn {
+    records.push_rounds(Round { run, at: place(2) });
+    records.push_put_in(PutIn {
         run,
         block: p,
         version: place(3),
         at: place(4),
     });
-    records.halted.push(Halted {
+    records.push_halted(Halted {
         halt: HaltId(k),
         run,
         on: None,
         at: place(5),
     });
-    records.returned.push(Returned {
+    records.push_returned(Returned {
         run,
         at: place(6),
         ended: Ending::CameBack,
         calls_line: None,
     });
-    records.done.push(Done {
+    records.push_done(Done {
         halt: HaltId(k),
         at: place(7),
     });
-    records.finished.push(Finished {
+    records.push_finished(Finished {
         run,
         at: place(8),
         writes: vec![Write {
@@ -260,7 +260,7 @@ fn one_more_run(records: &mut Records, k: u64) {
         dealt_with: None,
         waits_for: None,
     });
-    records.questions.push(Questioned {
+    records.push_questions(Questioned {
         name: format!("way {k}"),
         cell: "a".into(),
         run,
@@ -269,19 +269,19 @@ fn one_more_run(records: &mut Records, k: u64) {
         withdrawn: false,
         at: place(9),
     });
-    records.answers.push(Answered {
+    records.push_answers(Answered {
         question: format!("way {k}"),
         version: place(9),
         option: 1,
         why: None,
         at: place(10),
     });
-    records.let_go.push(LetGo {
+    records.push_let_go(LetGo {
         cell: "a".into(),
         at: place(11),
     });
     for (paused, offset) in [(true, 12), (false, 13)] {
-        records.pauses.push(Pause {
+        records.push_pauses(Pause {
             paused,
             at: place(offset),
             by: Pauser::Person,
