@@ -499,7 +499,7 @@ fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
 fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_into_use_in_one_change() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let change = set(
         &page.base,
         &[
@@ -546,7 +546,7 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
         "{}",
         saved.said
     );
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(page.unreadable, None);
     assert_eq!(
         key(&page, "agents.programs.third.prices.\"big-1.5\"", "input")
@@ -926,7 +926,7 @@ fn a_key_with_a_quoted_part_is_split_into_the_parts_the_toml_parser_reads() {
 fn a_model_named_with_characters_toml_quotes_is_saved_with_its_prices_under_that_name() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let model = "big 1.5's #1 [x]=y";
     let quoted = serde_json::to_string(model).unwrap();
     let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
@@ -964,7 +964,7 @@ fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused
         let dir = tempfile::tempdir().unwrap();
         let install = install(dir.path(), FILE);
         let before = std::fs::read_to_string(&install.file).unwrap();
-        let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+        let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
         let quoted = serde_json::to_string(model).unwrap();
         let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
         let change = set(

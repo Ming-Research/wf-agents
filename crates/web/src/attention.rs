@@ -1862,6 +1862,7 @@ mod tests {
         let slots = |free: u64| Thing {
             line: Line::Slots {
                 since: 100,
+                project: "trial".to_string(),
                 slots: 3,
                 free,
                 items: 2,
@@ -2762,6 +2763,7 @@ mod tests {
                 "slots",
                 Line::Slots {
                     since: 100,
+                    project: "trial".to_string(),
                     slots: 3,
                     free: 1,
                     items: 2,
@@ -2769,6 +2771,7 @@ mod tests {
                 None,
                 Line::Slots {
                     since: 100,
+                    project: "trial".to_string(),
                     slots: 3,
                     free: 2,
                     items: 2,

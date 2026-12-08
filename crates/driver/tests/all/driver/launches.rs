@@ -69,7 +69,7 @@ fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
         let opened = Driver::open(
             Box::new(store),
             [flows(), vec![deliver()]].concat(),
-            SLOTS,
+            slots_of(SLOTS),
             None,
             driver::ToolWords::default(),
             Time(h.clock + 1000),

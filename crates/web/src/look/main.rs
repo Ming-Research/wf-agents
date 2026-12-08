@@ -401,7 +401,6 @@ mod tests {
         let red = Red {
             project: "p".to_string(),
             since: Time(5_000),
-            came: Time(5_000),
             tests: vec![RedTest {
                 unit: "u".to_string(),
                 name: "t".to_string(),

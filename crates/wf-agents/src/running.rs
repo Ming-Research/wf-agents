@@ -2475,7 +2475,7 @@ mod tests {
         let file = dir.path().join("install.toml");
         std::fs::write(&file, sample).unwrap();
         let install = installed(file, &settings).expect("it is made");
-        let page = web::settings::page_of(&install, settings.agents.slots).expect("it is shown");
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         let known = crate::programs();
         let facts: Vec<Facts> = (page.programs.iter())
             .map(|p| {

@@ -47,6 +47,8 @@ rusqlite.workspace = true
 rustix = { workspace = true, features = ["process"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
+# The test of every flow of the repository reads whether a flow's definition says its items stand at a root.
+toml.workspace = true
 # The times of the accounts a test keeps in a store.
 work = { path = "../work" }
 
