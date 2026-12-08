@@ -120,13 +120,10 @@ mod tests {
 
     fn work_of(rounds: &[(u64, u64)], began_on: Vec<BeganOn>) -> Work {
         let mut work = Work::default();
-        work.records.rounds = rounds
-            .iter()
-            .map(|(at, run)| Round {
-                run: RunId(*run),
-                at: Seq(*at),
-            })
-            .collect();
+        work.records.extend_rounds(rounds.iter().map(|(at, run)| Round {
+            run: RunId(*run),
+            at: Seq(*at),
+        }));
         work.began_on = began_on.into();
         work
     }

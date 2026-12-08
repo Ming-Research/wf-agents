@@ -66,7 +66,7 @@ fn a_block_written_twice_by_one_run_is_a_fault() {
         empty: false,
         value: None,
     };
-    w.records.finished[0].writes.push(write);
+    w.records.change_in_place(|r| r.finished[0].writes.push(write));
     let run = w.records.finished[0].run;
     assert_eq!(w.decide(), Decision::Fault(RecordFault::WroteTwice(run)));
 }
@@ -128,14 +128,12 @@ fn a_clear_or_a_follow_at_the_place_of_another_entry_or_of_another_clear_is_a_fa
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
     let moved = w.tick();
-    w.records.clears[0].at = moved;
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records.change_in_place(|r| r.clears[0].at = moved);
     let again = w.records.clears[0].clone();
     w.records.push_clears(again);
     let twice = w.records.clears[0].at;
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(twice)));
-    w.records.clears.truncate(1);
+    w.records.change_in_place(|r| r.clears.truncate(1));
     w.records.push_follows(decide::Follow {
         at: moved,
         followed: true,
@@ -179,9 +177,7 @@ fn put_in_while_under_way() -> (World, RunId, Seq) {
 #[test]
 fn a_version_put_in_to_a_run_that_never_started_is_a_fault() {
     let (mut w, _, _) = put_in_while_under_way();
-    w.records.put_in[0].run = RunId(99);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records.change_in_place(|r| r.put_in[0].run = RunId(99));
     assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownRun(RunId(99))));
 }
 
@@ -189,9 +185,7 @@ fn a_version_put_in_to_a_run_that_never_started_is_a_fault() {
 fn a_version_put_in_at_the_place_of_another_entry_is_a_fault() {
     let (mut w, _, _) = put_in_while_under_way();
     let at = w.records.written[1].at;
-    w.records.put_in[0].at = at;
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records.change_in_place(|r| r.put_in[0].at = at);
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
 }
 
@@ -199,9 +193,7 @@ fn a_version_put_in_at_the_place_of_another_entry_is_a_fault() {
 fn what_is_put_in_and_is_no_version_of_its_block_is_a_fault() {
     // No entry writes anything at the place named.
     let (mut w, _, at) = put_in_while_under_way();
-    w.records.put_in[0].version = Seq(50);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records.change_in_place(|r| r.put_in[0].version = Seq(50));
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PutInNoVersion(at)));
     // Nor is a version of another block one of `p`'s.
     let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
@@ -300,9 +292,8 @@ fn a_version_put_into_the_round_of_a_run_abandoned_while_it_is_still_under_way_i
 fn a_return_dealing_with_what_it_began_from_and_what_was_put_in_to_it_is_no_fault() {
     let (mut w, _, _) = put_in_while_under_way();
     w.finish("a", &[("q", Matters)]);
-    w.records.finished[0].dealt_with = Some(vec!["p".into(), "q".into()]);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records
+        .change_in_place(|r| r.finished[0].dealt_with = Some(vec!["p".into(), "q".into()]));
     assert!(!matches!(w.decide(), Decision::Fault(_)), "{:?}", w.decide());
     // A block only put in to it may be named too.
     let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
@@ -317,9 +308,8 @@ fn a_return_dealing_with_what_it_began_from_and_what_was_put_in_to_it_is_no_faul
         at,
     });
     w.finish("a", &[("q", Matters)]);
-    w.records.finished[0].dealt_with = Some(vec!["r".into()]);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records
+        .change_in_place(|r| r.finished[0].dealt_with = Some(vec!["r".into()]));
     assert!(!matches!(w.decide(), Decision::Fault(_)), "{:?}", w.decide());
 }
 
@@ -327,9 +317,8 @@ fn a_return_dealing_with_what_it_began_from_and_what_was_put_in_to_it_is_no_faul
 fn a_return_dealing_with_a_block_that_neither_ran_it_nor_was_put_in_to_it_is_a_fault() {
     let (mut w, run, _) = put_in_while_under_way();
     w.finish("a", &[("q", Matters)]);
-    w.records.finished[0].dealt_with = Some(vec!["p".into(), "r".into()]);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records
+        .change_in_place(|r| r.finished[0].dealt_with = Some(vec!["p".into(), "r".into()]));
     assert_eq!(w.decide(), Decision::Fault(RecordFault::DealtWithUnknown(run)));
 }
 
@@ -337,9 +326,8 @@ fn a_return_dealing_with_a_block_that_neither_ran_it_nor_was_put_in_to_it_is_a_f
 fn a_return_dealing_with_one_block_twice_is_a_fault() {
     let (mut w, run, _) = put_in_while_under_way();
     w.finish("a", &[("q", Matters)]);
-    w.records.finished[0].dealt_with = Some(vec!["p".into(), "p".into()]);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records
+        .change_in_place(|r| r.finished[0].dealt_with = Some(vec!["p".into(), "p".into()]));
     assert_eq!(w.decide(), Decision::Fault(RecordFault::DealtWithTwice(run)));
 }
 
@@ -399,10 +387,10 @@ fn a_call_held_until_a_wait_or_a_wait_for_a_call_never_made_is_a_fault() {
     // The wait was never made.
     assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownHalt(HaltId(100))));
     // The call held was never made.
-    w.records.held[0].halt = HaltId(98);
-    w.records.held[0].wait = HaltId(99);
-    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-    w.records.forget_index();
+    w.records.change_in_place(|r| {
+        r.held[0].halt = HaltId(98);
+        r.held[0].wait = HaltId(99);
+    });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownHalt(HaltId(98))));
 }
 

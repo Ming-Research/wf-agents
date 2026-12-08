@@ -2080,7 +2080,7 @@ mod tests {
         spoken(work, "write_words", place + 1, false);
         began(work, place + 2, "write", "write_words", Some(place + 1));
         if answered {
-            work.records.finished.push(Finished {
+            work.records.push_finished(Finished {
                 run: RunId(place + 2),
                 at: Seq(place + 5),
                 writes: vec![Write {
@@ -2114,7 +2114,7 @@ mod tests {
         assert!(work.records.orderly(), "the records' index is built");
         said_once_more(&mut work, messages, false);
         let (run, place) = (RunId(5 * messages + 2), 5 * messages);
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run,
             at: Seq(place + 3),
         });

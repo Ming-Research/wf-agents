@@ -1706,15 +1706,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
-        work.records.done = vec![
+        }]);
+        work.records.extend_done([
             Done {
                 halt: HaltId(3),
                 at: Seq(4),
@@ -1723,8 +1722,7 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ]
-        .into();
+        ]);
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -1750,7 +1748,7 @@ mod tests {
             [tools(1000, 5000), tools(65_000, 70_000)]
         );
         // A call held and not yet done: the wait under way is cut out up to now, and what came before is kept.
-        work.records.done.clear();
+        work.records.change_in_place(|r| r.done.clear());
         assert_eq!(ran(&work, &|_| true, Time(20_000)), [tools(1000, 5000)]);
     }
 
@@ -2698,22 +2696,20 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Fault,
-        }]
-        .into();
-        work.records.done = vec![Done {
+        }]);
+        work.records.extend_done([Done {
             halt: HaltId(3),
             at: Seq(4),
-        }]
-        .into();
+        }]);
         // A round of an act that the host kept from running for now, whose run's next round began later, and one that no
         // round of its run follows.
-        work.records.rounds = vec![
+        work.records.extend_rounds([
             Round {
                 run: RunId(2),
                 at: Seq(5),
@@ -2726,9 +2722,8 @@ mod tests {
                 run: RunId(3),
                 at: Seq(9),
             },
-        ]
-        .into();
-        work.records.returned = vec![
+        ]);
+        work.records.extend_returned([
             Returned {
                 run: RunId(2),
                 at: Seq(6),
@@ -2741,8 +2736,7 @@ mod tests {
                 ended: decide::Ending::CameBack,
                 calls_line: None,
             },
-        ]
-        .into();
+        ]);
         let held_back = |obstacle| Back::Failed {
             why: "held".to_string(),
             failure: Failure::Held,
@@ -2780,7 +2774,7 @@ mod tests {
             ]
         );
         // The engine's wait for a call under way is counted to now.
-        work.records.done.clear();
+        work.records.change_in_place(|r| r.done.clear());
         assert_eq!(
             held_waits(&work, Time(20_000)).first(),
             Some(&(Time(5000), Time(20_000), Went::HostFault))
@@ -2799,15 +2793,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
-        work.records.done = vec![
+        }]);
+        work.records.extend_done([
             Done {
                 halt: HaltId(3),
                 at: Seq(4),
@@ -2816,8 +2809,7 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ]
-        .into();
+        ]);
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -2936,19 +2928,18 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3), called(4, 6)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3), called(4, 6)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
+        }]);
         let done = |call, at| Done {
             halt: HaltId(call),
             at: Seq(at),
         };
-        work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)].into();
+        work.records.extend_done([done(3, 4), done(2, 5), done(4, 7)]);
         for call in [2, 4] {
             work.halts.insert(
                 HaltId(call),
@@ -2958,18 +2949,16 @@ mod tests {
                 }),
             );
         }
-        work.records.rounds = vec![Round {
+        work.records.extend_rounds([Round {
             run: RunId(2),
             at: Seq(8),
-        }]
-        .into();
-        work.records.returned = vec![Returned {
+        }]);
+        work.records.extend_returned([Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
-        }]
-        .into();
+        }]);
         work.moments = [
             (1, 1000),
             (3, 5000),
@@ -3111,7 +3100,7 @@ mod tests {
         tally.catch_up(
             (Some("1"), work.readings.len()),
             work,
-            &|_| None,
+            (&|_| None, &|_| None),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -3283,8 +3272,8 @@ mod tests {
         }
         // A round under way now, and a call with no result yet, are read to now.
         let mut open = work.clone();
-        open.records.returned.pop();
-        open.records.done.pop();
+        open.records.change_in_place(|r| r.returned.pop());
+        open.records.change_in_place(|r| r.done.pop());
         let tally = tally_of(&open);
         let since = Time(3 * 24 * hour);
         let read = since_reading(&open, &tally, &model, now, since);
@@ -3514,7 +3503,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), then.readings.len()),
                 &then,
-                &|_| None,
+                (&|_| None, &|_| None),
                 &|cell| Some(cell.clone()),
                 &|_, model| model.to_string(),
             );

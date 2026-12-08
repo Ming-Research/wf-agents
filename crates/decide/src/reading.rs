@@ -45,13 +45,13 @@ impl Reading {
     pub fn read(&self, records: &mut Records, at: Seq) {
         // The entries are renamed in place, through the one way to change an entry once added, which empties the index
         // kept of them, so that it reads them anew.
-        records.change_in_place(|records| {
+        records.change_in_place(|lists| {
             if self.is_empty() {
                 return;
             }
             let cell = |c: &mut CellId| *c = self.cell(c);
             let block = |b: &mut BlockId| *b = self.block(b);
-            for s in records.started.iter_mut().filter(|e| e.at < at) {
+            for s in lists.started.iter_mut().filter(|e| e.at < at) {
                 cell(&mut s.cell);
                 s.basis = (s.basis.iter()).map(|(b, v)| (self.block(b), *v)).collect();
                 for cause in &mut s.because {
@@ -60,7 +60,7 @@ impl Reading {
                     }
                 }
             }
-            for f in records.finished.iter_mut().filter(|e| e.at < at) {
+            for f in lists.finished.iter_mut().filter(|e| e.at < at) {
                 for w in &mut f.writes {
                     block(&mut w.block);
                 }
@@ -71,22 +71,22 @@ impl Reading {
                     block(b);
                 }
             }
-            for p in records.put_in.iter_mut().filter(|e| e.at < at) {
+            for p in lists.put_in.iter_mut().filter(|e| e.at < at) {
                 block(&mut p.block);
             }
-            for h in records.hurried.iter_mut().filter(|e| e.at < at) {
+            for h in lists.hurried.iter_mut().filter(|e| e.at < at) {
                 block(&mut h.block);
             }
-            for w in records.written.iter_mut().filter(|e| e.at < at) {
+            for w in lists.written.iter_mut().filter(|e| e.at < at) {
                 block(&mut w.block);
                 if let Some(c) = &mut w.said_to {
                     cell(c);
                 }
             }
-            for q in records.questions.iter_mut().filter(|e| e.at < at) {
+            for q in lists.questions.iter_mut().filter(|e| e.at < at) {
                 cell(&mut q.cell);
             }
-            for l in records.let_go.iter_mut().filter(|e| e.at < at) {
+            for l in lists.let_go.iter_mut().filter(|e| e.at < at) {
                 cell(&mut l.cell);
             }
         });

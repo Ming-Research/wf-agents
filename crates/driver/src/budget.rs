@@ -202,7 +202,7 @@ mod tests {
             1_700_000,
             "paused for the budget, it is allowed fifty cents more"
         );
-        batch.records.pauses[0].batch = Some(1);
+        batch.records.change_in_place(|r| r.pauses[0].batch = Some(1));
         assert_eq!(BUDGET.bar(&batch), 1_000_000);
     }
 

@@ -205,7 +205,9 @@ mod tests {
     #[test]
     fn a_call_waits_for_its_answer_until_it_has_one_or_while_an_open_run_lacks_its_text() {
         let mut asked = work(&[]);
-        asked.records.done.retain(|done| done.halt != HaltId(3));
+        asked
+            .records
+            .change_in_place(|r| r.done.retain(|done| done.halt != HaltId(3)));
         for (halt, at) in [(1, 1), (3, 2)] {
             asked.records.push_halted(decide::Halted {
                 halt: HaltId(halt),

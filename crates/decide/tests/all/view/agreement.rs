@@ -148,7 +148,7 @@ fn noted() -> World {
     w.outside_writes("main");
     let shared = w.run("check", &[("notes", Matters)]);
     // Last, as the walk refuses records with two entries at one place.
-    w.records.written.push(decide::Written {
+    w.records.push_written(decide::Written {
         block: "notes".into(),
         by: decide::Outsider::Outside,
         matters: true,
@@ -209,7 +209,7 @@ fn a_page_of_a_blocks_versions_is_the_page_cut_from_every_version() {
 fn written_p(versions: u64) -> decide::Records {
     let mut records = decide::Records::default();
     for n in 0..versions {
-        records.written.push(decide::Written {
+        records.push_written(decide::Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
@@ -264,7 +264,7 @@ fn the_version_a_write_wrote_reads_as_many_entries_of_a_long_block_as_of_a_short
 fn emptied_p(empty: u64) -> decide::Records {
     let mut records = decide::Records::default();
     for n in 0..10 + empty {
-        records.written.push(decide::Written {
+        records.push_written(decide::Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
@@ -306,7 +306,7 @@ fn a_page_is_the_page_cut_where_versions_that_hold_nothing_come_in_runs_of_many_
     let empty = |n: u64| n < 4 || (7..14).contains(&n) || (15..17).contains(&n) || (18..20).contains(&n);
     let mut records = decide::Records::default();
     for n in 0..26 {
-        records.written.push(decide::Written {
+        records.push_written(decide::Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
