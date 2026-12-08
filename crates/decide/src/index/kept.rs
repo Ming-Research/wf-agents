@@ -5,8 +5,9 @@
 //! The index brought up so is the index built anew from the whole records ([`Index::of`]), and what its check finds is
 //! what the whole check finds ([`check`]): where the new entries are not those of a work that went on in order, it is
 //! built anew instead. The check is worked out only for a reading that asks for it ([`Checked`]), and then kept, so
-//! that a reading of the runs alone pays for no check. Built with debug assertions, as the tests are, the index of
-//! every reading is held to the one built anew, and its check, where it has one, to the whole check.
+//! that a reading of the runs alone pays for no check. Built with debug assertions, as the tests are, an index kept from
+//! an earlier reading is held at every reading to the one built anew, and its check, where it has one, to the whole
+//! check; an index built anew in the reading is not built again to be held to itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -289,28 +290,35 @@ impl Records {
 
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
 /// where nothing was added since it was read; brought up by the entries added, where nothing it read was found at fault
-/// and the new entries let it ([`Kept::catch_up`]); built anew otherwise. Built with debug assertions, the index is held
-/// to the one built anew whatever was added, so that an entry changed in place with nothing added is seen too.
+/// and the new entries let it ([`Kept::catch_up`]); built anew otherwise. Built with debug assertions, an index taken
+/// again is held to the one built anew whatever was added, so that an entry changed in place with nothing added is seen
+/// too; one built anew in this reading is that index already, and is not built a second time to be held to itself.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
-    let (kept, read) = match taken {
+    // The index built anew, with how many entries it read and that it was built in this reading.
+    let built_anew = || {
+        let (kept, read) = anew(records);
+        (kept, read, true)
+    };
+    let (kept, read, built) = match taken {
         Some(kept) => {
             let tails = tails(records, &kept.lists);
             match kept.added(&tails) {
-                Some((0, _)) => (kept, 0),
+                Some((0, _)) => (kept, 0, false),
                 Some(added) if !kept.checked.get().is_some_and(Result::is_err) => {
                     let mut kept = kept;
                     match Arc::make_mut(&mut kept).catch_up(records, &tails, added) {
-                        Some(read) => (kept, read),
-                        None => anew(records),
+                        Some(read) => (kept, read, false),
+                        None => built_anew(),
                     }
                 }
-                _ => anew(records),
+                _ => built_anew(),
             }
         }
-        None => anew(records),
+        None => built_anew(),
     };
-    #[cfg(debug_assertions)]
-    {
+    // Without debug assertions the block is empty, and `built` is still read, so that no build leaves it unused.
+    if !built {
+        #[cfg(debug_assertions)]
         crate::index::uncounted(|| {
             let whole = Index::of(records);
             assert!(

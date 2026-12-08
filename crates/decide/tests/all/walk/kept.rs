@@ -1,12 +1,12 @@
 //! The index kept with the records between readings: a reading through it gives what the same reading through an
 //! index built anew gives, at every place of a work, of works that went on in order and of records at fault, and after
-//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading also holds the
-//! kept index to the one built anew, and its check to the whole check.
+//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading of an index
+//! kept from an earlier reading also holds it to the one built anew, and its check to the whole check.
 
 use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in,
-    latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
+    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
+    indexes_built, latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
 };
 
 use super::*;
@@ -183,6 +183,49 @@ fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_befo
 fn records_with_their_kept_index_can_be_read_from_any_thread() {
     fn read_anywhere<T: Send + Sync>() {}
     read_anywhere::<Records>();
+}
+
+// Records with no index kept, read once, build their whole index once, built with debug assertions too: the index built
+// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build it once
+// more built with debug assertions, to hold the index kept to it, and not at all without; and so once an entry is added,
+// where the reading catches the index up by that entry alone. Fails where a reading of records with no index kept builds
+// the index twice, or where an index kept, caught up or not, is no longer held to one built anew.
+#[test]
+fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_new_one_after() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    let full = &w.records;
+    let all = entries(full);
+    let ((last_list, last_i, _), before_last) = all.split_last().expect("the work has entries");
+    let mut records = Records::default();
+    for &(list, i, _) in before_last {
+        add(&mut records, full, list, i);
+    }
+    let open_at_the_end = full.open_runs();
+    let held = u64::from(cfg!(debug_assertions));
+    let built = indexes_built();
+    let open = records.open_runs();
+    assert_eq!(indexes_built() - built, 1, "the indexes the first reading built");
+    let built = indexes_built();
+    assert_eq!(records.open_runs(), open);
+    assert_eq!(
+        indexes_built() - built,
+        held,
+        "the indexes a reading with nothing added built"
+    );
+    add(&mut records, full, *last_list, *last_i);
+    let (built, read) = (indexes_built(), entries_read());
+    assert_eq!(records.open_runs(), open_at_the_end);
+    assert_eq!(
+        entries_read() - read,
+        1,
+        "the entries a reading after one more entry caught the index up by"
+    );
+    assert_eq!(
+        indexes_built() - built,
+        held,
+        "the indexes a reading after one more entry built"
+    );
 }
 
 // A work that went round twice, holding every kind of entry the walk reads, read after each of its entries: fails
