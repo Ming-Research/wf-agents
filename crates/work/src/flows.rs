@@ -295,6 +295,30 @@ mod tests {
         assert_eq!(work.version().and_then(|on| on.version.as_deref()), Some("c"));
     }
 
+    // A work whose records were read, moved to a version of its flow that renames a cell, is read next as records with no
+    // index kept: the reading builds the whole index once and reads every entry, and it reads the run's cell by its new
+    // name. Fails where the move leaves the index kept of the records as they were named before it.
+    #[test]
+    fn a_work_moved_to_a_flow_that_renames_a_cell_is_read_next_as_records_with_no_index_kept() {
+        let mut work = work();
+        assert!(work.records.open_runs().is_empty(), "the run finished");
+        work.read(Seq(7), reading(&[("T2", "T4")], &[]));
+        let (built, read) = (decide::indexes_built(), decide::entries_read());
+        assert!(work.records.open_runs().is_empty());
+        assert_eq!(
+            decide::indexes_built() - built,
+            1,
+            "the indexes the reading after the move built"
+        );
+        assert_eq!(
+            decide::entries_read() - read,
+            6,
+            "the entries the reading after the move read: every one"
+        );
+        let cell = (work.records.started_of(RunId(1))).map(|s| s.cell.clone());
+        assert_eq!(cell, Some(CellId::from("T4")));
+    }
+
     // The content kept of a version of a block is read by the block's name after a move only where the version was recorded
     // before the move: a version recorded after it was recorded under the name the move gives, which the move does not
     // read again. Fails where the version after the move is renamed by the move too, a name it was not recorded under.

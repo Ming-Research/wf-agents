@@ -327,27 +327,33 @@ impl World {
     /// The round of the cell's run that is under way ends, the run neither finishing nor resting at a call: the walk
     /// will say to go on with it.
     pub fn returns(&mut self, cell: &str) {
+        self.returns_ending(cell, decide::Ending::CameBack);
+    }
+
+    /// The round of the cell's run that is under way ends as `ended` says, the run neither finishing nor resting at a
+    /// call.
+    pub fn returns_ending(&mut self, cell: &str, ended: decide::Ending) {
         let run = self.open(cell);
         assert!(self.under_way(run), "no round of {cell} is under way");
         let at = self.tick();
         self.records.push_returned(Returned {
             run,
             at,
-            ended: decide::Ending::CameBack,
+            ended,
             calls_line: None,
         });
     }
 
     /// The history gave the line, as the latest round that ended did: the walk reads it of the cell's latest run.
     pub fn gives_line(&mut self, allowed: u32, whole_flow: bool) {
-        let latest = self.records.returned.last_mut().expect("a round ended");
-        latest.calls_line = Some(decide::CallsLine {
-            allowed,
-            samples: 30,
-            whole_flow,
+        self.records.change_in_place(|r| {
+            let latest = r.returned.last_mut().expect("a round ended");
+            latest.calls_line = Some(decide::CallsLine {
+                allowed,
+                samples: 30,
+                whole_flow,
+            });
         });
-        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-        self.records.forget_index();
     }
 
     /// The round under way of the cell's run ends, and its run rests at a call: one the engine makes (`None`), as a
@@ -469,10 +475,10 @@ impl World {
     /// work writes, as the engine's own check says where what fails also fails on main.
     pub fn run_waiting_for(&mut self, cell: &str, writes: &[(&str, Says)], block: &str) -> Seq {
         let at = self.run(cell, writes);
-        let finished = (self.records.finished.iter_mut()).find(|f| f.at == at);
-        finished.expect("the run finished").waits_for = Some(block.into());
-        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
-        self.records.forget_index();
+        self.records.change_in_place(|r| {
+            let finished = (r.finished.iter_mut()).find(|f| f.at == at);
+            finished.expect("the run finished").waits_for = Some(block.into());
+        });
         at
     }
 

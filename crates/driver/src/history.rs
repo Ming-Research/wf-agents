@@ -311,6 +311,9 @@ struct ListsRead {
     abandoned: ListRead,
     filled: ListRead,
     written: ListRead,
+    cancels: ListRead,
+    outside_merges: ListRead,
+    reopens: ListRead,
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
@@ -398,6 +401,13 @@ impl Lately {
         self.line.is_some_and(|line| self.usd_micros as f64 > line.value)
     }
 }
+
+/// The line of each cell, and the source outside the work each block is written by, as the version a work is on has
+/// them: what a tally reads the work's rounds and its item's record by ([`Tally::catch_up`]).
+pub type OfVersion<'a> = (
+    &'a dyn Fn(&CellId) -> Option<String>,
+    &'a dyn Fn(&decide::BlockId) -> Option<String>,
+);
 
 /// What the rounds of one work come to, as far as its records were read ([`Tally::catch_up`]): its rounds that are
 /// history ([`Sample`]), its rounds that came back of an act ([`ActRound`]), what it spent in all and how long its rounds
@@ -488,6 +498,9 @@ pub struct Tally {
     /// Where each run's entries are in the records' lists, so that a part of the work's history reads its own runs'
     /// entries alone ([`Detail`]).
     detail: Detail,
+    /// The places of the work's reopens, in their order, which say of a pause one place after one that it is the
+    /// reopen's and no entry of the item's record ([`Detail::record`]).
+    reopened: Vec<decide::Seq>,
 }
 
 /// Where each run's entries are in the lists of a work's records, kept as they grow, so that a reading of some of its
@@ -499,7 +512,8 @@ pub struct Tally {
 /// where the writes of a person and those from outside the work are, so that a part of the history reads the writes that
 /// can be its steps alone, and none of those from outside that cannot. Each map grows by an entry for each run, call, try,
 /// session or write of the work's life, as the records do: the driver's holding of only a recent part of a work's records
-/// is to bound them with them.
+/// is to bound them with them. And the entries of the work's item's record that the work holds, and the pauses the
+/// engine made, each by its time, so that a page of the record reads its own entries alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
     /// Each run's first start, by its position in the list of starts.
@@ -532,6 +546,35 @@ pub struct Detail {
     /// The place of the latest change of what a run did: a doing, or the finish or abandonment of a run that did
     /// something; none before a run did anything. The page reads what a work did again where it moves.
     pub did_changed: Option<decide::Seq>,
+    /// The entries of the work's item's record that the work holds ([`ByAPerson`]), each by its time, in milliseconds
+    /// since 1970, its place and what it is, in that order, whatever order the lists hold them in: a page of the
+    /// record finds a time among them by halving. It grows by an entry for each, for the work's life, as the records
+    /// do.
+    pub record: Vec<(u64, decide::Seq, ByAPerson)>,
+    /// The place of the first entry of the item's record whose time the records do not keep, which the record is then
+    /// refused by, as the page's reading of the runs refuses an entry with no time; none while every entry has one.
+    pub record_fault: Option<decide::Seq>,
+    /// The pauses the engine made, each by its time, its place and its position in the list of pauses, in that order:
+    /// what the architect's view of an item gives beside its record, the engine's own pauses being no person's. A pause
+    /// whose time the records do not keep was kept before times were, and is none of them.
+    pub engine_pauses: Vec<(u64, decide::Seq, usize)>,
+}
+
+/// An entry of an item's record that its work holds, by its position in its list of the work's records: a write a
+/// person made, or one from outside the work that the one rule of who wrote a version says the owner's
+/// ([`engine::asked::outside_author`]), as the owner's words and the owner's answers are; a pause a person made, but
+/// the one a reopen makes in the moment of it, which is the reopen's, and a letting on, which only a person makes; a
+/// cell let go on past its limit; a cancel; an end as merged outside the engine; and a reopen. What the engine or the
+/// outside did to the work is the work's history's, and no entry of the record. Of entries at one place, they are in
+/// the order these kinds are given in, then of their positions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ByAPerson {
+    Wrote(usize),
+    Pause(usize),
+    LetGo(usize),
+    Cancel(usize),
+    MergedOutside(usize),
+    Reopen(usize),
 }
 
 impl Detail {
@@ -555,6 +598,60 @@ impl Detail {
             if self.did_at.contains_key(run) {
                 self.did_changed = self.did_changed.max(Some(*at));
             }
+        }
+    }
+
+    /// Takes in the entries of the item's record and the engine's pauses a catch-up of the records read, each by its
+    /// place, its time as the work's moments say it, and what it is: sorted first, then each put after those at or
+    /// before it by halving, so that a catch-up of many entries at once orders them as one entry at a time does, and
+    /// entries that come in the order of their times are each put at the end. An entry of the record with no time is
+    /// kept as the record's fault, the first by its place.
+    fn take_record(&mut self, work: &Work, record: Vec<(decide::Seq, ByAPerson)>, engine: Vec<(decide::Seq, usize)>) {
+        let mut timed = Vec::with_capacity(record.len());
+        for (at, by) in record {
+            match work.time_of(at) {
+                Some(time) => timed.push((time.0, at, by)),
+                // default: with no fault kept, this one is the first; else the earlier of the two by place is.
+                None => self.record_fault = Some(self.record_fault.map_or(at, |was| was.min(at))),
+            }
+        }
+        keep_all_in_order(&mut self.record, timed);
+        let engine = (engine.into_iter()).filter_map(|(at, i)| work.time_of(at).map(|time| (time.0, at, i)));
+        keep_all_in_order(&mut self.engine_pauses, engine.collect());
+    }
+}
+
+/// Puts each entry among those kept in order after those at or before it, the new entries sorted first, by halving:
+/// entries that come after those kept, as they do where the clock went on, are each put at the end.
+fn keep_all_in_order<T: Ord>(kept: &mut Vec<T>, mut new: Vec<T>) {
+    new.sort_unstable();
+    for entry in new {
+        let i = kept.partition_point(|was| *was <= entry);
+        kept.insert(i, entry);
+    }
+}
+
+/// Whether the pause is an entry of the item's record ([`ByAPerson::Pause`]): a letting on, or a pause a person made but
+/// the one a reopen makes in the moment of it, one place after the reopen; `reopened` says whether a reopen stands at a
+/// place.
+fn pause_by_a_person(pause: &decide::Pause, reopened: &dyn Fn(decide::Seq) -> bool) -> bool {
+    let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened(decide::Seq(before)));
+    !pause.paused || (pause.by == decide::Pauser::Person && !reopening)
+}
+
+/// Whether a write of the work's records is the owner's, an entry of the item's record ([`ByAPerson::Wrote`]): every
+/// write a person made, and one from outside the work that the one rule of who wrote a version says the owner's, each
+/// block's source as `from` gives it.
+fn written_by_the_owner(
+    work: &Work,
+    written: &decide::Written,
+    from: &dyn Fn(&decide::BlockId) -> Option<String>,
+) -> bool {
+    match written.by {
+        decide::Outsider::Person => true,
+        decide::Outsider::Outside => {
+            let source = from(&written.block);
+            engine::asked::outside_author(source.as_deref(), &work.records, written.at) == engine::asked::Author::Owner
         }
     }
 }
@@ -723,14 +820,15 @@ impl TookInAll {
 impl Tally {
     /// Reads the entries the work added since the tally was last caught up, and works out each round that has both
     /// begun and come back since: `by` is the version of its flow the work is on, none where none was kept, and how many
-    /// readings its records were read through; the line of each round's cell is as `line_of` tells it, of the version
-    /// the work is on, its cell as `now` reads it on the flow installed, and its model by the name `model_of` gives it.
-    /// What a later entry could change of what it worked out starts it over ([`Tally`]).
+    /// readings its records were read through; the line of each round's cell is as `line_of` tells it, and the source
+    /// each block is written from outside the work by as `from` tells it, of the version the work is on; its cell as
+    /// `now` reads it on the flow installed, and its model by the name `model_of` gives it. What a later entry could
+    /// change of what it worked out starts it over ([`Tally`]).
     pub fn catch_up(
         &mut self,
         by: (Option<&str>, usize),
         work: &Work,
-        line_of: &dyn Fn(&CellId) -> Option<String>,
+        (line_of, from): OfVersion<'_>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
@@ -738,9 +836,9 @@ impl Tally {
         if self.by.as_ref() != Some(&by) || !self.goes_on(work) {
             *self = Tally::default();
         }
-        if !self.read(work, line_of, now, model_of) {
+        if !self.read(work, (line_of, from), now, model_of) {
             *self = Tally::default();
-            let anew = self.read(work, line_of, now, model_of);
+            let anew = self.read(work, (line_of, from), now, model_of);
             debug_assert!(
                 anew,
                 "a tally read from the first entry has nothing read before to be out of order with"
@@ -749,17 +847,18 @@ impl Tally {
         self.by = Some(by);
     }
 
-    /// The tally of a work on the installed flow, read whole: each round's line and cell as the flow has them, its model
-    /// by the name its try recorded. For whoever reads one work beside the driver, which keeps a tally of each work it
-    /// holds and catches it up.
+    /// The tally of a work on the installed flow, read whole: each round's line and cell, and each block's source, as
+    /// the flow has them, its model by the name its try recorded. For whoever reads one work beside the driver, which
+    /// keeps a tally of each work it holds and catches it up.
     pub fn of_installed(flow: &Compiled, work: &Work) -> Tally {
         let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
+        let from = |block: &decide::BlockId| (flow.blocks.get(block)).and_then(|b| b.writers.outside.clone());
         let mut tally = Tally::default();
         let as_recorded = |_: &str, model: &str| model.to_string();
         tally.catch_up(
             (None, work.readings.len()),
             work,
-            &line_of,
+            (&line_of, &from),
             &|cell: &CellId| Some(cell.clone()),
             &as_recorded,
         );
@@ -947,6 +1046,9 @@ impl Tally {
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
             && m.filled.goes_on(&work.filled, |e| e.at)
             && m.written.goes_on(&r.written, |e| e.at)
+            && m.cancels.goes_on(&r.cancels, |e| *e)
+            && m.outside_merges.goes_on(&r.outside_merges, |e| e.at)
+            && m.reopens.goes_on(&r.reopens, |e| *e)
     }
 
     /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
@@ -955,7 +1057,7 @@ impl Tally {
     fn read(
         &mut self,
         work: &Work,
-        line_of: &dyn Fn(&CellId) -> Option<String>,
+        (line_of, from): OfVersion<'_>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
@@ -982,8 +1084,15 @@ impl Tally {
         // the work in a stretch of time are read by; the runs abandoned, which the faults the summary is refused with are
         // read from; and what was filled into the tries, which where a call's result was sent is read from.
         let filled = &work.filled[m.filled.len..];
-        // The writes of a person and from outside the work, which a part of its history reads its writes from.
+        // The writes of a person and from outside the work, which a part of its history reads its writes from; and the
+        // cancels, ends as merged outside the engine and reopens, which with them, the pauses and the lettings go are
+        // the entries of the item's record.
         let written = &r.written[m.written.len..];
+        let (cancels, outside_merges, reopens) = (
+            &r.cancels[m.cancels.len..],
+            &r.outside_merges[m.outside_merges.len..],
+            &r.reopens[m.reopens.len..],
+        );
         let (done, held, pauses, abandoned) = (
             &r.done[m.done.len..],
             &r.held[m.held.len..],
@@ -1008,6 +1117,9 @@ impl Tally {
             .chain(abandoned.iter().map(|e| e.at))
             .chain(filled.iter().map(|e| e.at))
             .chain(written.iter().map(|e| e.at))
+            .chain(cancels.iter().copied())
+            .chain(outside_merges.iter().map(|e| e.at))
+            .chain(reopens.iter().copied())
             .collect();
         if let Some(latest) = self.latest
             && places.iter().any(|at| *at <= latest)
@@ -1147,6 +1259,31 @@ impl Tally {
             };
             kept.insert(kept.partition_point(|(at, _)| *at <= w.at), (w.at, m.written.len + j));
         }
+        // The entries of the item's record, and the engine's pauses: the reopens first, which say of a pause one place
+        // after one that it is the reopen's.
+        keep_all_in_order(&mut self.reopened, reopens.to_vec());
+        let mut record: Vec<(decide::Seq, ByAPerson)> = Vec::new();
+        let mut engine: Vec<(decide::Seq, usize)> = Vec::new();
+        for (j, w) in written.iter().enumerate() {
+            if written_by_the_owner(work, w, from) {
+                record.push((w.at, ByAPerson::Wrote(m.written.len + j)));
+            }
+        }
+        let reopened = |at: decide::Seq| self.reopened.binary_search(&at).is_ok();
+        for (j, pause) in pauses.iter().enumerate() {
+            if pause_by_a_person(pause, &reopened) {
+                record.push((pause.at, ByAPerson::Pause(m.pauses.len + j)));
+            } else if pause.paused && pause.by == decide::Pauser::Engine {
+                engine.push((pause.at, m.pauses.len + j));
+            }
+        }
+        record.extend((let_go.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::LetGo(m.let_go.len + j))));
+        record.extend((cancels.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Cancel(m.cancels.len + j))));
+        let merges = outside_merges.iter().enumerate();
+        record.extend(merges.map(|(j, e)| (e.at, ByAPerson::MergedOutside(m.outside_merges.len + j))));
+        record.extend((reopens.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Reopen(m.reopens.len + j))));
+        count_read(record.len() + engine.len());
+        self.detail.take_record(work, record, engine);
         for (j, f) in filled.iter().enumerate() {
             let at = (f.run, f.round, f.attempt);
             self.detail.fills.entry(at).or_default().push(m.filled.len + j);
@@ -1285,6 +1422,9 @@ impl Tally {
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             filled: ListRead::of(&work.filled, |e| e.at),
             written: ListRead::of(&r.written, |e| e.at),
+            cancels: ListRead::of(&r.cancels, |e| *e),
+            outside_merges: ListRead::of(&r.outside_merges, |e| e.at),
+            reopens: ListRead::of(&r.reopens, |e| *e),
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
@@ -1943,9 +2083,15 @@ pub(crate) fn sent_back_read(work: &Work) -> usize {
 }
 
 /// Where each run's entries are in the lists of the work's records, as [`Tally::detail`] gives them, read from the whole
-/// of the records, each run's line as `line_of` reads it of the cell of the run's first start.
+/// of the records, each run's line as `line_of` reads it of the cell of the run's first start, and each block's source
+/// as `from` reads it; with the entries of the item's record found as a reading of the whole finds them: every write,
+/// pause, letting go, cancel, end outside the engine and reopen by the rule of each, then sorted.
 #[cfg(test)]
-pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<String>) -> Detail {
+pub(crate) fn detail_read(
+    work: &Work,
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    from: &dyn Fn(&decide::BlockId) -> Option<String>,
+) -> Detail {
     let r = &work.records;
     let mut detail = Detail::default();
     let mut cells: BTreeMap<RunId, &CellId> = BTreeMap::new();
@@ -2003,6 +2149,36 @@ pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<Strin
         .chain(r.abandoned.iter().map(|a| (a.at, a.run)))
         .collect();
     detail.take_doings(doings_of(work, &r.halted, &r.finished), &ends);
+    let reopened: BTreeSet<decide::Seq> = r.reopens.iter().copied().collect();
+    let mut record: Vec<(decide::Seq, ByAPerson)> = Vec::new();
+    for (j, written) in r.written.iter().enumerate() {
+        if written_by_the_owner(work, written, from) {
+            record.push((written.at, ByAPerson::Wrote(j)));
+        }
+    }
+    for (j, pause) in r.pauses.iter().enumerate() {
+        if pause_by_a_person(pause, &|at| reopened.contains(&at)) {
+            record.push((pause.at, ByAPerson::Pause(j)));
+        } else if let (true, Some(time)) = (
+            pause.paused && pause.by == decide::Pauser::Engine,
+            work.time_of(pause.at),
+        ) {
+            detail.engine_pauses.push((time.0, pause.at, j));
+        }
+    }
+    record.extend((r.let_go.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::LetGo(j))));
+    record.extend((r.cancels.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Cancel(j))));
+    record.extend((r.outside_merges.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::MergedOutside(j))));
+    record.extend((r.reopens.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Reopen(j))));
+    for (at, by) in record {
+        match work.time_of(at) {
+            Some(time) => detail.record.push((time.0, at, by)),
+            // default: the first fault by its place is kept, as the tally keeps it.
+            None => detail.record_fault = Some(detail.record_fault.map_or(at, |was| was.min(at))),
+        }
+    }
+    detail.record.sort_unstable();
+    detail.engine_pauses.sort_unstable();
     detail
 }
 
@@ -2800,6 +2976,17 @@ mod tests {
         model.to_string()
     }
 
+    /// The source each block of the works the tally's tests build is written from outside by: `words` the owner's
+    /// words, `answers` a cell's questions and the owner's answers; `main` and `plan_words` other sources.
+    fn from_of_block(block: &decide::BlockId) -> Option<String> {
+        match block.as_str() {
+            "words" => Some(flow::WORDS.to_string()),
+            "answers" => Some(flow::ANSWER.to_string()),
+            "main" | "plan_words" => Some("main".to_string()),
+            _ => None,
+        }
+    }
+
     /// A work built one entry at a time, each at the next place and its own moment, a second after the one before.
     #[derive(Default)]
     struct Grown {
@@ -3169,7 +3356,7 @@ mod tests {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
-            &line_of_cell,
+            (&line_of_cell, &from_of_block),
             now,
             &as_named,
         );
@@ -3214,7 +3401,7 @@ mod tests {
         sessions_agree(tally, work, what);
         assert_eq!(
             tally.detail,
-            detail_read(work, &line_of_cell),
+            detail_read(work, &line_of_cell, &from_of_block),
             "where each run's entries are, {what}"
         );
     }
@@ -3433,7 +3620,13 @@ mod tests {
     /// How many entries the tally read as it caught up with the work, on the version `1`.
     fn caught_up(tally: &mut Tally, work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> usize {
         let read = TALLY_READ.with(std::cell::Cell::get);
-        tally.catch_up((Some("1"), work.readings.len()), work, &line_of_cell, now, &as_named);
+        tally.catch_up(
+            (Some("1"), work.readings.len()),
+            work,
+            (&line_of_cell, &from_of_block),
+            now,
+            &as_named,
+        );
         TALLY_READ.with(std::cell::Cell::get) - read
     }
 
@@ -3495,9 +3688,11 @@ mod tests {
         // A list read anew, shorter than read, and one whose last entry read is now at another place.
         grown.work.ran.truncate(2);
         check(&grown, "a list shorter than read");
-        if let Some(last) = grown.work.records.rounds.last_mut() {
-            last.at = decide::Seq(last.at.0 + 100);
-        }
+        grown.work.records.change_in_place(|r| {
+            if let Some(last) = r.rounds.last_mut() {
+                last.at = decide::Seq(last.at.0 + 100);
+            }
+        });
         check(&grown, "a list whose last entry read moved");
     }
 
@@ -3524,12 +3719,14 @@ mod tests {
         };
         let writes = |grown: &mut Grown, run: u64, empty: bool| {
             grown.finish(run, false);
-            let last = (grown.work.records.finished.last_mut()).expect("a run finished");
-            last.writes.push(decide::Write {
-                block: "notes".into(),
-                meaning_unchanged: false,
-                value: None,
-                empty,
+            grown.work.records.change_in_place(|r| {
+                let last = (r.finished.last_mut()).expect("a run finished");
+                last.writes.push(decide::Write {
+                    block: "notes".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty,
+                });
             });
         };
         // Run 1 acts and finishes writing nothing; run 2 only reads; run 3 writes an empty version.
@@ -3644,7 +3841,13 @@ mod tests {
         let caught = |grown: &Grown| {
             let mut tally = Tally::default();
             let now = |cell: &CellId| Some(cell.clone());
-            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            tally.catch_up(
+                (Some("1"), 0),
+                &grown.work,
+                (&line_of_cell, &from_of_block),
+                &now,
+                &as_named,
+            );
             tally.took().map(|_| ()).map_err(str::to_string)
         };
         let begun = || {
@@ -3705,10 +3908,22 @@ mod tests {
                 round(&mut grown, run);
                 grown.ping("engineer", 0, spent_of(10, Some(2_600)));
             }
-            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            tally.catch_up(
+                (Some("1"), 0),
+                &grown.work,
+                (&line_of_cell, &from_of_block),
+                &now,
+                &as_named,
+            );
             round(&mut grown, rounds + 1);
             let before = TALLY_READ.with(std::cell::Cell::get);
-            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            tally.catch_up(
+                (Some("1"), 0),
+                &grown.work,
+                (&line_of_cell, &from_of_block),
+                &now,
+                &as_named,
+            );
             let read = TALLY_READ.with(std::cell::Cell::get) - before;
             assert_eq!(tally.samples().len() as u64, rounds + 1);
             read
@@ -3720,5 +3935,307 @@ mod tests {
             "a start, a round, a try and a return as it catches up; the measures, the try and the context before it as \
              the round is worked out"
         );
+    }
+
+    impl Grown {
+        /// The block written by a person or from outside the work, holding nothing where `empty` says: a clear.
+        fn wrote_empty(&mut self, block: &str, by: decide::Outsider, empty: bool) {
+            let at = self.next();
+            self.work.records.push_written(decide::Written {
+                block: block.into(),
+                by,
+                matters: true,
+                value: None,
+                empty,
+                said_to: None,
+                at,
+            });
+        }
+
+        /// A question asked by the run, or by the engine where `engine` says, then the version of the cell's questions
+        /// written from outside the work in the same act.
+        fn asked(&mut self, run: u64, engine: bool) {
+            let at = self.next();
+            self.work.records.push_questions(decide::Questioned {
+                name: "scope".to_string(),
+                cell: CellId::from("plan"),
+                run: RunId(run),
+                engine,
+                waits: false,
+                withdrawn: false,
+                at,
+            });
+            self.written_in_step("answers");
+        }
+
+        /// The owner's answer, then the version of the cell's questions written from outside the work in the same act.
+        fn answered(&mut self) {
+            let version = (self.work.records.questions.last()).map_or(decide::Seq(1), |asked| asked.at);
+            let at = self.next();
+            self.work.records.push_answers(decide::Answered {
+                question: "scope".to_string(),
+                version,
+                option: 1,
+                why: None,
+                at,
+            });
+            self.written_in_step("answers");
+        }
+
+        /// A write of the block from outside the work at the next place, in the moment of the place before it.
+        fn written_in_step(&mut self, block: &str) {
+            let at = self.in_step();
+            self.work.records.push_written(decide::Written {
+                block: block.into(),
+                by: decide::Outsider::Outside,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+        }
+
+        /// The work paused, or let on, by a person or by the engine.
+        fn paused(&mut self, paused: bool, by: decide::Pauser) {
+            let at = self.next();
+            self.work.records.push_pauses(decide::Pause {
+                paused,
+                at,
+                by,
+                why: paused.then(|| "it waits".to_string()),
+                waits_for: Vec::new(),
+                batch: None,
+            });
+        }
+
+        /// The work reopened, with the pause the reopen makes in the moment of it, one place after it.
+        fn reopened(&mut self) {
+            let at = self.next();
+            self.work.records.push_reopens(at);
+            let pause = self.in_step();
+            self.work.records.push_pauses(decide::Pause {
+                paused: true,
+                at: pause,
+                by: decide::Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+            });
+        }
+
+        /// The work cancelled.
+        fn cancelled(&mut self) {
+            let at = self.next();
+            self.work.records.push_cancels(at);
+        }
+
+        /// The work ended as merged outside the engine.
+        fn merged_outside(&mut self) {
+            let at = self.next();
+            self.work
+                .records
+                .push_outside_merges(decide::OutsideMerge { at, pull: 7, why: None });
+        }
+
+        /// A person's write at the next place, in a moment whose time is `time`: of a clock that went back where it is
+        /// before the times of the moments before it.
+        fn wrote_at_time(&mut self, block: &str, time: u64) {
+            self.place += 1;
+            let at = decide::Seq(self.place);
+            self.work.moments.push(work::Moment {
+                from: at,
+                at: work::Time(time),
+                launch: None,
+            });
+            self.work.records.push_written(decide::Written {
+                block: block.into(),
+                by: decide::Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+        }
+    }
+
+    /// Catches the tally up with the work on the version of the flow named `version`, each block's source as `from`
+    /// reads it, and holds where each run's entries are, and the item's record with them, to the reading of the whole.
+    fn record_agrees(
+        tally: &mut Tally,
+        work: &Work,
+        version: &str,
+        from: &dyn Fn(&decide::BlockId) -> Option<String>,
+        what: &str,
+    ) {
+        let now = |cell: &CellId| Some(cell.clone());
+        tally.catch_up(
+            (Some(version), work.readings.len()),
+            work,
+            (&line_of_cell, from),
+            &now,
+            &as_named,
+        );
+        assert_eq!(
+            tally.detail,
+            detail_read(work, &line_of_cell, from),
+            "the item's record, {what}"
+        );
+    }
+
+    /// The steps of a work whose item's record holds every kind of entry, each step with the entries of the record the
+    /// rule of who did it gives (`by_a_person`), and the engine's pauses, it adds: a person's write and a clear by the
+    /// owner; the owner's words; a write from outside that is no one's; a question of a run and of the engine, each
+    /// answered by no one's version, and the owner's answer; a pause by a person, a letting on and a pause by the
+    /// engine; a cell let go on; a cancel; a reopen with its own pause, which is the reopen's; an end outside the
+    /// engine; and a person's write in a moment the clock went back to.
+    fn record_steps() -> Vec<(Step, usize, usize)> {
+        let step = |f: fn(&mut Grown)| -> Step { Box::new(f) };
+        vec![
+            (step(|g| g.wrote("request", decide::Outsider::Person)), 1, 0),
+            (step(|g| g.wrote_empty("request", decide::Outsider::Person, true)), 1, 0),
+            (step(|g| g.wrote("words", decide::Outsider::Outside)), 1, 0),
+            (step(|g| g.wrote("main", decide::Outsider::Outside)), 0, 0),
+            (step(|g| g.start(1, "plan")), 0, 0),
+            (step(|g| g.asked(1, false)), 0, 0),
+            (step(|g| g.answered()), 1, 0),
+            (step(|g| g.asked(1, true)), 0, 0),
+            (step(|g| g.paused(true, decide::Pauser::Person)), 1, 0),
+            (step(|g| g.paused(false, decide::Pauser::Person)), 1, 0),
+            (step(|g| g.paused(true, decide::Pauser::Engine)), 0, 1),
+            (step(|g| g.let_go("plan")), 1, 0),
+            (step(|g| g.cancelled()), 1, 0),
+            (step(|g| g.reopened()), 1, 0),
+            (step(|g| g.paused(false, decide::Pauser::Engine)), 1, 0),
+            (step(|g| g.merged_outside()), 1, 0),
+            (step(|g| g.wrote_at_time("request", 500)), 1, 0),
+        ]
+    }
+
+    // The entries of the item's record and the engine's pauses, caught up after each entry, are those the reading of the
+    // whole finds by the rule of each kind, in the order of their times and then of their places: a person's write and a
+    // clear; the owner's words and the owner's answer from outside, and no write of another source, nor the version of
+    // a run's question or of the engine's own; a pause by a person and a letting on, but the pause a reopen makes; each
+    // let go, cancel, reopen and end outside the engine; the engine's pauses apart; and a write in a moment the clock
+    // went back to, before those of later times. Caught up once, the tally is the same. Fails where a kind is missed or
+    // taken by the wrong rule, or the entries keep the order they were read in.
+    #[test]
+    fn the_items_record_caught_up_after_each_entry_is_the_reading_of_the_whole() {
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        let (mut entries, mut engine) = (0, 0);
+        for (n, (step, record, pauses)) in record_steps().into_iter().enumerate() {
+            step(&mut grown);
+            (entries, engine) = (entries + record, engine + pauses);
+            record_agrees(&mut tally, &grown.work, "1", &from_of_block, &format!("after step {n}"));
+            assert_eq!(
+                (tally.detail.record.len(), tally.detail.engine_pauses.len()),
+                (entries, engine),
+                "the entries of the record and the engine's pauses after step {n}: {:?}",
+                tally.detail.record
+            );
+        }
+        let earliest = (tally.detail.record.first()).map(|(_, at, _)| *at);
+        assert_eq!(
+            earliest,
+            Some(decide::Seq(grown.place)),
+            "the write in a moment the clock went back to stands first, by its time: {:?}",
+            tally.detail.record
+        );
+        assert_eq!(tally.detail.record_fault, None);
+        let mut once = Tally::default();
+        record_agrees(&mut once, &grown.work, "1", &from_of_block, "caught up once");
+        assert_eq!(once.detail, tally.detail, "caught up once and entry by entry");
+    }
+
+    // What starts the tally over starts the item's record over with it: on a version where the block `notes` comes from
+    // the owner's words, the writes of it made before are entries from the first; and records thrown away after a store
+    // refused their step, as a reload reads them, keep none of the step's entries. An entry whose time the records do not
+    // keep is the record's fault. Fails where the record keeps what was read on the version before, or the thrown-away
+    // writes.
+    #[test]
+    fn the_items_record_starts_over_with_the_tally() {
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        grown.wrote("notes", decide::Outsider::Outside);
+        grown.wrote("request", decide::Outsider::Person);
+        record_agrees(&mut tally, &grown.work, "1", &from_of_block, "on the first version");
+        assert_eq!(tally.detail.record.len(), 1, "{:?}", tally.detail.record);
+        let notes_are_words = |block: &decide::BlockId| match block.as_str() {
+            "notes" => Some(flow::WORDS.to_string()),
+            _ => from_of_block(block),
+        };
+        record_agrees(
+            &mut tally,
+            &grown.work,
+            "2",
+            &notes_are_words,
+            "on a version where notes are words",
+        );
+        assert_eq!(tally.detail.record.len(), 2, "{:?}", tally.detail.record);
+        // A step whose save the store refused: its writes are thrown away, as a reload reads the records again.
+        let kept = grown.work.clone();
+        grown.wrote("request", decide::Outsider::Person);
+        record_agrees(&mut tally, &grown.work, "2", &notes_are_words, "with the step");
+        assert_eq!(tally.detail.record.len(), 3);
+        record_agrees(&mut tally, &kept, "2", &notes_are_words, "the step thrown away");
+        assert_eq!(tally.detail.record.len(), 2, "{:?}", tally.detail.record);
+        // An entry before the first moment has no time.
+        let mut untimed = Grown::default();
+        untimed.place += 1;
+        untimed.work.records.push_cancels(decide::Seq(untimed.place));
+        untimed.wrote("request", decide::Outsider::Person);
+        let mut tally = Tally::default();
+        record_agrees(
+            &mut tally,
+            &untimed.work,
+            "1",
+            &from_of_block,
+            "with an entry of no time",
+        );
+        assert_eq!(tally.detail.record_fault, Some(decide::Seq(1)));
+    }
+
+    // One more entry of the item's record reads that entry and no others, however long the record: fails where the
+    // catch-up reads the writes, the pauses or any list of the record again, or sorts what it kept.
+    #[test]
+    fn one_more_entry_of_the_record_reads_as_many_entries_on_a_long_record_as_on_a_short_one() {
+        let read_for_one_more = |entries: usize| {
+            let mut grown = Grown::default();
+            let mut tally = Tally::default();
+            let now = |cell: &CellId| Some(cell.clone());
+            for n in 0..entries {
+                match n % 10 {
+                    0 => grown.paused(true, decide::Pauser::Engine),
+                    5 => grown.paused(n % 20 == 5, decide::Pauser::Person),
+                    _ => grown.wrote("request", decide::Outsider::Person),
+                }
+            }
+            tally.catch_up(
+                (Some("1"), 0),
+                &grown.work,
+                (&line_of_cell, &from_of_block),
+                &now,
+                &as_named,
+            );
+            grown.wrote("request", decide::Outsider::Person);
+            let before = TALLY_READ.with(std::cell::Cell::get);
+            tally.catch_up(
+                (Some("1"), 0),
+                &grown.work,
+                (&line_of_cell, &from_of_block),
+                &now,
+                &as_named,
+            );
+            let read = TALLY_READ.with(std::cell::Cell::get) - before;
+            assert_eq!(
+                tally.detail.record.len() + tally.detail.engine_pauses.len(),
+                entries + 1
+            );
+            read
+        };
+        assert_eq!(read_for_one_more(50), read_for_one_more(5_000));
+        assert_eq!(read_for_one_more(50), 1, "the one write");
     }
 }

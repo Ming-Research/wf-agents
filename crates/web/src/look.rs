@@ -68,8 +68,9 @@ impl Looking {
 /// A view as a request names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
-    /// The item of this number, whole, or one of its parts from a byte of it on.
-    Item { item: u64, part: Option<(String, usize)> },
+    /// The item of this number, whole, or one of its parts from a byte of it on, the course read before a time where
+    /// one is asked.
+    Item { item: u64, part: Option<item::Asked> },
     /// The tree of the asking work's project, or the tree under the item of this number.
     Items { under: Option<u64> },
     /// A version of a block of an item, the latest where none is named, from a byte of it on.
@@ -236,7 +237,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         more => return Err(said.text("two_views", &[("views", &ticked(more))])),
     };
     let takes: &[&str] = match name {
-        "item" => &["part", "from"],
+        "item" => &["part", "from", "before"],
         "text" => &["block", "version", "from"],
         "recent" => &["to"],
         "search" => &["ended", "project"],
@@ -275,18 +276,31 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         _ => whole(name)?.unwrap_or_default(),
     };
     match name {
-        "item" => match (named_by("part")?, object.contains_key("from")) {
-            (None, true) => {
+        "item" => match (named_by("part")?, object.contains_key("from"), whole("before")?) {
+            (None, true, _) => {
                 let keys = said.text("from_without_part", &[]);
                 Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
             }
-            (None, false) => Ok(View::Item { item: own, part: None }),
-            (Some(part), _) if !item::PARTS.contains(&part.as_str()) => {
+            (None, false, None) => Ok(View::Item { item: own, part: None }),
+            (Some(part), ..) if !item::PARTS.contains(&part.as_str()) => {
                 Err(said.text("no_part", &[("part", &part), ("parts", &ticked(&item::PARTS))]))
             }
-            (Some(part), _) => Ok(View::Item {
+            // Only the course is read a page at a time before a time.
+            (None, _, Some(_)) => {
+                let keys = said.text("before_not_course", &[]);
+                Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+            }
+            (Some(part), _, Some(_)) if part != "course" => {
+                let keys = said.text("before_not_course", &[]);
+                Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+            }
+            (Some(part), _, before) => Ok(View::Item {
                 item: own,
-                part: Some((part, from("from")?)),
+                part: Some(item::Asked {
+                    name: part,
+                    from: from("from")?,
+                    before,
+                }),
             }),
         },
         "items" => Ok(View::Items {

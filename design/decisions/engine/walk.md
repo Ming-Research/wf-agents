@@ -45,6 +45,11 @@ The deciding code reads the records through an index kept with them, brought up 
 - replaced: Indexing and checking the whole records at each reading was on main; the owner changed it, because a work that never ends would read its whole history at every decision: 88 ms at 64,000 entries, the walk 0.011 ms of it (data: `research/deciding-on-growing-records-measured.md`).
 - replaced: Reading the records as they stood before a place, or with a return's finish added, through a copy of them indexed whole was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
 
+### decision records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index
+A work's records change only by entries added or through one path that empties the kept index; a debug build holds the kept index to one built anew after each catch-up.
+- rejected: an agent proposed holding the kept index to one built anew only after a catch-up, leaving entries changeable in place; the owner rejected it, because an entry changed in place would then go uncaught, a loss the owner saw no need for.
+- rejected: an agent proposed building `decide` optimised in CI to keep the check at every reading; the owner rejected it, because CI must not get slower.
+
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
 A cancelled work, one merged outside the engine or one whose merge landed has ended only once no run of it is open and no round is under way; until then the first two show as moving and take no pause.
 - replaced: Ending a cancelled work at once, the round being stopped finishing after, was on main; the owner changed it, because ended should mean that nothing of the work is running, in the walk, the reading and the release of the workspace alike.

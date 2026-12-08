@@ -33,7 +33,7 @@ use decide::{
     BlockId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, HaltId, Holder, Maker as MakerOf,
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
-use driver::history::Tally;
+use driver::history::{ByAPerson, Tally};
 use driver::{Along, Driver, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
@@ -327,15 +327,6 @@ impl Continues {
             store::Continues::Pull(number) => Continues::Pull { number: *number },
         }
     }
-}
-
-/// An item as it was added, and each change made to it since, in the order they were made: its title, level and
-/// dependencies as they stand are those it was added with, with each change made in turn.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemHistory {
-    pub first: FirstItem,
-    pub changes: Vec<ItemChange>,
 }
 
 /// An item as it was added.
@@ -2982,27 +2973,29 @@ impl Item {
     }
 }
 
-impl ItemHistory {
-    /// What the item was as it was added, and each change made to it since.
-    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> ItemHistory {
+impl FirstItem {
+    /// What the item was as it was added, added by whom `added_by` says.
+    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> FirstItem {
         let first = &item.first;
-        ItemHistory {
-            first: FirstItem {
-                title: first.title.clone(),
-                level: first.level.clone(),
-                depends_on: first.depends_on.iter().map(|on| on.0).collect(),
-                tags: first.tags.clone(),
-                continues: first.continues.as_ref().map(Continues::of),
-                by: added_by,
-            },
-            changes: (item.changes.iter())
-                .map(|change| ItemChange {
-                    time: change.at.0,
-                    why: change.why.clone(),
-                    by: change.by.clone(),
-                    what: ItemChanged::of(&change.what),
-                })
-                .collect(),
+        FirstItem {
+            title: first.title.clone(),
+            level: first.level.clone(),
+            depends_on: first.depends_on.iter().map(|on| on.0).collect(),
+            tags: first.tags.clone(),
+            continues: first.continues.as_ref().map(Continues::of),
+            by: added_by,
+        }
+    }
+}
+
+impl ItemChange {
+    /// A change the store keeps of an item, as the pages read it.
+    pub fn of(change: &store::Change) -> ItemChange {
+        ItemChange {
+            time: change.at.0,
+            why: change.why.clone(),
+            by: change.by.clone(),
+            what: ItemChanged::of(&change.what),
         }
     }
 }
@@ -4429,7 +4422,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            record: crate::record::Record::of(kept, &view.blocks)?.count() as u64,
+            record: crate::record::Record::of(kept, tally)?.count() as u64,
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -5370,62 +5363,19 @@ impl Step {
     }
 }
 
-/// A step a person did to a work, before it is worked out: what its item's record holds of the work.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ByAPerson {
-    /// The place of the entry it is made of.
-    pub(crate) at: Seq,
-    entry: Entry,
-}
-
-impl ByAPerson {
-    /// When it was made.
-    pub(crate) fn time(self, work: &Work) -> Result<u64, Broken> {
-        time(work, self.at)
-    }
-
-    /// The step it is, worked out.
-    pub(crate) fn step(self, kept: Kept<'_>, blocks: &Versions) -> Result<Step, Broken> {
-        step_of(kept, &written_among(kept, blocks), self.entry, &mut BTreeMap::new())
-    }
-}
-
-/// The steps a person did to the work, in the order of their places, before they are worked out: each pause a person
-/// made, but the one a reopen makes in the moment of it, which is the reopen's; each letting on, which only a person
-/// makes; each text the owner wrote; each cell let go on past its limit; and each cancel, end outside the engine and
-/// reopen. What the engine or the outside did to the work is the work's history's, and no step of its item's record.
-pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPerson>, Broken> {
-    let records = &kept.work.records;
-    let from = |block: &BlockId| kept.from(block).map(str::to_string);
-    let mut found = Vec::new();
-    let version_of_write = written_among(kept, blocks);
-    for (i, written) in records.written.iter().enumerate() {
-        let version = version_of_write(i)?;
-        // Who wrote it is told apart without the run of a cell's, which is no person's write.
-        if context::author_from(&from, records, &written.block, &version) == Author::Owner {
-            found.push(ByAPerson {
-                at: written.at,
-                entry: Entry::Wrote(i),
-            });
-        }
-    }
-    let reopened: BTreeSet<Seq> = records.reopens.iter().copied().collect();
-    for (i, pause) in records.pauses.iter().enumerate() {
-        let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened.contains(&Seq(before)));
-        if !pause.paused || (pause.by == decide::Pauser::Person && !reopening) {
-            found.push(ByAPerson {
-                at: pause.at,
-                entry: Entry::Pause(i),
-            });
-        }
-    }
-    let at = |at: Seq, entry: Entry| ByAPerson { at, entry };
-    found.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| at(let_go.at, Entry::LetGo(i))));
-    found.extend((records.cancels.iter().enumerate()).map(|(i, cancel)| at(*cancel, Entry::Cancel(i))));
-    found.extend((records.outside_merges.iter().enumerate()).map(|(i, merge)| at(merge.at, Entry::MergedOutside(i))));
-    found.extend((records.reopens.iter().enumerate()).map(|(i, reopen)| at(*reopen, Entry::Reopen(i))));
-    found.sort_by_key(|step| step.at);
-    Ok(found)
+/// The step an entry of an item's record that its work holds is ([`ByAPerson`]), worked out from its record: of a
+/// write, from the version of its block `blocks` holds, which holds the versions of the blocks the entries worked out
+/// together write.
+pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson) -> Result<Step, Broken> {
+    let entry = match by {
+        ByAPerson::Wrote(i) => Entry::Wrote(i),
+        ByAPerson::Pause(i) => Entry::Pause(i),
+        ByAPerson::LetGo(i) => Entry::LetGo(i),
+        ByAPerson::Cancel(i) => Entry::Cancel(i),
+        ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
+        ByAPerson::Reopen(i) => Entry::Reopen(i),
+    };
+    step_of(kept, &written_among(kept, blocks), entry, &mut BTreeMap::new())
 }
 
 impl Cause {
@@ -6395,9 +6345,13 @@ pub(crate) mod tests {
     fn tally_of_work(work: &Work) -> Tally {
         let mut tally = Tally::default();
         let by = (None, work.readings.len());
-        tally.catch_up(by, work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        tally.catch_up(
+            by,
+            work,
+            (&|_| None, &|_| None),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
@@ -6406,15 +6360,20 @@ pub(crate) mod tests {
         driver::news::Words::whole(&kept, (kept.on.version(), kept.work.readings.len()))
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line as the
-    /// version the work is on puts it.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
+    /// each block's source as the version the work is on puts them.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
         let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
-        tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        let from = |block: &BlockId| kept.from(block).map(str::to_string);
+        tally.catch_up(
+            by,
+            kept.work,
+            (&line_of, &from),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
@@ -6659,7 +6618,8 @@ pub(crate) mod tests {
         assert_eq!(no_content.0, no_content.1);
         assert!(no_content.0.is_err());
         let never_written = refused(&|work| {
-            work.records.started[0].basis.insert("request".into(), Some(Seq(999)));
+            work.records
+                .change_in_place(|r| r.started[0].basis.insert("request".into(), Some(Seq(999))));
         });
         let words = Err("the work has no version of request at 999".to_string());
         assert_eq!(never_written, (words.clone(), words));
@@ -7036,7 +6996,7 @@ pub(crate) mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
         work.halts.insert(
             HaltId(3),
             HaltOf::Wait {
@@ -7045,13 +7005,12 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "never held");
-        work.records.held = vec![Held {
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(4),
             obstacle: Why::Fault,
-        }]
-        .into();
+        }]);
         assert_eq!(
             held_call(&work, HaltId(2)),
             Ok(Some(HeldCall {
@@ -7066,7 +7025,7 @@ pub(crate) mod tests {
         });
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "its wait has its result");
         // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
-        work.records.done.pop();
+        work.records.change_in_place(|r| r.done.pop());
         work.halts.remove(&HaltId(3));
         let broken = held_call(&work, HaltId(2)).expect_err("the wait of the hold is not kept");
         assert!(
@@ -7724,7 +7683,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -8080,8 +8039,7 @@ pub(crate) mod tests {
                 let at = grow.next();
                 grow.work
                     .records
-                    .outside_merges
-                    .push(decide::OutsideMerge { at, pull: n, why: None });
+                    .push_outside_merges(decide::OutsideMerge { at, pull: n, why: None });
             }
         }
         grow.work
@@ -8124,7 +8082,7 @@ pub(crate) mod tests {
         assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
         // Records not yet read, whose index is built anew from them.
         let mut unordered = varied_work(120);
-        unordered.records.cancels.swap(0, 1);
+        unordered.records.change_in_place(|r| r.cancels.swap(0, 1));
         assert!(!unordered.records.orderly(), "cancels out of order are not read back");
     }
 
@@ -8245,14 +8203,12 @@ pub(crate) mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started = vec![started(1, 1), started(2, 5)].into();
-        work.records.rounds = [(1, 2), (2, 6), (2, 7)]
-            .into_iter()
-            .map(|(run, at)| Round {
+        work.records.extend_started([started(1, 1), started(2, 5)]);
+        work.records
+            .extend_rounds([(1, 2), (2, 6), (2, 7)].into_iter().map(|(run, at)| Round {
                 run: RunId(run),
                 at: Seq(at),
-            })
-            .collect();
+            }));
         for round in [(1, 1), (2, 1), (2, 2)] {
             work.given.insert((RunId(round.0), round.1), GivenOf::Task);
         }
@@ -8547,7 +8503,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -10586,7 +10542,7 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -10712,11 +10668,13 @@ pub(crate) mod tests {
         // The ninth answer, the last, holds something and no words of the owner's come after it.
         let mut work = spoken_work(9);
         // Each run started from the owner's words before it, and the item is followed from the start.
-        for started in work.records.started.iter_mut() {
-            started.basis = BTreeMap::from([("write_words".into(), Some(Seq(started.at.0 - 1)))]);
-        }
+        work.records.change_in_place(|lists| {
+            for started in lists.started.iter_mut() {
+                started.basis = BTreeMap::from([("write_words".into(), Some(Seq(started.at.0 - 1)))]);
+            }
+        });
         let at = work.tick();
-        work.records.follows.push(decide::Follow {
+        work.records.push_follows(decide::Follow {
             at,
             followed: true,
             cause: decide::FollowCause::Asked { why: None },
@@ -10727,7 +10685,7 @@ pub(crate) mod tests {
             block: "write_words".into(),
             at: Seq(4),
         };
-        work.records.read_marks.push(decide::ReadMark {
+        work.records.push_read_marks(decide::ReadMark {
             at,
             of: marked,
             read: false,

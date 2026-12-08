@@ -74,10 +74,10 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             by: None,
         })
         .collect();
-    assert_eq!(second.changes, kept);
+    assert_eq!(second.changes(), kept);
     // An item may come to depend on one added after it.
     assert_eq!(items[0].depends_on, [ItemNumber(3)]);
-    assert_eq!(items[2].changes, vec![]);
+    assert!(items[2].changes().is_empty());
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn a_merge_outside_the_engine_keeps_its_pull_request_and_its_reason_and_is_no_ca
     assert_eq!(loaded, d.work);
     // The same merge said to be of another pull request is not what the store holds.
     let mut other = d.work.clone();
-    other.records.outside_merges[0].pull = 560;
+    other.records.change_in_place(|r| r.outside_merges[0].pull = 560);
     assert!(matches!(
         store.save(work, &other),
         Err(Fault::Diverged {
@@ -267,7 +267,7 @@ fn a_file_before_each_change_of_an_item_was_kept_keeps_each_level_change_as_a_ch
     assert_eq!(items[0].level.as_deref(), Some("3"));
     assert_eq!(items[0].tags, Vec::<String>::new());
     assert_eq!(
-        items[0].changes,
+        items[0].changes(),
         [
             Change {
                 at: Time(6),
@@ -319,7 +319,7 @@ fn a_file_before_the_observations_of_the_returns_were_kept_keeps_its_cancel_its_
     assert_eq!(done(&db.path), all_migrations());
     let items = store.items().expect("the items are read");
     assert_eq!(items[0].title, "renamed");
-    assert_eq!(items[0].changes[0].why, None);
+    assert_eq!(items[0].changes()[0].why, None);
     let work = store.load(WorkNumber(1)).expect("the work loads");
     assert_eq!(work.records.cancels, [Seq(1)]);
     assert_eq!(work.records.releases, [Seq(2)]);
@@ -356,7 +356,7 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
         assert_eq!(item.first.continues, None, "what it was added as is kept");
     }
     let item = &store.items().unwrap()[0];
-    let kept: Vec<(ItemChange, Option<String>)> = (item.changes.iter())
+    let kept: Vec<(ItemChange, Option<String>)> = (item.changes().iter())
         .map(|change| (change.what.clone(), change.why.clone()))
         .collect();
     assert_eq!(
@@ -373,4 +373,49 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
             (ItemChange::Continues(None), Some("why 40".to_string())),
         ]
     );
+}
+
+// The changes of an item are read in the order of their times, and of one time in the order they were made, each by
+// its position among the changes as made, which its number is counted from: changes made at times out of their order,
+// as a clock set back makes them, are put in their places as each is made, and an item read from the store has them so
+// too. Fails where the order of the times is the order they were made in, or a change's position moves.
+#[test]
+fn the_changes_of_an_item_are_read_by_their_times_whatever_order_they_were_made_in() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let nothing = Work::default();
+    store
+        .add(
+            &first("only", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
+        .unwrap();
+    for (title, at) in [("a", 50), ("b", 30), ("c", 50), ("d", 40), ("e", 60)] {
+        let change = ItemChange::Title(title.to_string());
+        store
+            .change(Time(at), None, &[(ItemNumber(1), change)], &[], None)
+            .expect("the change is kept");
+    }
+    let item = &store.items().unwrap()[0];
+    let made: Vec<&str> = (item.changes().iter())
+        .map(|change| match &change.what {
+            ItemChange::Title(title) => title.as_str(),
+            other => panic!("no such change was made: {other:?}"),
+        })
+        .collect();
+    assert_eq!(made, ["a", "b", "c", "d", "e"], "each by its position as made");
+    assert_eq!(
+        item.changes_by_time(),
+        [1, 3, 0, 2, 4],
+        "b at 30, d at 40, a and c at 50, e at 60"
+    );
+    assert_eq!(item.title, "e", "the item stands as the last change made leaves it");
+    // Made one at a time in memory, as the driver makes them, the item is the one read from the store.
+    let mut held = store::Item::new(item.number, item.added, item.first.clone(), Vec::new());
+    for change in item.changes() {
+        held.changed(change.clone());
+    }
+    assert_eq!(&held, item);
 }

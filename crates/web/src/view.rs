@@ -1441,7 +1441,7 @@ impl What {
 
 #[cfg(test)]
 mod tests {
-    use decide::{Finished, Outsider, Records, RunId, Seq, Started, Write, Written};
+    use decide::{Finished, Lists, Outsider, Records, RunId, Seq, Started, Write, Written};
 
     use super::*;
 
@@ -1474,7 +1474,7 @@ mod tests {
     // or a part is shown, or where the card follows the order of the writes.
     #[test]
     fn a_work_on_no_version_kept_is_outlined_from_its_records_and_the_installed_card() {
-        let records = Records {
+        let records = Records::from(Lists {
             started: vec![
                 started(1, "S1", 3),
                 started(2, "R1", 5),
@@ -1501,8 +1501,8 @@ mod tests {
                 written("main", Outsider::Outside, 2),
             ]
             .into(),
-            ..Records::default()
-        };
+            ..Lists::default()
+        });
         let installed = |card: &[&str]| -> Vec<CardEntry> {
             (card.iter())
                 .map(|&name| CardEntry::named(name).expect("a name of the card"))
@@ -1630,10 +1630,10 @@ mod tests {
             root: false,
             page: BTreeMap::new(),
         };
-        let records = Records {
+        let records = Records::from(Lists {
             started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)].into(),
-            ..Records::default()
-        };
+            ..Lists::default()
+        });
         let came_from =
             |id: &decide::CellId| (id.as_str() == "T2@1").then(|| outlined("T2", "Review", Some("main"), true));
         let view = OutlineView::of(Some(&outline), &[], &records, &came_from);

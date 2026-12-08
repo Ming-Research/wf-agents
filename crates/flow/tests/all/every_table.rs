@@ -491,6 +491,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/look.toml: request (0 lines name it)",
     "agents/tools/look.toml: request.items (0 lines name it)",
     "agents/tools/look.toml: request.items.properties (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.before (0 lines name it)",
     "agents/tools/look.toml: request.items.properties.block (0 lines name it)",
     "agents/tools/look.toml: request.items.properties.ended (0 lines name it)",
     "agents/tools/look.toml: request.items.properties.from (0 lines name it)",

@@ -1221,8 +1221,8 @@ mod tests {
             ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.rounds = vec![round(1, 1), round(2, 2)].into();
-        work.records.returned = vec![returned(2, 3)].into();
+        work.records.extend_rounds([round(1, 1), round(2, 2)]);
+        work.records.extend_returned([returned(2, 3)]);
         assert!(work.under_way(), "the round of run 1 has not ended");
         work.records.push_rounds(round(2, 4));
         work.records.push_returned(returned(1, 5));
@@ -1244,7 +1244,7 @@ mod tests {
             failed: 1,
         };
         work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]).into();
-        work.records.halted = vec![call(3, 7)].into();
+        work.records.extend_halted([call(3, 7)]);
         assert!(!work.under_way(), "a wait for the clock changes nothing");
         work.records.push_halted(call(4, 8));
         assert!(work.under_way(), "the tool has no result");

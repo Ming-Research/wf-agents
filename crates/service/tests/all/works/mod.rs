@@ -1095,22 +1095,24 @@ pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
     let mut left_out = Vec::new();
-    kept.records.pauses = (work.records.pauses.iter())
-        .filter(|pause| {
-            if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
-                letting_on_follows = true;
-                left_out.push(pause.at);
-                false
-            } else if !pause.paused && letting_on_follows {
-                letting_on_follows = false;
-                left_out.push(pause.at);
-                false
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
+    kept.records.change_in_place(|r| {
+        r.pauses = (work.records.pauses.iter())
+            .filter(|pause| {
+                if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
+                    letting_on_follows = true;
+                    left_out.push(pause.at);
+                    false
+                } else if !pause.paused && letting_on_follows {
+                    letting_on_follows = false;
+                    left_out.push(pause.at);
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect()
+    });
     // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
     let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
         .filter_map(|at| {

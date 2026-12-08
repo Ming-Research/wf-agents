@@ -126,7 +126,7 @@ impl Found<'_, '_> {
         // engine writes; for each pause and letting on, each text a person wrote, each cancel, reopen and end as merged
         // outside the engine.
         let mut reasons: Vec<(Option<u64>, String)> = Vec::new();
-        for change in &kept.item.changes {
+        for change in kept.item.changes() {
             if let Some(why) = &change.why
                 && why != driver::ADDED_UNDER
             {

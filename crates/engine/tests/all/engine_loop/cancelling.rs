@@ -92,8 +92,10 @@ fn what_a_stopped_round_returns_and_a_withdrawn_calls_result_change_nothing_but_
     w.done(call);
     let mut after = w.work.clone();
     // What changed is the round's end and the call's result, and nothing else.
-    assert_eq!(after.records.returned.pop().map(|r| r.run), Some(again));
-    assert_eq!(after.records.done.pop().map(|d| d.halt), Some(call));
+    let returned = after.records.change_in_place(|r| r.returned.pop());
+    assert_eq!(returned.map(|r| r.run), Some(again));
+    let done = after.records.change_in_place(|r| r.done.pop());
+    assert_eq!(done.map(|d| d.halt), Some(call));
     assert!(after.results.remove(&call).is_some());
     // And when each was taken, and what the stopped round took.
     assert_eq!(after.moments.len(), before.moments.len() + 2);
