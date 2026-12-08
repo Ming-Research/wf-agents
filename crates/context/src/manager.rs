@@ -402,7 +402,9 @@ fn entered(
     }
     // The results the run's rounds are given, and why what its earlier rounds returned was sent back, that the session
     // lacks; the round's own reasons are always sent.
-    let mut results: Vec<HaltId> = Vec::new();
+    let results: Vec<HaltId> = (given_results(work, run, number).into_iter())
+        .filter(|call| !held.results.contains(call))
+        .collect();
     let mut sent_back: Vec<usize> = Vec::new();
     // Each version given as written over, by its block and place.
     let mut over: Vec<(BlockId, Seq)> = Vec::new();
@@ -415,13 +417,6 @@ fn entered(
             work.given.get(&(run, k)).filter(|_| !failed)
         };
         match given {
-            Some(Given::Results(calls)) => {
-                for call in calls {
-                    if !results.contains(call) && !held.results.contains(call) {
-                        results.push(*call);
-                    }
-                }
-            }
             Some(Given::SentBack(unmet)) if k == number || !held.sent_back.contains(&k) => {
                 sent_back.push(k);
                 let round = (k < number).then_some(k);
@@ -536,6 +531,105 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         by: by(flow, records, block, &of),
     };
     Ok(message::whole_version(flow, words, block, &version))
+}
+
+/// The calls whose results the rounds of the run up to the one of this number are given, in the order they are given,
+/// each once: those each round was given, but a round that failed, which the next gives again; and those of the round
+/// itself. The round is sent those its session lacks ([`enter`]).
+fn given_results(work: &Work, run: RunId, number: usize) -> Vec<HaltId> {
+    let mut results: Vec<HaltId> = Vec::new();
+    for k in 1..=number {
+        let given = if k == number {
+            work.given.get(&(run, k))
+        } else {
+            // A round that failed is given again by the next, which tells what it was given.
+            let failed = matches!(work.back.get(&(run, k)).map(|b| &**b), Some(Back::Failed { .. }));
+            work.given.get(&(run, k)).filter(|_| !failed)
+        };
+        if let Some(Given::Results(calls)) = given {
+            for call in calls {
+                if !results.contains(call) {
+                    results.push(*call);
+                }
+            }
+        }
+    }
+    results
+}
+
+/// What the carrier works out for the round of this number of the run before it is entered ([`Carried`]), so that it
+/// works out nothing that neither entry reads, the one going on in the session nor the one anew.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// The calls whose results the run's rounds are given, of which each entry is sent those its session lacks: what
+    /// the carrier gives as each result ([`Carried::results`]).
+    pub calls: Vec<HaltId>,
+    /// Of each datum the carrier compares itself that the cell is given its latest and its last version of, the version
+    /// the cell last worked from, earlier than the latest: what changed from it to the latest is what the carrier says
+    /// ([`Carried::changes`]).
+    pub since: BTreeMap<BlockId, Seq>,
+    /// Of each block of test results the cell is given (`holds_test_results`), each version a round of it may be given
+    /// whole or compared from: those the kind it is given in picks, the latest, and the one the cell last worked from.
+    /// What the carrier gives as each, cut, is what [`Carried::given_as`] holds of them.
+    pub versions: BTreeSet<(BlockId, Seq)>,
+}
+
+/// What the carrier works out for the round of this number of the run before it is entered ([`Needs`]), read as the
+/// records stood when the round began, as [`enter`] reads them: the calls the run's rounds are given; and, where the
+/// cell is given a datum the carrier compares itself (`compared`) or a block of test results, what [`enter`] reads of
+/// each such datum, found as it finds it. The versions of the cell's data are read only where it is given such a datum.
+/// None of the second part where the work has no such run.
+pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: &BTreeSet<BlockId>) -> Needs {
+    let mut needs = Needs {
+        calls: given_results(work, run, number),
+        ..Needs::default()
+    };
+    let records = &work.records;
+    let Some(started) = records.started_of(run) else {
+        return needs;
+    };
+    let Some(cell) = flow.cells.iter().find(|c| c.id == started.cell) else {
+        return needs;
+    };
+    let tests = |block: &BlockId| flow.blocks.get(block).is_some_and(|b| b.holds_test_results);
+    let read: Vec<&flow::Given> = (cell.given.iter())
+        .filter(|given| compared.contains(&given.block) || tests(&given.block))
+        .collect();
+    if read.is_empty() {
+        return needs;
+    }
+    // default: a round not yet recorded begins at the next place, as the doc of `start` says.
+    let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
+    let seen = seen_by(flow, records, cell, began);
+    for given in read {
+        let block = &given.block;
+        // default: a datum with no versions is given none.
+        let all = seen.blocks.get(block).map_or(&[][..], Vec::as_slice);
+        let Some(last_of_all) = all.last() else {
+            continue;
+        };
+        let last = last_worked_from(flow, records, cell, block, all, &seen.runs_on, began);
+        // As the round is given it ([`entered`]): of a queue, as far as its run was told of it.
+        let told = records.told(started, block, Some(began));
+        let picked = picks(records, given.kind, all, last, told, began);
+        let latest = match picked.as_deref() {
+            None => last_of_all,
+            Some([.., top]) => *top,
+            Some([]) => continue,
+        };
+        // What changed since the version the cell last worked from is told of a datum given its last and its latest.
+        let since = last.filter(|at| given.kind == InputKind::LastAndLatest && *at < latest.at);
+        if compared.contains(block)
+            && let Some(since) = since
+        {
+            needs.since.insert(block.clone(), since);
+        }
+        if tests(block) {
+            let versions = (picked.iter().flatten().map(|v| v.at)).chain([latest.at]).chain(since);
+            needs.versions.extend(versions.map(|at| (block.clone(), at)));
+        }
+    }
+    needs
 }
 
 /// The item each version names, as the version writes it (`#721`), of the versions the round of this number of the run

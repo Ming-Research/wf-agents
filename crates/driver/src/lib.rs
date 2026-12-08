@@ -7209,6 +7209,49 @@ mod tests {
         );
     }
 
+    // A second work that joins the flow adds its own rounds to the flow's history kept in order, and only those; and
+    // once a work leaves the flow, the history is read anew from the tallies of the works still on it, the lines the
+    // same as those of their values sorted. Fails where the works read before are read again as one joins, or where the
+    // rounds of a work that left still count in the lines.
+    #[test]
+    fn a_work_that_joins_a_flow_adds_its_rounds_to_its_history_and_one_that_leaves_takes_them_back() {
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, first) = endless_work(&mut now);
+        one_measured(&mut driver, &mut now, first);
+        read_in_order(&driver, first);
+        now.0 += 1_000;
+        let new = NewItem {
+            title: "Endless too".to_string(),
+            level: "1".to_string(),
+            project: "small".to_string(),
+            flow: "endless".to_string(),
+            why: Some("A second root of the project.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        let (_, second, _, _) = driver
+            .add(now, new, &work::Actor::Owner)
+            .expect("the second item is added");
+        (driver.happened(now, second, Event::Resumed)).expect("the second work is let on");
+        one_measured(&mut driver, &mut now, second);
+        let values = |driver: &Driver, work: WorkNumber| {
+            let tally = &driver.works[&work].tally;
+            tally.samples().len() + tally.act_rounds().len() + tally.streaks().len()
+        };
+        assert!(values(&driver, second) > 0, "the second work's rounds are history");
+        assert_eq!(
+            read_in_order(&driver, first),
+            values(&driver, second),
+            "a work that joins the flow adds its own rounds alone"
+        );
+        driver.works.remove(&second);
+        assert_eq!(
+            read_in_order(&driver, first),
+            values(&driver, first),
+            "the history is read anew of the works left on the flow"
+        );
+    }
+
     // Read again from the store, as where the store does not take what the driver holds, a work's rounds as the waits
     // read them keep what came back of each failed round as the work read again holds it. Fails where they keep what the
     // work held before it was read again: every such return then in memory twice, for as long as the process runs.
