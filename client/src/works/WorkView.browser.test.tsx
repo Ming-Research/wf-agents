@@ -245,13 +245,13 @@ const frames = async (n = 2) => {
 };
 
 describe("a work's history read a part at a time", () => {
-  /// Draws the work's page of a work of 70 runs, as the view reads it a part at a time, the stream of changes telling
-  /// every part that listens; gives the page drawn, its chart's frame, its row of earlier runs, its runs' rows, how many
-  /// runs the work has, and how to have the work go on a run and say so.
+  /// Draws the work's page of a work of a few runs more than a part holds, as the view reads it a part at a time, the
+  /// stream of changes telling every part that listens; gives the page drawn, its chart's frame, its row of earlier
+  /// runs, its runs' rows, how many runs the work has, and how to have the work go on a run and say so.
   async function drawn() {
     await browserPage.viewport(1280, 600);
     const start = Date.now();
-    const whole = { page: manyRuns(70, start) };
+    const whole = { page: manyRuns(52, start) };
     const listening = new Set<(c: Changed) => void>();
     const read = { latest: 0 };
     const parts: Source = {
@@ -286,11 +286,12 @@ describe("a work's history read a part at a time", () => {
     await expect.poll(row).not.toBeNull();
     // The same work one run on, its runs before alike, and the stream saying it changed.
     const goOn = () => {
-      whole.page = manyRuns(71, start + 30 * 60_000);
+      whole.page = manyRuns(53, start + 30 * 60_000);
       const c: Changed = { works: [900], items: false, copies: false, accounts: false, observations: false };
       listening.forEach((l) => l(c));
     };
     return {
+      host,
       frame: host.querySelector('.frame') as HTMLElement,
       row,
       steps: () => [...host.querySelectorAll<HTMLElement>('tbody tr.step-row')],
@@ -301,7 +302,7 @@ describe("a work's history read a part at a time", () => {
   }
 
   it('reads the runs before those drawn at a press of their row by the keys, leaving the rows in view where they stood', async () => {
-    const { frame, row, steps, all } = await drawn();
+    const { host, frame, row, steps, all } = await drawn();
     // The chart opens at its end; the owner goes to its top, where the row is.
     expect(frame.scrollHeight).toBeGreaterThan(frame.clientHeight);
     frame.scrollTop = 0;
@@ -309,9 +310,11 @@ describe("a work's history read a part at a time", () => {
     const button = row() as HTMLButtonElement;
     // Pointed at, it says what a press reads, in the catalogue's words.
     expect(button.title).toBe(EARLIER_RUNS_WORDS.press(all - 50));
-    // Reached by the keys, it shows its focus in the accent's outline.
-    button.focus();
-    await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+    // Reached by the keys, from what takes the keys before it, it shows its focus in the accent's outline.
+    const keyed = [...host.querySelectorAll<HTMLElement>('button, a[href], input, [tabindex]')].filter(
+      (e) => e.tabIndex >= 0 && !(e as HTMLButtonElement).disabled,
+    );
+    keyed[keyed.indexOf(button) - 1].focus();
     await userEvent.keyboard('{Tab}');
     expect(document.activeElement).toBe(button);
     expect(button.matches(':focus-visible')).toBe(true);

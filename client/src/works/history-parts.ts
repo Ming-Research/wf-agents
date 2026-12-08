@@ -13,7 +13,9 @@ export const PART_RUNS = 50;
 /// its steps each once, in the order of their places, the latest read of a step winning; each block's versions each
 /// once, the latest read of one winning, with what the latest part says the block counts; and what comes before the
 /// oldest part read, with what the rows of every part read read from before it: when each cell ran before its first
-/// run read, as the oldest part with a run of it says, and every call each names.
+/// run read, as the oldest part with a run of it says, and every call each names. It rests on a cell having one open run
+/// at a time, as the walk starts a cell's run only once its run before has ended: a run still open that the latest part
+/// holds at an old place then has no later run of its cell among the parts read, and is its cell's latest run there.
 export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkPage {
   if (before.length === 0) return latest;
   // Oldest first, so that a later read of a step or a version takes the place of an earlier one.
