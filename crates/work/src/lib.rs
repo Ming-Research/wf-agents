@@ -327,11 +327,11 @@ impl Work {
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
         let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
-        debug_assert_eq!(
-            next,
+        debug_assert!(
             // default: as above, a work with no entry has the first place next.
-            decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1)),
-            "the latest entry of the work is the last of one of its lists"
+            decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1)) == next,
+            "the latest entry of the work is the last of one of its lists, and the next place is {}",
+            next.0
         );
         next
     }
