@@ -1020,42 +1020,42 @@ mod tests {
         let mut work = Work::default();
         assert!(!work.merge_may_have_landed(), "no request was sent");
         assert!(work.records.merge_landed().is_none());
-        work.records.merge_sent.push(sent(3, 7));
+        work.records.push_merge_sent(sent(3, 7));
         assert!(work.merge_may_have_landed(), "no answer");
         assert!(work.records.merge_landed().is_none(), "no answer is no landing known");
-        work.records.merge_settled.push(settled(4, 3, false));
+        work.records.push_merge_settled(settled(4, 3, false));
         assert!(!work.merge_may_have_landed(), "answered as not landed");
         // A second request is unanswered: the answer to the first does not count for it.
-        work.records.merge_sent.push(sent(5, 7));
+        work.records.push_merge_sent(sent(5, 7));
         assert!(work.merge_may_have_landed());
-        work.records.merge_settled.push(settled(6, 5, true));
+        work.records.push_merge_settled(settled(6, 5, true));
         assert!(work.merge_may_have_landed(), "answered as landed");
         assert!(work.records.merge_landed().is_some());
         // An earlier request with no answer is in doubt where a later one was answered as not landed, and where it was
         // answered as landed too.
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, false));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, false));
         assert!(work.merge_may_have_landed(), "the first has no answer");
         assert!(work.records.merge_landed().is_none());
-        work.records.merge_settled.push(settled(7, 3, true));
+        work.records.push_merge_settled(settled(7, 3, true));
         assert!(
             work.records.merge_landed().is_some(),
             "the first landed, though the later one is the latest"
         );
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_settled.push(settled(4, 3, false));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, false));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_settled(settled(4, 3, false));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, false));
         assert!(!work.merge_may_have_landed(), "every request is answered as not landed");
         assert!(work.records.merge_landed().is_none());
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, true));
-        work.records.merge_settled.push(settled(7, 3, true));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, true));
+        work.records.push_merge_settled(settled(7, 3, true));
         assert_eq!(
             work.tick(),
             Seq(8),
@@ -1112,14 +1112,14 @@ mod tests {
         use decide::{Cleared, Follow, FollowCause, Reach};
         let mut work = Work::default();
         assert_eq!(work.tick(), Seq(1), "a work with no entry");
-        work.records.follows.push(Follow {
+        work.records.push_follows(Follow {
             at: Seq(4),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
         });
         assert_eq!(work.tick(), Seq(5), "a follow's place");
-        work.records.clears.push(Cleared {
+        work.records.push_clears(Cleared {
             at: Seq(9),
             upto: Seq(8),
             reach: Reach::Everything,
@@ -1227,13 +1227,13 @@ mod tests {
             ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.rounds = vec![round(1, 1), round(2, 2)].into();
-        work.records.returned = vec![returned(2, 3)].into();
+        work.records.extend_rounds([round(1, 1), round(2, 2)]);
+        work.records.extend_returned([returned(2, 3)]);
         assert!(work.under_way(), "the round of run 1 has not ended");
-        work.records.rounds.push(round(2, 4));
-        work.records.returned.push(returned(1, 5));
+        work.records.push_rounds(round(2, 4));
+        work.records.push_returned(returned(1, 5));
         assert!(work.under_way(), "the second round of run 2 has not ended");
-        work.records.returned.push(returned(2, 6));
+        work.records.push_returned(returned(2, 6));
         assert!(!work.under_way(), "every round ended");
         let call = |call, at| Halted {
             halt: HaltId(call),
@@ -1250,11 +1250,11 @@ mod tests {
             failed: 1,
         };
         work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]).into();
-        work.records.halted = vec![call(3, 7)].into();
+        work.records.extend_halted([call(3, 7)]);
         assert!(!work.under_way(), "a wait for the clock changes nothing");
-        work.records.halted.push(call(4, 8));
+        work.records.push_halted(call(4, 8));
         assert!(work.under_way(), "the tool has no result");
-        work.records.done.push(Done {
+        work.records.push_done(Done {
             halt: HaltId(4),
             at: Seq(9),
         });
@@ -1268,7 +1268,7 @@ mod tests {
         let cell = |name: &str| CellId::from(name);
         let mut work = Work::default();
         for (run, name) in [(1, "write"), (2, "merge")] {
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: cell(name),
                 at: Seq(run),
@@ -1277,13 +1277,13 @@ mod tests {
             });
         }
         assert_eq!(work.run_under_way(&cell("merge")), None, "no round has begun");
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(2),
             at: Seq(3),
         });
         assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
         assert_eq!(work.run_under_way(&cell("write")), None, "not this cell's");
-        work.records.returned.push(decide::Returned {
+        work.records.push_returned(decide::Returned {
             run: RunId(2),
             at: Seq(4),
             ended: decide::Ending::CameBack,
@@ -1291,12 +1291,12 @@ mod tests {
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");
         // A second round begun is under way again, until its run is abandoned or finished.
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(2),
             at: Seq(5),
         });
         assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
-        work.records.abandoned.push(decide::Abandoned {
+        work.records.push_abandoned(decide::Abandoned {
             run: RunId(2),
             at: Seq(6),
             guarded: false,

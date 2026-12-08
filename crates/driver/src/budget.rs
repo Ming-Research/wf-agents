@@ -89,8 +89,8 @@ mod tests {
         let mut work = Work::default();
         let run = RunId(1);
         for (number, (at, usd)) in rounds.iter().enumerate() {
-            work.records.rounds.push(Round { run, at: Seq(at - 1) });
-            work.records.returned.push(Returned {
+            work.records.push_rounds(Round { run, at: Seq(at - 1) });
+            work.records.push_returned(Returned {
                 run,
                 at: Seq(*at),
                 ended: decide::Ending::CameBack,
@@ -106,7 +106,7 @@ mod tests {
             work.spent.insert((run, number + 1), spent);
         }
         for (at, by, paused) in pauses {
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: *paused,
                 at: Seq(*at),
                 by: *by,
@@ -202,7 +202,7 @@ mod tests {
             1_700_000,
             "paused for the budget, it is allowed fifty cents more"
         );
-        batch.records.pauses[0].batch = Some(1);
+        batch.records.change_in_place(|r| r.pauses[0].batch = Some(1));
         assert_eq!(BUDGET.bar(&batch), 1_000_000);
     }
 
@@ -220,9 +220,9 @@ mod tests {
             waits_for: Vec::new(),
             batch: None,
         };
-        work.records.rounds.push(Round { run, at: Seq(1) });
-        work.records.pauses.push(pause(true, 2, Pauser::Engine));
-        work.records.returned.push(Returned {
+        work.records.push_rounds(Round { run, at: Seq(1) });
+        work.records.push_pauses(pause(true, 2, Pauser::Engine));
+        work.records.push_returned(Returned {
             run,
             at: Seq(3),
             ended: decide::Ending::CameBack,
@@ -239,7 +239,7 @@ mod tests {
             },
         );
         assert_eq!(BUDGET.bar(&work), 1_000_000, "its pause holding");
-        work.records.pauses.push(pause(false, 4, Pauser::Person));
+        work.records.push_pauses(pause(false, 4, Pauser::Person));
         assert_eq!(BUDGET.bar(&work), 1_700_000, "$1.20 spent, and fifty cents more");
     }
 

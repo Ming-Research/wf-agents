@@ -204,7 +204,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
                 return Err(Refused::NotInstalled);
             }
             let at = work.tick();
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run,
                 at,
                 ended: ending,
@@ -509,7 +509,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let at = work.tick();
             let empty = decide::holds_nothing(value.as_deref(), &content);
             work.contents.insert((block.clone(), at), content.into());
-            work.records.written.push(Written {
+            work.records.push_written(Written {
                 block,
                 by,
                 matters,
@@ -546,7 +546,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 return Ok(());
             }
             let at = work.tick();
-            work.records.put_in.push(PutIn {
+            work.records.push_put_in(PutIn {
                 run,
                 block,
                 version,
@@ -568,7 +568,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 return Err(Refused::NotAtItsLimit(cell));
             }
             let at = work.tick();
-            work.records.let_go.push(LetGo { cell, at });
+            work.records.push_let_go(LetGo { cell, at });
         }
         Event::Cancelled { why } => {
             if work.records.merged_outside().is_some() {
@@ -576,7 +576,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
             if work.records.cancelled().is_none() {
                 let at = work.tick();
-                work.records.cancels.push(at);
+                work.records.push_cancels(at);
                 if let Some(why) = why {
                     work.why_cancelled.insert(at, why);
                 }
@@ -593,7 +593,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 return Err(Refused::AlreadyStopped);
             }
             let at = work.tick();
-            work.records.outside_merges.push(OutsideMerge { at, pull, why });
+            work.records.push_outside_merges(OutsideMerge { at, pull, why });
         }
         Event::Reopened { why } => {
             if work.records.cancelled().is_none() {
@@ -601,10 +601,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
             // Reopened, the work is paused by the owner, as a work added is: nothing of it begins until it is let on.
             let at = work.tick();
-            work.records.reopens.push(at);
+            work.records.push_reopens(at);
             work.why_reopened.insert(at, why);
             let at = work.tick();
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: true,
                 at,
                 by: Pauser::Person,
@@ -650,7 +650,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // took is kept.
             let kept = open(work, run);
             let at = work.tick();
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run,
                 at,
                 ended: Ending::CameBack,
@@ -708,7 +708,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // answers a note. Of a run that was abandoned it is dropped, as what came back is.
             let kept = open(work, run);
             let at = work.tick();
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run,
                 at,
                 ended: match failure {
@@ -739,7 +739,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     .filter(|p| *p != Pausing::GuardedAgain || !decide::guard_abandons(&flow.flow, &work.records, run));
                 if let Some(pausing) = pausing {
                     let at = work.tick();
-                    work.records.pauses.push(Pause {
+                    work.records.push_pauses(Pause {
                         paused: true,
                         at,
                         by: Pauser::Engine,
@@ -835,7 +835,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return Err(Refused::HasEnded(end));
             }
             let at = work.tick();
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: true,
                 at,
                 by,
@@ -854,7 +854,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                     true => (FollowCause::Added, None),
                     false => (FollowCause::Asked { why }, Some(at)),
                 };
-                work.records.follows.push(Follow {
+                work.records.push_follows(Follow {
                     at,
                     followed: true,
                     cause,
@@ -865,7 +865,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         Event::Unfollowed { why } => {
             if work.records.followed() {
                 let at = work.tick();
-                work.records.follows.push(Follow {
+                work.records.push_follows(Follow {
                     at,
                     followed: false,
                     cause: FollowCause::Asked { why },
@@ -880,7 +880,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // What was cleared already is not cleared again.
             if work.records.clears.iter().all(|c| c.upto < upto) {
                 let at = work.tick();
-                work.records.clears.push(Cleared {
+                work.records.push_clears(Cleared {
                     at,
                     upto,
                     reach: Reach::Sections,
@@ -902,7 +902,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // A message that stands as the mark says is not marked again.
             if work::conversation::is_read(work, &of) != read {
                 let at = work.tick();
-                work.records.read_marks.push(ReadMark { at, of, read });
+                work.records.push_read_marks(ReadMark { at, of, read });
             }
         }
         Event::Talked { who, after, text } => {
@@ -936,7 +936,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return Err(Refused::HasEnded(end));
             }
             let at = work.tick();
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: false,
                 at,
                 by: Pauser::Person,
@@ -955,7 +955,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // The call of a run that was abandoned has its result too: that it was withdrawn, or what came back
             // before it could be.
             let at = work.tick();
-            work.records.done.push(Done { halt, at });
+            work.records.push_done(Done { halt, at });
             work.results.insert(halt, result.into());
         }
         // Taken as the same result would be, and marked as one whose text the work's records keep.
@@ -1103,7 +1103,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::MergeSent { pull, checked } => {
             let at = work.tick();
-            work.records.merge_sent.push(MergeSent { at, pull, checked });
+            work.records.push_merge_sent(MergeSent { at, pull, checked });
         }
         Event::MergeSettled { pull, checked, landed } => {
             // The latest request for this pull request that has no answer and asked to merge the commit is the one
@@ -1115,7 +1115,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 .map(|m| m.at);
             if let Some(sent) = unanswered {
                 let at = work.tick();
-                work.records.merge_settled.push(MergeSettled { at, sent, landed });
+                work.records.push_merge_settled(MergeSettled { at, sent, landed });
             }
         }
         Event::MergesNotLanded { pull } => {
@@ -1127,7 +1127,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 .collect();
             for sent in unanswered {
                 let at = work.tick();
-                work.records.merge_settled.push(MergeSettled {
+                work.records.push_merge_settled(MergeSettled {
                     at,
                     sent,
                     landed: false,
@@ -1177,7 +1177,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return reopened_since(work);
             }
             let at = work.tick();
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: true,
                 at,
                 by: Pauser::Engine,
@@ -1195,7 +1195,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return reopened_since(work);
             }
             let at = work.tick();
-            work.records.releases.push(at);
+            work.records.push_releases(at);
         }
         _ => return Err(Refused::NotInstalled),
     }
@@ -1257,7 +1257,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
             Decision::Run { cell, because, basis } => {
                 let run = RunId(work.name());
                 let at = work.tick();
-                work.records.started.push(Started {
+                work.records.push_started(Started {
                     run,
                     cell,
                     at,
@@ -1282,7 +1282,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));
                 let at = work.tick();
                 let guarded = matches!(because, Abandoning::Guarded);
-                work.records.abandoned.push(Abandoned { run, at, guarded });
+                work.records.push_abandoned(Abandoned { run, at, guarded });
                 continue;
             }
             Decision::Fault(_)
@@ -1408,10 +1408,10 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         Step::Rest { .. } | Step::UnderWay | Step::Held => return Ok(false),
     };
     let at = work.tick();
-    work.records.rounds.push(Round { run, at });
+    work.records.push_rounds(Round { run, at });
     for (block, version) in written_over {
         let at = work.tick();
-        work.records.put_in.push(PutIn {
+        work.records.push_put_in(PutIn {
             run,
             block,
             version,
@@ -1505,7 +1505,7 @@ fn finish(
     let cell = work.records.started_of(run).map(|s| s.cell.clone());
     let handed_in = !dealt_with.is_empty();
     let written: Vec<BlockId> = writes.iter().map(|w| w.block.clone()).collect();
-    work.records.finished.push(Finished {
+    work.records.push_finished(Finished {
         run,
         at,
         writes,
@@ -1542,7 +1542,7 @@ fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Opti
 fn rest_at(work: &mut Work, run: RunId, on: Option<Who>, what: Halt, effects: &mut Vec<Effect>) -> HaltId {
     let halt = HaltId(work.name());
     let at = work.tick();
-    work.records.halted.push(Halted { halt, run, on, at });
+    work.records.push_halted(Halted { halt, run, on, at });
     work.halts.insert(halt, what.clone());
     effects.push(Effect::Halt { halt, run, what });
     halt
@@ -1578,7 +1578,7 @@ fn hold_call(
     let until = Time(now.0.saturating_add(waiting.ms).max(waiting.not_before.unwrap_or(0)));
     let wait = rest_at(work, of_run, None, Halt::Wait { until, failed: times }, effects);
     let at = work.tick();
-    work.records.held.push(Held {
+    work.records.push_held(Held {
         halt: held,
         wait,
         at,
@@ -2126,14 +2126,14 @@ mod tests {
     /// which the engine waits out: the next step of the run is a wait counted from the end of that round.
     fn failed_round_of(cell: &str) -> Work {
         let mut work = Work::default();
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RUN,
             cell: cell.into(),
             at: Seq(1),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.records.rounds.push(Round { run: RUN, at: Seq(2) });
+        work.records.push_rounds(Round { run: RUN, at: Seq(2) });
         work.back.insert(
             (RUN, 1),
             Back::Failed {
@@ -2214,7 +2214,7 @@ mod tests {
     #[test]
     fn a_run_whose_failed_round_ended_at_no_time_the_work_keeps_is_refused_and_makes_no_wait() {
         let mut work = failed_round_of("write");
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RUN,
             at: Seq(3),
             ended: Ending::CameBack,
@@ -2238,7 +2238,7 @@ mod tests {
     #[test]
     fn a_run_whose_failed_round_has_its_end_and_its_time_makes_its_wait() {
         let mut work = failed_round_of("write");
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RUN,
             at: Seq(3),
             ended: Ending::CameBack,

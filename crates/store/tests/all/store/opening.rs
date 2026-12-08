@@ -256,30 +256,36 @@ fn kept_before() -> Work {
             (*round, spent)
         })
         .collect();
-    for finished in &mut d.work.records.finished {
-        finished.dealt_with = None;
-    }
+    d.work.records.change_in_place(|r| {
+        for finished in r.finished.iter_mut() {
+            finished.dealt_with = None;
+        }
+    });
     d.work
 }
 
 /// A work as a file made before a round kept the line of calls holds it: no return came with a line.
 pub(crate) fn before_the_line_of_calls(work: &mut Work) {
-    for returned in &mut work.records.returned {
-        returned.calls_line = None;
-    }
+    work.records.change_in_place(|r| {
+        for returned in r.returned.iter_mut() {
+            returned.calls_line = None;
+        }
+    });
 }
 
 /// A work as a file made before pauses kept what they wait for holds it: its pauses wait for no item, which no table kept.
 pub(crate) fn before_pauses_waited_for_items(work: &mut Work) {
-    for pause in &mut work.records.pauses {
-        pause.waits_for.clear();
-    }
+    work.records.change_in_place(|r| {
+        for pause in r.pauses.iter_mut() {
+            pause.waits_for.clear();
+        }
+    });
 }
 
 /// A work as a file made before the calls the host could not carry out were kept holds it: no call is held until a wait of the engine's, which
 /// no table kept. The wait itself is a call like any, and stays.
 pub(crate) fn before_held_calls(work: &mut Work) {
-    work.records.held.clear();
+    work.records.change_in_place(|r| r.held.clear());
 }
 
 /// A work as a file made before it was said where a cost is not known holds it: the cost of every round, keep-warm ping and fork is
@@ -314,8 +320,10 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
 /// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
 /// which the flows of these works declare no cell's words block for.
 pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
-    work.records.follows.clear();
-    work.records.clears.clear();
+    work.records.change_in_place(|r| {
+        r.follows.clear();
+        r.clears.clear();
+    });
     work
 }
 
@@ -547,7 +555,9 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     let upto = decide::Seq(d.work.tick().0 - 1);
     d.on(Event::Cleared { upto });
     // A clear kept before had no reach, and reads as reaching everything.
-    d.work.records.clears[0].reach = decide::Reach::Everything;
+    d.work
+        .records
+        .change_in_place(|r| r.clears[0].reach = decide::Reach::Everything);
     let causes: Vec<_> = (d.work.records.follows.iter())
         .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
         .collect();
@@ -576,7 +586,7 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     );
     // The migrated file takes a follow for words said to a cell, and keeps all it had.
     let at = d.work.tick();
-    d.work.records.follows.push(decide::Follow {
+    d.work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Said,
@@ -877,13 +887,16 @@ fn a_file_before_a_run_said_what_its_return_dealt_with_is_migrated_and_its_runs_
     let mut d = Driver::new();
     history(&mut d);
     let mut work = d.work;
-    for finished in &mut work.records.finished {
-        finished.dealt_with = None;
-    }
-    work.records.finished[0].writes[0].meaning_unchanged = true;
-    // Nor were its questions and answers entries of their own, and it kept no pull request.
-    work.records.questions.clear();
-    work.records.answers.clear();
+    work.records.change_in_place(|r| {
+        for finished in r.finished.iter_mut() {
+            finished.dealt_with = None;
+        }
+        r.finished[0].writes[0].meaning_unchanged = true;
+        // Nor were its questions and answers entries of their own.
+        r.questions.clear();
+        r.answers.clear();
+    });
+    // Nor did it keep a pull request.
     work.pulls.clear();
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
@@ -1145,7 +1158,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     };
     let run = loaded.records.returned.last().expect("a return").run;
     let at = loaded.records.next_place();
-    loaded.records.returned.push(decide::Returned {
+    loaded.records.push_returned(decide::Returned {
         run,
         at,
         ended: decide::Ending::Guarded,
@@ -1259,30 +1272,32 @@ fn kept_at_17(inverse: bool) -> Work {
     });
     d.end(hands_in(&[("text", None)]));
     let mut work = d.work;
-    for w in &mut work.records.written {
-        w.empty = match w.block.as_str() {
-            "request" => nothing(true),
-            "main" => {
-                w.said_to = Some(decide::CellId("write".into()));
-                nothing(false)
-            }
-            _ => false,
-        };
-    }
-    let finished = &mut work.records.finished[0];
-    let at = finished.at;
-    finished.writes[0].empty = nothing(false);
-    finished.writes.push(Write {
-        block: "request".into(),
-        meaning_unchanged: true,
-        value: None,
-        empty: nothing(true),
-    });
-    finished.writes.push(Write {
-        block: "verdict".into(),
-        meaning_unchanged: false,
-        value: Some("no".to_string()),
-        empty: false,
+    let at = work.records.change_in_place(|r| {
+        for w in r.written.iter_mut() {
+            w.empty = match w.block.as_str() {
+                "request" => nothing(true),
+                "main" => {
+                    w.said_to = Some(decide::CellId("write".into()));
+                    nothing(false)
+                }
+                _ => false,
+            };
+        }
+        let finished = &mut r.finished[0];
+        finished.writes[0].empty = nothing(false);
+        finished.writes.push(Write {
+            block: "request".into(),
+            meaning_unchanged: true,
+            value: None,
+            empty: nothing(true),
+        });
+        finished.writes.push(Write {
+            block: "verdict".into(),
+            meaning_unchanged: false,
+            value: Some("no".to_string()),
+            empty: false,
+        });
+        finished.at
     });
     work.contents.insert(("text".into(), at), content(false).into());
     work.contents.insert(("request".into(), at), content(true).into());

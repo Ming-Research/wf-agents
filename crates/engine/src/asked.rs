@@ -106,6 +106,40 @@ pub fn number_in(records: &Records, questions: &BlockId, at: Seq) -> Option<u64>
     records.number([questions], Seq(at.0 + 1))
 }
 
+/// Who wrote a version: a run, the owner, or nobody. A round is told the run's line, and the work's page the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Author {
+    Run(RunId),
+    Owner,
+    Nobody,
+}
+
+/// Who wrote the version of a block written from outside the work at the place `at`, where `source` is the source that
+/// writes the block, as the version of the flow the work is on names it: the owner's words ([`flow::WORDS`]) by the
+/// owner; a version of a cell's questions ([`flow::ANSWER`]) by its own record, which the engine writes in the same act,
+/// just before it: an ask by the asking run, an answer by the owner, and the engine's own question by nobody; anything
+/// else by nobody. The latest question and answer before the version are found by halving where the records are in
+/// order ([`Records::asked_and_answered_before`]), so that who wrote one version reads no more of a long history than of
+/// a short one. The one rule of who wrote a version from outside, which the agents' context, the driver's tally and the
+/// pages read alike.
+pub fn outside_author(source: Option<&str>, records: &Records, at: Seq) -> Author {
+    match source {
+        Some(flow::WORDS) => Author::Owner,
+        Some(flow::ANSWER) => {
+            let (asked, answered) = records.asked_and_answered_before(at);
+            match asked {
+                Some(q) if answered.is_none_or(|a| a < q.at) => match q.engine {
+                    true => Author::Nobody,
+                    false => Author::Run(q.run),
+                },
+                _ if answered.is_some() => Author::Owner,
+                _ => Author::Nobody,
+            }
+        }
+        _ => Author::Nobody,
+    }
+}
+
 /// The block among the outputs of the cell of this id that this source of the engine's writes: a cell's own questions
 /// or its own words.
 pub(crate) fn own<'f>(flow: &'f Compiled, cell: &CellId, source: &str) -> Option<&'f BlockId> {
@@ -131,7 +165,7 @@ fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: 
     // records finds it.
     let was = (work.records.latest_asked(question.name())).and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
     let at = work.tick();
-    work.records.questions.push(Questioned {
+    work.records.push_questions(Questioned {
         name: question.name().to_string(),
         cell: cell.clone(),
         run,
@@ -251,7 +285,7 @@ fn write(work: &mut Work, block: &BlockId, content: String, matters: bool) {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
     work.contents.insert((block.clone(), at), content.into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters,
@@ -323,7 +357,7 @@ pub(crate) fn answer(
     };
     let cell = asked.cell.clone();
     let at = work.tick();
-    work.records.answers.push(Answered {
+    work.records.push_answers(Answered {
         question: question.clone(),
         version: place,
         option,
@@ -401,7 +435,7 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
     }
     let at = work.tick();
     work.contents.insert((block.clone(), at), content.into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters: true,

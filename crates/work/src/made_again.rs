@@ -127,7 +127,7 @@ mod tests {
     /// each that has one.
     fn work(held: &[(u64, &str)]) -> Work {
         let mut work = Work::default();
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RunId(2),
             cell: "write".into(),
             at: Seq(5),
@@ -137,7 +137,7 @@ mod tests {
             basis: Default::default(),
         });
         for (halt, at) in [(1, 3), (3, 4)] {
-            work.records.done.push(Done {
+            work.records.push_done(Done {
                 halt: HaltId(halt),
                 at: Seq(at),
             });
@@ -172,7 +172,7 @@ mod tests {
         let open = work(&[(1, "rows"), (3, "a version")]);
         assert_eq!(open.given_for_good(&both()), BTreeSet::<HaltId>::new());
         let mut finished = open.clone();
-        finished.records.finished.push(decide::Finished {
+        finished.records.push_finished(decide::Finished {
             run: RunId(2),
             at: Seq(9),
             writes: Vec::new(),
@@ -183,7 +183,7 @@ mod tests {
         let one = BTreeSet::from([HaltId(1)]);
         assert_eq!(finished.given_for_good(&one), one);
         let mut abandoned = open;
-        abandoned.records.abandoned.push(decide::Abandoned {
+        abandoned.records.push_abandoned(decide::Abandoned {
             run: RunId(2),
             at: Seq(9),
             guarded: false,
@@ -198,9 +198,11 @@ mod tests {
     #[test]
     fn a_call_waits_for_its_answer_until_it_has_one_or_while_an_open_run_lacks_its_text() {
         let mut asked = work(&[]);
-        asked.records.done.retain(|done| done.halt != HaltId(3));
+        asked
+            .records
+            .change_in_place(|r| r.done.retain(|done| done.halt != HaltId(3)));
         for (halt, at) in [(1, 1), (3, 2)] {
-            asked.records.halted.push(decide::Halted {
+            asked.records.push_halted(decide::Halted {
                 halt: HaltId(halt),
                 run: RunId(1),
                 on: None,
@@ -212,7 +214,7 @@ mod tests {
         asked.results.insert(HaltId(1), "rows".into());
         assert!(!asked.waits_for_answer(HaltId(1)), "its text is held");
         asked.results.remove(&HaltId(1));
-        asked.records.abandoned.push(decide::Abandoned {
+        asked.records.push_abandoned(decide::Abandoned {
             run: RunId(2),
             at: Seq(9),
             guarded: false,

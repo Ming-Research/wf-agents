@@ -1624,7 +1624,7 @@ mod tests {
     /// The same, the pause written in this batch where one is given.
     fn requested_in(paused: Option<Pauser>, batch: Option<u64>) -> Work {
         let mut work = Work::default();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -1634,7 +1634,7 @@ mod tests {
             at: Seq(1),
         });
         if let Some(by) = paused {
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: true,
                 at: Seq(2),
                 by,
@@ -1706,15 +1706,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
-        work.records.done = vec![
+        }]);
+        work.records.extend_done([
             Done {
                 halt: HaltId(3),
                 at: Seq(4),
@@ -1723,8 +1722,7 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ]
-        .into();
+        ]);
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -1750,7 +1748,7 @@ mod tests {
             [tools(1000, 5000), tools(65_000, 70_000)]
         );
         // A call held and not yet done: the wait under way is cut out up to now, and what came before is kept.
-        work.records.done.clear();
+        work.records.change_in_place(|r| r.done.clear());
         assert_eq!(ran(&work, &|_| true, Time(20_000)), [tools(1000, 5000)]);
     }
 
@@ -2698,22 +2696,20 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Fault,
-        }]
-        .into();
-        work.records.done = vec![Done {
+        }]);
+        work.records.extend_done([Done {
             halt: HaltId(3),
             at: Seq(4),
-        }]
-        .into();
+        }]);
         // A round of an act that the host kept from running for now, whose run's next round began later, and one that no
         // round of its run follows.
-        work.records.rounds = vec![
+        work.records.extend_rounds([
             Round {
                 run: RunId(2),
                 at: Seq(5),
@@ -2726,9 +2722,8 @@ mod tests {
                 run: RunId(3),
                 at: Seq(9),
             },
-        ]
-        .into();
-        work.records.returned = vec![
+        ]);
+        work.records.extend_returned([
             Returned {
                 run: RunId(2),
                 at: Seq(6),
@@ -2741,8 +2736,7 @@ mod tests {
                 ended: decide::Ending::CameBack,
                 calls_line: None,
             },
-        ]
-        .into();
+        ]);
         let held_back = |obstacle| Back::Failed {
             why: "held".to_string(),
             failure: Failure::Held,
@@ -2780,7 +2774,7 @@ mod tests {
             ]
         );
         // The engine's wait for a call under way is counted to now.
-        work.records.done.clear();
+        work.records.change_in_place(|r| r.done.clear());
         assert_eq!(
             held_waits(&work, Time(20_000)).first(),
             Some(&(Time(5000), Time(20_000), Went::HostFault))
@@ -2799,15 +2793,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
-        work.records.done = vec![
+        }]);
+        work.records.extend_done([
             Done {
                 halt: HaltId(3),
                 at: Seq(4),
@@ -2816,8 +2809,7 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ]
-        .into();
+        ]);
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -2858,19 +2850,19 @@ mod tests {
         let flow = flow();
         let mut work = held_back(&flow);
         let base = work.tick().0;
-        work.records.halted.push(Halted {
+        work.records.push_halted(Halted {
             halt: HaltId(900),
             run: RunId(1),
             on: None,
             at: Seq(base),
         });
-        work.records.held.push(Held {
+        work.records.push_held(Held {
             halt: HaltId(899),
             wait: HaltId(900),
             at: Seq(base + 1),
             obstacle: Obstacle::Limit,
         });
-        work.records.done.push(Done {
+        work.records.push_done(Done {
             halt: HaltId(900),
             at: Seq(base + 2),
         });
@@ -2936,19 +2928,18 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3), called(4, 6)].into();
-        work.records.held = vec![Held {
+        work.records.extend_halted([called(2, 1), called(3, 3), called(4, 6)]);
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }]
-        .into();
+        }]);
         let done = |call, at| Done {
             halt: HaltId(call),
             at: Seq(at),
         };
-        work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)].into();
+        work.records.extend_done([done(3, 4), done(2, 5), done(4, 7)]);
         for call in [2, 4] {
             work.halts.insert(
                 HaltId(call),
@@ -2958,18 +2949,16 @@ mod tests {
                 }),
             );
         }
-        work.records.rounds = vec![Round {
+        work.records.extend_rounds([Round {
             run: RunId(2),
             at: Seq(8),
-        }]
-        .into();
-        work.records.returned = vec![Returned {
+        }]);
+        work.records.extend_returned([Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
-        }]
-        .into();
+        }]);
         work.moments = [
             (1, 1000),
             (3, 5000),
@@ -3111,7 +3100,7 @@ mod tests {
         tally.catch_up(
             (Some("1"), work.readings.len()),
             work,
-            &|_| None,
+            (&|_| None, &|_| None),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -3155,7 +3144,7 @@ mod tests {
             let start = day * 24 * hour;
             let (run, merge) = (RunId(2 * day + 1), RunId(2 * day + 2));
             let begun = at(&mut work, start);
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run,
                 cell: "write".into(),
                 at: begun,
@@ -3163,11 +3152,11 @@ mod tests {
                 basis: Default::default(),
             });
             let round = at(&mut work, start + hour);
-            work.records.rounds.push(Round { run, at: round });
+            work.records.push_rounds(Round { run, at: round });
             work.given.insert((run, 1), work::Given::Task);
             let (call, wait) = (HaltId(4 * day + 1), HaltId(4 * day + 2));
             let made = at(&mut work, start + 2 * hour);
-            work.records.halted.push(Halted {
+            work.records.push_halted(Halted {
                 halt: call,
                 run,
                 on: None,
@@ -3181,24 +3170,24 @@ mod tests {
                 }),
             );
             let waits = at(&mut work, start + 2 * hour + hour / 4);
-            work.records.halted.push(Halted {
+            work.records.push_halted(Halted {
                 halt: wait,
                 run,
                 on: None,
                 at: waits,
             });
-            work.records.held.push(Held {
+            work.records.push_held(Held {
                 halt: call,
                 wait,
                 at: waits,
                 obstacle: Obstacle::Limit,
             });
             let waited = at(&mut work, start + 2 * hour + hour / 2);
-            work.records.done.push(Done { halt: wait, at: waited });
+            work.records.push_done(Done { halt: wait, at: waited });
             let done = at(&mut work, start + 3 * hour);
-            work.records.done.push(Done { halt: call, at: done });
+            work.records.push_done(Done { halt: call, at: done });
             let returned = at(&mut work, start + 4 * hour);
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run,
                 at: returned,
                 calls_line: None,
@@ -3206,7 +3195,7 @@ mod tests {
             });
             work.spent.insert((run, 1), Spent::NOTHING);
             let begun = at(&mut work, start + 5 * hour);
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run: merge,
                 cell: "merge".into(),
                 at: begun,
@@ -3214,10 +3203,10 @@ mod tests {
                 basis: Default::default(),
             });
             let round = at(&mut work, start + 5 * hour);
-            work.records.rounds.push(Round { run: merge, at: round });
+            work.records.push_rounds(Round { run: merge, at: round });
             work.given.insert((merge, 1), work::Given::Task);
             let returned = at(&mut work, start + 6 * hour);
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run: merge,
                 at: returned,
                 calls_line: None,
@@ -3239,10 +3228,10 @@ mod tests {
             );
             if day + 1 < days {
                 let again = at(&mut work, start + 24 * hour - hour);
-                work.records.rounds.push(Round { run: merge, at: again });
+                work.records.push_rounds(Round { run: merge, at: again });
                 work.given.insert((merge, 2), work::Given::Task);
                 let returned = at(&mut work, start + 24 * hour - hour / 2);
-                work.records.returned.push(Returned {
+                work.records.push_returned(Returned {
                     run: merge,
                     at: returned,
                     calls_line: None,
@@ -3283,8 +3272,8 @@ mod tests {
         }
         // A round under way now, and a call with no result yet, are read to now.
         let mut open = work.clone();
-        open.records.returned.pop();
-        open.records.done.pop();
+        open.records.change_in_place(|r| r.returned.pop());
+        open.records.change_in_place(|r| r.done.pop());
         let tally = tally_of(&open);
         let since = Time(3 * 24 * hour);
         let read = since_reading(&open, &tally, &model, now, since);
@@ -3313,7 +3302,7 @@ mod tests {
             });
         }
         for (run, started) in [(1, 1), (2, 2)] {
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at: Seq(started),
@@ -3324,11 +3313,11 @@ mod tests {
             work.spent.insert((RunId(run), 1), Spent::NOTHING);
         }
         for (run, began, returned) in [(1, 8, 9), (2, 3, 4)] {
-            work.records.rounds.push(Round {
+            work.records.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(began),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(returned),
                 calls_line: None,
@@ -3405,7 +3394,7 @@ mod tests {
                     at: now,
                     launch: None,
                 });
-                work.records.pauses.push(decide::Pause {
+                work.records.push_pauses(decide::Pause {
                     paused: true,
                     at,
                     by: decide::Pauser::Engine,
@@ -3457,11 +3446,11 @@ mod tests {
             // before, so that nothing is held back for the host while the work waits.
             let merge = RunId(6);
             let again = moment(&mut work, 3 * 24 * hour - hour);
-            work.records.rounds.push(Round { run: merge, at: again });
+            work.records.push_rounds(Round { run: merge, at: again });
             work.given.insert((merge, 2), work::Given::Task);
             let since = Time(3 * 24 * hour - hour / 2);
             let returned = moment(&mut work, since.0);
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run: merge,
                 at: returned,
                 calls_line: None,
@@ -3514,7 +3503,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), then.readings.len()),
                 &then,
-                &|_| None,
+                (&|_| None, &|_| None),
                 &|cell| Some(cell.clone()),
                 &|_, model| model.to_string(),
             );

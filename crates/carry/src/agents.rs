@@ -3926,11 +3926,11 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)].into();
+        work.records
+            .extend_pauses([pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
-            .pauses
-            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
+            .extend_pauses([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(8));
     }
 
@@ -3939,7 +3939,8 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)].into();
+        work.records
+            .extend_pauses([batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3947,8 +3948,7 @@ mod tests {
         );
         // A pause of the engine's for a failure laid over it and let on does.
         work.records
-            .pauses
-            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
+            .extend_pauses([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
     }
 
@@ -3972,8 +3972,8 @@ mod tests {
         let run = RunId(1);
         for (k, back) in backs.iter().enumerate() {
             let at = 10 * k as u64 + 1;
-            work.records.rounds.push(Began { run, at: Seq(at) });
-            work.records.returned.push(Returned {
+            work.records.push_rounds(Began { run, at: Seq(at) });
+            work.records.push_returned(Returned {
                 run,
                 at: Seq(at + 1),
                 ended: decide::Ending::CameBack,
@@ -3991,8 +3991,8 @@ mod tests {
             work.back.insert((run, k + 1), back.into());
         }
         // The round the questions are about, under way.
-        work.records.rounds.push(Began { run, at: Seq(1000) });
-        work.records.pauses = pauses.into();
+        work.records.push_rounds(Began { run, at: Seq(1000) });
+        work.records.extend_pauses(pauses);
         work
     }
 
@@ -4262,11 +4262,10 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = vec![decide::Round {
+        work.records.extend_rounds([decide::Round {
             run: RunId(7),
             at: Seq(2),
-        }]
-        .into();
+        }]);
         work.began_on = vec![work::BeganOn {
             at: Seq(3),
             run: RunId(7),
@@ -4279,7 +4278,7 @@ mod tests {
         assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
         // The round after it of the same run, nothing of another run between: it goes on from the same head, which is
         // said, without a start of git on a place no work was started in.
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(7),
             at: Seq(5),
         });
@@ -4312,12 +4311,10 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = (1..=2)
-            .map(|n| decide::Round {
-                run: RunId(7),
-                at: Seq(n),
-            })
-            .collect();
+        work.records.extend_rounds((1..=2).map(|n| decide::Round {
+            run: RunId(7),
+            at: Seq(n),
+        }));
         let begins = kept_start(&of, &place, (&work, RunId(7), 3), (true, false), &teller);
         let (kept, said) = tokio::join!(begins, says_began_on(&mut told, true));
         assert_eq!(kept, Ok(on_the_branch.clone()));
@@ -4613,7 +4610,7 @@ mod tests {
         for (n, text) in versions.iter().enumerate() {
             let at = Seq(n as u64 + 1);
             work.contents.insert((block.clone(), at), (*text).into());
-            work.records.written.push(Written {
+            work.records.push_written(Written {
                 block: block.clone(),
                 by: Outsider::Outside,
                 matters: true,
@@ -4721,18 +4718,18 @@ mod tests {
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.
     fn ran_once(on: RanOn) -> Work {
         let mut work = Work::default();
-        work.records.started.push(decide::Started {
+        work.records.push_started(decide::Started {
             run: RunId(7),
             cell: "R2".into(),
             at: Seq(1),
             because: Vec::new(),
             basis: Default::default(),
         });
-        work.records.rounds.push(Began {
+        work.records.push_rounds(Began {
             run: RunId(7),
             at: Seq(2),
         });
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RunId(7),
             at: Seq(4),
             ended: decide::Ending::CameBack,
@@ -5687,14 +5684,14 @@ mod tests {
         // from 11, at four thousand seconds, to 12, at nine thousand.
         let mut work = Work::default();
         for (run, at) in [(7, 1), (8, 9)] {
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "R2".into(),
                 at: Seq(at),
                 because: Vec::new(),
                 basis: Default::default(),
             });
-            work.records.rounds.push(Began {
+            work.records.push_rounds(Began {
                 run: RunId(run),
                 at: Seq(at + 1),
             });
@@ -5719,7 +5716,7 @@ mod tests {
             ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.returned.extend([ended(7, 6), ended(8, 12)]);
+        work.records.extend_returned([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
             took: Took {
                 usd_micros,
@@ -6330,14 +6327,14 @@ mod tests {
         assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
         // A round of it under way past the line of time its flow's other works give, of a millisecond.
         let mut kept = Work::default();
-        kept.records.started.push(decide::Started {
+        kept.records.push_started(decide::Started {
             run: round.run,
             cell: decide::CellId::from("keep"),
             at: Seq(1),
             because: Vec::new(),
             basis: Default::default(),
         });
-        kept.records.rounds.push(decide::Round {
+        kept.records.push_rounds(decide::Round {
             run: round.run,
             at: Seq(2),
         });
@@ -6383,7 +6380,8 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)].into();
+            kept.records
+                .extend_pauses([pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)]);
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),
@@ -6448,8 +6446,8 @@ mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started.extend([started(6, 1), started(7, 4)]);
-        work.records.rounds.extend([
+        work.records.extend_started([started(6, 1), started(7, 4)]);
+        work.records.extend_rounds([
             Began {
                 at: Seq(2),
                 run: RunId(6),
@@ -6459,7 +6457,7 @@ mod tests {
                 run: RunId(7),
             },
         ]);
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             at: Seq(3),
             run: RunId(6),
             ended: decide::Ending::CameBack,

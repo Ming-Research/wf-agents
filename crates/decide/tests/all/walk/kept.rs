@@ -1,11 +1,11 @@
 //! The index kept with the records between readings: a reading through it gives what the same reading through an
 //! index built anew gives, at every place of a work, of works that went on in order and of records at fault, and after
-//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading of an index
-//! kept from an earlier reading also holds it to the one built anew, and its check to the whole check.
+//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading that catches
+//! the index kept up by the entries added also holds it to the one built anew, and its check to the whole check.
 
 use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
+    Answered, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
     indexes_built, latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
 };
 
@@ -51,30 +51,30 @@ fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
 /// Adds to `grown` the entry of `full` at this position of the list of this number ([`entries`]).
 fn add(grown: &mut Records, full: &Records, list: usize, i: usize) {
     match list {
-        0 => grown.started.push(full.started[i].clone()),
-        1 => grown.rounds.push(full.rounds[i].clone()),
-        2 => grown.returned.push(full.returned[i].clone()),
-        3 => grown.halted.push(full.halted[i].clone()),
-        4 => grown.done.push(full.done[i].clone()),
-        5 => grown.held.push(full.held[i].clone()),
-        6 => grown.finished.push(full.finished[i].clone()),
-        7 => grown.abandoned.push(full.abandoned[i].clone()),
-        8 => grown.put_in.push(full.put_in[i].clone()),
-        9 => grown.hurried.push(full.hurried[i].clone()),
-        10 => grown.written.push(full.written[i].clone()),
-        11 => grown.questions.push(full.questions[i].clone()),
-        12 => grown.answers.push(full.answers[i].clone()),
-        13 => grown.let_go.push(full.let_go[i].clone()),
-        14 => grown.pauses.push(full.pauses[i].clone()),
-        15 => grown.follows.push(full.follows[i].clone()),
-        16 => grown.clears.push(full.clears[i].clone()),
-        17 => grown.read_marks.push(full.read_marks[i].clone()),
-        18 => grown.merge_sent.push(full.merge_sent[i].clone()),
-        19 => grown.merge_settled.push(full.merge_settled[i].clone()),
-        20 => grown.cancels.push(full.cancels[i]),
-        21 => grown.reopens.push(full.reopens[i]),
-        22 => grown.outside_merges.push(full.outside_merges[i].clone()),
-        23 => grown.releases.push(full.releases[i]),
+        0 => grown.push_started(full.started[i].clone()),
+        1 => grown.push_rounds(full.rounds[i].clone()),
+        2 => grown.push_returned(full.returned[i].clone()),
+        3 => grown.push_halted(full.halted[i].clone()),
+        4 => grown.push_done(full.done[i].clone()),
+        5 => grown.push_held(full.held[i].clone()),
+        6 => grown.push_finished(full.finished[i].clone()),
+        7 => grown.push_abandoned(full.abandoned[i].clone()),
+        8 => grown.push_put_in(full.put_in[i].clone()),
+        9 => grown.push_hurried(full.hurried[i].clone()),
+        10 => grown.push_written(full.written[i].clone()),
+        11 => grown.push_questions(full.questions[i].clone()),
+        12 => grown.push_answers(full.answers[i].clone()),
+        13 => grown.push_let_go(full.let_go[i].clone()),
+        14 => grown.push_pauses(full.pauses[i].clone()),
+        15 => grown.push_follows(full.follows[i].clone()),
+        16 => grown.push_clears(full.clears[i].clone()),
+        17 => grown.push_read_marks(full.read_marks[i].clone()),
+        18 => grown.push_merge_sent(full.merge_sent[i].clone()),
+        19 => grown.push_merge_settled(full.merge_settled[i].clone()),
+        20 => grown.push_cancels(full.cancels[i]),
+        21 => grown.push_reopens(full.reopens[i]),
+        22 => grown.push_outside_merges(full.outside_merges[i].clone()),
+        23 => grown.push_releases(full.releases[i]),
         _ => unreachable!("the records hold 24 lists"),
     }
 }
@@ -87,7 +87,7 @@ fn grows_alike(flow: &Flow, full: &Records) {
     for (list, i, at) in entries(full) {
         add(&mut grown, full, list, i);
         let mut anew = grown.clone();
-        anew.index = KeptIndex::default();
+        anew.forget_index();
         let what = format!("with the entry at {at:?}");
         assert_eq!(
             decide_in(flow, &grown, Room::FREE),
@@ -186,10 +186,11 @@ fn records_with_their_kept_index_can_be_read_from_any_thread() {
 }
 
 // Records with no index kept, read once, build their whole index once, built with debug assertions too: the index built
-// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build it once
-// more built with debug assertions, to hold the index kept to it, and not at all without; and so once an entry is added,
-// where the reading catches the index up by that entry alone. Fails where a reading of records with no index kept builds
-// the index twice, or where an index kept, caught up or not, is no longer held to one built anew.
+// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build none
+// in either build: no entry can have changed in place behind the index kept. Once an entry is added, the reading catches
+// the index up by that entry alone, and builds it once more built with debug assertions, to hold the index caught up to
+// it, and not at all without. Fails where a reading of records with no index kept builds the index twice, a reading with
+// nothing added builds one, or an index caught up is no longer held to one built anew.
 #[test]
 fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_new_one_after() {
     let mut w = super::bounded::work();
@@ -210,7 +211,7 @@ fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_ne
     assert_eq!(records.open_runs(), open);
     assert_eq!(
         indexes_built() - built,
-        held,
+        0,
         "the indexes a reading with nothing added built"
     );
     add(&mut records, full, *last_list, *last_i);
@@ -225,6 +226,30 @@ fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_ne
         indexes_built() - built,
         held,
         "the indexes a reading after one more entry built"
+    );
+}
+
+// Records read, and then changed in place through the one way to change an entry once added, are read next as records
+// with no index kept: the reading builds the whole index once, built with debug assertions too, and reads every entry,
+// and it gives what the changed records give. Fails where a change in place leaves the index kept of the records before
+// it, which the next reading would take again as it is, with nothing added.
+#[test]
+fn records_changed_in_place_are_read_next_as_records_with_no_index_kept() {
+    let (w, run) = ran_once();
+    let mut records = w.records.clone();
+    assert!(records.open_runs().is_empty(), "the run finished");
+    records.change_in_place(|lists| lists.finished.pop());
+    let (built, read) = (indexes_built(), entries_read());
+    assert_eq!(records.open_runs(), [run], "the run's finish was taken out");
+    assert_eq!(
+        indexes_built() - built,
+        1,
+        "the indexes the reading after the change built"
+    );
+    assert_eq!(
+        entries_read() - read,
+        entries(&records).len() as u64,
+        "the entries the reading after the change read"
     );
 }
 
@@ -262,11 +287,11 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
     let faults: Vec<(&str, AddFault)> = vec![
         ("a round of a run that never started", |w, _| {
             let at = w.tick();
-            w.records.rounds.push(Round { run: RunId(99), at });
+            w.records.push_rounds(Round { run: RunId(99), at });
         }),
         ("a return with no round", |w, run| {
             let at = w.tick();
-            w.records.returned.push(Returned {
+            w.records.push_returned(Returned {
                 run,
                 at,
                 ended: decide::Ending::CameBack,
@@ -276,11 +301,11 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         ("a run started twice", |w, _| {
             let mut again = w.records.started[0].clone();
             again.at = w.tick();
-            w.records.started.push(again);
+            w.records.push_started(again);
         }),
         ("a run finished twice", |w, run| {
             let at = w.tick();
-            w.records.finished.push(Finished {
+            w.records.push_finished(Finished {
                 run,
                 at,
                 writes: Vec::new(),
@@ -290,7 +315,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("a run finished and abandoned", |w, run| {
             let at = w.tick();
-            w.records.abandoned.push(Abandoned {
+            w.records.push_abandoned(Abandoned {
                 run,
                 at,
                 guarded: false,
@@ -298,11 +323,11 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("the result of a call never made", |w, _| {
             let at = w.tick();
-            w.records.done.push(Done { halt: HaltId(77), at });
+            w.records.push_done(Done { halt: HaltId(77), at });
         }),
         ("a call made after its run finished", |w, run| {
             let at = w.tick();
-            w.records.halted.push(Halted {
+            w.records.push_halted(Halted {
                 halt: HaltId(78),
                 run,
                 on: None,
@@ -311,7 +336,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("a version put in that is no version", |w, run| {
             let at = w.tick();
-            w.records.put_in.push(PutIn {
+            w.records.push_put_in(PutIn {
                 run,
                 block: "p".into(),
                 version: Seq(999),
@@ -320,7 +345,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("an answer to no question", |w, _| {
             let at = w.tick();
-            w.records.answers.push(Answered {
+            w.records.push_answers(Answered {
                 question: "none".to_string(),
                 version: Seq(1),
                 option: 1,
@@ -330,11 +355,11 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("a reopen with no cancel", |w, _| {
             let at = w.tick();
-            w.records.reopens.push(at);
+            w.records.push_reopens(at);
         }),
         ("two entries at one place", |w, _| {
             let at = w.records.started[0].at;
-            w.records.cancels.push(at);
+            w.records.push_cancels(at);
         }),
         ("a finish writing one block twice", |w, _| {
             w.person_writes("p");
@@ -346,7 +371,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
                 empty: false,
             };
             let at = w.tick();
-            w.records.finished.push(Finished {
+            w.records.push_finished(Finished {
                 run: again,
                 at,
                 writes: vec![write.clone(), write],
@@ -358,7 +383,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
             w.person_writes("p");
             let again = w.start("a");
             let at = w.tick();
-            w.records.finished.push(Finished {
+            w.records.push_finished(Finished {
                 run: again,
                 at,
                 writes: Vec::new(),
@@ -393,7 +418,7 @@ fn records_read_through_a_reading_that_renames_a_cell_decide_as_records_read_ane
     let at = w.tick();
     reading.read(&mut w.records, at);
     let mut anew = w.records.clone();
-    anew.index = KeptIndex::default();
+    anew.forget_index();
     assert_eq!(
         decide_in(&renamed.flow, &w.records, Room::FREE),
         decide_in(&renamed.flow, &anew, Room::FREE)
@@ -479,7 +504,7 @@ fn versions_questions_and_lettings_on_read_through_the_index_read_as_the_records
 fn written_and_paused(versions: u64) -> Records {
     let mut records = Records::default();
     for n in 0..versions {
-        records.written.push(Written {
+        records.push_written(Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
@@ -489,7 +514,7 @@ fn written_and_paused(versions: u64) -> Records {
             at: Seq(3 * n + 1),
         });
         for (paused, at) in [(true, 3 * n + 2), (false, 3 * n + 3)] {
-            records.pauses.push(Pause {
+            records.push_pauses(Pause {
                 paused,
                 at: Seq(at),
                 by: Pauser::Person,
@@ -509,7 +534,7 @@ fn read_for_one_more(mut records: Records) -> [u64; 3] {
     let block = BlockId::from("p");
     records.next_number([&block]);
     let at = records.next_place();
-    records.written.push(Written {
+    records.push_written(Written {
         block: block.clone(),
         by: decide::Outsider::Person,
         matters: true,
@@ -566,7 +591,7 @@ fn asked_and_answered_read(records: &Records, at: Seq) -> (Option<&Questioned>, 
 /// as a version of the block of answers from outside: the version's place.
 fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
     let asked = Seq(3 * n + 1);
-    records.questions.push(Questioned {
+    records.push_questions(Questioned {
         name: format!("q{n}"),
         cell: "a".into(),
         run: RunId(1),
@@ -575,7 +600,7 @@ fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
         withdrawn: false,
         at: asked,
     });
-    records.answers.push(Answered {
+    records.push_answers(Answered {
         question: format!("q{n}"),
         version: asked,
         option: 1,
@@ -583,7 +608,7 @@ fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
         at: Seq(asked.0 + 1),
     });
     let written = Seq(asked.0 + 2);
-    records.written.push(Written {
+    records.push_written(Written {
         block: "answers".into(),
         by: decide::Outsider::Outside,
         matters: true,
@@ -597,7 +622,7 @@ fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
 
 /// Records of run 1 of cell `a`, started first, that asked this many questions, each answered ([`ask_and_answer`]).
 fn asked_and_answered(questions: u64) -> Records {
-    let mut records = Records {
+    let mut records = Records::from(Lists {
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
@@ -606,8 +631,8 @@ fn asked_and_answered(questions: u64) -> Records {
             basis: BTreeMap::new(),
         }]
         .into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     for n in 0..questions {
         ask_and_answer(&mut records, n);
     }
@@ -626,11 +651,13 @@ fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_
     assert!(in_order.orderly());
     // Each built anew, so that no index was read of them in order.
     let mut cancels_out_of_order = asked_and_answered(4);
-    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)].into();
+    cancels_out_of_order.extend_cancels([Seq(14), Seq(13)]);
     assert!(!cancels_out_of_order.orderly());
     let mut out_of_order = asked_and_answered(4);
-    out_of_order.questions.reverse();
-    out_of_order.answers.reverse();
+    out_of_order.change_in_place(|lists| {
+        lists.questions.reverse();
+        lists.answers.reverse();
+    });
     assert!(!out_of_order.orderly());
     for (records, halved) in [(&in_order, true), (&cancels_out_of_order, true), (&out_of_order, false)] {
         for at in 0..=14 {
@@ -686,7 +713,7 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
         empty: false,
         value: None,
     };
-    let records = Records {
+    let records = Records::from(Lists {
         written: vec![Written {
             block: block.clone(),
             by: decide::Outsider::Person,
@@ -713,8 +740,8 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             waits_for: None,
         }]
         .into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
     assert_eq!(records.next_number([&block]), 3);
     assert_eq!(records.number([&block], Seq(3)), Some(2));
@@ -747,7 +774,7 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
         why: None,
         at: Seq(at),
     };
-    let records = Records {
+    let records = Records::from(Lists {
         started: vec![Started {
             run,
             cell: "a".into(),
@@ -767,8 +794,8 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
         // The first answers the first version; the second, given after the second version, the first version again;
         // the third the last version.
         answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)].into(),
-        ..Records::default()
-    };
+        ..Lists::default()
+    });
     let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {
         let standing: Option<Standing<'_>> = questions_before(&records, Seq(before)).get("way").copied();
         standing.map(|s| (s.latest.at.0, s.stands(), s.answer.map(|a| a.at.0)))

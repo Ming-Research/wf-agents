@@ -529,7 +529,7 @@ why = " Why: {why}"
             .chain(&adopt.outputs)
             .map(|b| (b.clone(), w.latest_written(b)))
             .collect();
-        w.work.records.started.push(decide::Started {
+        w.work.records.push_started(decide::Started {
             run: RunId(99),
             cell: adopt.id.clone(),
             at,

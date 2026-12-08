@@ -33,7 +33,7 @@ use decide::{
     BlockId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, HaltId, Holder, Maker as MakerOf,
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
-use driver::history::Tally;
+use driver::history::{ByAPerson, Tally};
 use driver::{Along, Driver, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
@@ -327,15 +327,6 @@ impl Continues {
             store::Continues::Pull(number) => Continues::Pull { number: *number },
         }
     }
-}
-
-/// An item as it was added, and each change made to it since, in the order they were made: its title, level and
-/// dependencies as they stand are those it was added with, with each change made in turn.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemHistory {
-    pub first: FirstItem,
-    pub changes: Vec<ItemChange>,
 }
 
 /// An item as it was added.
@@ -1605,24 +1596,27 @@ fn version_of(
     versions: &[VersionView],
     version: &VersionView,
 ) -> Result<Version, Broken> {
-    version_numbered(kept, told, block, version, &|at| number_among(versions, block, at))
+    let number = number_among(versions, block, version.at)?;
+    let meaning = (version.meaning.map(|at| number_among(versions, block, at))).transpose()?;
+    version_numbered(kept, told, block, version, number, meaning)
 }
 
-/// The version of the block as the page shows it ([`version_of`]), its number and its meaning's as `number` gives the
-/// number of the block's version written at a place.
+/// The version of the block as the page shows it ([`version_of`]), with its number among the block's versions and the
+/// number of the version its meaning is from, where it has one.
 fn version_numbered(
     kept: Kept<'_>,
     told: &Told,
     block: &BlockId,
     version: &VersionView,
-    number: &dyn Fn(Seq) -> Result<u64, Broken>,
+    number: u64,
+    meaning: Option<u64>,
 ) -> Result<Version, Broken> {
     let work = kept.work;
     let by = writer_of(kept, block, version)?;
     let reply = told.replies.contains(&(block.clone(), version.at));
     Ok(Version {
         at: version.at.0,
-        number: number(version.at)?,
+        number,
         time: time(work, version.at)?,
         read: version.empty
             || match reply {
@@ -1634,7 +1628,7 @@ fn version_numbered(
                 false => !driver::news::is_new(work, version.at, version.by == decide::Writer::Outside),
             },
         by,
-        meaning: version.meaning.map(number).transpose()?,
+        meaning,
         value: version.value.clone(),
         said_to: said_to(work, block, version),
         chars: chars(work, block, version.at)?,
@@ -2964,27 +2958,29 @@ impl Item {
     }
 }
 
-impl ItemHistory {
-    /// What the item was as it was added, and each change made to it since.
-    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> ItemHistory {
+impl FirstItem {
+    /// What the item was as it was added, added by whom `added_by` says.
+    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> FirstItem {
         let first = &item.first;
-        ItemHistory {
-            first: FirstItem {
-                title: first.title.clone(),
-                level: first.level.clone(),
-                depends_on: first.depends_on.iter().map(|on| on.0).collect(),
-                tags: first.tags.clone(),
-                continues: first.continues.as_ref().map(Continues::of),
-                by: added_by,
-            },
-            changes: (item.changes.iter())
-                .map(|change| ItemChange {
-                    time: change.at.0,
-                    why: change.why.clone(),
-                    by: change.by.clone(),
-                    what: ItemChanged::of(&change.what),
-                })
-                .collect(),
+        FirstItem {
+            title: first.title.clone(),
+            level: first.level.clone(),
+            depends_on: first.depends_on.iter().map(|on| on.0).collect(),
+            tags: first.tags.clone(),
+            continues: first.continues.as_ref().map(Continues::of),
+            by: added_by,
+        }
+    }
+}
+
+impl ItemChange {
+    /// A change the store keeps of an item, as the pages read it.
+    pub fn of(change: &store::Change) -> ItemChange {
+        ItemChange {
+            time: change.at.0,
+            why: change.why.clone(),
+            by: change.by.clone(),
+            what: ItemChanged::of(&change.what),
         }
     }
 }
@@ -4398,7 +4394,8 @@ impl WorkPage {
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        let StepsPart { steps, earlier } = history(kept, tally, &view.blocks, cut, &misses, &judged)?;
+        let StepsPart { steps, earlier } =
+            history(kept, tally, &written_among(kept, &view.blocks), cut, &misses, &judged)?;
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
@@ -4408,7 +4405,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            record: crate::record::Record::of(kept, &view.blocks)?.count() as u64,
+            record: crate::record::Record::of(kept, tally)?.count() as u64,
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -4452,36 +4449,40 @@ impl VersionsPart {
             return Ok(None);
         };
         let block = BlockId::from(block);
-        // The versions of the block alone, as the walk of the work's flow reads them.
-        let blocks = (driver.versions_of_blocks(number, std::slice::from_ref(&block)))
+        // The page of the block's versions alone, as the walk of the work's flow reads them.
+        let page = (driver.version_page_of(number, &block, before, count))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        if !blocks.contains_key(&block) && !kept.flow.blocks.contains_key(&block) {
+        if page.is_none() && !kept.flow.blocks.contains_key(&block) {
             return Ok(None);
         }
-        VersionsPart::in_work(kept, &blocks, &block, before, count).map(Some)
+        VersionsPart::in_work(kept, page.as_ref(), &block).map(Some)
     }
 
-    /// The page of the block of the work kept, whose blocks have these versions, at most `count` versions.
-    fn in_work(
-        kept: Kept<'_>,
-        blocks: &Versions,
-        block: &BlockId,
-        before: Option<u64>,
-        count: usize,
-    ) -> Result<VersionsPart, Broken> {
-        let holding: Vec<&VersionView> = (numbered_below(blocks, block, before))
-            .filter(|version| !version.empty)
-            .collect();
-        let from = holding.len().saturating_sub(count);
+    /// The page of the block of the work kept, as the records' index gives it ([`decide::version_page`]); none of a
+    /// block with no version.
+    fn in_work(kept: Kept<'_>, page: Option<&decide::VersionPage>, block: &BlockId) -> Result<VersionsPart, Broken> {
+        let Some(page) = page else {
+            return Ok(VersionsPart {
+                versions: Vec::new(),
+                earlier: 0,
+            });
+        };
         let told = Told::of(&kept);
-        // default: a block with no version has none to number the page's by, and the page holds none.
-        let all = blocks.get(block).map_or(&[][..], Vec::as_slice);
-        let versions = (holding[from..].iter())
-            .map(|version| version_of(kept, &told, block, all, version))
+        let versions = (page.versions.iter())
+            .map(|paged| {
+                let version = &paged.version;
+                if version.meaning.is_some() && paged.meaning.is_none() {
+                    return Err(Broken(format!(
+                        "the meaning of {block}'s version {} is no version",
+                        paged.number
+                    )));
+                }
+                version_numbered(kept, &told, block, version, paged.number, paged.meaning)
+            })
             .collect::<Result<_, Broken>>()?;
         Ok(VersionsPart {
             versions,
-            earlier: from as u64,
+            earlier: page.earlier,
         })
     }
 }
@@ -4605,17 +4606,19 @@ impl StepsPart {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        // The versions of the work's blocks, as its view gives them, read without walking its cells, which a part of
-        // its history does not show.
-        let blocks = (driver.versions_of(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
+        // The version each write of the part wrote, read through the records' index by its write, as the work's view
+        // gives it, without walking its cells, which a part of its history does not show.
+        let written = |i: usize| {
+            (driver.written_version_of(number, i))
+                .ok_or_else(|| Broken(format!("the write at {i} of {number}'s writes is no version")))
+        };
         // default: a part asked for before no place is the latest part.
         let cut = before.map_or(Cut::Latest, Cut::Before);
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        history(kept, tally, &blocks, cut, &misses, &judged).map(Some)
+        history(kept, tally, &written, cut, &misses, &judged).map(Some)
     }
 }
 
@@ -4697,7 +4700,15 @@ impl RunPage {
             for version in versions {
                 // Its writer is the run, as the one rule of who wrote a version says.
                 if matches!(writer_of(kept, block, version)?, Writer::Run { run: by, .. } if by == run.0) {
-                    of_run.push(version_numbered(kept, &told, block, version, &number)?);
+                    let meaning = version.meaning.map(number).transpose()?;
+                    of_run.push(version_numbered(
+                        kept,
+                        &told,
+                        block,
+                        version,
+                        number(version.at)?,
+                        meaning,
+                    )?);
                 }
             }
             if !of_run.is_empty() {
@@ -4794,7 +4805,8 @@ fn begun_by(kept: Kept<'_>, tally: &Tally, started: &decide::Started) -> Result<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Run(usize),
-    Wrote(usize, usize),
+    /// A write, by its position in the list of writes.
+    Wrote(usize),
     LetGo(usize),
     Pause(usize),
     Cancel(usize),
@@ -4806,14 +4818,28 @@ enum Entry {
 /// The versions of each block of a work, in the order they were written, as the deciding code's view gives them.
 pub(crate) type Versions = BTreeMap<BlockId, Vec<VersionView>>;
 
-/// The place, among the deciding code's versions of its block in the order they were written, of the version written at
-/// this place.
-fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Broken> {
-    let missing = || Broken(format!("the write of {block} at {} is no version", at.0));
-    let versions = blocks.get(block).ok_or_else(missing)?;
-    versions
-        .binary_search_by_key(&at, |version| version.at)
-        .map_err(|_| missing())
+/// The version the write at a position of a work's list of writes wrote, as the deciding code reads it: what a step of
+/// the work's history that is a write reads of its version.
+type WrittenOf<'a> = dyn Fn(usize) -> Result<VersionView, Broken> + 'a;
+
+/// The version the write at a position of the work's list of writes wrote, found among these versions of every block:
+/// the first version of its block at its place, as a person's or the outside's write comes before a run's at one place.
+fn written_among<'v>(kept: Kept<'v>, blocks: &'v Versions) -> impl Fn(usize) -> Result<VersionView, Broken> + 'v {
+    move |i| {
+        let written = &kept.work.records.written[i];
+        let missing = || {
+            Broken(format!(
+                "the write of {} at {} is no version",
+                written.block, written.at.0
+            ))
+        };
+        let versions = blocks.get(&written.block).ok_or_else(missing)?;
+        let first = versions.partition_point(|version| version.at < written.at);
+        (versions.get(first))
+            .filter(|version| version.at == written.at)
+            .cloned()
+            .ok_or_else(missing)
+    }
 }
 
 #[cfg(test)]
@@ -4892,16 +4918,27 @@ type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 fn history(
     kept: Kept<'_>,
     tally: &Tally,
-    blocks: &Versions,
+    written: &WrittenOf<'_>,
     cut: Cut,
     misses: &MissesOf<'_>,
     judged: &driver::judged::Judged,
 ) -> Result<StepsPart, Broken> {
     let work = kept.work;
     let records = &work.records;
+    // Each write's version is read once, for whether the write is a step and for the step it is.
+    let read: std::cell::RefCell<BTreeMap<usize, VersionView>> = std::cell::RefCell::new(BTreeMap::new());
+    let once = |i: usize| -> Result<VersionView, Broken> {
+        if let Some(version) = read.borrow().get(&i) {
+            return Ok(version.clone());
+        }
+        let version = written(i)?;
+        read.borrow_mut().insert(i, version.clone());
+        Ok(version)
+    };
+    let written: &WrittenOf<'_> = &once;
     let (part, earlier) = match cut {
-        Cut::Latest | Cut::Before(_) if records.orderly() => part_back_from_the_cut(kept, tally, blocks, cut)?,
-        Cut::Whole | Cut::Latest | Cut::Before(_) => part_of_every_step(kept, blocks, cut)?,
+        Cut::Latest | Cut::Before(_) if records.orderly() => part_back_from_the_cut(kept, tally, written, cut)?,
+        Cut::Whole | Cut::Latest | Cut::Before(_) => part_of_every_step(kept, written, cut)?,
     };
     let chosen: BTreeSet<RunId> = (part.iter())
         .filter_map(|(_, entry)| match entry {
@@ -4912,7 +4949,7 @@ fn history(
     let mut of = of_runs(work, tally, &chosen);
     let mut steps = Vec::with_capacity(part.len());
     for (_, entry) in part {
-        steps.push(step_of(kept, blocks, entry, &mut of)?);
+        steps.push(step_of(kept, written, entry, &mut of)?);
     }
     let counted: Vec<(RunId, usize)> = (steps.iter())
         .filter_map(|step| match step {
@@ -4933,15 +4970,15 @@ fn history(
 type Placed = (Vec<(Seq, Entry)>, Option<Earlier>);
 
 /// The part of the work's history the cut asks for ([`history`]), every step of the work placed first.
-fn part_of_every_step(kept: Kept<'_>, blocks: &Versions, cut: Cut) -> Result<Placed, Broken> {
+fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Result<Placed, Broken> {
     let work = kept.work;
     let records = &work.records;
     let mut entries: Vec<(Seq, Entry)> = (records.started.iter().enumerate())
         .map(|(i, started)| (started.at, Entry::Run(i)))
         .collect();
-    for (i, written) in records.written.iter().enumerate() {
-        if let Some(entry) = written_step(kept, blocks, i)? {
-            entries.push((written.at, entry));
+    for (i, write) in records.written.iter().enumerate() {
+        if let Some(entry) = written_step(kept, written, i)? {
+            entries.push((write.at, entry));
         }
     }
     entries.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| (let_go.at, Entry::LetGo(i))));
@@ -4999,11 +5036,10 @@ fn part_of_every_step(kept: Kept<'_>, blocks: &Versions, cut: Cut) -> Result<Pla
 /// The step a write of the work's records is, none where it was written from outside the work: such a write is a
 /// version of its block and no step, as nothing reads it as one, and for a work that never ends it would be most of
 /// the steps.
-fn written_step(kept: Kept<'_>, blocks: &Versions, i: usize) -> Result<Option<Entry>, Broken> {
-    let written = &kept.work.records.written[i];
-    let version = version_at(blocks, &written.block, written.at)?;
-    let wrote = &blocks[&written.block][version];
-    Ok((writer_of(kept, &written.block, wrote)? != Writer::Outside).then_some(Entry::Wrote(i, version)))
+fn written_step(kept: Kept<'_>, written: &WrittenOf<'_>, i: usize) -> Result<Option<Entry>, Broken> {
+    let block = &kept.work.records.written[i].block;
+    let wrote = written(i)?;
+    Ok((writer_of(kept, block, &wrote)? != Writer::Outside).then_some(Entry::Wrote(i)))
 }
 
 /// One list of a work's records whose entries are steps of its history, in the order of their places: how many entries
@@ -5032,11 +5068,11 @@ impl<'a> Source<'a> {
 
     /// The writes at these places and positions in the list of writes, in the order of their places, each the step it
     /// is, none where it was written from outside the work and is no step.
-    fn of_writes(kept: Kept<'a>, blocks: &'a Versions, writes: &'a [(Seq, usize)]) -> Source<'a> {
+    fn of_writes(kept: Kept<'a>, written: &'a WrittenOf<'a>, writes: &'a [(Seq, usize)]) -> Source<'a> {
         Source::of(
             writes.len(),
             move |i| writes[i].0,
-            move |i| written_step(kept, blocks, writes[i].1),
+            move |i| written_step(kept, written, writes[i].1),
         )
     }
 
@@ -5064,7 +5100,7 @@ impl<'a> Source<'a> {
 /// ([`driver::history::Detail`]) a person's and those from outside of the blocks the owner's words or the answers to
 /// questions come from, and never the other writes from outside the work, which are no steps and most of the writes of
 /// a work that never ends.
-fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut: Cut) -> Result<Placed, Broken> {
+fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, written: &WrittenOf<'_>, cut: Cut) -> Result<Placed, Broken> {
     let work = kept.work;
     let r = &work.records;
     let detail = tally.detail();
@@ -5072,10 +5108,10 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
     // The lists in the order of the steps they hold at one place; the writes and the sessions of each line from where
     // the driver keeps them in the order of their places.
     let mut sources = vec![Source::of(r.started.len(), |i| r.started[i].at, step(Entry::Run))];
-    sources.push(Source::of_writes(kept, blocks, &detail.people));
+    sources.push(Source::of_writes(kept, written, &detail.people));
     for (block, writes) in &detail.outside {
         if matches!(kept.from(block), Some(flow::WORDS | flow::ANSWER)) {
-            sources.push(Source::of_writes(kept, blocks, writes));
+            sources.push(Source::of_writes(kept, written, writes));
         }
     }
     sources.extend([
@@ -5165,7 +5201,7 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
 /// The step the entry of the work's history is, worked out from its record; of a run, from what `of` holds of it.
 fn step_of(
     kept: Kept<'_>,
-    blocks: &Versions,
+    written_of: &WrittenOf<'_>,
     entry: Entry,
     of: &mut BTreeMap<RunId, OfRun<'_>>,
 ) -> Result<Step, Broken> {
@@ -5179,9 +5215,9 @@ fn step_of(
                 .ok_or_else(|| Broken(format!("the records of run {} were not read", started.run.0)))?;
             Step::Run(run_of(kept, started, run)?)
         }
-        Entry::Wrote(i, version) => {
+        Entry::Wrote(i) => {
             let written = &records.written[i];
-            let version = &blocks[&written.block][version];
+            let version = &written_of(i)?;
             Step::Wrote {
                 at: written.at.0,
                 time: time(work, written.at)?,
@@ -5301,61 +5337,19 @@ impl Step {
     }
 }
 
-/// A step a person did to a work, before it is worked out: what its item's record holds of the work.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ByAPerson {
-    /// The place of the entry it is made of.
-    pub(crate) at: Seq,
-    entry: Entry,
-}
-
-impl ByAPerson {
-    /// When it was made.
-    pub(crate) fn time(self, work: &Work) -> Result<u64, Broken> {
-        time(work, self.at)
-    }
-
-    /// The step it is, worked out.
-    pub(crate) fn step(self, kept: Kept<'_>, blocks: &Versions) -> Result<Step, Broken> {
-        step_of(kept, blocks, self.entry, &mut BTreeMap::new())
-    }
-}
-
-/// The steps a person did to the work, in the order of their places, before they are worked out: each pause a person
-/// made, but the one a reopen makes in the moment of it, which is the reopen's; each letting on, which only a person
-/// makes; each text the owner wrote; each cell let go on past its limit; and each cancel, end outside the engine and
-/// reopen. What the engine or the outside did to the work is the work's history's, and no step of its item's record.
-pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPerson>, Broken> {
-    let records = &kept.work.records;
-    let from = |block: &BlockId| kept.from(block).map(str::to_string);
-    let mut found = Vec::new();
-    for (i, written) in records.written.iter().enumerate() {
-        let version = version_at(blocks, &written.block, written.at)?;
-        // Who wrote it is told apart without the run of a cell's, which is no person's write.
-        if context::author_from(&from, records, &written.block, &blocks[&written.block][version]) == Author::Owner {
-            found.push(ByAPerson {
-                at: written.at,
-                entry: Entry::Wrote(i, version),
-            });
-        }
-    }
-    let reopened: BTreeSet<Seq> = records.reopens.iter().copied().collect();
-    for (i, pause) in records.pauses.iter().enumerate() {
-        let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened.contains(&Seq(before)));
-        if !pause.paused || (pause.by == decide::Pauser::Person && !reopening) {
-            found.push(ByAPerson {
-                at: pause.at,
-                entry: Entry::Pause(i),
-            });
-        }
-    }
-    let at = |at: Seq, entry: Entry| ByAPerson { at, entry };
-    found.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| at(let_go.at, Entry::LetGo(i))));
-    found.extend((records.cancels.iter().enumerate()).map(|(i, cancel)| at(*cancel, Entry::Cancel(i))));
-    found.extend((records.outside_merges.iter().enumerate()).map(|(i, merge)| at(merge.at, Entry::MergedOutside(i))));
-    found.extend((records.reopens.iter().enumerate()).map(|(i, reopen)| at(*reopen, Entry::Reopen(i))));
-    found.sort_by_key(|step| step.at);
-    Ok(found)
+/// The step an entry of an item's record that its work holds is ([`ByAPerson`]), worked out from its record: of a
+/// write, from the version of its block `blocks` holds, which holds the versions of the blocks the entries worked out
+/// together write.
+pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson) -> Result<Step, Broken> {
+    let entry = match by {
+        ByAPerson::Wrote(i) => Entry::Wrote(i),
+        ByAPerson::Pause(i) => Entry::Pause(i),
+        ByAPerson::LetGo(i) => Entry::LetGo(i),
+        ByAPerson::Cancel(i) => Entry::Cancel(i),
+        ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
+        ByAPerson::Reopen(i) => Entry::Reopen(i),
+    };
+    step_of(kept, &written_among(kept, blocks), entry, &mut BTreeMap::new())
 }
 
 impl Cause {
@@ -6324,21 +6318,30 @@ pub(crate) mod tests {
     fn tally_of_work(work: &Work) -> Tally {
         let mut tally = Tally::default();
         let by = (None, work.readings.len());
-        tally.catch_up(by, work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        tally.catch_up(
+            by,
+            work,
+            (&|_| None, &|_| None),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line as the
-    /// version the work is on puts it.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
+    /// each block's source as the version the work is on puts them.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
         let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
-        tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        let from = |block: &BlockId| kept.from(block).map(str::to_string);
+        tally.catch_up(
+            by,
+            kept.work,
+            (&line_of, &from),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
@@ -6473,7 +6476,7 @@ pub(crate) mod tests {
             let mut work = grown.clone();
             let run = work.records.started.last().expect("a run").run;
             let at = work.tick();
-            work.records.abandoned.push(decide::Abandoned { run, at, guarded });
+            work.records.push_abandoned(decide::Abandoned { run, at, guarded });
             (run, work)
         };
         let why = flow.waits.abandoned.guarded.clone();
@@ -6546,7 +6549,7 @@ pub(crate) mod tests {
                 at: Time(100 * 60_000),
                 launch: None,
             });
-            work.records.halted.push(decide::Halted {
+            work.records.push_halted(decide::Halted {
                 halt: decide::HaltId(99),
                 run: RunId(1),
                 on: None,
@@ -6567,7 +6570,7 @@ pub(crate) mod tests {
                 at: Time(100 * 60_000),
                 launch: None,
             });
-            work.records.finished.push(decide::Finished {
+            work.records.push_finished(decide::Finished {
                 run: RunId(1),
                 at,
                 writes: vec![decide::Write {
@@ -6583,7 +6586,8 @@ pub(crate) mod tests {
         assert_eq!(no_content.0, no_content.1);
         assert!(no_content.0.is_err());
         let never_written = refused(&|work| {
-            work.records.started[0].basis.insert("request".into(), Some(Seq(999)));
+            work.records
+                .change_in_place(|r| r.started[0].basis.insert("request".into(), Some(Seq(999))));
         });
         let words = Err("the work has no version of request at 999".to_string());
         assert_eq!(never_written, (words.clone(), words));
@@ -6820,7 +6824,7 @@ pub(crate) mod tests {
     fn a_reply_is_given_with_its_version_number_and_refused_where_the_records_hold_none() {
         let mut records = Records::default();
         for at in [3, 9] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "r1_words".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -6960,7 +6964,7 @@ pub(crate) mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)].into();
+        work.records.extend_halted([called(2, 1), called(3, 3)]);
         work.halts.insert(
             HaltId(3),
             HaltOf::Wait {
@@ -6969,13 +6973,12 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "never held");
-        work.records.held = vec![Held {
+        work.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(4),
             obstacle: Why::Fault,
-        }]
-        .into();
+        }]);
         assert_eq!(
             held_call(&work, HaltId(2)),
             Ok(Some(HeldCall {
@@ -6984,13 +6987,13 @@ pub(crate) mod tests {
                 obstacle: Obstacle::Fault,
             }))
         );
-        work.records.done.push(Done {
+        work.records.push_done(Done {
             halt: HaltId(3),
             at: Seq(5),
         });
         assert_eq!(held_call(&work, HaltId(2)), Ok(None), "its wait has its result");
         // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
-        work.records.done.pop();
+        work.records.change_in_place(|r| r.done.pop());
         work.halts.remove(&HaltId(3));
         let broken = held_call(&work, HaltId(2)).expect_err("the wait of the hold is not kept");
         assert!(
@@ -7379,10 +7382,10 @@ pub(crate) mod tests {
             said_to: None,
             at: Seq(at),
         };
-        r.written.push(wrote("request", None, 1));
-        r.written.push(wrote("deep", Some("no"), 2));
+        r.push_written(wrote("request", None, 1));
+        r.push_written(wrote("deep", Some("no"), 2));
         for (run, cell, at) in [(1, "design", 3), (2, "write", 4)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(at),
@@ -7400,20 +7403,20 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         // Each run's first round returned, asking its question, before the question is recorded.
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(1),
             at: Seq(8),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(asked("how", "design", 1, 10));
-        r.questions.push(asked("which", "write", 2, 11));
+        r.push_questions(asked("how", "design", 1, 10));
+        r.push_questions(asked("which", "write", 2, 11));
         keeps_question(&mut work, 1, "how");
         keeps_question(&mut work, 2, "which");
         let said = |work: &Work| -> BTreeMap<String, Option<String>> {
@@ -7431,7 +7434,7 @@ pub(crate) mod tests {
         assert_eq!(skipped["which"], None);
         // Answered, its question says nothing of why its cell does not run.
         let mut answered = work.clone();
-        answered.records.answers.push(decide::Answered {
+        answered.records.push_answers(decide::Answered {
             question: "how".to_string(),
             version: Seq(10),
             option: 1,
@@ -7440,7 +7443,7 @@ pub(crate) mod tests {
         });
         assert_eq!(said(&answered)["how"], None);
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
-        work.records.written.push(wrote("deep", Some("yes"), 13));
+        work.records.push_written(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
     }
 
@@ -7454,7 +7457,7 @@ pub(crate) mod tests {
         let flow = skipping();
         let mut work = Work::default();
         let r = &mut work.records;
-        r.written.push(Written {
+        r.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -7463,20 +7466,20 @@ pub(crate) mod tests {
             said_to: None,
             at: Seq(1),
         });
-        r.started.push(Started {
+        r.push_started(Started {
             run: RunId(1),
             cell: "design".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(1),
             at: Seq(3),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "how".to_string(),
             cell: "design".into(),
             run: RunId(1),
@@ -7520,25 +7523,25 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let run = RunId(1);
-        r.written.push(wrote("request", Outsider::Person, 1));
-        r.started.push(Started {
+        r.push_written(wrote("request", Outsider::Person, 1));
+        r.push_started(Started {
             run,
             cell: "write".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.rounds.push(Round { run, at: Seq(3) });
+        r.push_rounds(Round { run, at: Seq(3) });
         // The owner speaks to the cell while its round is under way; as main is taken in, main is put into the round.
-        r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.written.push(wrote("main", Outsider::Outside, 5));
-        r.put_in.push(PutIn {
+        r.push_written(wrote("write_words", Outsider::Outside, 4));
+        r.push_written(wrote("main", Outsider::Outside, 5));
+        r.push_put_in(PutIn {
             run,
             block: "main".into(),
             version: Seq(5),
             at: Seq(6),
         });
-        r.finished.push(Finished {
+        r.push_finished(Finished {
             run,
             at: Seq(7),
             writes: vec![Write {
@@ -7560,18 +7563,18 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(at),
         };
-        r.questions.push(asked("which", false, 8));
-        r.written.push(wrote("write_questions", Outsider::Outside, 9));
-        r.answers.push(Answered {
+        r.push_questions(asked("which", false, 8));
+        r.push_written(wrote("write_questions", Outsider::Outside, 9));
+        r.push_answers(Answered {
             question: "which".to_string(),
             version: Seq(8),
             option: 1,
             why: None,
             at: Seq(10),
         });
-        r.written.push(wrote("write_questions", Outsider::Outside, 11));
-        r.questions.push(asked("protected", true, 12));
-        r.written.push(wrote("write_questions", Outsider::Outside, 13));
+        r.push_written(wrote("write_questions", Outsider::Outside, 11));
+        r.push_questions(asked("protected", true, 12));
+        r.push_written(wrote("write_questions", Outsider::Outside, 13));
         let versions = decide::versions(&work.records);
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
@@ -7624,13 +7627,13 @@ pub(crate) mod tests {
             basis: BTreeMap::new(),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
-        work.records.started.push(started(1, 2));
+        work.records.push_started(started(1, 2));
         for n in 0..count {
             let at = 3 + 5 * n;
             written.push(wrote("main", Outsider::Outside, at));
             written.push(wrote("write_words", Outsider::Outside, at + 1));
-            work.records.started.push(started(n + 2, at + 2));
-            work.records.finished.push(Finished {
+            work.records.push_started(started(n + 2, at + 2));
+            work.records.push_finished(Finished {
                 run: RunId(n + 2),
                 at: Seq(at + 3),
                 writes: Vec::new(),
@@ -7648,7 +7651,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -7675,7 +7678,7 @@ pub(crate) mod tests {
         /// The run of `write` starts.
         fn start(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at,
@@ -7687,7 +7690,7 @@ pub(crate) mod tests {
         /// The block is written by a person or from outside the work.
         fn wrote(&mut self, block: &str, by: Outsider) {
             let at = self.next();
-            self.work.records.written.push(Written {
+            self.work.records.push_written(Written {
                 block: block.into(),
                 by,
                 matters: true,
@@ -7708,7 +7711,7 @@ pub(crate) mod tests {
                 self.session("main");
             }
             let at = self.next();
-            self.work.records.rounds.push(decide::Round { run, at });
+            self.work.records.push_rounds(decide::Round { run, at });
             self.work.given.insert((run, 1), GivenOf::Task);
             let at = self.next();
             self.work.ran.push(work::Ran {
@@ -7735,7 +7738,7 @@ pub(crate) mod tests {
             });
             let halt = HaltId(1_000_000 + run.0);
             let at = self.next();
-            self.work.records.halted.push(decide::Halted {
+            self.work.records.push_halted(decide::Halted {
                 halt,
                 run,
                 on: None,
@@ -7749,9 +7752,9 @@ pub(crate) mod tests {
                 }),
             );
             let at = self.next();
-            self.work.records.done.push(decide::Done { halt, at });
+            self.work.records.push_done(decide::Done { halt, at });
             let at = self.next();
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at,
                 calls_line: None,
@@ -7763,7 +7766,7 @@ pub(crate) mod tests {
         /// The run of `write` finishes.
         fn finish(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.finished.push(decide::Finished {
+            self.work.records.push_finished(decide::Finished {
                 run: RunId(run),
                 at,
                 writes: Vec::new(),
@@ -7785,7 +7788,7 @@ pub(crate) mod tests {
         /// A person pauses the work, or lets it on.
         fn pause(&mut self, paused: bool) {
             let at = self.next();
-            self.work.records.pauses.push(decide::Pause {
+            self.work.records.push_pauses(decide::Pause {
                 paused,
                 at,
                 by: decide::Pauser::Person,
@@ -7798,7 +7801,7 @@ pub(crate) mod tests {
         /// The owner lets `write` go on.
         fn let_go(&mut self) {
             let at = self.next();
-            self.work.records.let_go.push(decide::LetGo {
+            self.work.records.push_let_go(decide::LetGo {
                 cell: "write".into(),
                 at,
             });
@@ -7808,7 +7811,7 @@ pub(crate) mod tests {
         /// outside the work in the same act.
         fn asked(&mut self, run: u64, engine: bool) {
             let at = self.next();
-            self.work.records.questions.push(decide::Questioned {
+            self.work.records.push_questions(decide::Questioned {
                 name: format!("q{}", at.0),
                 cell: "write".into(),
                 run: RunId(run),
@@ -7875,8 +7878,15 @@ pub(crate) mod tests {
             let judged = driver::judged::Judged::default();
             let read = |cut: Cut| {
                 let before = DETAIL_READ.with(std::cell::Cell::get);
-                let part =
-                    history(kept, &tally, &view.blocks, cut, &|_| Vec::new(), &judged).expect("the history is read");
+                let part = history(
+                    kept,
+                    &tally,
+                    &written_among(kept, &view.blocks),
+                    cut,
+                    &|_| Vec::new(),
+                    &judged,
+                )
+                .expect("the history is read");
                 (part, DETAIL_READ.with(std::cell::Cell::get) - before)
             };
             let (latest, read_latest) = read(Cut::Latest);
@@ -7981,16 +7991,15 @@ pub(crate) mod tests {
             }
             if n.is_multiple_of(17) {
                 let at = grow.next();
-                grow.work.records.cancels.push(at);
+                grow.work.records.push_cancels(at);
                 let at = grow.next();
-                grow.work.records.reopens.push(at);
+                grow.work.records.push_reopens(at);
             }
             if n.is_multiple_of(19) {
                 let at = grow.next();
                 grow.work
                     .records
-                    .outside_merges
-                    .push(decide::OutsideMerge { at, pull: n, why: None });
+                    .push_outside_merges(decide::OutsideMerge { at, pull: n, why: None });
             }
         }
         grow.work
@@ -8015,8 +8024,9 @@ pub(crate) mod tests {
         let mut cut = Cut::Latest;
         let mut parts = 0;
         loop {
-            let back = part_back_from_the_cut(kept, &tally, &view.blocks, cut).expect("the part is read back");
-            let every = part_of_every_step(kept, &view.blocks, cut).expect("every step is placed");
+            let written = written_among(kept, &view.blocks);
+            let back = part_back_from_the_cut(kept, &tally, &written, cut).expect("the part is read back");
+            let every = part_of_every_step(kept, &written, cut).expect("every step is placed");
             assert_eq!(back, every, "{cut:?}");
             let kinds: std::collections::HashSet<std::mem::Discriminant<Entry>> =
                 back.0.iter().map(|(_, entry)| std::mem::discriminant(entry)).collect();
@@ -8032,7 +8042,7 @@ pub(crate) mod tests {
         assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
         // Records not yet read, whose index is built anew from them.
         let mut unordered = varied_work(120);
-        unordered.records.cancels.swap(0, 1);
+        unordered.records.change_in_place(|r| r.cancels.swap(0, 1));
         assert!(!unordered.records.orderly(), "cancels out of order are not read back");
     }
 
@@ -8047,7 +8057,7 @@ pub(crate) mod tests {
         history(
             kept,
             &tally_of(kept),
-            &view.blocks,
+            &written_among(kept, &view.blocks),
             cut,
             &|_| Vec::new(),
             &driver::judged::Judged::default(),
@@ -8153,18 +8163,16 @@ pub(crate) mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started = vec![started(1, 1), started(2, 5)].into();
-        work.records.rounds = [(1, 2), (2, 6), (2, 7)]
-            .into_iter()
-            .map(|(run, at)| Round {
+        work.records.extend_started([started(1, 1), started(2, 5)]);
+        work.records
+            .extend_rounds([(1, 2), (2, 6), (2, 7)].into_iter().map(|(run, at)| Round {
                 run: RunId(run),
                 at: Seq(at),
-            })
-            .collect();
+            }));
         for round in [(1, 1), (2, 1), (2, 2)] {
             work.given.insert((RunId(round.0), round.1), GivenOf::Task);
         }
-        work.records.finished.push(Finished {
+        work.records.push_finished(Finished {
             run: RunId(1),
             at: Seq(3),
             writes: vec![Write {
@@ -8287,14 +8295,14 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RunId(1),
             cell: "write".into(),
             at: Seq(1),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.records.questions.push(Questioned {
+        work.records.push_questions(Questioned {
             name: "name".to_string(),
             cell: "write".into(),
             run: RunId(1),
@@ -8303,7 +8311,7 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(2),
         });
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "write_questions".into(),
             by: Outsider::Outside,
             matters: true,
@@ -8402,14 +8410,14 @@ pub(crate) mod tests {
                 written.push(wrote("write_words", Outsider::Outside, place));
             }
             if n < runs {
-                work.records.started.push(Started {
+                work.records.push_started(Started {
                     run: RunId(n + 1),
                     cell: "write".into(),
                     at: Seq(place + 1),
                     because: Vec::new(),
                     basis: BTreeMap::new(),
                 });
-                work.records.finished.push(Finished {
+                work.records.push_finished(Finished {
                     run: RunId(n + 1),
                     at: Seq(place + 2),
                     writes: Vec::new(),
@@ -8422,7 +8430,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
     }
 
@@ -8436,7 +8444,7 @@ pub(crate) mod tests {
         history(
             kept,
             &tally_of(kept),
-            &view.blocks,
+            &written_among(kept, &view.blocks),
             cut,
             &|_| Vec::new(),
             &driver::judged::Judged::default(),
@@ -8495,7 +8503,7 @@ pub(crate) mod tests {
     fn a_return_sent_back_is_given_by_its_key_and_the_values_recorded() {
         let mut records = Records::default();
         for at in [3, 5] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "plan".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -8545,18 +8553,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let r = &mut work.records;
         for (run, cell, begun) in [(1, "write", 1), (2, "merge", 3)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
@@ -8613,18 +8621,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let r = &mut work.records;
         for (run, cell, begun) in [(1, "write", 1), (2, "merge", 3)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 calls_line: None,
@@ -8683,7 +8691,7 @@ pub(crate) mod tests {
         };
         let r = &mut work.records;
         for (run, started) in [(1, 1), (2, 2)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at: Seq(started),
@@ -8692,11 +8700,11 @@ pub(crate) mod tests {
             });
         }
         for (run, began, returned) in [(1, 8), (2, 3)].map(|(run, began)| (run, began, began + 1)) {
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(began),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(returned),
                 calls_line: None,
@@ -8760,18 +8768,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         for (run, begun) in [(1, 1), (2, 3)] {
             let r = &mut work.records;
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
@@ -9038,23 +9046,23 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let run = RunId(1);
-        r.written.push(wrote("request", Outsider::Person, 1));
-        r.started.push(Started {
+        r.push_written(wrote("request", Outsider::Person, 1));
+        r.push_started(Started {
             run,
             cell: "write".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.rounds.push(Round { run, at: Seq(3) });
-        r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.returned.push(Returned {
+        r.push_rounds(Round { run, at: Seq(3) });
+        r.push_written(wrote("write_words", Outsider::Outside, 4));
+        r.push_returned(Returned {
             run,
             at: Seq(5),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "which".to_string(),
             cell: "write".into(),
             run,
@@ -9063,7 +9071,7 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(6),
         });
-        r.written.push(wrote("write_questions", Outsider::Outside, 7));
+        r.push_written(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
         keeps_question(&mut work, 1, "which");
         work.spent.insert((run, 1), work::Spent::NOTHING);
@@ -9694,7 +9702,7 @@ pub(crate) mod tests {
     {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -9795,7 +9803,7 @@ pub(crate) mod tests {
     fn a_state_that_cannot_be_worked_out_is_said_broken_and_a_summary_that_cannot_be_read_holds_only_what_is_certain() {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -10198,7 +10206,7 @@ pub(crate) mod tests {
     fn the_page_names_the_version_a_cell_last_worked_from_and_the_one_it_consumed_where_none_was_recorded() {
         let mut records = Records::default();
         for at in [1, 2, 4] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "plan".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -10363,7 +10371,7 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RunId(2),
             cell: "write".into(),
             at: Seq(1),
@@ -10372,13 +10380,13 @@ pub(crate) mod tests {
         });
         for (halt, at) in [(1, 2), (3, 3)] {
             let halt = HaltId(halt);
-            work.records.halted.push(Halted {
+            work.records.push_halted(Halted {
                 halt,
                 run: RunId(2),
                 on: None,
                 at: Seq(at),
             });
-            work.records.done.push(Done { halt, at: Seq(at + 2) });
+            work.records.push_done(Done { halt, at: Seq(at + 2) });
         }
         for (at, attempt) in [(6, 1), (7, 2)] {
             work.filled.push(work::Filled {
@@ -10438,14 +10446,14 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place)), format!("Words {n}.").into());
             let empty = n % 5 == 4;
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run: RunId(n + 1),
                 cell: "write".into(),
                 at: Seq(place + 1),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            work.records.finished.push(Finished {
+            work.records.push_finished(Finished {
                 run: RunId(n + 1),
                 at: Seq(place + 2),
                 writes: vec![Write {
@@ -10461,8 +10469,48 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
-        work.records.written = written.into();
+        work.records.extend_written(written);
         work
+    }
+
+    // A part of a work's history reads the version each of its writes wrote through the records' index, by the write,
+    // once: the latest part reads as many entries of the index of a work of 240 versions of the owner's words and the
+    // answers to them as of one of 120, and gives what reading every version gives. Fails where a write's version is
+    // found among every version of its block, read twice, or another version is taken for it.
+    #[test]
+    fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
+        let flow = asking();
+        let read = |runs: u64| -> u64 {
+            let work = spoken_work(runs);
+            let stored = Stored::new("asking");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let judged = driver::judged::Judged::default();
+            let asked = std::cell::RefCell::new(Vec::new());
+            let by_write = |i: usize| {
+                asked.borrow_mut().push(i);
+                (decide::written_version(Some(&flow.flow), &work.records, i))
+                    .ok_or_else(|| Broken(format!("the write at {i} is no version")))
+            };
+            assert!(work.records.orderly(), "the records' index is built");
+            let before = decide::entries_read();
+            let part =
+                history(kept, &tally, &by_write, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            let read = decide::entries_read() - before;
+            // Each write's version is read once.
+            let mut once = asked.borrow().clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), asked.borrow().len(), "a write's version read twice");
+            assert!(part.earlier.is_some(), "a part before the latest");
+            let view = decide::view(&flow.flow, &work.records);
+            let every = written_among(kept, &view.blocks);
+            let whole = history(kept, &tally, &every, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            assert_eq!(part, whole);
+            read
+        };
+        assert_eq!(read(60), read(120));
     }
 
     // A block's versions are read a page at a time, the latest ten that hold something first: walked back by the number
@@ -10490,8 +10538,19 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = VersionsPart::in_work(kept, &blocks, &block, before, VERSIONS).expect("the page is read");
+            let page = decide::version_page(Some(&flow.flow), &work.records, &block, before, VERSIONS);
+            let part = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
             assert_eq!(part.versions.len(), VERSIONS);
+            // Each version as reading every version of the block gave it.
+            let told = Told::of(&kept);
+            let all = &blocks[&block];
+            for version in &part.versions {
+                let whole = &all[version.number as usize - 1];
+                assert_eq!(
+                    *version,
+                    version_of(kept, &told, &block, all, whole).expect("the version is read")
+                );
+            }
             assert!(part.versions.iter().all(|version| !version.empty));
             let numbers: Vec<u64> = part.versions.iter().map(|version| version.number).collect();
             let earlier = holding.iter().filter(|number| **number < numbers[0]).count();
@@ -10505,11 +10564,17 @@ pub(crate) mod tests {
         assert_eq!(read, holding);
         // A page of one gives the one version before the number asked that holds something, as the window reads it to
         // light the oldest version it draws against.
-        let one = VersionsPart::in_work(kept, &blocks, &block, Some(holding[10]), 1).expect("the page is read");
+        let page = decide::version_page(Some(&flow.flow), &work.records, &block, Some(holding[10]), 1);
+        let one = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
         let numbers: Vec<u64> = one.versions.iter().map(|version| version.number).collect();
         assert_eq!((numbers, one.earlier), (vec![holding[9]], 9));
         assert_eq!(
-            VersionsPart::in_work(kept, &blocks, &block, Some(1), VERSIONS).expect("the page is read"),
+            VersionsPart::in_work(
+                kept,
+                decide::version_page(Some(&flow.flow), &work.records, &block, Some(1), VERSIONS).as_ref(),
+                &block
+            )
+            .expect("the page is read"),
             VersionsPart {
                 versions: Vec::new(),
                 earlier: 0,

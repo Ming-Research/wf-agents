@@ -273,11 +273,11 @@ mod tests {
     fn work(rounds: &[(u64, u64)], sessions: &[(u64, Why)]) -> Work {
         let mut work = Work::default();
         for (n, (at, tokens)) in (1..).zip(rounds) {
-            work.records.rounds.push(Round {
+            work.records.push_rounds(Round {
                 at: Seq(*at),
                 run: RunId(1),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 at: Seq(at + 1),
                 run: RunId(1),
                 ended: decide::Ending::CameBack,
@@ -346,7 +346,7 @@ mod tests {
         // Round 2 begins at 3 in session 0, as its carrier decides it from the work as it was kept then; a new session
         // is recorded at 5, as the carrier takes main in, and the round's first try is recorded at 6, after it.
         let mut w = work(&[(1, 10), (3, 10), (8, 10)], &[(5, Why::Changed { context: Some(7) })]);
-        w.records.returned[1].at = Seq(7);
+        w.records.change_in_place(|r| r.returned[1].at = Seq(7));
         w.ran.push(ran(6, RunId(1), 2));
         assert_eq!(of(&w, 2), (0, false), "the round goes on in the session it began in");
         assert_eq!(
@@ -355,7 +355,7 @@ mod tests {
             "the round that begins after the new session begins it"
         );
         let mut kept = work(&[(1, 10), (3, 10)], &[]);
-        kept.records.returned.truncate(1);
+        kept.records.change_in_place(|r| r.returned.truncate(1));
         assert_eq!(
             of(&kept, 2),
             of(&w, 2),
@@ -385,10 +385,10 @@ mod tests {
         let (one, two) = (RunId(1), RunId(2));
         let mut w = Work::default();
         for (at, run) in [(1, one), (5, one), (9, two), (15, one)] {
-            w.records.rounds.push(Round { at: Seq(at), run });
+            w.records.push_rounds(Round { at: Seq(at), run });
         }
         for (at, run) in [(3, one), (7, one), (13, two)] {
-            w.records.returned.push(Returned {
+            w.records.push_returned(Returned {
                 at: Seq(at),
                 run,
                 ended: decide::Ending::CameBack,

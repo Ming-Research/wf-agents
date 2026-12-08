@@ -17,6 +17,8 @@
 //!   with a run exactly when a round of that run is given to be done, and a work paused began no round after the
 //!   pause but of a run for what the owner said to its cell (a note a person wrote, or the owner's words or answer as the
 //!   engine writes them), and none given again after it failed;
+//! - the latest time the items of each project stopped depending on each item, as the driver keeps it, is what a pass
+//!   over every change of every item gives;
 //! - the dependencies block of every work that has not ended says whether the items its item depends on have all
 //!   merged or were cancelled, and its text names those still waited for; the block of a work that has ended was not
 //!   written after it ended; no work began a run while its block said it waited, where its flow holds it for them, nor
@@ -2029,6 +2031,28 @@ impl H {
             items,
             "the store holds other items"
         );
+        // What the driver keeps of when the items of each project last stopped depending on each item is what a pass
+        // over every change of every item gives.
+        let mut released: BTreeMap<(ItemNumber, Option<String>), Time> = BTreeMap::new();
+        for item in &items {
+            for change in item.changes() {
+                if let ItemChange::NoLongerDependsOn(on) = &change.what {
+                    let latest = released.entry((*on, item.project.clone())).or_insert(change.at);
+                    *latest = (*latest).max(change.at);
+                }
+            }
+        }
+        let projects: BTreeSet<Option<&str>> = items.iter().map(|item| item.project.as_deref()).collect();
+        for item in &items {
+            for &project in &projects {
+                assert_eq!(
+                    d.released_since(item.number, project),
+                    released.get(&(item.number, project.map(str::to_string))).copied(),
+                    "when the items of {project:?} last stopped depending on {}",
+                    item.number
+                );
+            }
+        }
         // How the work of each item ended, if it has.
         let ends: BTreeMap<ItemNumber, Option<End>> = (d.works())
             .map(|k| {
@@ -2080,13 +2104,25 @@ impl H {
                 by.contains(main),
                 "the main dependency of {of} is of {main}, which does not depend on it"
             );
-            // A cancelled main dependency stays only where every other dependent is cancelled or would go round.
+            // Of an item not cancelled, a cancelled main dependency stays only where every other dependent is cancelled
+            // or would go round; of a cancelled item, one of another project only where no dependent is of its own.
             let goes_round =
                 |dependent: &ItemNumber| !store::detours(&items, &store::Mains::from([(*of, *dependent)])).is_empty();
-            assert!(
-                !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
-                "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
-            );
+            if cancelled(of) {
+                let project = |item: &ItemNumber| (items.iter().find(|i| i.number == *item)).map(|i| &i.project);
+                let own = |item: &ItemNumber| project(item) == project(of);
+                assert!(
+                    own(main) || !by.iter().any(own),
+                    "the main dependency of {of}, which is cancelled, is of {main}, of another project, while an \
+                     item of its own depends on it"
+                );
+            } else {
+                assert!(
+                    !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
+                    "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it \
+                     is not"
+                );
+            }
         }
         for kept in d.works() {
             let number = kept.head.number;
@@ -3194,20 +3230,22 @@ pub fn by_time(work: &Work) -> Work {
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
-    kept.records.pauses = (work.records.pauses.iter())
-        .filter(|pause| {
-            if pause.paused && pause.by == Pauser::Engine && pause.batch.is_some() {
-                letting_on_follows = true;
-                false
-            } else if !pause.paused && letting_on_follows {
-                letting_on_follows = false;
-                false
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
+    kept.records.change_in_place(|r| {
+        r.pauses = (work.records.pauses.iter())
+            .filter(|pause| {
+                if pause.paused && pause.by == Pauser::Engine && pause.batch.is_some() {
+                    letting_on_follows = true;
+                    false
+                } else if !pause.paused && letting_on_follows {
+                    letting_on_follows = false;
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect()
+    });
     // What time each place belongs to is read from the moments of the work as it was kept; they are left out of the text.
     kept.moments = Vec::new().into();
     test_support::by_rank(&format!("{kept:?}"), |place| format!("{:?}", work.time_of(Seq(place))))

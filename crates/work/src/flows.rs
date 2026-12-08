@@ -213,15 +213,15 @@ mod tests {
     fn work() -> Work {
         let mut work = Work::default();
         let r = &mut work.records;
-        r.started.push(started(1, "T2", "t2_words"));
-        r.finished.push(finished(2, 1, "t2_words"));
-        r.put_in.push(PutIn {
+        r.push_started(started(1, "T2", "t2_words"));
+        r.push_finished(finished(2, 1, "t2_words"));
+        r.push_put_in(PutIn {
             run: RunId(1),
             block: "t2_words".into(),
             version: Seq(2),
             at: Seq(3),
         });
-        r.written.push(Written {
+        r.push_written(Written {
             block: "t2_words".into(),
             by: Outsider::Person,
             matters: true,
@@ -230,7 +230,7 @@ mod tests {
             said_to: Some("T2".into()),
             at: Seq(4),
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "q".into(),
             cell: "T2".into(),
             run: RunId(1),
@@ -239,7 +239,7 @@ mod tests {
             withdrawn: false,
             at: Seq(5),
         });
-        r.let_go.push(LetGo {
+        r.push_let_go(LetGo {
             cell: "T2".into(),
             at: Seq(6),
         });
@@ -267,7 +267,7 @@ mod tests {
             }]
         );
         // Recorded after the first move: a new T2's run.
-        work.records.started.push(started(8, "T2", "t2_words"));
+        work.records.push_started(started(8, "T2", "t2_words"));
         work.onto(
             Time(20).into(),
             Some("c".into()),
@@ -289,10 +289,34 @@ mod tests {
         assert_eq!(work.given.get(&(RunId(1), 1)), Some(&crate::Given::Task));
         // Read from the records as recorded, through the readings kept, the same.
         let mut recorded = self::work();
-        recorded.records.started.push(started(8, "T2", "t2_words"));
+        recorded.records.push_started(started(8, "T2", "t2_words"));
         recorded.read_through(&work.readings);
         assert_eq!(names(&recorded), read);
         assert_eq!(work.version().and_then(|on| on.version.as_deref()), Some("c"));
+    }
+
+    // A work whose records were read, moved to a version of its flow that renames a cell, is read next as records with no
+    // index kept: the reading builds the whole index once and reads every entry, and it reads the run's cell by its new
+    // name. Fails where the move leaves the index kept of the records as they were named before it.
+    #[test]
+    fn a_work_moved_to_a_flow_that_renames_a_cell_is_read_next_as_records_with_no_index_kept() {
+        let mut work = work();
+        assert!(work.records.open_runs().is_empty(), "the run finished");
+        work.read(Seq(7), reading(&[("T2", "T4")], &[]));
+        let (built, read) = (decide::indexes_built(), decide::entries_read());
+        assert!(work.records.open_runs().is_empty());
+        assert_eq!(
+            decide::indexes_built() - built,
+            1,
+            "the indexes the reading after the move built"
+        );
+        assert_eq!(
+            decide::entries_read() - read,
+            6,
+            "the entries the reading after the move read: every one"
+        );
+        let cell = (work.records.started_of(RunId(1))).map(|s| s.cell.clone());
+        assert_eq!(cell, Some(CellId::from("T4")));
     }
 
     // The content kept of a version of a block is read by the block's name after a move only where the version was recorded

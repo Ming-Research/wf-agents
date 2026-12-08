@@ -30,9 +30,26 @@ pub struct RunId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct HaltId(pub u64);
 
-/// Everything recorded of one work.
+/// Everything recorded of one work: its lists of entries ([`Lists`]), read through it, and the index kept of them.
+/// Its lists are only added to, by the methods that add an entry to one of them ([`Records::push_started`] and the
+/// rest); an entry is changed in place only through [`Records::change_in_place`], which empties the index kept. Records
+/// are built whole from their lists ([`From`]), by [`Default`] or as they are read back, each with no index kept, and
+/// compare and serialize as their lists do.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Records {
+    lists: Lists,
+    /// The index of these records, kept with them between readings and brought up to them by the entries added since
+    /// ([`KeptIndex`]): no record. Nothing sets it: a reading keeps it, [`Records::forget_index`] and
+    /// [`Records::change_in_place`] empty it.
+    #[serde(skip)]
+    index: KeptIndex,
+}
+
+/// The lists of entries a work's records hold, each in the order its entries were added: what [`Records`] are read
+/// as, and what they are built from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lists {
     /// Each run that started.
     pub started: List<Started>,
     /// Each round of a run that began: the agent was given something, or the engine began an act of its own.
@@ -109,12 +126,96 @@ pub struct Records {
     /// the engine kept them have none, and read so.
     #[serde(default)]
     pub merge_settled: List<MergeSettled>,
-    /// The index of these records, kept with them between readings and brought up to them by the entries added since
-    /// ([`KeptIndex`]): no record. Records compare, print and serialize as though it were not there. Whatever changes
-    /// an entry of the records in place, but for adding entries, puts a new one here, as a reading of the records
-    /// through a later version of the flow does ([`crate::Reading::read`]).
-    #[serde(skip)]
-    pub index: KeptIndex,
+}
+
+/// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
+impl std::ops::Deref for Records {
+    type Target = Lists;
+
+    fn deref(&self) -> &Lists {
+        &self.lists
+    }
+}
+
+/// Records built whole from their lists, with no index kept.
+impl From<Lists> for Records {
+    fn from(lists: Lists) -> Records {
+        Records {
+            lists,
+            index: KeptIndex::default(),
+        }
+    }
+}
+
+/// For each list of the records, the method that adds one entry at its end and the one that adds many, in order. A list
+/// of places alone (`cancels`, `reopens`, `releases`) has methods of its own like any other, since the entry's type
+/// could not say which list it goes to.
+macro_rules! adding {
+    ($($list:ident: $entry:ty => $one:ident, $many:ident;)*) => {
+        impl Records {
+            $(
+                #[doc = concat!("Adds the entry at the end of the list `", stringify!($list), "`.")]
+                pub fn $one(&mut self, entry: $entry) {
+                    self.lists.$list.push(entry);
+                }
+
+                #[doc = concat!("Adds the entries, in their order, at the end of the list `", stringify!($list), "`.")]
+                pub fn $many<E>(&mut self, entries: impl IntoIterator<Item = E>)
+                where
+                    List<$entry>: Extend<E>,
+                {
+                    self.lists.$list.extend(entries);
+                }
+            )*
+        }
+    };
+}
+
+adding! {
+    started: Started => push_started, extend_started;
+    rounds: Round => push_rounds, extend_rounds;
+    returned: Returned => push_returned, extend_returned;
+    halted: Halted => push_halted, extend_halted;
+    done: Done => push_done, extend_done;
+    held: Held => push_held, extend_held;
+    finished: Finished => push_finished, extend_finished;
+    abandoned: Abandoned => push_abandoned, extend_abandoned;
+    put_in: PutIn => push_put_in, extend_put_in;
+    hurried: Hurried => push_hurried, extend_hurried;
+    written: Written => push_written, extend_written;
+    questions: Questioned => push_questions, extend_questions;
+    answers: Answered => push_answers, extend_answers;
+    let_go: LetGo => push_let_go, extend_let_go;
+    pauses: Pause => push_pauses, extend_pauses;
+    cancels: Seq => push_cancels, extend_cancels;
+    reopens: Seq => push_reopens, extend_reopens;
+    outside_merges: OutsideMerge => push_outside_merges, extend_outside_merges;
+    releases: Seq => push_releases, extend_releases;
+    follows: Follow => push_follows, extend_follows;
+    clears: Cleared => push_clears, extend_clears;
+    read_marks: ReadMark => push_read_marks, extend_read_marks;
+    merge_sent: MergeSent => push_merge_sent, extend_merge_sent;
+    merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
+}
+
+impl Records {
+    /// Empties the index kept of the records, so that the next reading builds it anew from them.
+    pub fn forget_index(&mut self) {
+        self.index = KeptIndex::default();
+    }
+
+    /// Changes the lists of the records in place, as `change` does, and then empties the index kept of them, so that
+    /// the next reading builds it anew from the records as they then stand: the one way to change an entry once added.
+    pub fn change_in_place<T>(&mut self, change: impl FnOnce(&mut Lists) -> T) -> T {
+        let changed = change(&mut self.lists);
+        self.forget_index();
+        changed
+    }
+
+    /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
+    pub(crate) fn kept_index(&self) -> &KeptIndex {
+        &self.index
+    }
 }
 
 impl Records {
@@ -191,7 +292,7 @@ impl Records {
         fn kept<T: Clone>(entries: &[T], at: impl Fn(&T) -> Seq, place: Seq) -> List<T> {
             entries.iter().filter(|e| at(e) < place).cloned().collect()
         }
-        Records {
+        Records::from(Lists {
             started: kept(&self.started, |e| e.at, place),
             rounds: kept(&self.rounds, |e| e.at, place),
             returned: kept(&self.returned, |e| e.at, place),
@@ -216,8 +317,7 @@ impl Records {
             read_marks: kept(&self.read_marks, |e| e.at, place),
             merge_sent: kept(&self.merge_sent, |e| e.at, place),
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
-            index: KeptIndex::default(),
-        }
+        })
     }
 
     /// The place of every entry of the records, in no order: each entry takes a place of its own. Read without counting,

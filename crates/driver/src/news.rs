@@ -321,7 +321,7 @@ mod tests {
 
     /// A person wrote the block at this place, with this much in it.
     fn person(work: &mut Work, name: &str, at: u64, empty: bool) {
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: block(name),
             by: Outsider::Person,
             matters: true,
@@ -334,7 +334,7 @@ mod tests {
 
     /// The owner's words to a cell, as the engine writes them: to the cell's words block, from outside the work.
     fn spoken(work: &mut Work, name: &str, at: u64, empty: bool) {
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: block(name),
             by: Outsider::Outside,
             matters: true,
@@ -347,7 +347,7 @@ mod tests {
 
     /// A run wrote the block, with this much in it.
     fn run(work: &mut Work, name: &str, at: u64, empty: bool) {
-        work.records.finished.push(Finished {
+        work.records.push_finished(Finished {
             run: RunId(at),
             at: Seq(at),
             writes: vec![Write {
@@ -362,7 +362,7 @@ mod tests {
     }
 
     fn follow(work: &mut Work, at: u64, followed: bool, cause: FollowCause, baseline: Option<u64>) {
-        work.records.follows.push(Follow {
+        work.records.push_follows(Follow {
             at: Seq(at),
             followed,
             cause,
@@ -372,7 +372,7 @@ mod tests {
 
     /// The owner cleared the sections of the card up to this place, as the engine writes a clear now.
     fn clear(work: &mut Work, at: u64, upto: u64) {
-        work.records.clears.push(Cleared {
+        work.records.push_clears(Cleared {
             at: Seq(at),
             upto: Seq(upto),
             reach: Reach::Sections,
@@ -381,7 +381,7 @@ mod tests {
 
     /// A clear of everything, as one kept before the conversation was read message by message reads.
     fn clear_everything(work: &mut Work, at: u64, upto: u64) {
-        work.records.clears.push(Cleared {
+        work.records.push_clears(Cleared {
             at: Seq(at),
             upto: Seq(upto),
             reach: Reach::Everything,
@@ -390,7 +390,7 @@ mod tests {
 
     /// The owner marked the message read or unread at this place.
     fn mark(work: &mut Work, at: u64, of: Heard, read: bool) {
-        work.records.read_marks.push(ReadMark { at: Seq(at), of, read });
+        work.records.push_read_marks(ReadMark { at: Seq(at), of, read });
     }
 
     /// The talk's next message, said at this place by this side.
@@ -901,7 +901,7 @@ mod tests {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         // A cancel that stands, and then the reopen of it.
-        work.records.cancels.push(Seq(3));
+        work.records.push_cancels(Seq(3));
         assert!(work.records.cancelled().is_some(), "the cancel stands");
         let cancelled = news_of(&work);
         assert!(cancelled.followed, "ending does not unfollow");
@@ -910,7 +910,7 @@ mod tests {
             "a cancel is an area: {:?}",
             cancelled.sections
         );
-        work.records.reopens.push(Seq(4));
+        work.records.push_reopens(Seq(4));
         assert!(work.records.cancelled().is_none(), "the reopen ends the cancel");
         assert!(news_of(&work).sections.is_empty(), "a reopen is an area");
         // A merge is marked by the run that ended the work, which wrote no block of the card.
@@ -1264,7 +1264,7 @@ mod tests {
 
     /// A run of the cell began from this version of its words, or none.
     fn began(work: &mut Work, run: u64, cell: &str, block_name: &str, from: Option<u64>) {
-        work.records.started.push(decide::Started {
+        work.records.push_started(decide::Started {
             run: RunId(run),
             cell: cell.into(),
             at: Seq(run),
@@ -1275,7 +1275,7 @@ mod tests {
 
     /// A version of the block was put into the round of the run, at this place.
     fn put_in(work: &mut Work, run: u64, name: &str, version: u64, at: u64) {
-        work.records.put_in.push(decide::PutIn {
+        work.records.push_put_in(decide::PutIn {
             run: RunId(run),
             block: block(name),
             version: Seq(version),
@@ -1311,7 +1311,7 @@ mod tests {
         began(&mut work, 3, "r1", "r1_words", Some(2));
         spoken(&mut work, "r1_words", 5, false);
         put_in(&mut work, 3, "r1_words", 5, 6);
-        work.records.abandoned.push(decide::Abandoned {
+        work.records.push_abandoned(decide::Abandoned {
             run: RunId(3),
             at: Seq(7),
             guarded: false,

@@ -1874,7 +1874,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            work.records.done.push(Done {
+            work.records.push_done(Done {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 1),
             });
@@ -1916,7 +1916,7 @@ mod tests {
         work.halts.insert(HaltId(8), tool(FORK, "a fork asked"));
         work.halts.insert(HaltId(9), tool(RUN_TESTS, "tests asked after it"));
         for (n, (call, result)) in [(9, "tests said"), (8, "the fork said\n")].into_iter().enumerate() {
-            work.records.done.push(Done {
+            work.records.push_done(Done {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 10),
             });
