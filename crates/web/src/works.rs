@@ -1605,24 +1605,27 @@ fn version_of(
     versions: &[VersionView],
     version: &VersionView,
 ) -> Result<Version, Broken> {
-    version_numbered(kept, told, block, version, &|at| number_among(versions, block, at))
+    let number = number_among(versions, block, version.at)?;
+    let meaning = (version.meaning.map(|at| number_among(versions, block, at))).transpose()?;
+    version_numbered(kept, told, block, version, number, meaning)
 }
 
-/// The version of the block as the page shows it ([`version_of`]), its number and its meaning's as `number` gives the
-/// number of the block's version written at a place.
+/// The version of the block as the page shows it ([`version_of`]), with its number among the block's versions and the
+/// number of the version its meaning is from, where it has one.
 fn version_numbered(
     kept: Kept<'_>,
     told: &Told,
     block: &BlockId,
     version: &VersionView,
-    number: &dyn Fn(Seq) -> Result<u64, Broken>,
+    number: u64,
+    meaning: Option<u64>,
 ) -> Result<Version, Broken> {
     let work = kept.work;
     let by = writer_of(kept, block, version)?;
     let reply = told.replies.contains(&(block.clone(), version.at));
     Ok(Version {
         at: version.at.0,
-        number: number(version.at)?,
+        number,
         time: time(work, version.at)?,
         read: version.empty
             || match reply {
@@ -1634,7 +1637,7 @@ fn version_numbered(
                 false => !driver::news::is_new(work, version.at, version.by == decide::Writer::Outside),
             },
         by,
-        meaning: version.meaning.map(number).transpose()?,
+        meaning,
         value: version.value.clone(),
         said_to: said_to(work, block, version),
         chars: chars(work, block, version.at)?,
@@ -4398,7 +4401,8 @@ impl WorkPage {
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        let StepsPart { steps, earlier } = history(kept, tally, &view.blocks, cut, &misses, &judged)?;
+        let StepsPart { steps, earlier } =
+            history(kept, tally, &written_among(kept, &view.blocks), cut, &misses, &judged)?;
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
@@ -4452,36 +4456,40 @@ impl VersionsPart {
             return Ok(None);
         };
         let block = BlockId::from(block);
-        // The versions of the block alone, as the walk of the work's flow reads them.
-        let blocks = (driver.versions_of_blocks(number, std::slice::from_ref(&block)))
+        // The page of the block's versions alone, as the walk of the work's flow reads them.
+        let page = (driver.version_page_of(number, &block, before, count))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        if !blocks.contains_key(&block) && !kept.flow.blocks.contains_key(&block) {
+        if page.is_none() && !kept.flow.blocks.contains_key(&block) {
             return Ok(None);
         }
-        VersionsPart::in_work(kept, &blocks, &block, before, count).map(Some)
+        VersionsPart::in_work(kept, page.as_ref(), &block).map(Some)
     }
 
-    /// The page of the block of the work kept, whose blocks have these versions, at most `count` versions.
-    fn in_work(
-        kept: Kept<'_>,
-        blocks: &Versions,
-        block: &BlockId,
-        before: Option<u64>,
-        count: usize,
-    ) -> Result<VersionsPart, Broken> {
-        let holding: Vec<&VersionView> = (numbered_below(blocks, block, before))
-            .filter(|version| !version.empty)
-            .collect();
-        let from = holding.len().saturating_sub(count);
+    /// The page of the block of the work kept, as the records' index gives it ([`decide::version_page`]); none of a
+    /// block with no version.
+    fn in_work(kept: Kept<'_>, page: Option<&decide::VersionPage>, block: &BlockId) -> Result<VersionsPart, Broken> {
+        let Some(page) = page else {
+            return Ok(VersionsPart {
+                versions: Vec::new(),
+                earlier: 0,
+            });
+        };
         let told = Told::of(&kept);
-        // default: a block with no version has none to number the page's by, and the page holds none.
-        let all = blocks.get(block).map_or(&[][..], Vec::as_slice);
-        let versions = (holding[from..].iter())
-            .map(|version| version_of(kept, &told, block, all, version))
+        let versions = (page.versions.iter())
+            .map(|paged| {
+                let version = &paged.version;
+                if version.meaning.is_some() && paged.meaning.is_none() {
+                    return Err(Broken(format!(
+                        "the meaning of {block}'s version {} is no version",
+                        paged.number
+                    )));
+                }
+                version_numbered(kept, &told, block, version, paged.number, paged.meaning)
+            })
             .collect::<Result<_, Broken>>()?;
         Ok(VersionsPart {
             versions,
-            earlier: from as u64,
+            earlier: page.earlier,
         })
     }
 }
@@ -4605,17 +4613,19 @@ impl StepsPart {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        // The versions of the work's blocks, as its view gives them, read without walking its cells, which a part of
-        // its history does not show.
-        let blocks = (driver.versions_of(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
+        // The version each write of the part wrote, read through the records' index by its write, as the work's view
+        // gives it, without walking its cells, which a part of its history does not show.
+        let written = |i: usize| {
+            (driver.written_version_of(number, i))
+                .ok_or_else(|| Broken(format!("the write at {i} of {number}'s writes is no version")))
+        };
         // default: a part asked for before no place is the latest part.
         let cut = before.map_or(Cut::Latest, Cut::Before);
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        history(kept, tally, &blocks, cut, &misses, &judged).map(Some)
+        history(kept, tally, &written, cut, &misses, &judged).map(Some)
     }
 }
 
@@ -4697,7 +4707,15 @@ impl RunPage {
             for version in versions {
                 // Its writer is the run, as the one rule of who wrote a version says.
                 if matches!(writer_of(kept, block, version)?, Writer::Run { run: by, .. } if by == run.0) {
-                    of_run.push(version_numbered(kept, &told, block, version, &number)?);
+                    let meaning = version.meaning.map(number).transpose()?;
+                    of_run.push(version_numbered(
+                        kept,
+                        &told,
+                        block,
+                        version,
+                        number(version.at)?,
+                        meaning,
+                    )?);
                 }
             }
             if !of_run.is_empty() {
@@ -4794,7 +4812,8 @@ fn begun_by(kept: Kept<'_>, tally: &Tally, started: &decide::Started) -> Result<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Run(usize),
-    Wrote(usize, usize),
+    /// A write, by its position in the list of writes.
+    Wrote(usize),
     LetGo(usize),
     Pause(usize),
     Cancel(usize),
@@ -4806,14 +4825,28 @@ enum Entry {
 /// The versions of each block of a work, in the order they were written, as the deciding code's view gives them.
 pub(crate) type Versions = BTreeMap<BlockId, Vec<VersionView>>;
 
-/// The place, among the deciding code's versions of its block in the order they were written, of the version written at
-/// this place.
-fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Broken> {
-    let missing = || Broken(format!("the write of {block} at {} is no version", at.0));
-    let versions = blocks.get(block).ok_or_else(missing)?;
-    versions
-        .binary_search_by_key(&at, |version| version.at)
-        .map_err(|_| missing())
+/// The version the write at a position of a work's list of writes wrote, as the deciding code reads it: what a step of
+/// the work's history that is a write reads of its version.
+type WrittenOf<'a> = dyn Fn(usize) -> Result<VersionView, Broken> + 'a;
+
+/// The version the write at a position of the work's list of writes wrote, found among these versions of every block:
+/// the first version of its block at its place, as a person's or the outside's write comes before a run's at one place.
+fn written_among<'v>(kept: Kept<'v>, blocks: &'v Versions) -> impl Fn(usize) -> Result<VersionView, Broken> + 'v {
+    move |i| {
+        let written = &kept.work.records.written[i];
+        let missing = || {
+            Broken(format!(
+                "the write of {} at {} is no version",
+                written.block, written.at.0
+            ))
+        };
+        let versions = blocks.get(&written.block).ok_or_else(missing)?;
+        let first = versions.partition_point(|version| version.at < written.at);
+        (versions.get(first))
+            .filter(|version| version.at == written.at)
+            .cloned()
+            .ok_or_else(missing)
+    }
 }
 
 #[cfg(test)]
@@ -4892,16 +4925,27 @@ type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 fn history(
     kept: Kept<'_>,
     tally: &Tally,
-    blocks: &Versions,
+    written: &WrittenOf<'_>,
     cut: Cut,
     misses: &MissesOf<'_>,
     judged: &driver::judged::Judged,
 ) -> Result<StepsPart, Broken> {
     let work = kept.work;
     let records = &work.records;
+    // Each write's version is read once, for whether the write is a step and for the step it is.
+    let read: std::cell::RefCell<BTreeMap<usize, VersionView>> = std::cell::RefCell::new(BTreeMap::new());
+    let once = |i: usize| -> Result<VersionView, Broken> {
+        if let Some(version) = read.borrow().get(&i) {
+            return Ok(version.clone());
+        }
+        let version = written(i)?;
+        read.borrow_mut().insert(i, version.clone());
+        Ok(version)
+    };
+    let written: &WrittenOf<'_> = &once;
     let (part, earlier) = match cut {
-        Cut::Latest | Cut::Before(_) if records.orderly() => part_back_from_the_cut(kept, tally, blocks, cut)?,
-        Cut::Whole | Cut::Latest | Cut::Before(_) => part_of_every_step(kept, blocks, cut)?,
+        Cut::Latest | Cut::Before(_) if records.orderly() => part_back_from_the_cut(kept, tally, written, cut)?,
+        Cut::Whole | Cut::Latest | Cut::Before(_) => part_of_every_step(kept, written, cut)?,
     };
     let chosen: BTreeSet<RunId> = (part.iter())
         .filter_map(|(_, entry)| match entry {
@@ -4912,7 +4956,7 @@ fn history(
     let mut of = of_runs(work, tally, &chosen);
     let mut steps = Vec::with_capacity(part.len());
     for (_, entry) in part {
-        steps.push(step_of(kept, blocks, entry, &mut of)?);
+        steps.push(step_of(kept, written, entry, &mut of)?);
     }
     let counted: Vec<(RunId, usize)> = (steps.iter())
         .filter_map(|step| match step {
@@ -4933,15 +4977,15 @@ fn history(
 type Placed = (Vec<(Seq, Entry)>, Option<Earlier>);
 
 /// The part of the work's history the cut asks for ([`history`]), every step of the work placed first.
-fn part_of_every_step(kept: Kept<'_>, blocks: &Versions, cut: Cut) -> Result<Placed, Broken> {
+fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Result<Placed, Broken> {
     let work = kept.work;
     let records = &work.records;
     let mut entries: Vec<(Seq, Entry)> = (records.started.iter().enumerate())
         .map(|(i, started)| (started.at, Entry::Run(i)))
         .collect();
-    for (i, written) in records.written.iter().enumerate() {
-        if let Some(entry) = written_step(kept, blocks, i)? {
-            entries.push((written.at, entry));
+    for (i, write) in records.written.iter().enumerate() {
+        if let Some(entry) = written_step(kept, written, i)? {
+            entries.push((write.at, entry));
         }
     }
     entries.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| (let_go.at, Entry::LetGo(i))));
@@ -4999,11 +5043,10 @@ fn part_of_every_step(kept: Kept<'_>, blocks: &Versions, cut: Cut) -> Result<Pla
 /// The step a write of the work's records is, none where it was written from outside the work: such a write is a
 /// version of its block and no step, as nothing reads it as one, and for a work that never ends it would be most of
 /// the steps.
-fn written_step(kept: Kept<'_>, blocks: &Versions, i: usize) -> Result<Option<Entry>, Broken> {
-    let written = &kept.work.records.written[i];
-    let version = version_at(blocks, &written.block, written.at)?;
-    let wrote = &blocks[&written.block][version];
-    Ok((writer_of(kept, &written.block, wrote)? != Writer::Outside).then_some(Entry::Wrote(i, version)))
+fn written_step(kept: Kept<'_>, written: &WrittenOf<'_>, i: usize) -> Result<Option<Entry>, Broken> {
+    let block = &kept.work.records.written[i].block;
+    let wrote = written(i)?;
+    Ok((writer_of(kept, block, &wrote)? != Writer::Outside).then_some(Entry::Wrote(i)))
 }
 
 /// One list of a work's records whose entries are steps of its history, in the order of their places: how many entries
@@ -5032,11 +5075,11 @@ impl<'a> Source<'a> {
 
     /// The writes at these places and positions in the list of writes, in the order of their places, each the step it
     /// is, none where it was written from outside the work and is no step.
-    fn of_writes(kept: Kept<'a>, blocks: &'a Versions, writes: &'a [(Seq, usize)]) -> Source<'a> {
+    fn of_writes(kept: Kept<'a>, written: &'a WrittenOf<'a>, writes: &'a [(Seq, usize)]) -> Source<'a> {
         Source::of(
             writes.len(),
             move |i| writes[i].0,
-            move |i| written_step(kept, blocks, writes[i].1),
+            move |i| written_step(kept, written, writes[i].1),
         )
     }
 
@@ -5064,7 +5107,7 @@ impl<'a> Source<'a> {
 /// ([`driver::history::Detail`]) a person's and those from outside of the blocks the owner's words or the answers to
 /// questions come from, and never the other writes from outside the work, which are no steps and most of the writes of
 /// a work that never ends.
-fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut: Cut) -> Result<Placed, Broken> {
+fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, written: &WrittenOf<'_>, cut: Cut) -> Result<Placed, Broken> {
     let work = kept.work;
     let r = &work.records;
     let detail = tally.detail();
@@ -5072,10 +5115,10 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
     // The lists in the order of the steps they hold at one place; the writes and the sessions of each line from where
     // the driver keeps them in the order of their places.
     let mut sources = vec![Source::of(r.started.len(), |i| r.started[i].at, step(Entry::Run))];
-    sources.push(Source::of_writes(kept, blocks, &detail.people));
+    sources.push(Source::of_writes(kept, written, &detail.people));
     for (block, writes) in &detail.outside {
         if matches!(kept.from(block), Some(flow::WORDS | flow::ANSWER)) {
-            sources.push(Source::of_writes(kept, blocks, writes));
+            sources.push(Source::of_writes(kept, written, writes));
         }
     }
     sources.extend([
@@ -5165,7 +5208,7 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
 /// The step the entry of the work's history is, worked out from its record; of a run, from what `of` holds of it.
 fn step_of(
     kept: Kept<'_>,
-    blocks: &Versions,
+    written_of: &WrittenOf<'_>,
     entry: Entry,
     of: &mut BTreeMap<RunId, OfRun<'_>>,
 ) -> Result<Step, Broken> {
@@ -5179,9 +5222,9 @@ fn step_of(
                 .ok_or_else(|| Broken(format!("the records of run {} were not read", started.run.0)))?;
             Step::Run(run_of(kept, started, run)?)
         }
-        Entry::Wrote(i, version) => {
+        Entry::Wrote(i) => {
             let written = &records.written[i];
-            let version = &blocks[&written.block][version];
+            let version = &written_of(i)?;
             Step::Wrote {
                 at: written.at.0,
                 time: time(work, written.at)?,
@@ -5317,7 +5360,7 @@ impl ByAPerson {
 
     /// The step it is, worked out.
     pub(crate) fn step(self, kept: Kept<'_>, blocks: &Versions) -> Result<Step, Broken> {
-        step_of(kept, blocks, self.entry, &mut BTreeMap::new())
+        step_of(kept, &written_among(kept, blocks), self.entry, &mut BTreeMap::new())
     }
 }
 
@@ -5329,13 +5372,14 @@ pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPe
     let records = &kept.work.records;
     let from = |block: &BlockId| kept.from(block).map(str::to_string);
     let mut found = Vec::new();
+    let version_of_write = written_among(kept, blocks);
     for (i, written) in records.written.iter().enumerate() {
-        let version = version_at(blocks, &written.block, written.at)?;
+        let version = version_of_write(i)?;
         // Who wrote it is told apart without the run of a cell's, which is no person's write.
-        if context::author_from(&from, records, &written.block, &blocks[&written.block][version]) == Author::Owner {
+        if context::author_from(&from, records, &written.block, &version) == Author::Owner {
             found.push(ByAPerson {
                 at: written.at,
-                entry: Entry::Wrote(i, version),
+                entry: Entry::Wrote(i),
             });
         }
     }
@@ -7875,8 +7919,15 @@ pub(crate) mod tests {
             let judged = driver::judged::Judged::default();
             let read = |cut: Cut| {
                 let before = DETAIL_READ.with(std::cell::Cell::get);
-                let part =
-                    history(kept, &tally, &view.blocks, cut, &|_| Vec::new(), &judged).expect("the history is read");
+                let part = history(
+                    kept,
+                    &tally,
+                    &written_among(kept, &view.blocks),
+                    cut,
+                    &|_| Vec::new(),
+                    &judged,
+                )
+                .expect("the history is read");
                 (part, DETAIL_READ.with(std::cell::Cell::get) - before)
             };
             let (latest, read_latest) = read(Cut::Latest);
@@ -8015,8 +8066,9 @@ pub(crate) mod tests {
         let mut cut = Cut::Latest;
         let mut parts = 0;
         loop {
-            let back = part_back_from_the_cut(kept, &tally, &view.blocks, cut).expect("the part is read back");
-            let every = part_of_every_step(kept, &view.blocks, cut).expect("every step is placed");
+            let written = written_among(kept, &view.blocks);
+            let back = part_back_from_the_cut(kept, &tally, &written, cut).expect("the part is read back");
+            let every = part_of_every_step(kept, &written, cut).expect("every step is placed");
             assert_eq!(back, every, "{cut:?}");
             let kinds: std::collections::HashSet<std::mem::Discriminant<Entry>> =
                 back.0.iter().map(|(_, entry)| std::mem::discriminant(entry)).collect();
@@ -8047,7 +8099,7 @@ pub(crate) mod tests {
         history(
             kept,
             &tally_of(kept),
-            &view.blocks,
+            &written_among(kept, &view.blocks),
             cut,
             &|_| Vec::new(),
             &driver::judged::Judged::default(),
@@ -8436,7 +8488,7 @@ pub(crate) mod tests {
         history(
             kept,
             &tally_of(kept),
-            &view.blocks,
+            &written_among(kept, &view.blocks),
             cut,
             &|_| Vec::new(),
             &driver::judged::Judged::default(),
@@ -10465,6 +10517,46 @@ pub(crate) mod tests {
         work
     }
 
+    // A part of a work's history reads the version each of its writes wrote through the records' index, by the write,
+    // once: the latest part reads as many entries of the index of a work of 240 versions of the owner's words and the
+    // answers to them as of one of 120, and gives what reading every version gives. Fails where a write's version is
+    // found among every version of its block, read twice, or another version is taken for it.
+    #[test]
+    fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
+        let flow = asking();
+        let read = |runs: u64| -> u64 {
+            let work = spoken_work(runs);
+            let stored = Stored::new("asking");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let judged = driver::judged::Judged::default();
+            let asked = std::cell::RefCell::new(Vec::new());
+            let by_write = |i: usize| {
+                asked.borrow_mut().push(i);
+                (decide::written_version(Some(&flow.flow), &work.records, i))
+                    .ok_or_else(|| Broken(format!("the write at {i} is no version")))
+            };
+            assert!(work.records.orderly(), "the records' index is built");
+            let before = decide::entries_read();
+            let part =
+                history(kept, &tally, &by_write, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            let read = decide::entries_read() - before;
+            // Each write's version is read once.
+            let mut once = asked.borrow().clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), asked.borrow().len(), "a write's version read twice");
+            assert!(part.earlier.is_some(), "a part before the latest");
+            let view = decide::view(&flow.flow, &work.records);
+            let every = written_among(kept, &view.blocks);
+            let whole = history(kept, &tally, &every, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            assert_eq!(part, whole);
+            read
+        };
+        assert_eq!(read(60), read(120));
+    }
+
     // A block's versions are read a page at a time, the latest ten that hold something first: walked back by the number
     // of the oldest each page gives, the pages give every version that holds something once, each page saying how many
     // come before it, and a page before the first version gives none. Fails where a page holds a version that holds
@@ -10490,8 +10582,19 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = VersionsPart::in_work(kept, &blocks, &block, before, VERSIONS).expect("the page is read");
+            let page = decide::version_page(Some(&flow.flow), &work.records, &block, before, VERSIONS);
+            let part = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
             assert_eq!(part.versions.len(), VERSIONS);
+            // Each version as reading every version of the block gave it.
+            let told = Told::of(&kept);
+            let all = &blocks[&block];
+            for version in &part.versions {
+                let whole = &all[version.number as usize - 1];
+                assert_eq!(
+                    *version,
+                    version_of(kept, &told, &block, all, whole).expect("the version is read")
+                );
+            }
             assert!(part.versions.iter().all(|version| !version.empty));
             let numbers: Vec<u64> = part.versions.iter().map(|version| version.number).collect();
             let earlier = holding.iter().filter(|number| **number < numbers[0]).count();
@@ -10505,11 +10608,17 @@ pub(crate) mod tests {
         assert_eq!(read, holding);
         // A page of one gives the one version before the number asked that holds something, as the window reads it to
         // light the oldest version it draws against.
-        let one = VersionsPart::in_work(kept, &blocks, &block, Some(holding[10]), 1).expect("the page is read");
+        let page = decide::version_page(Some(&flow.flow), &work.records, &block, Some(holding[10]), 1);
+        let one = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
         let numbers: Vec<u64> = one.versions.iter().map(|version| version.number).collect();
         assert_eq!((numbers, one.earlier), (vec![holding[9]], 9));
         assert_eq!(
-            VersionsPart::in_work(kept, &blocks, &block, Some(1), VERSIONS).expect("the page is read"),
+            VersionsPart::in_work(
+                kept,
+                decide::version_page(Some(&flow.flow), &work.records, &block, Some(1), VERSIONS).as_ref(),
+                &block
+            )
+            .expect("the page is read"),
             VersionsPart {
                 versions: Vec::new(),
                 earlier: 0,

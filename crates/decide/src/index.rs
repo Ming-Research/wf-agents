@@ -241,8 +241,13 @@ impl Copies for Rises {
 
 impl Copies for BlockAt {
     fn copies(&self) -> usize {
-        let BlockAt { n: _, versions, people } = self;
-        versions.copies() + people.copies()
+        let BlockAt {
+            n: _,
+            versions,
+            people,
+            empty,
+        } = self;
+        versions.copies() + people.copies() + empty.copies()
     }
 }
 
@@ -467,6 +472,9 @@ struct BlockAt {
     versions: SharedVec<VersionAt>,
     /// The places of the versions a person wrote, in order: the latest is the last.
     people: SharedVec<Seq>,
+    /// The positions among `versions` of those that hold nothing, in order: what a page of the versions that hold
+    /// something counts and skips them by ([`Indexed::page_of`]).
+    empty: SharedVec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -617,33 +625,42 @@ impl Index {
         index.halts = halts.into();
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
-        let mut blocks: BTreeMap<BlockId, (Vec<VersionAt>, Vec<Seq>)> = BTreeMap::new();
+        // Each version with whether it holds nothing, as its write recorded it, read with the write.
+        let mut blocks: BTreeMap<BlockId, (Vec<Placed>, Vec<Seq>)> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
             let (versions, people) = named(&mut blocks, &w.block);
-            versions.push(VersionAt {
+            let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
-            });
+            };
+            versions.push((version, w.empty));
             if w.by == Outsider::Person {
                 people.push(w.at);
             }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
             for (j, w) in f.writes.iter().enumerate() {
-                named(&mut blocks, &w.block).0.push(VersionAt {
+                let version = VersionAt {
                     at: f.at,
                     write: WriteAt::Run(i, j),
-                });
+                };
+                named(&mut blocks, &w.block).0.push((version, w.empty));
             }
         }
         index.blocks = (blocks.into_iter().enumerate())
             .map(|(n, (block, (mut versions, mut people)))| {
-                versions.sort_by_key(|v| v.at);
+                versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
+                let empty: Vec<usize> = (versions.iter().enumerate())
+                    .filter(|(_, (_, empty))| *empty)
+                    .map(|(k, _)| k)
+                    .collect();
+                let versions: Vec<VersionAt> = versions.into_iter().map(|(v, _)| v).collect();
                 let at = BlockAt {
                     n,
                     versions: versions.into(),
                     people: people.into(),
+                    empty: empty.into(),
                 };
                 (block, at)
             })
@@ -840,9 +857,12 @@ impl PartialEq for Index {
 /// number each index gave the block.
 impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
-        self.versions == other.versions && self.people == other.people
+        self.versions == other.versions && self.people == other.people && self.empty == other.empty
     }
 }
+
+/// A version as the index is built, with whether it holds nothing as its write recorded it.
+type Placed = (VersionAt, bool);
 
 /// The entry of the cell, block or other name, made where it has none. The name is copied only then: the map's entry
 /// would take a copy of it for every entry found under it.
@@ -923,6 +943,8 @@ pub(crate) struct Versions<'a> {
     /// The block's number among the index's blocks.
     pub(crate) n: usize,
     list: Part<'a, VersionAt>,
+    /// The positions in `list` of the versions that hold nothing, in order.
+    empty: Part<'a, usize>,
     /// A version of the block that the finish a reading supposes writes, after every one of the list: the position of
     /// its write among that finish's writes ([`Supposed`]).
     supposed: Option<usize>,
@@ -1574,10 +1596,13 @@ impl<'a> Indexed<'a> {
     fn versions_of(&self, block: &BlockId, at: &'a BlockAt) -> Versions<'a> {
         let list = at.versions.all();
         let list = list.take(self.read_of(list, |v| v.at));
+        let empty = at.empty.all();
+        let empty = empty.take(empty.partition_point(|k| *k < list.len()));
         let supposed = (self.supposed).and_then(|s| s.finish.writes.iter().position(|w| &w.block == block));
         Versions {
             n: at.n,
             list,
+            empty,
             supposed,
         }
     }
@@ -1593,6 +1618,7 @@ impl<'a> Indexed<'a> {
                 Versions {
                     n: self.index.blocks.len() + j,
                     list: Part::none(),
+                    empty: Part::none(),
                     supposed: Some(j),
                 }
             }
@@ -1700,6 +1726,81 @@ impl<'a> Indexed<'a> {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The positions among the block's versions (`versions`) of the latest `count` that hold something and are numbered
+    /// below `below`, a version's number being its position counted from one, or of the latest of all where none is
+    /// given, in order; and how many that hold something come before them. The versions that hold nothing are counted
+    /// by halving the list of their positions, and the page is found by walking back from the number asked, past those
+    /// that hold nothing, each position walked counted.
+    pub(crate) fn page_of(&self, versions: Versions<'a>, below: Option<u64>, count: usize) -> (Vec<usize>, usize) {
+        let all = versions.list.len();
+        // default: a number past what a position can count asks for the latest, as no number does.
+        let asked = below.and_then(|below| usize::try_from(below.saturating_sub(1)).ok());
+        // default: a page asked for below no number, or one past the versions, is the latest.
+        let end = asked.map_or(all, |end| end.min(all));
+        let empty = versions.empty;
+        let mut skipped = empty.partition_point(|k| *k < end);
+        self.note();
+        let holding = end - skipped;
+        let mut page = Vec::with_capacity(count.min(holding));
+        let mut k = end;
+        while page.len() < count && k > 0 {
+            k -= 1;
+            self.note();
+            if skipped > 0 && empty.get(skipped - 1) == Some(&k) {
+                // A run of versions that hold nothing ends here: it is passed at once. Along the positions of those that
+                // hold nothing, a position less its place in the list is the same all through a run, so the run's first
+                // is found by doubling the step back from its last while that holds, then halving: as many looks as the
+                // run's length takes, whatever the list's.
+                let run = k - (skipped - 1);
+                let in_run = |i: usize| empty.get(i).is_some_and(|at| at - i == run);
+                let (mut low, mut high) = (0, skipped - 1);
+                let mut step = 1;
+                while step <= high {
+                    self.note();
+                    if in_run(high - step) {
+                        high -= step;
+                        step *= 2;
+                    } else {
+                        low = high - step + 1;
+                        break;
+                    }
+                }
+                while low < high {
+                    let middle = low + (high - low) / 2;
+                    self.note();
+                    if in_run(middle) {
+                        high = middle;
+                    } else {
+                        low = middle + 1;
+                    }
+                }
+                skipped = low;
+                k = run + low;
+                continue;
+            }
+            page.push(k);
+        }
+        page.reverse();
+        let earlier = holding - page.len();
+        (page, earlier)
+    }
+
+    /// The position among the block's versions (`versions`) of the version the write at this position of the list of
+    /// writes wrote: named by the write, not only by its place, where a run's finish shares it. Found by halving.
+    pub(crate) fn written_at(&self, versions: Versions<'a>, i: usize) -> Option<usize> {
+        let at = self.records.written.get(i)?.at;
+        let list = versions.list;
+        let mut k = list.partition_point(|v| v.at < at);
+        while let Some(v) = list.get(k).filter(|v| v.at == at) {
+            self.note();
+            if v.write == WriteAt::Written(i) {
+                return Some(k);
+            }
+            k += 1;
+        }
+        None
     }
 
     /// The window of each question the run's own agent asked, not the engine as the run, in the order of the list: from
