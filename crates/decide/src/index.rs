@@ -1619,7 +1619,7 @@ impl<'a> Indexed<'a> {
         let r = self.records;
         let list = versions.list;
         let mut out = Vec::new();
-        if let Some(i) = self.runs.runs.get(&run).and_then(|at| at.finish) {
+        if let Some(i) = self.index.runs.runs.get(&run).and_then(|at| at.finish) {
             let finish = &r.finished[i];
             let mut k = list.partition_point(|v| v.at < finish.at);
             while let Some(v) = list.get(k).filter(|v| v.at == finish.at) {
