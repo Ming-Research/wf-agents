@@ -63,7 +63,7 @@ pub const COMMIT: &str = env!("WF_COMMIT");
 /// Runs coding agents through a defined flow.
 ///
 /// A command that changes an item or a work is made by a session, which names itself in the environment variable
-/// `WF_AGENTS_SESSION` (such as `architect`). The engine keeps who made it with it, and refuses the command of a session
+/// `WF_AGENTS_SESSION` (such as `overseer`). The engine keeps who made it with it, and refuses the command of a session
 /// that has not named itself.
 #[derive(Parser)]
 #[command(version = VERSION, disable_help_subcommand = true)]
@@ -510,6 +510,52 @@ enum Command {
     TalkSay {
         item: u64,
         /// The number of the latest message of the talk the architect has read, none (0) where it has read none.
+        #[arg(long)]
+        after: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The messages between the overseer and the architect of a project: the architect's requests, which it makes of
+    /// the overseer with the act `tell`, and the overseer's words to it, oldest first, each with its number, who said
+    /// it (the architect's work, run and call, or who said the overseer's words and how far it had read), when, whether
+    /// a request is answered, and its text, the first 2,000 characters of it where it is longer, with the command that
+    /// gives it whole. The latest twenty are given, or as many as asked up to a hundred, read from the engine a page at
+    /// a time; the line before them says how many earlier there are and the command that gives them. `wf-agents wait`
+    /// names each project whose architect asked what the overseer has not answered.
+    OverseerMessages {
+        /// The project, by the name the installation gives it.
+        project: String,
+        /// The number of the message to give from, going on to the latest.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        /// The most messages to give, at most a hundred, as one page of them holds.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=web::overseer_messages::MOST)
+        )]
+        limit: usize,
+        /// Each message whole, however long.
+        #[arg(long)]
+        whole: bool,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The overseer tells the architect of a project something: an entry of what the architect is told, "The overseer:"
+    /// and the words, which its next round is given. What it answers is what the words say they read, up to the
+    /// message numbered `--after`, the latest the overseer has read with `wf-agents overseer-messages`; a request the
+    /// architect made after that stays unanswered, as `wf-agents wait` says. The words take their number among the
+    /// project's messages, and are held to the bound of what one `tell` of an architect takes.
+    Tell {
+        /// The project, by the name the installation gives it.
+        project: String,
+        /// The number of the latest of the project's messages the overseer has read, none (0) where it has read none.
         #[arg(long)]
         after: u64,
         /// What it says.
@@ -1142,6 +1188,34 @@ fn main() -> ExitCode {
             at,
         } => match talk::words_of(text, file.as_deref(), "A message") {
             Ok(text) => talk::ask(at.port, Asked::TalkSay { item, after, text }),
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::OverseerMessages {
+            project,
+            from,
+            limit,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::OverseerMessages {
+                project,
+                from,
+                limit,
+                whole,
+            },
+        ),
+        Command::Tell {
+            project,
+            after,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "What the overseer tells") {
+            Ok(text) => talk::ask(at.port, Asked::Tell { project, after, text }),
             Err(why) => {
                 eprintln!("{why}");
                 ExitCode::FAILURE

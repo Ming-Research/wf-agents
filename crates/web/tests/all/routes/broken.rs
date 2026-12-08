@@ -275,6 +275,16 @@ impl Storage for Unreadable {
     fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), Fault> {
         self.store.keep_overseer_request(by, words, at)
     }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, Fault> {
+        self.store.keep_overseer_words(said, after, words, at)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its

@@ -555,6 +555,8 @@ pub enum Op {
     PullClosing,
     /// The keeping of a request a batch of the tool `act` makes of the overseer.
     OverseerRequest,
+    /// The keeping of the overseer's words to a project's architect.
+    OverseerWords,
 }
 
 /// Where the store of the tests fails.
@@ -944,6 +946,17 @@ impl Storage for Failing {
     fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
         self.call(Op::OverseerRequest)?;
         self.store.keep_overseer_request(by, words, at)
+    }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, store::Fault> {
+        self.call(Op::OverseerWords)?;
+        self.store.keep_overseer_words(said, after, words, at)
     }
 }
 
@@ -2492,13 +2505,26 @@ impl H {
     /// The architect of the project `from` says these words to the architect of the project of this name, which the
     /// driver must take, and gives what is to be done.
     pub fn tell(&mut self, project: &str, from: &str, words: &str) -> Vec<Todo> {
+        self.told(project, driver::entries::Sayer::Architect(from), words)
+            .expect("the driver takes what is said")
+            .todos
+    }
+
+    /// The sayer says these words to the architect of the project of this name: what came of it, what is to be done
+    /// given and checked where the driver took them.
+    pub fn told(
+        &mut self,
+        project: &str,
+        sayer: driver::entries::Sayer<'_>,
+        words: &str,
+    ) -> Result<driver::entries::Told, Failed> {
         let now = self.now();
-        let todos = (self.dm().tell(now, project, from, words)).expect("the driver takes what is said");
-        self.given(&todos);
+        let told = self.dm().tell(now, project, sayer, words)?;
+        self.given(&told.todos);
         if self.checking {
             self.check();
         }
-        todos
+        Ok(told)
     }
 
     /// The driver is told the time, which the harness's clock takes on to, and what a check of the outside of the
