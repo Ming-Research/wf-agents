@@ -523,6 +523,11 @@ pub struct Driver {
     works: BTreeMap<WorkNumber, Held>,
     /// The work of each item.
     of_item: BTreeMap<ItemNumber, WorkNumber>,
+    /// Of each item some item stopped depending on, and the project of the item that stopped, the latest time an item
+    /// of that project stopped depending on it, by the time of the change: what says since when an item stands at a
+    /// root of its project's tree ([`Driver::released_since`]). Built as the driver holds its works, and kept with each
+    /// change of an item ([`Driver::change_item`]). It grows by an entry for each item and project such a change named.
+    released: BTreeMap<(ItemNumber, Option<String>), Time>,
     /// The main dependency of each item some item depends on, as the store keeps them, read again after each write
     /// that can change them: the store keeps the rule, the driver only reads it.
     mains: Mains,
@@ -1319,6 +1324,7 @@ impl Driver {
             flows: by_name,
             works: BTreeMap::new(),
             of_item: BTreeMap::new(),
+            released: BTreeMap::new(),
             mains: Mains::new(),
             slots,
             slots_set,
@@ -1383,6 +1389,11 @@ impl Driver {
             }
             if let Some(item) = items.iter().find(|item| !driver.of_item.contains_key(&item.number)) {
                 return Err(Fault::NotOneWork(item.number));
+            }
+            for item in &items {
+                for change in &item.changes {
+                    release(&mut driver.released, item, change);
+                }
             }
             // No version a work is on may be misread by the table installed, which every work is read through as it is
             // moved, judged and reopened; each is checked before any work is moved.
@@ -1831,18 +1842,39 @@ impl Driver {
         for parent in &under {
             let work = self.of_item[parent];
             dependencies.insert(work);
-            if let Some(held) = self.works.get_mut(&work) {
-                held.item.changed(Change {
+            self.change_item(
+                work,
+                Change {
                     at: now,
                     what: ItemChange::DependsOn(item),
                     why: Some(ADDED_UNDER.to_string()),
                     by: Some(by.clone()),
-                });
-                held.revision = next_revision();
-            }
+                },
+            );
         }
         let todos = self.followed_dependencies(now, (&dependencies, &BTreeSet::new()), todos)?;
         Ok((item, number, todos, crowded))
+    }
+
+    /// Makes this change, which the store has kept, to the item of the work of this number, where the driver holds the
+    /// work: every change of an item the driver holds is made here, and none of the copies an act is judged on, so that
+    /// what items stopped depending on is kept with the changes ([`Driver::released_since`]). Whether the driver holds
+    /// the work.
+    fn change_item(&mut self, work: WorkNumber, change: Change) -> bool {
+        let Some(held) = self.works.get_mut(&work) else {
+            return false;
+        };
+        release(&mut self.released, &held.item, &change);
+        held.item.changed(change);
+        held.revision = next_revision();
+        true
+    }
+
+    /// The latest time an item of this project, or of none, stopped depending on this item, as the changes of the items
+    /// say it; none where none did. One entry of what the driver keeps of it is read, however many items and changes
+    /// there are.
+    pub fn released_since(&self, item: ItemNumber, project: Option<&str>) -> Option<Time> {
+        self.released.get(&(item, project.map(str::to_string))).copied()
     }
 
     /// Every item as changes of it are judged: how its work stands and how far it has gone ([`Planned`]).
@@ -2133,17 +2165,17 @@ impl Driver {
             if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
                 dependencies.insert(work);
             }
-            let why = why.map(str::to_string);
-            if let Some(held) = self.works.get_mut(&work) {
-                held.item.changed(Change {
-                    at: now,
-                    what: change,
-                    why,
-                    by: Some(by.clone()),
-                });
-                // A level can give the line's rounds another model, which its session is not kept warm for.
+            let change = Change {
+                at: now,
+                what: change,
+                why: why.map(str::to_string),
+                by: Some(by.clone()),
+            };
+            // A level can give the line's rounds another model, which its session is not kept warm for.
+            if self.change_item(work, change)
+                && let Some(held) = self.works.get_mut(&work)
+            {
                 held.warm_again(self.policy.as_ref());
-                held.revision = next_revision();
             }
         }
         // The main dependencies as the store keeps them after the changes, which may have moved some.
@@ -5833,11 +5865,21 @@ fn as_recorded(_: &str, model: &str) -> String {
     model.to_string()
 }
 
+/// Keeps, where the change makes the item stop depending on another, its time as the latest an item of the item's
+/// project stopped depending on that other, unless a later one is kept: what [`Driver::released_since`] reads.
+fn release(released: &mut BTreeMap<(ItemNumber, Option<String>), Time>, item: &Item, change: &Change) {
+    if let ItemChange::NoLongerDependsOn(on) = &change.what {
+        let latest = released.entry((*on, item.project.clone())).or_insert(change.at);
+        *latest = (*latest).max(change.at);
+    }
+}
+
 /// Catches the tally of a work's rounds up with its records ([`history::Tally`]), the work being on `on` and its flow
-/// `flow`: each round's line as the version the work is on tells it, its cell as it is on the flow installed, through
-/// the renumberings since for a work on an earlier version, and none for a work on no version kept, whose rounds are
-/// history of the flow's alone; its model by the name the policy gives it. The policy is set only as the driver opens,
-/// so the names it gives do not change under a tally. Called as a step reads the work, before the walk, and after it.
+/// `flow`: each round's line, and the source each block is written from outside by, as the version the work is on tells
+/// it, its cell as it is on the flow installed, through the renumberings since for a work on an earlier version, and
+/// none for a work on no version kept, whose rounds are history of the flow's alone; its model by the name the policy
+/// gives it. The policy is set only as the driver opens, so the names it gives do not change under a tally. Called as a
+/// step reads the work, before the walk, and after it.
 fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, policy: Option<&Policy>) {
     let version = match on {
         On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
@@ -5845,16 +5887,18 @@ fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, p
     };
     let by = (version, work.readings.len());
     let now = |cell: &CellId| cell_now(flow, on, cell);
+    // The source each block is written from outside by, as the version the work is on has it ([`Kept::from`]).
+    let from = |block: &BlockId| on.outline().and_then(|outline| outline.from.get(block).cloned());
     match on {
         On::Installed { .. } => {
             let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, &line_of, &now, model_of(policy));
+            tally.catch_up(by, work, (&line_of, &from), &now, model_of(policy));
         }
         On::Earlier { outline, .. } => {
             let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, &line_of, &now, model_of(policy));
+            tally.catch_up(by, work, (&line_of, &from), &now, model_of(policy));
         }
-        On::NotKept { .. } => tally.catch_up(by, work, &|_| None, &|_| None, model_of(policy)),
+        On::NotKept { .. } => tally.catch_up(by, work, (&|_| None, &from), &|_| None, model_of(policy)),
     }
 }
 

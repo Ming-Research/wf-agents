@@ -374,3 +374,48 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
         ]
     );
 }
+
+// The changes of an item are read in the order of their times, and of one time in the order they were made, each by
+// its position among the changes as made, which its number is counted from: changes made at times out of their order,
+// as a clock set back makes them, are put in their places as each is made, and an item read from the store has them so
+// too. Fails where the order of the times is the order they were made in, or a change's position moves.
+#[test]
+fn the_changes_of_an_item_are_read_by_their_times_whatever_order_they_were_made_in() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let nothing = Work::default();
+    store
+        .add(
+            &first("only", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
+        .unwrap();
+    for (title, at) in [("a", 50), ("b", 30), ("c", 50), ("d", 40), ("e", 60)] {
+        let change = ItemChange::Title(title.to_string());
+        store
+            .change(Time(at), None, &[(ItemNumber(1), change)], &[], None)
+            .expect("the change is kept");
+    }
+    let item = &store.items().unwrap()[0];
+    let made: Vec<&str> = (item.changes.iter())
+        .map(|change| match &change.what {
+            ItemChange::Title(title) => title.as_str(),
+            other => panic!("no such change was made: {other:?}"),
+        })
+        .collect();
+    assert_eq!(made, ["a", "b", "c", "d", "e"], "each by its position as made");
+    assert_eq!(
+        item.changes_by_time(),
+        [1, 3, 0, 2, 4],
+        "b at 30, d at 40, a and c at 50, e at 60"
+    );
+    assert_eq!(item.title, "e", "the item stands as the last change made leaves it");
+    // Made one at a time in memory, as the driver makes them, the item is the one read from the store.
+    let mut held = store::Item::new(item.number, item.added, item.first.clone(), Vec::new());
+    for change in &item.changes {
+        held.changed(change.clone());
+    }
+    assert_eq!(&held, item);
+}

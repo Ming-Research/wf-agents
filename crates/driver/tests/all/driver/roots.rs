@@ -413,6 +413,45 @@ fn a_dependency_taken_away_that_was_the_last_parent_in_its_project_is_refused_wh
     assert_eq!(h.d().main_dependent(x), Some(p));
 }
 
+// What the driver keeps of when an item was last stopped being depended on, which says since when an item stands at a
+// root on the owner's page, is the latest such change of each project: an act refused keeps nothing of it; a change made
+// at a time before one kept, as a clock set back makes it, leaves the later time; and the driver opened again reads the
+// same from the items' changes. The harness holds it, after every call, to a pass over every change of every item.
+// Fails where the latest is taken as the last made, a refused act is kept, or the opening misses a change.
+#[test]
+fn the_latest_time_each_project_stopped_depending_on_an_item_is_kept_with_the_changes() {
+    let mut h = H::new();
+    let x = in_project(&mut h, "f", "x", &[]);
+    let p = in_project(&mut h, "f", "p", &[]);
+    let q = in_project(&mut h, "f", "q", &[]);
+    let home = h.homes[&x];
+    let leaves = (home, Asked::Item(ItemChange::NoLongerDependsOn(x)));
+    assert_eq!(refused(&mut h, vec![leaves.clone()]), orphaned(&[(x, true)]));
+    assert_eq!(h.d().released_since(x, Some("f")), None, "a refused act keeps nothing");
+    taken(&mut h, vec![leaves, (p, Asked::Item(ItemChange::DependsOn(x)))]);
+    let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
+    // q comes to depend on x; then p lets go of it at a time before the home did, as a clock set back gives it.
+    taken(&mut h, vec![(q, Asked::Item(ItemChange::DependsOn(x)))]);
+    h.clock = first.0 - 10_000;
+    taken(&mut h, vec![(p, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    assert_eq!(
+        h.d().released_since(x, Some("f")),
+        Some(first),
+        "the later time is kept"
+    );
+    assert_eq!(
+        h.d().released_since(x, Some("w")),
+        None,
+        "no item of w stopped depending on x"
+    );
+    h.reopen();
+    assert_eq!(
+        h.d().released_since(x, Some("f")),
+        Some(first),
+        "read again from the changes as the driver opens"
+    );
+}
+
 // A root of a project the owner named stays one that an item of another project depends on, and is left alone by an act
 // that leaves it as it stood, as every item at a root is.
 #[test]

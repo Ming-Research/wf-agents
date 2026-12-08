@@ -18,7 +18,7 @@ use service::Levels;
 use work::talk::Who;
 
 use super::{Said, ago, char_start, cut_at};
-use crate::record::{Entry, Record, RecordChange, RecordPart};
+use crate::record::{Entry, Found, Record, RecordChange, Walk};
 use crate::works::{
     Back, Broken, Continues, ItemChanged, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
 };
@@ -220,13 +220,9 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
         Ok(None) => return vec![head],
         Err(fault) => return broken(head, fault),
     };
-    // The item's record whole, the one the page and `wf-agents show` read a page at a time.
-    let number = kept.head.number;
-    let record = (driver.versions_of(number))
-        .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))
-        .and_then(|blocks| Record::of(kept, &blocks)?.whole(&blocks));
-    let record = match record {
-        Ok(record) => record,
+    // The latest of the item's record, the one the page and `wf-agents show` read a page at a time.
+    let course = match course(driver, said, kept, &page) {
+        Ok(course) => course,
         Err(fault) => return broken(head, fault),
     };
     let own = said.own(kept.item.project.as_deref());
@@ -238,7 +234,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
         blocks(said, kept, &page),
         dependencies(driver, said, &page),
         questions(said, kept, &page, own),
-        course(said, kept, &page, &record),
+        course,
         pull(said, &page),
         runs(said, &page),
     ]
@@ -503,8 +499,26 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
 /// The item's course: its record ([`crate::record`]), added, changed, and what a person did to its work (paused, let
 /// on, written, cancelled, ended outside the engine, reopened, let go on), and besides, what the engine did of its own
 /// that the architect judges an item by, which is no person's and so no entry of the record: each pause it made, and
-/// its merge; each with when, who and why, in the order they happened. The whole view gives the latest of them.
-fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, record: &RecordPart) -> Part {
+/// its merge; each with when, who and why, in the order they happened. It holds the latest of them, as many as the view
+/// gives, found by walking back over the record and the engine's pauses together from the latest, and counts them all.
+fn course(driver: &Driver, said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Result<Part, Broken> {
+    let number = kept.head.number;
+    let tally =
+        (driver.tally(number)).ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+    let record = Record::of(kept, tally)?;
+    let pauses = &tally.detail().engine_pauses;
+    let work = kept.work;
+    // A merge by the engine is what the work does now, which its records end with.
+    let merged = match &page.summary.now {
+        crate::works::Now::Merged { time: Some(time) } if work.records.outside_merges.is_empty() => Some(*time),
+        _ => None,
+    };
+    let Latest {
+        found,
+        engines,
+        merged: merge_shown,
+    } = latest(record.back(None), pauses, merged, said.bounds.course);
+    let part = record.worked_out(driver, &found, None)?;
     let person = |actor: &Option<work::Actor>| said.actor(actor.as_ref());
     let line = |at: u64, what: &str, by: &str, why: Option<&str>| {
         let line = said.text(
@@ -519,10 +533,10 @@ fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, record: &RecordPart)
         format!("{line}\n")
     };
     // Each entry by its time, those of one time in the order they are found: the record's first, in its own order.
-    let mut found: Vec<(u64, String)> = Vec::new();
-    for entry in record.in_order() {
+    let mut lines: Vec<(u64, String)> = Vec::new();
+    for entry in part.in_order() {
         let (at, what, by, why) = match entry {
-            Entry::Added(time) => (time, said.text("course_added", &[]), person(&record.first.by), None),
+            Entry::Added(time) => (time, said.text("course_added", &[]), person(&part.first.by), None),
             Entry::Change(RecordChange { change, .. }) => (
                 change.time,
                 changed(said, &change.what),
@@ -548,35 +562,76 @@ fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, record: &RecordPart)
                 (step.time(), what, person(actor), why)
             }
         };
-        found.push((at, line(at, &what, &by, why)));
+        lines.push((at, line(at, &what, &by, why)));
     }
     let engine = said.text("engine", &[]);
-    let work = kept.work;
-    let engines = (work.records.pauses.iter()).filter(|pause| pause.paused && pause.by == decide::Pauser::Engine);
-    for pause in engines {
-        // An entry whose time the records do not keep was kept before times were, and is no line of the course.
-        let Some(time) = work.time_of(pause.at) else {
-            continue;
-        };
+    for &i in engines.iter().rev() {
+        let (time, _, position) = pauses[i];
         let what = said.text("course_paused", &[]);
-        found.push((time.0, line(time.0, &what, &engine, pause.why.as_deref())));
+        let why = work.records.pauses[position].why.as_deref();
+        lines.push((time, line(time, &what, &engine, why)));
     }
-    // A merge by the engine is what the work does now, which its records end with.
-    if let crate::works::Now::Merged { time: Some(time) } = &page.summary.now
-        && work.records.outside_merges.is_empty()
-    {
+    if let Some(time) = merge_shown {
         let what = said.text("course_merged", &[]);
-        found.push((*time, line(*time, &what, &engine, None)));
+        lines.push((time, line(time, &what, &engine, None)));
     }
-    found.sort_by_key(|(at, _)| *at);
-    let entries: Vec<String> = found.into_iter().map(|(_, line)| line).collect();
-    Part {
+    lines.sort_by_key(|(at, _)| *at);
+    let entries: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+    let count = record.count() + pauses.len() + usize::from(merged.is_some());
+    let mut head = format!("{}\n", said.text("course", &[("count", &count.to_string())]));
+    if count > entries.len() {
+        let left_out = (count - entries.len()).to_string();
+        head.push_str(&said.text("left", &[("count", &left_out)]));
+        head.push('\n');
+    }
+    Ok(Part {
         name: "course",
-        head: format!("{}\n", said.text("course", &[("count", &entries.len().to_string())])),
+        head,
         entries,
         shown: said.bounds.course,
         each: None,
+    })
+}
+
+/// The latest lines of an item's course, as many as asked or as there are, the latest first: the record's entries a walk
+/// back over it found, the positions of the engine's pauses among those kept, and the merge by the engine, where they
+/// are among them.
+struct Latest {
+    found: Vec<(u64, Found)>,
+    engines: Vec<usize>,
+    merged: Option<u64>,
+}
+
+/// The latest `count` lines of the course, found by walking back over the record (`back`), the engine's pauses kept in
+/// the order of their times (`pauses`) and the time of the merge by the engine, where the work stands so (`merged`),
+/// together, the latest first: of one time, the merge, then the engine's pauses, then the record's entries, the reverse
+/// of the order they are given in. Each is read once, and none before the latest `count`.
+fn latest(mut back: Walk<'_>, pauses: &[(u64, Seq, usize)], mut merged: Option<u64>, count: usize) -> Latest {
+    let mut left = pauses.len();
+    let mut latest = Latest {
+        found: Vec::new(),
+        engines: Vec::new(),
+        merged: None,
+    };
+    for _ in 0..count {
+        let heads = [
+            back.peek().map(|time| (time, 0)),
+            (left.checked_sub(1)).map(|i| (pauses[i].0, 1)),
+            merged.map(|time| (time, 2)),
+        ];
+        let Some((_, which)) = heads.into_iter().flatten().max() else {
+            break;
+        };
+        match which {
+            0 => latest.found.extend(back.next()),
+            1 => {
+                left -= 1;
+                latest.engines.push(left);
+            }
+            _ => latest.merged = merged.take(),
+        }
     }
+    latest
 }
 
 /// What a change of the item did, as the course says it.
@@ -684,4 +739,85 @@ fn run_entry(said: &Said<'_>, run: &Run) -> String {
         ],
     );
     format!("{line}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use driver::history::ByAPerson;
+    use store::{Change, First, ItemNumber};
+    use work::Time;
+
+    use super::*;
+    use crate::record::RECORD_READ;
+
+    /// How many lines of the course the tests' view gives.
+    const SHOWN: usize = 20;
+
+    // The latest lines of an item's course, found by walking back over its record, the engine's pauses and the merge by
+    // the engine together, are the latest of the whole course in the order it is given, the engine's pauses among a
+    // person's entries and at their times; and the walk visits as many entries of the record on a long record as on a
+    // short one. Fails where the walk takes the latest of each apart, orders lines of one time otherwise than the
+    // course gives them, or reads the record whole.
+    #[test]
+    fn the_latest_lines_of_a_course_are_the_latest_of_its_whole_and_read_alone() {
+        let visits = |n: u64| -> usize {
+            let first = First {
+                title: "first".to_string(),
+                level: None,
+                project: None,
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+            };
+            let changes = (0..n)
+                .map(|k| Change {
+                    at: Time(k * 3_000 + 1),
+                    what: store::ItemChange::Title(format!("title {k}")),
+                    why: None,
+                    by: None,
+                })
+                .collect();
+            let item = store::Item::new(ItemNumber(1), Time(0), first, changes);
+            let steps: Vec<(u64, Seq, ByAPerson)> = (0..n)
+                .map(|k| (k * 3_000 + 2_000, Seq(2 * k + 1), ByAPerson::Wrote(k as usize)))
+                .collect();
+            // An engine's pause at the time of every other step, and one between the others; the merge at the time of
+            // the latest step.
+            let pauses: Vec<(u64, Seq, usize)> = (0..n)
+                .map(|k| (k * 3_000 + 2_000 + (k % 2) * 500, Seq(2 * k + 2), k as usize))
+                .collect();
+            let merged = steps.last().map(|(time, ..)| *time);
+            // The whole course in the order it is given: by time, and of one time the record's entries in their order,
+            // then the engine's pauses, then the merge.
+            let mut record: Vec<(u64, Found)> = Walk::new(&item, &steps, None).collect();
+            record.reverse();
+            let mut whole: Vec<(u64, u8, usize)> = Vec::new();
+            whole.extend((record.iter().enumerate()).map(|(i, (time, _))| (*time, 0, i)));
+            whole.extend((pauses.iter().enumerate()).map(|(i, (time, ..))| (*time, 1, i)));
+            whole.extend(merged.map(|time| (time, 2, 0)));
+            whole.sort_by_key(|(time, ..)| *time);
+            let shown = &whole[whole.len() - SHOWN..];
+            let read = RECORD_READ.with(std::cell::Cell::get);
+            let Latest {
+                found,
+                engines,
+                merged: merge,
+            } = latest(Walk::new(&item, &steps, None), &pauses, merged, SHOWN);
+            let visited = RECORD_READ.with(std::cell::Cell::get) - read;
+            let of = |kind: u8| {
+                shown
+                    .iter()
+                    .rev()
+                    .filter(move |(_, k, _)| *k == kind)
+                    .map(|(_, _, i)| *i)
+            };
+            let want: Vec<(u64, Found)> = of(0).map(|i| record[i]).collect();
+            assert_eq!(found, want, "the record's entries of the latest {SHOWN} lines of {n}");
+            assert_eq!(engines, of(1).collect::<Vec<usize>>(), "the engine's pauses of them");
+            assert_eq!(merge.is_some(), of(2).next().is_some(), "the merge among them");
+            assert_eq!(found.len() + engines.len() + usize::from(merge.is_some()), SHOWN);
+            visited
+        };
+        assert_eq!(visits(50), visits(2_000));
+    }
 }

@@ -3100,7 +3100,7 @@ mod tests {
         tally.catch_up(
             (Some("1"), work.readings.len()),
             work,
-            &|_| None,
+            (&|_| None, &|_| None),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -3503,7 +3503,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), then.readings.len()),
                 &then,
-                &|_| None,
+                (&|_| None, &|_| None),
                 &|cell| Some(cell.clone()),
                 &|_, model| model.to_string(),
             );

@@ -428,6 +428,17 @@ is given are in the data's table above; the page's are in part 2.
   page reads them, and the owner's words its talks' entries name, once for the whole page. Every text an agent wrote is
   cut, a block gives at most ten batches and thirty acts across them, and so a block at every bound takes about 80 KB
   and a first page of a hundred and three about 8 MB, which a test holds under 9 MB; a page is a few KB as a rule.
+- The item's record: its changes are kept by the store's item in the order of their times as each is made
+  (`store::Item::changes_by_time`), and the entries its work holds, what a person did to it and the owner's words and
+  answers, by the tally as the records grow (`history::Detail::record`), with the pauses the engine made beside them. A
+  page of the record finds where it begins in each by halving and walks back over both together, so that it reads its
+  own entries and the versions of the blocks its writes name, and no other; its count is the lengths of the two. Look
+  gives the course's latest lines, found by the same walk over the record and the engine's pauses together, and counts
+  them all. What is kept grows by an entry for each, in memory, as the records do.
+- The roots line of the console: since when an item has stood at a root is read from one entry of the latest end of an
+  item of its project that depends on it, worked out once a read, and one of the latest time an item of its project
+  stopped depending on it, which the driver keeps as each change of an item is made (`Driver::released_since`), not
+  from every change of every item. That one grows by an entry for each item and project such a change named.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as

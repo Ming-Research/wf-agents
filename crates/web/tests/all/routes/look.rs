@@ -848,3 +848,50 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
         "{course}"
     );
 }
+
+// The course gives its latest lines as many as its bound, found back from the latest over the record and the engine's
+// pauses together, and counts every line, saying how many it left out: here the latest three of five, the request
+// written, the owner's letting on and the engine's pause. Fails where the course takes the latest of the record and of
+// the engine's pauses apart, counts only what it gives, or leaves lines out without saying so.
+#[test]
+fn an_items_course_gives_its_latest_lines_and_counts_those_it_leaves_out() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (item, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    happened(&mut driver, START + S, work, engine::Event::Resumed);
+    let paused = engine::Event::Paused {
+        by: decide::Pauser::Engine,
+        why: Some("It spent more than it may.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    happened(&mut driver, START + 2 * S, work, paused);
+    let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
+    let result = look(
+        &driver,
+        &looking(|bounds| bounds.course = 3),
+        START + 100 * S,
+        "trial",
+        &input,
+    );
+    let course = first_view(&result);
+    assert!(
+        course.starts_with("Course, 5 entries:\n(Lines left out past the view's bound: 2.)\n"),
+        "{course}"
+    );
+    let whats: Vec<&str> = (course.lines().skip(2))
+        .map(|line| line.split_once(": ").map_or(line, |(_, rest)| rest))
+        .collect();
+    assert_eq!(whats.len(), 3, "{course}");
+    for (line, begins) in whats
+        .iter()
+        .zip(["request written, by ", "let on, by ", "paused, by the engine"])
+    {
+        assert!(line.starts_with(begins), "{line:?} is not {begins:?}: {course}");
+    }
+}
