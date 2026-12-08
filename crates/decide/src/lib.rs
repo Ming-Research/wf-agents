@@ -26,6 +26,7 @@
 
 pub mod flow;
 mod index;
+mod list;
 pub mod questions;
 pub mod reading;
 pub mod records;
@@ -39,6 +40,7 @@ pub use flow::{
     Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
 };
 pub use index::{KeptIndex, entries_read};
+pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
     Abandoned, Answered, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId, Halted, Heard,

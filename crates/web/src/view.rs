@@ -1421,7 +1421,8 @@ mod tests {
                 started(3, "D4", 7),
                 started(4, "R1", 9),
                 started(5, "M2", 11),
-            ],
+            ]
+            .into(),
             finished: vec![Finished {
                 run: RunId(2),
                 at: Seq(6),
@@ -1433,11 +1434,13 @@ mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
-            }],
+            }]
+            .into(),
             written: vec![
                 written("background", Outsider::Person, 1),
                 written("main", Outsider::Outside, 2),
-            ],
+            ]
+            .into(),
             ..Records::default()
         };
         let installed = |card: &[&str]| -> Vec<CardEntry> {
@@ -1505,7 +1508,7 @@ mod tests {
             page: BTreeMap::new(),
         };
         let records = Records {
-            started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)],
+            started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)].into(),
             ..Records::default()
         };
         let came_from =

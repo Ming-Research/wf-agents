@@ -3172,7 +3172,7 @@ pub fn as_kept_by_time(work: &Work) -> String {
         .cloned()
         .collect();
     // What time each place belongs to is read from the moments of the work as it was kept; they are left out of the text.
-    kept.moments = Vec::new();
+    kept.moments = Vec::new().into();
     test_support::by_rank(&format!("{kept:?}"), |place| format!("{:?}", work.time_of(Seq(place))))
 }
 

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CellId, HaltId, Hindrance, List, Map, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
@@ -58,7 +58,7 @@ pub struct Work {
     pub records: Records,
     /// The content of each version of each block; the version is named by the place of the entry that wrote it. Each
     /// text is held once, and a copy of the work shares it (research/work-copies-measured.md).
-    pub contents: BTreeMap<(BlockId, Seq), Arc<str>>,
+    pub contents: Map<(BlockId, Seq), Arc<str>>,
     /// What each round that began was given, by its run and its number in the run, the first being one, in the order
     /// the rounds began ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
@@ -66,7 +66,7 @@ pub struct Work {
     /// Each time something was filled into the session of a try of a round, in order: what a session holds is read
     /// from here, and from what the rounds that ran in it handed in, never worked out again (design document
     /// `data-and-context`, 13). A try may be filled more than once, as when its session is begun anew under it.
-    pub filled: Vec<Filled>,
+    pub filled: List<Filled>,
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
     /// run, the first being one, in the order the rounds ended ([`Keyed`]); rows a store kept before it kept that order
     /// come back in the order of their keys within each save that kept them. A round that ended after its run was
@@ -75,7 +75,7 @@ pub struct Work {
     /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
     /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
     /// asks as a round ends is kept with what came back from the round.
-    pub asked_at_finish: BTreeMap<Seq, Question>,
+    pub asked_at_finish: Map<Seq, Question>,
     /// What each halt is, in the order the halts were made ([`Keyed`]). Rows a store kept before it kept that order
     /// come back in the order of their keys within each save that kept them.
     pub halts: Keyed<HaltId, Halt>,
@@ -87,69 +87,69 @@ pub struct Work {
     pub results: Keyed<HaltId, Arc<str>>,
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
-    pub made_again: Vec<MadeAgain>,
+    pub made_again: List<MadeAgain>,
     /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
     /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
     /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
-    pub brought: BTreeSet<HaltId>,
+    pub brought: Map<HaltId, ()>,
     /// What each round that ended took, by its run and its number in the run, the first being one, in the order the
     /// rounds ended ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
     pub spent: Keyed<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
-    pub moments: Vec<Moment>,
+    pub moments: List<Moment>,
     /// Each new session of a line that began, in order.
-    pub sessions: Vec<Session>,
+    pub sessions: List<Session>,
     /// Each try of an agent's round that began, with what it ran on, in order.
-    pub ran: Vec<Ran>,
+    pub ran: List<Ran>,
     /// The observations its runs kept as each finished, in the order they were kept (module [`observations`]).
-    pub observed: Vec<Observed>,
+    pub observed: List<Observed>,
     /// What the calls of each try of an agent's round to the model came to, where its carrier said, in order.
-    pub measured: Vec<Measured>,
+    pub measured: List<Measured>,
     /// Each try of an agent's round whose program left processes running as it ended, which were stopped, in order.
-    pub left_behind: Vec<LeftBehind>,
+    pub left_behind: List<LeftBehind>,
     /// Each try of an agent's round whose program said the session it ran in by its own id, in order.
-    pub said_sessions: Vec<SaidSession>,
+    pub said_sessions: List<SaidSession>,
     /// Each keep-warm ping of a line's session, in order.
-    pub pinged: Vec<Pinged>,
+    pub pinged: List<Pinged>,
     /// Each fork of a round's session asked a question, in order.
-    pub forked: Vec<Forked>,
+    pub forked: List<Forked>,
     /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
-    pub fork_began: Vec<ForkBegan>,
+    pub fork_began: List<ForkBegan>,
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
-    pub began_on: Vec<BeganOn>,
+    pub began_on: List<BeganOn>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
-    pub timed: Vec<Timed>,
+    pub timed: List<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
     /// [`timed`]).
-    pub short_of_time: Vec<ShortOfTime>,
+    pub short_of_time: List<ShortOfTime>,
     /// Each pull request the host of the work's repository found the work checked through, in order, where it is
     /// another than the one before: the latest is the work's.
-    pub pulls: Vec<Pulled>,
+    pub pulls: List<Pulled>,
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
-    pub merges: Vec<Merged>,
+    pub merges: List<Merged>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
-    pub why_cancelled: BTreeMap<Seq, String>,
+    pub why_cancelled: Map<Seq, String>,
     /// Why the work's item was reopened, by the place of each reopen, as whoever reopened it said.
-    pub why_reopened: BTreeMap<Seq, String>,
+    pub why_reopened: Map<Seq, String>,
     /// Each version of its flow the work was put on, in order (module [`flows`]).
-    pub flows: Vec<OnFlow>,
+    pub flows: List<OnFlow>,
     /// How whoever holds the work read what it recorded before each of its entries in `flows`, in order: no record, and
     /// none of a work as the store gives it.
-    pub readings: Vec<Read>,
+    pub readings: List<Read>,
     /// What its time went to, kept each time it ended, in order (module [`time`]).
-    pub kept_time: Vec<KeptTime>,
+    pub kept_time: List<KeptTime>,
     /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
-    pub talked: Vec<Talked>,
+    pub talked: List<Talked>,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
-    pub remarks: Vec<Remark>,
+    pub remarks: List<Remark>,
     /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
     /// its moment begins at ([`Moment::from`]): a thing the engine did has none, and so has one a person did before who
     /// did it was kept. Read an entry's by [`Work::acted_for`].
-    pub acted: BTreeMap<Seq, Acted>,
+    pub acted: Map<Seq, Acted>,
 }
 
 /// Who does a thing to a work that a person does: the owner, on the owner's page; a session, such as the assistant's, by
@@ -925,8 +925,8 @@ mod tests {
             round: 1,
             took: took(usd),
         };
-        work.pinged = vec![ping(2, 10), ping(6, 30)];
-        work.forked = vec![fork(4, 20), fork(8, 40)];
+        work.pinged = vec![ping(2, 10), ping(6, 30)].into();
+        work.forked = vec![fork(4, 20), fork(8, 40)].into();
         let beside = work.spent_beside_rounds();
         let seen: Vec<(u64, BesideKind, u64)> = beside
             .iter()
@@ -1044,8 +1044,8 @@ mod tests {
         let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
         assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");
         // Kept before beginnings were kept: it ends nothing, begun after it.
-        work.forked = vec![ended(2, 1, 1)];
-        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)];
+        work.forked = vec![ended(2, 1, 1)].into();
+        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)].into();
         assert_eq!(open(&work), [(1, 1), (1, 2), (2, 1)], "none ended after its beginning");
         // One of the round ends the earliest still open of it, and none of another round.
         work.forked.push(ended(10, 1, 1));
@@ -1151,7 +1151,8 @@ mod tests {
             made(6, "which", 4, "Take 1."),
             made(7, "scope", 5, "Take 3."),
             made(8, "which", 4, "Take 2."),
-        ];
+        ]
+        .into();
         assert_eq!(work.tick(), Seq(9), "a remark's place");
         assert_eq!(remark::on_version(&work, Seq(4)), Some(&work.remarks[2]));
         assert_eq!(remark::on_version(&work, Seq(5)), Some(&work.remarks[1]));
@@ -1178,8 +1179,8 @@ mod tests {
             ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.rounds = vec![round(1, 1), round(2, 2)];
-        work.records.returned = vec![returned(2, 3)];
+        work.records.rounds = vec![round(1, 1), round(2, 2)].into();
+        work.records.returned = vec![returned(2, 3)].into();
         assert!(work.under_way(), "the round of run 1 has not ended");
         work.records.rounds.push(round(2, 4));
         work.records.returned.push(returned(1, 5));
@@ -1201,7 +1202,7 @@ mod tests {
             failed: 1,
         };
         work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]).into();
-        work.records.halted = vec![call(3, 7)];
+        work.records.halted = vec![call(3, 7)].into();
         assert!(!work.under_way(), "a wait for the clock changes nothing");
         work.records.halted.push(call(4, 8));
         assert!(work.under_way(), "the tool has no result");

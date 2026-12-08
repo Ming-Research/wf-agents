@@ -272,8 +272,8 @@ pub(crate) struct ListRead {
 }
 
 impl ListRead {
-    /// The list read to its end as it is now.
-    pub(crate) fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
+    /// The list read to its end as it is now: its length, and its last entry.
+    pub(crate) fn of<T>(list: &decide::List<T>, at: impl Fn(&T) -> decide::Seq) -> ListRead {
         ListRead {
             len: list.len(),
             last: list.last().map(at),
@@ -282,7 +282,7 @@ impl ListRead {
 
     /// Whether the list goes on from where it was read: it is no shorter, and its entry at the last position read is
     /// still at the same place. An entry changed before that position, keeping its place, is not seen here.
-    pub(crate) fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
+    pub(crate) fn goes_on<T>(&self, list: &decide::List<T>, at: impl Fn(&T) -> decide::Seq) -> bool {
         match self.len.checked_sub(1) {
             None => true,
             Some(last) => list.get(last).map(at) == self.last,

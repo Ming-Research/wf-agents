@@ -399,7 +399,8 @@ fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count
         started(2, "write", 4),
         started(3, "merge", 9),
         started(4, "write", 11),
-    ];
+    ]
+    .into();
     work.records.rounds = [(1, 2), (2, 5), (2, 7), (3, 10), (4, 12)]
         .into_iter()
         .map(|(run, at)| Began {
@@ -432,7 +433,7 @@ fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count
             account: None,
         },
     };
-    work.ran = vec![tried(2, 1, 1, "claude-sonnet-5-5"), tried(2, 1, 2, "claude-opus-5-5")];
+    work.ran = vec![tried(2, 1, 1, "claude-sonnet-5-5"), tried(2, 1, 2, "claude-opus-5-5")].into();
     let stored = Stored::new(&flow.name);
     let on = driver::On::installed_flow(&flow);
     let placed = Placed::of(stored.kept(&flow, &on, &work));

@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn the_files_the_earlier_rounds_were_sent_back_for_are_named_once() {
         let mut work = Work {
-            began_on: vec![began(3, 7, 1, Some("aaa")), began(4, 8, 1, None)],
+            began_on: vec![began(3, 7, 1, Some("aaa")), began(4, 8, 1, None)].into(),
             ..Work::default()
         };
         work.back.insert((RunId(7), 1), returned(&["a.rs", "b.rs"]).into());

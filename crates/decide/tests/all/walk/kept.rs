@@ -533,21 +533,24 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             empty: false,
             said_to: None,
             at: Seq(1),
-        }],
+        }]
+        .into(),
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
             at: Seq(2),
             because: vec![Cause::NoRecord],
             basis: [(block.clone(), Some(Seq(1)))].into(),
-        }],
+        }]
+        .into(),
         finished: vec![Finished {
             run: RunId(1),
             at: Seq(3),
             writes: vec![write.clone(), write],
             dealt_with: None,
             waits_for: None,
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
@@ -589,17 +592,19 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
             at: Seq(1),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         questions: vec![
             asked("way", 2, false),
             asked("other", 3, false),
             asked("way", 5, false),
             asked("way", 7, true),
             asked("way", 8, false),
-        ],
+        ]
+        .into(),
         // The first answers the first version; the second, given after the second version, the first version again;
         // the third the last version.
-        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)],
+        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)].into(),
         ..Records::default()
     };
     let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {

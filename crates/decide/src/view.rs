@@ -183,19 +183,21 @@ pub fn seen_by(flow: &Flow, records: &Records, cell: &CellId, blocks: &[&BlockId
             blocks: of_blocks,
         };
         if cfg!(debug_assertions) {
-            let copied = before.map(|before| records.before(before));
-            // default: with no place given, the records are read as they stand.
-            let now = copied.as_ref().unwrap_or(records);
-            let viewed = view(flow, now);
-            let runs_on = (viewed.cells.into_iter()).find(|c| &c.cell == cell).map(|c| c.runs_on);
-            let mut versions = ruled_versions(flow, now);
-            versions.retain(|block, _| blocks.contains(&block));
-            // default: a cell the view has no entry of runs on no block.
-            let runs_on = runs_on.unwrap_or_default();
-            assert!(
-                runs_on == seen.runs_on && versions == seen.blocks,
-                "what the walk reads of a cell through the index differs from what a copy of the records gives"
-            );
+            crate::index::uncounted(|| {
+                let copied = before.map(|before| records.before(before));
+                // default: with no place given, the records are read as they stand.
+                let now = copied.as_ref().unwrap_or(records);
+                let viewed = view(flow, now);
+                let runs_on = (viewed.cells.into_iter()).find(|c| &c.cell == cell).map(|c| c.runs_on);
+                let mut versions = ruled_versions(flow, now);
+                versions.retain(|block, _| blocks.contains(&block));
+                // default: a cell the view has no entry of runs on no block.
+                let runs_on = runs_on.unwrap_or_default();
+                assert!(
+                    runs_on == seen.runs_on && versions == seen.blocks,
+                    "what the walk reads of a cell through the index differs from what a copy of the records gives"
+                );
+            });
         }
         seen
     })
@@ -300,10 +302,12 @@ pub fn version_places(records: &Records, block: &BlockId, before: Option<Seq>) -
         versions.iter().map(|v| v.at).collect()
     });
     if cfg!(debug_assertions) {
-        assert!(
-            places == copied_places(records, block, before),
-            "the places of {block}'s versions"
-        );
+        crate::index::uncounted(|| {
+            assert!(
+                places == copied_places(records, block, before),
+                "the places of {block}'s versions"
+            );
+        });
     }
     places
 }
@@ -319,11 +323,13 @@ pub fn version_number(records: &Records, block: &BlockId, at: Seq) -> Option<u64
         versions.binary_search_by_key(&at, |v| v.at).ok().map(|i| i as u64 + 1)
     });
     if cfg!(debug_assertions) {
-        assert!(
-            number == records.number([block], at),
-            "the number of {block}'s version at {}",
-            at.0
-        );
+        crate::index::uncounted(|| {
+            assert!(
+                number == records.number([block], at),
+                "the number of {block}'s version at {}",
+                at.0
+            );
+        });
     }
     number
 }
@@ -333,10 +339,12 @@ pub fn version_number(records: &Records, block: &BlockId, at: Seq) -> Option<u64
 pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
     let latest = records.with_index(|index, _, _| index.version_places(block, before).last().map(|v| v.at));
     if cfg!(debug_assertions) {
-        assert!(
-            latest == copied_places(records, block, before).last().copied(),
-            "the latest version of {block}"
-        );
+        crate::index::uncounted(|| {
+            assert!(
+                latest == copied_places(records, block, before).last().copied(),
+                "the latest version of {block}"
+            );
+        });
     }
     latest
 }
@@ -352,10 +360,12 @@ pub fn latest_written(records: &Records, block: &BlockId) -> Option<Seq> {
 pub fn version_count(records: &Records, block: &BlockId) -> usize {
     let count = records.with_index(|index, _, _| index.version_places(block, None).len());
     if cfg!(debug_assertions) {
-        assert!(
-            count == copied_places(records, block, None).len(),
-            "the count of {block}'s versions"
-        );
+        crate::index::uncounted(|| {
+            assert!(
+                count == copied_places(records, block, None).len(),
+                "the count of {block}'s versions"
+            );
+        });
     }
     count
 }
@@ -371,9 +381,11 @@ pub fn version_view(records: &Records, block: &BlockId, at: Seq) -> Option<Versi
         Some(view_of(&meanings, block, b, k, &|_, _| false))
     });
     if cfg!(debug_assertions) {
-        let whole = versions(records);
-        let of = (whole.get(block)).and_then(|all| all.iter().find(|v| v.at == at));
-        assert!(view.as_ref() == of, "the version of {block} at {at:?}");
+        crate::index::uncounted(|| {
+            let whole = versions(records);
+            let of = (whole.get(block)).and_then(|all| all.iter().find(|v| v.at == at));
+            assert!(view.as_ref() == of, "the version of {block} at {at:?}");
+        });
     }
     view
 }

@@ -5303,7 +5303,7 @@ impl Held {
     fn drop_given(&mut self, not_kept: &BTreeSet<String>) {
         let work = &self.work;
         let held_alone: BTreeSet<HaltId> = (work.results.keys())
-            .filter(|call| !self.stored.contains(*call) && !work.brought.contains(*call))
+            .filter(|call| !self.stored.contains(*call) && !work.brought.contains_key(*call))
             .filter(|call| {
                 matches!(work.halts.get(*call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
             })
@@ -6827,7 +6827,7 @@ mod tests {
                 .results
                 .insert(HaltId(call), format!("what call {call} came to").into());
         }
-        held.work.brought.insert(HaltId(903));
+        held.work.brought.insert(HaltId(903), ());
         held.stored.insert(HaltId(904));
         held.work.records.started.push(decide::Started {
             run: decide::RunId(77),

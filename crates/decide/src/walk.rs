@@ -547,12 +547,14 @@ pub fn stuck_blocks(
         };
         if checked.result().is_err() || finish_fault(&ix, &finish) {
             if cfg!(debug_assertions) {
-                let mut with = records.clone();
-                with.finished.push(finish);
-                assert!(
-                    matches!(decide_in(flow, &with, Room::FREE), Decision::Fault(_)),
-                    "records found at fault with the finish supposed are not at fault with the finish added"
-                );
+                crate::index::uncounted(|| {
+                    let mut with = records.clone();
+                    with.finished.push(finish);
+                    assert!(
+                        matches!(decide_in(flow, &with, Room::FREE), Decision::Fault(_)),
+                        "records found at fault with the finish supposed are not at fault with the finish added"
+                    );
+                });
             }
             return Vec::new();
         }
@@ -569,12 +571,14 @@ pub fn stuck_blocks(
             let supposing = Indexed::supposing(records, index, &finish).expect("the run started");
             let decision = decide_on(&Walk::new(flow, supposing), Room::FREE);
             if cfg!(debug_assertions) {
-                let mut with = records.clone();
-                with.finished.push(finish.clone());
-                assert!(
-                    decision == decide_in(flow, &with, Room::FREE),
-                    "the walk with a finish supposed differs from the walk on the records with the finish added"
-                );
+                crate::index::uncounted(|| {
+                    let mut with = records.clone();
+                    with.finished.push(finish.clone());
+                    assert!(
+                        decision == decide_in(flow, &with, Room::FREE),
+                        "the walk with a finish supposed differs from the walk on the records with the finish added"
+                    );
+                });
             }
             leaves_to_cells(&decision)
         };
@@ -701,19 +705,21 @@ pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option
         let told = told_on(flow, &walk, &began, &r);
         let read = caught + walk.ix().read() + began.ix().read();
         if cfg!(debug_assertions) {
-            let now = before.map(|before| records.before(before));
-            // default: with no place given, the records are read as they stand.
-            let now = now.as_ref().unwrap_or(records);
-            let now_index = Index::of(now);
-            let then = records.before(r.started.at);
-            let then_index = Index::of(&then);
-            let walk = Walk::new(flow, Indexed::new(now, &now_index));
-            let began = Walk::new(flow, Indexed::new(&then, &then_index));
-            let copied = walk.ix().run(run).map(|r| told_on(flow, &walk, &began, &r));
-            assert!(
-                copied.as_ref() == Some(&told),
-                "what the run was told, read through the index, differs from what a copy of the records gives"
-            );
+            crate::index::uncounted(|| {
+                let now = before.map(|before| records.before(before));
+                // default: with no place given, the records are read as they stand.
+                let now = now.as_ref().unwrap_or(records);
+                let now_index = Index::of(now);
+                let then = records.before(r.started.at);
+                let then_index = Index::of(&then);
+                let walk = Walk::new(flow, Indexed::new(now, &now_index));
+                let began = Walk::new(flow, Indexed::new(&then, &then_index));
+                let copied = walk.ix().run(run).map(|r| told_on(flow, &walk, &began, &r));
+                assert!(
+                    copied.as_ref() == Some(&told),
+                    "what the run was told, read through the index, differs from what a copy of the records gives"
+                );
+            });
         }
         (Some(told), read)
     })
@@ -1066,7 +1072,7 @@ pub fn pause(records: &Records) -> Option<&Pause> {
 /// the records finds it: whether the work is paused, or was let on, now.
 pub fn latest_pause(records: &Records) -> Option<&Pause> {
     let latest = records.with_index(|index, _, _| index.pauses().last().copied())?;
-    Some(&records.pauses[latest])
+    Some(records.pauses.at(latest))
 }
 
 /// The engine's pause that holds the work, beneath any pause made after it: of the pauses since the work was last let
@@ -1075,10 +1081,10 @@ pub fn latest_pause(records: &Records) -> Option<&Pause> {
 /// from the latest through the index kept of the records, as far as the last letting on.
 pub fn engine_hold(records: &Records) -> Option<&Pause> {
     let held = records.with_index(|index, _, _| {
-        let mut since = (index.pauses().iter().rev().copied()).take_while(|&i| records.pauses[i].paused);
-        since.find(|&i| records.pauses[i].by == Pauser::Engine)
+        let mut since = (index.pauses().iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
+        since.find(|&i| records.pauses.at(i).by == Pauser::Engine)
     })?;
-    Some(&records.pauses[held])
+    Some(records.pauses.at(held))
 }
 
 /// Whether the walk abandons the run because the run guard stopped its round twice ([`Abandoning::Guarded`]): its work's
@@ -1149,7 +1155,7 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
     records.with_index(|index, _, _| {
         let mut lifted: Option<&Pause> = None;
         let mut own = Vec::new();
-        for pause in index.pauses().iter().map(|&i| &records.pauses[i]) {
+        for pause in index.pauses().iter().map(|&i| records.pauses.at(i)) {
             if pause.paused {
                 lifted = Some(pause);
             } else {
@@ -1168,7 +1174,7 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
 pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
     let latest = records.with_index(|index, _, _| index.own_letting_on())?;
     crate::index::count_entries(1);
-    Some(&records.pauses[latest])
+    Some(records.pauses.at(latest))
 }
 
 /// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last

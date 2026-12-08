@@ -82,11 +82,13 @@ pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standi
             .collect()
     });
     if cfg!(debug_assertions) {
-        let copy = records.before(before);
-        assert!(
-            standing == questions(&copy),
-            "the questions read before a place differ from those of a copy of the records with only the entries before it"
-        );
+        crate::index::uncounted(|| {
+            let copy = records.before(before);
+            assert!(
+                standing == questions(&copy),
+                "the questions read before a place differ from those of a copy of the records with only the entries before it"
+            );
+        });
     }
     standing
 }
@@ -135,7 +137,7 @@ impl Entries {
     /// latest so far: an answer to an earlier version is then no answer to it.
     pub(crate) fn version(&mut self, i: usize, records: &Records) {
         self.versions.push(i);
-        if records.questions[i].at > records.questions[self.latest].at {
+        if records.questions.at(i).at > records.questions.at(self.latest).at {
             self.latest = i;
             self.answer = None;
         }
@@ -145,9 +147,9 @@ impl Entries {
     /// earlier than the answer it has.
     pub(crate) fn answered(&mut self, i: usize, records: &Records) {
         self.answers.push(i);
-        let a = &records.answers[i];
-        let to_latest = records.questions[self.latest].at == a.version;
-        if to_latest && self.answer.is_none_or(|j| a.at >= records.answers[j].at) {
+        let a = records.answers.at(i);
+        let to_latest = records.questions.at(self.latest).at == a.version;
+        if to_latest && self.answer.is_none_or(|j| a.at >= records.answers.at(j).at) {
             self.answer = Some(i);
         }
     }
@@ -155,8 +157,8 @@ impl Entries {
     /// The question as it stands, read from the records these positions are in.
     pub(crate) fn standing<'a>(&self, records: &'a Records) -> Standing<'a> {
         Standing {
-            latest: &records.questions[self.latest],
-            answer: self.answer.map(|i| &records.answers[i]),
+            latest: records.questions.at(self.latest),
+            answer: self.answer.map(|i| records.answers.at(i)),
         }
     }
 
@@ -164,11 +166,11 @@ impl Entries {
     /// the last answer to that version before it. Read of records whose lists are each in the order of their places, and
     /// in which an answer comes after the version it answers, as the walk reads them before a place.
     pub(crate) fn standing_before<'a>(&self, records: &'a Records, before: Seq) -> Option<Standing<'a>> {
-        let asked = self.versions.partition_point(|&i| records.questions[i].at < before);
-        let latest = &records.questions[*self.versions.all().take(asked).last()?];
-        let given = self.answers.partition_point(|&i| records.answers[i].at < before);
+        let asked = self.versions.partition_point(|&i| records.questions.at(i).at < before);
+        let latest = records.questions.at(*self.versions.all().take(asked).last()?);
+        let given = self.answers.partition_point(|&i| records.answers.at(i).at < before);
         let answer = (self.answers.all().take(given).iter().rev())
-            .map(|&i| &records.answers[i])
+            .map(|&i| records.answers.at(i))
             .take_while(|a| a.at > latest.at)
             .find(|a| a.version == latest.at);
         Some(Standing { latest, answer })
