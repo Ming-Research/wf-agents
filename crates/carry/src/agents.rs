@@ -114,7 +114,7 @@
 //! program at a time and a stopped round's program does not run on. What a program that ends by itself leaves running
 //! in its group is stopped as it ends, and counted with its try.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -249,32 +249,33 @@ async fn entries_given(
     Ok(given)
 }
 
-/// What the round of this cell is given in place of each version of each block it is given whose text is what the
-/// project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the words of
-/// `run_tests` say, and where in it each cut put what it added to what the test said, by the block and the version's
-/// place. A version that says nothing past those words is not in it, and the records keep every version whole.
+/// What the round of this cell is given in place of each of these versions of each block it is given whose text is
+/// what the project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the
+/// words of `run_tests` say, and where in it each cut put what it added to what the test said, by the block and the
+/// version's place. The versions are those the round may be given (`context::needs`), so that no version is cut that no
+/// round is sent. A version that says nothing past those words is not in it, and the records keep every version whole.
 fn results_given(
     flow: &flow::Compiled,
     work: &Work,
     cell: &flow::CellSpec,
     tools: &BTreeMap<String, flow::agents::Tool>,
+    versions: &BTreeSet<(BlockId, Seq)>,
 ) -> (context::Changes, context::Added) {
     let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
         return Default::default();
     };
+    let tests = |block: &BlockId| {
+        cell.given.iter().any(|g| &g.block == block) && flow.blocks.get(block).is_some_and(|b| b.holds_test_results)
+    };
     let (mut given, mut marked) = (BTreeMap::new(), BTreeMap::new());
-    for block in
-        (cell.given.iter().map(|g| &g.block)).filter(|b| flow.blocks.get(*b).is_some_and(|b| b.holds_test_results))
-    {
-        let versions = work
-            .contents
-            .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)));
-        for ((_, at), content) in versions {
-            let (shorter, added) = words.given_marked(content);
-            if *shorter != **content {
-                given.insert((block.clone(), *at), shorter);
-                marked.insert((block.clone(), *at), added);
-            }
+    for version in versions.iter().filter(|(block, _)| tests(block)) {
+        let Some(content) = work.contents.get(version) else {
+            continue;
+        };
+        let (shorter, added) = words.given_marked(content);
+        if *shorter != **content {
+            given.insert(version.clone(), shorter);
+            marked.insert(version.clone(), added);
         }
     }
     (given, marked)
@@ -901,7 +902,11 @@ impl Inner {
                 // What changed in the branch's data, which git compares, from each earlier version to the latest: the
                 // files of the design tree, and the command that shows what the work itself changed.
                 let at = (&of.project, &place);
-                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
+                // What the round may be given, so that nothing is worked out below that neither entry reads.
+                let compared = branch::compared(flow);
+                let needs = context::needs(flow, work, round.run, round.number, &compared);
+                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with, &needs.since);
+                let changes = changes.await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
@@ -911,16 +916,15 @@ impl Inner {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
                 tools::keep_wholes(work, &of.beside.tools, &files).await?;
-                let mut results = tools::given(work, &of.beside.tools, &files);
+                let mut results = tools::given(work, &of.beside.tools, &files, needs.calls.iter().copied());
                 results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
                 let told = main.as_ref().and_then(CaughtUp::told);
-                let compared = branch::compared(flow);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
                 let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
                 // And in place of each version of what the CI found of the tests, that with what each test said cut,
                 // and where each cut put what it added.
-                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
+                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools, &needs.versions);
                 given_as.extend(cut);
                 // And after each version new to the cell that names an item, the item whole, as the loop worked it out
                 // as it handed the round out.
@@ -4131,7 +4135,9 @@ mod tests {
                 .find(|c| c.id == id.into())
                 .expect("the cell is in the flow")
         };
-        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools);
+        // Every version of the work, as a round may be given any of them.
+        let every: BTreeSet<(BlockId, Seq)> = work.contents.keys().cloned().collect();
+        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools, &every);
         assert_eq!(
             given.keys().collect::<Vec<_>>(),
             [&("check".into(), Seq(5))],
@@ -4165,7 +4171,7 @@ mod tests {
             .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"))
         {
             assert!(
-                results_given(&flow, &work, other, &beside.tools).0.is_empty(),
+                results_given(&flow, &work, other, &beside.tools, &every).0.is_empty(),
                 "{:?}",
                 other.id
             );

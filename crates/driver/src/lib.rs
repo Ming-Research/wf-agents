@@ -7171,6 +7171,16 @@ mod tests {
         read
     }
 
+    /// One more measured request to the work `asked` ([`one_measured`]), and then the lines of the work `read` held to
+    /// those of the whole history ([`read_in_order`]): how many samples, act rounds and rows of runs of the tallies the
+    /// flow's history kept in order read, in the steps, where the end of a round reads the limit of calls, and after.
+    fn read_after(driver: &mut Driver, now: &mut Time, asked: WorkNumber, read: WorkNumber) -> usize {
+        history::IN_ORDER_READ.with(|count| count.set(0));
+        one_measured(driver, now, asked);
+        let in_the_steps = history::IN_ORDER_READ.with(|count| count.replace(0));
+        in_the_steps + read_in_order(driver, read)
+    }
+
     // The lines a round of a cell is judged by, the line of its act and its limit of calls are read from the flow's
     // history kept in order, and are those its whole history gives sorted, after every request; a read after one more
     // request reads that request's rounds alone, as many after four as after two; and a tally that starts over, as
@@ -7183,8 +7193,7 @@ mod tests {
         let (mut driver, work) = endless_work(&mut now);
         let mut reads = Vec::new();
         for _ in 0..4 {
-            one_measured(&mut driver, &mut now, work);
-            reads.push(read_in_order(&driver, work));
+            reads.push(read_after(&mut driver, &mut now, work, work));
         }
         let tally = &driver.works[&work].tally;
         assert!(tally.samples().len() >= 4, "each request's writer's round is history");
@@ -7206,6 +7215,49 @@ mod tests {
             read_in_order(&driver, work),
             whole,
             "a tally started over has every tally read anew"
+        );
+    }
+
+    // A second work that joins the flow adds its own rounds to the flow's history kept in order, and only those; and
+    // once a work leaves the flow, the history is read anew from the tallies of the works still on it, the lines the
+    // same as those of their values sorted. Fails where the works read before are read again as one joins, or where the
+    // rounds of a work that left still count in the lines.
+    #[test]
+    fn a_work_that_joins_a_flow_adds_its_rounds_to_its_history_and_one_that_leaves_takes_them_back() {
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, first) = endless_work(&mut now);
+        one_measured(&mut driver, &mut now, first);
+        read_in_order(&driver, first);
+        now.0 += 1_000;
+        let new = NewItem {
+            title: "Endless too".to_string(),
+            level: "1".to_string(),
+            project: "small".to_string(),
+            flow: "endless".to_string(),
+            why: Some("A second root of the project.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        let (_, second, _, _) = driver
+            .add(now, new, &work::Actor::Owner)
+            .expect("the second item is added");
+        (driver.happened(now, second, Event::Resumed)).expect("the second work is let on");
+        let read = read_after(&mut driver, &mut now, second, first);
+        let values = |driver: &Driver, work: WorkNumber| {
+            let tally = &driver.works[&work].tally;
+            tally.samples().len() + tally.act_rounds().len() + tally.streaks().len()
+        };
+        assert!(values(&driver, second) > 0, "the second work's rounds are history");
+        assert_eq!(
+            read,
+            values(&driver, second),
+            "a work that joins the flow adds its own rounds alone"
+        );
+        driver.works.remove(&second);
+        assert_eq!(
+            read_in_order(&driver, first),
+            values(&driver, first),
+            "the history is read anew of the works left on the flow"
         );
     }
 

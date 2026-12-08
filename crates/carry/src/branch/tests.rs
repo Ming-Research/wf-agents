@@ -240,8 +240,11 @@ async fn each_new_head_is_kept_under_the_engines_own_reference_and_outlives_the_
     );
 }
 
+// A round is given what changed in the tree and the head to the latest version from the version named of each, as the
+// round may be told it, and git is asked of no other earlier version. Fails where what changed is told from another
+// version, or from every earlier one, which asks git once for each.
 #[tokio::test]
-async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and_the_head_to_the_latest() {
+async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_the_head_to_the_latest() {
     let (repo, place) = started().await;
     let dir = &place.dir;
     let first = write(dir, "design/a.md", "One.\n");
@@ -265,19 +268,19 @@ async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and
             });
         }
     }
+    let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
+    let since = [(tree.clone(), Seq(1)), (head.clone(), Seq(4))].into_iter().collect();
     let changes = changes(
         (&reading_the_branch(), &work),
         (RunId(1), 1),
         (&repo.project, &place),
         &reading(),
+        &since,
     )
     .await
     .unwrap();
-    let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
     let expected = [
-        ((tree.clone(), Seq(1)), "design/b.md\ndesign/c.md".to_string()),
-        ((head.clone(), Seq(2)), format!("`git diff {first} {third}`")),
-        ((tree, Seq(3)), "design/c.md".to_string()),
+        ((tree, Seq(1)), "design/b.md\ndesign/c.md".to_string()),
         ((head, Seq(4)), format!("`git diff {second} {third}`")),
     ];
     assert_eq!(changes, expected.into_iter().collect());
@@ -602,11 +605,13 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
         &repo.project.repo,
         &["config", "merge.x.driver", &program.display().to_string()],
     );
+    let since = [(BlockId::from("head"), Seq(1))].into_iter().collect();
     let looked = changes(
         (&reading_the_branch(), &work),
         (RunId(1), 1),
         (&repo.project, &place),
         &reading(),
+        &since,
     )
     .await;
     assert!(!marked.exists(), "the merge driver was run");

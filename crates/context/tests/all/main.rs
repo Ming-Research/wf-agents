@@ -12,5 +12,6 @@ mod engineer;
 mod items;
 mod kinds;
 mod message;
+mod needs;
 mod queue;
 mod witness;
