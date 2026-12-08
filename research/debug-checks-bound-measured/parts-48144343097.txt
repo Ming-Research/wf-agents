@@ -1,0 +1,39 @@
+tests 5510, failed 0; catch-up checks 56307
+building anew (Index::of):
+  sub_catch_up_build           incl ins/catch-up    210790, own (with the probe's phases)     17890, allocs 0.00
+  of_latest                    calls   56307 own  0.676 s  net own ins/catch-up     15844  allocs/catch-up   0.00  MB     0.0
+  of_runs                      calls   56307 own  1.386 s  net own ins/catch-up     42172  allocs/catch-up  22.77  MB   227.9
+  of_did_halts                 calls   56307 own  0.667 s  net own ins/catch-up     13552  allocs/catch-up   4.36  MB    58.3
+  of_blocks                    calls   56307 own  0.921 s  net own ins/catch-up     30719  allocs/catch-up  14.06  MB   222.3
+  of_cells                     calls   56307 own  1.293 s  net own ins/catch-up     56733  allocs/catch-up  21.98  MB   210.9
+  of_let_go                    calls   56307 own  0.051 s  net own ins/catch-up       764  allocs/catch-up   0.18  MB     1.6
+  of_questions                 calls   56307 own  0.505 s  net own ins/catch-up      7885  allocs/catch-up   2.08  MB    21.9
+  of_pauses_clears_marks       calls   56307 own  0.225 s  net own ins/catch-up      4204  allocs/catch-up   1.50  MB     2.9
+  of_orderly                   calls   56307 own  0.416 s  net own ins/catch-up     11370  allocs/catch-up   0.00  MB     0.0
+  sum                          net own ins/catch-up    183243  allocs/catch-up  66.93
+the whole check:
+  check_runs_named             calls   56038 own  0.373 s  net own ins/catch-up     13856  allocs/catch-up   0.76  MB     4.6
+  check_finished_rounds        calls   56038 own  0.194 s  net own ins/catch-up      7134  allocs/catch-up   1.84  MB    10.9
+  check_done_held              calls   56038 own  0.042 s  net own ins/catch-up      1307  allocs/catch-up   0.17  MB     1.0
+  check_places                 calls   56038 own  1.002 s  net own ins/catch-up     57774  allocs/catch-up   2.68  MB    17.9
+  check_put_in                 calls   56038 own  0.021 s  net own ins/catch-up       467  allocs/catch-up   0.06  MB     0.1
+  check_answers                calls   56038 own  0.025 s  net own ins/catch-up       479  allocs/catch-up   0.00  MB     0.0
+  check_reopens_halts_dealt    calls   56038 own  0.219 s  net own ins/catch-up      8978  allocs/catch-up   1.47  MB     8.5
+  sum                          net own ins/catch-up     89996  allocs/catch-up   6.99
+comparison by field:
+  eq_by_field                  incl ins/catch-up     91229, own (with the probe's phases)     15356, allocs 0.00
+  eq_scalars                   calls   56307 own  0.014 s  net own ins/catch-up       105  allocs/catch-up   0.00  MB     0.0
+  eq_runs                      calls   56307 own  0.607 s  net own ins/catch-up     18929  allocs/catch-up   0.00  MB     0.0
+  eq_did                       calls   56307 own  0.081 s  net own ins/catch-up      3412  allocs/catch-up   0.00  MB     0.0
+  eq_cells                     calls   56307 own  0.438 s  net own ins/catch-up     20954  allocs/catch-up   0.00  MB     0.0
+  eq_blocks                    calls   56307 own  0.372 s  net own ins/catch-up     15928  allocs/catch-up   0.00  MB     0.0
+  eq_halts                     calls   56307 own  0.077 s  net own ins/catch-up      1979  allocs/catch-up   0.00  MB     0.0
+  eq_questions                 calls   56307 own  0.111 s  net own ins/catch-up      2066  allocs/catch-up   0.00  MB     0.0
+  eq_pauses_clears_marks       calls   56307 own  0.141 s  net own ins/catch-up      3915  allocs/catch-up   0.00  MB     0.0
+  eq_by_field                  calls   56307 own  1.227 s  net own ins/catch-up     14283  allocs/catch-up   0.00  MB     0.0
+  sum                          net own ins/catch-up     81572  allocs/catch-up   0.00
+sub_catch_up_build       incl ins/call    210790 own     17890 allocs/call 0.00
+sub_catch_up_compare     incl ins/call     96413 own     96413 allocs/call 15.74
+sub_catch_up_check       incl ins/call    120973 own     23035 allocs/call 0.00
+check_catch_up           incl ins/call    820648 own     99687 allocs/call 6.00
+distinct by (kept index's number, lengths, check kept): 53458 of 56307, repeats 2849 (5.1%); with the entries added: 55011, repeats 1296; by content: 40338, repeats 15969

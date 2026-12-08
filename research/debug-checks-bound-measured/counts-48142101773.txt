@@ -1,0 +1,23 @@
+tests 5510, failed 0, printing 5438
+catch-up check:
+  check_catch_up               calls     56307 own   1.886 s incl  13.779 s  own ins   1.908 G (net   1.848 G,     32818/call)  allocs         0      0.0 MB
+  sub_catch_up_build           calls     56307 own   5.789 s incl   5.789 s  own ins  10.376 G (net  10.315 G,    183198/call)  allocs   3768443    745.8 MB
+  sub_catch_up_compare         calls     56307 own   2.187 s incl   2.187 s  own ins   5.428 G (net   5.367 G,     95325/call)  allocs    886450    225.6 MB
+  sub_catch_up_check           calls     56038 own   1.835 s incl   1.835 s  own ins   5.624 G (net   5.564 G,     99285/call)  allocs    393316     43.1 MB
+  probe_catch_up_key           calls     56307 own   2.083 s incl   2.083 s  own ins  11.379 G (net  11.319 G,    201020/call)  allocs    525163    437.8 MB
+  catch-ups checked 56307; distinct by (records, lengths before, check kept) 40338 (71.6%); repeats 15969; distinct records 40301
+  with a check kept 56038; entries held per catch-up 16.6; added per catch-up 1.12
+  tests with most repeats:
+      2909 checked,   1350 distinct  engine::all engine_loop::merge_landed_orders::no_order_of_what_happens_to_a_work_whose_merge_is_being_made_ends_it_wrong
+      1617 checked,    256 distinct  carry_base returns::tests::checks::a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_with_wha
+      1042 checked,    156 distinct  carry_base returns::tests::checks::a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_nothing_else
+       460 checked,    136 distinct  driver::all driver::sessions::a_session_compacted_and_a_tree_changed_at_two_steps_run_no_cell
+       599 checked,    291 distinct  driver::all driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::share_06
+       593 checked,    287 distinct  driver::all driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::share_07
+       390 checked,    100 distinct  engine::all engineer::merging::the_owners_no_on_any_verdict_after_the_check_passed_holds_the_merge_until_the_owner_write
+       583 checked,    299 distinct  driver::all driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::share_08
+next-place check:
+  check_work_tick              calls    228967 own   2.084 s incl   6.820 s  own ins   1.712 G (net   1.466 G,      6402/call)  allocs         0      0.0 MB
+  sub_tick_latest_place        calls    228966 own   3.273 s incl   3.273 s  own ins   5.453 G (net   5.207 G,     22743/call)  allocs     56986      3.2 MB
+  sub_tick_own_walk            calls    228966 own   1.464 s incl   1.464 s  own ins   2.780 G (net   2.534 G,     11069/call)  allocs         0      0.0 MB
+  own-list entries per tick 1.9

@@ -1,0 +1,16 @@
+summed Rust test time 353.9 s; depth read 41129894 calls x 8.99 ns = 0.37 s
+  check_catch_up                  10.452 s  (56307 calls)
+  check_work_tick                  5.030 s  (229019 calls)
+  check_view_latest_version        1.302 s  (18012 calls)
+  plumb_copy_before                1.170 s  (28922 calls)
+  check_walk_stalled               1.113 s  (3598 calls)
+  check_walk_told                  0.963 s  (28922 calls)
+  check_view_version_number        0.057 s  (13654 calls)
+  assert_keyed_once                0.056 s  (196022 calls)
+  check_view_version_view          0.045 s  (6211 calls)
+  check_view_seen_by               0.038 s  (51 calls)
+  the rest                         0.061 s
+total own 20.66 s; of it the catch-up check 10.45 s; the rest 10.21 s; over the 10 s bound by 10.66 s
+  (a) one catch-up in 2 checked: catch-up 5.23 s, total 15.43 s
+  (a) one catch-up in 3 checked: catch-up 3.48 s, total 13.69 s
+  (a) one catch-up in 4 checked: catch-up 2.61 s, total 12.82 s
