@@ -27,7 +27,7 @@ import {
 import { pauseDiffers } from './marks';
 import { latestPartOf, partOf, runPageOf } from './pages';
 import { placeSteps } from './placing';
-import { type Source, SourceContext, readerOf, useWorkParts } from './source';
+import { type Source, SourceContext, readerOf, useChanges, useWorkParts } from './source';
 import {
   CHOSEN_SECTION,
   EARLIER_RUNS_WORDS,
@@ -1183,11 +1183,15 @@ describe("a work's history read a part at a time", () => {
     expect(before).toHaveLength(1);
   });
 
-  /// What the view draws its history from, read as the view reads it (`useWorkParts`) and drawn as no more than how
-  /// many runs the page holds, how many come before them, and the press that reads the part before them: the tests of
-  /// the parts held as the work goes on read it, and leave the drawing of the rows to the tests that draw the view.
+  /// What the view draws its history from, read as the view reads it (`useWorkParts`, read again as the work changes)
+  /// and drawn as no more than how many runs the page holds, how many come before them, and the press that reads the
+  /// part before them: the tests of the parts held as the work goes on read it, and leave the drawing of the rows to the
+  /// tests that draw the view.
   function PartsHeld({ work }: { work: number }) {
-    const { value, more } = useWorkParts(work);
+    const { value, read, more } = useWorkParts(work);
+    useChanges((c) => {
+      if (c.works.includes(work)) read();
+    }, read);
     return (
       <p
         className="parts-held"
