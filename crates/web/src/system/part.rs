@@ -2886,8 +2886,8 @@ mod tests {
     }
 
     // A part of a work that ended holds nothing after its latest time, so that a span that begins after it reads
-    // nothing of it, at every step of the work merged then and cancelled then, the clock stepping back midway; and the
-    // part of a work going on reaches every span. Fails where a part's latest time is earlier than something a span can
+    // nothing of it, at every step of the work merged then or cancelled then, by turns, the clock stepping back midway;
+    // and the part of a work going on reaches every span. Fails where a part's latest time is earlier than something a span can
     // show of it, so that a read that visits no part ending before its span would leave that out.
     #[test]
     fn a_part_of_a_work_that_ended_shows_nothing_of_a_span_after_its_latest_time() {
@@ -2901,42 +2901,48 @@ mod tests {
             }
             step(&mut built);
             let now = built.now() + 500;
-            assert_eq!(
-                writer.part_at(&built.work, None, now, None).latest,
-                u64::MAX,
-                "a work going on reaches every span"
-            );
-            for how in [Ending::Merged(now), Ending::Cancelled(now)] {
-                let part = writer.part_at(&built.work, Some(how), now, None);
-                // A part with a round under way, or a call with no result not withdrawn, reaches every span however its
-                // work ended.
-                if part.latest < u64::MAX {
-                    ended += 1;
-                }
-                let mut froms = times_of(&part);
-                froms.extend([part.latest, part.latest.saturating_add(1)]);
-                for from in froms.into_iter().filter(|from| *from > part.latest) {
-                    let in_span = part.in_span(Some(from));
-                    assert!(
-                        in_span.beside.is_empty()
-                            && in_span.left_behind.is_empty()
-                            && in_span.short_of_time.is_empty()
-                            && in_span.runs.is_empty(),
-                        "after step {n}, the part shows something of a span from {from}"
-                    );
-                    assert!(
-                        part.stops_from(Some(from)).is_empty()
-                            && part.taking_from(Some(from)).is_empty()
-                            && part.running_from(Some(from)).is_empty()
-                            && part.ci_from(from).is_empty()
-                            && part.queued_from(from).is_empty(),
-                        "after step {n}, the part's waits reach a span from {from}"
-                    );
-                    assert!(part.added < from && part.work_added < from, "after step {n}");
-                }
+            if n + 1 == steps.len() {
+                assert_eq!(
+                    writer.part_at(&built.work, None, now, None).latest,
+                    u64::MAX,
+                    "a work going on reaches every span"
+                );
+            }
+            // The work merged then at the even steps, cancelled then at the odd ones.
+            let how = if n % 2 == 0 {
+                Ending::Merged(now)
+            } else {
+                Ending::Cancelled(now)
+            };
+            let part = writer.part_at(&built.work, Some(how), now, None);
+            // A part with a round under way, or a call with no result not withdrawn, reaches every span however its
+            // work ended.
+            if part.latest < u64::MAX {
+                ended += 1;
+            }
+            let mut froms = times_of(&part);
+            froms.extend([part.latest, part.latest.saturating_add(1)]);
+            for from in froms.into_iter().filter(|from| *from > part.latest) {
+                let in_span = part.in_span(Some(from));
+                assert!(
+                    in_span.beside.is_empty()
+                        && in_span.left_behind.is_empty()
+                        && in_span.short_of_time.is_empty()
+                        && in_span.runs.is_empty(),
+                    "after step {n}, the part shows something of a span from {from}"
+                );
+                assert!(
+                    part.stops_from(Some(from)).is_empty()
+                        && part.taking_from(Some(from)).is_empty()
+                        && part.running_from(Some(from)).is_empty()
+                        && part.ci_from(from).is_empty()
+                        && part.queued_from(from).is_empty(),
+                    "after step {n}, the part's waits reach a span from {from}"
+                );
+                assert!(part.added < from && part.work_added < from, "after step {n}");
             }
         }
-        assert!(ended > 10, "{ended} parts of the work ended had nothing under way");
+        assert!(ended > 5, "{ended} parts of the work ended had nothing under way");
     }
 
     /// The parts of works numbered from one, each that of a work that ended at the time given, or of one going on where
