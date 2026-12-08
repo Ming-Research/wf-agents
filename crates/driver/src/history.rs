@@ -338,6 +338,9 @@ struct SessionContexts {
     writers: Vec<(decide::Seq, decide::Seq, RunId, usize)>,
     /// Where each of its pings that did not fail was recorded, in order: a call of the session's, as a round's is.
     called: Vec<decide::Seq>,
+    /// Of its rounds that called the model, as their spend says, a round whose cost is not known among them: where each
+    /// came back, its run and its number, in the order of where they came back ([`Tally::last_called`]).
+    callers: Vec<(decide::Seq, RunId, usize)>,
 }
 
 /// How long a day is, in milliseconds: the stretch the 24-hour spend of a work is read over ([`Tally::lately`]).
@@ -1536,6 +1539,10 @@ impl Tally {
             let at = contexts.writers.partition_point(|&(was, ..)| was <= ended);
             contexts.writers.insert(at, (ended, began, run, number));
         }
+        if spent.is_some_and(|s| s.took.unpriced || s.took.cached_tokens + s.took.uncached_tokens > 0) {
+            let at = contexts.callers.partition_point(|&(was, ..)| was <= ended);
+            contexts.callers.insert(at, (ended, run, number));
+        }
         if let Some(context) = spent.and_then(|s| s.context_tokens) {
             let at = (contexts.rounds).partition_point(|&(was, held, _)| (was, held) <= (ended, context));
             contexts.rounds.insert(at, (ended, context, began));
@@ -1760,6 +1767,21 @@ impl Tally {
         let before = self.measures(work, run, number).map(|measures| &measures.before);
         // default: a session with no call since its last round's end last called the model at that end.
         Some((pinged.unwrap_or(ended), before))
+    }
+
+    /// The latest round of the line's session of this number that called the model, as its spend says, a round whose
+    /// cost is not known among them: where it came back, its run and its number; none where none did. What the session's
+    /// pings are counted from, and its last call read from ([`crate::warm`]).
+    pub fn last_called(&self, line: &str, session: u32) -> Option<(decide::Seq, RunId, usize)> {
+        let contexts = self.contexts.get(&(line.to_string(), session))?;
+        contexts.callers.last().copied()
+    }
+
+    /// The round's latest try, where it has one.
+    pub fn last_try<'w>(&self, work: &'w Work, run: RunId, number: usize) -> Option<&'w work::Ran> {
+        let &j = self.tries.get(&(run, number))?;
+        count_read(1);
+        Some(&work.ran[j])
     }
 
     /// The round's latest measures, where it has any.

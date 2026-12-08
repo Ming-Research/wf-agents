@@ -248,14 +248,21 @@ pub fn pending(flow: &Compiled, work: &Work) -> Vec<Effect> {
 /// What was to be done for the work and is not yet known as done, as [`pending`] says, the work having ended so where
 /// `end` says it has: for a work no flow decides now ([`handle_ended`]).
 pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
+    let r = &work.records;
     let mut effects = Vec::new();
-    let tally = Tally::of(work);
-    let unwanted = tally.unwanted(end.is_some(), work);
-    for started in &work.records.started {
-        let run = started.run;
-        let number = tally.began(run);
-        let under_way = number > tally.rounds_ended(run);
-        if tally.open(run)
+    // The calls with no result, and the runs that have something to be done, a round under way or such a call, in the
+    // order of their names, as the index kept of the records finds them.
+    let open = r.open_halts();
+    let runs: BTreeSet<RunId> = (r.unended_runs().into_iter())
+        .chain(open.iter().map(|c| c.run))
+        .collect();
+    for run in runs {
+        let Some(started) = r.started_of(run) else {
+            continue;
+        };
+        let (number, ended) = r.rounds_of(run);
+        let under_way = number > ended;
+        if r.run_open(run)
             && under_way
             && let Some(given) = work.given.get(&(run, number))
         {
@@ -272,13 +279,14 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
                 false => effects.extend(lost),
             }
         }
-        if tally.abandoned.contains(&run) && under_way {
+        let abandoned = r.run_abandoned(run);
+        if abandoned && under_way {
             effects.push(Effect::Stop { run });
         }
-        for halt in tally.open_halts(run) {
-            if unwanted.contains(&halt) {
+        for halt in open.iter().filter(|c| c.run == run).map(|c| c.halt) {
+            if end.is_some() || abandoned {
                 effects.push(Effect::Withdraw { halt });
-            } else if work.records.is_held(halt) {
+            } else if r.is_held(halt) {
                 // Held: it is asked for again once the wait it was held until has its result.
             } else if let Some(what) = work.halts.get(&halt) {
                 effects.push(Effect::Halt {
@@ -289,93 +297,18 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
             }
         }
     }
-    effects.extend(release_by(end, work, &tally).map(|end| Effect::Release { end }));
+    effects.extend(release(end, work).map(|end| Effect::Release { end }));
     effects
 }
 
-/// What the records of a work say of each of its runs and calls, read once in one pass over them, for whoever asks of
-/// every run in turn: asked of each run on its own, each of these reads the whole of a list of the records again.
-struct Tally {
-    started: BTreeSet<RunId>,
-    finished: BTreeSet<RunId>,
-    abandoned: BTreeSet<RunId>,
-    /// How many rounds of each run began and ended.
-    began: BTreeMap<RunId, usize>,
-    ended: BTreeMap<RunId, usize>,
-    /// The halts that have their result.
-    done: BTreeSet<HaltId>,
-    /// Each halt of a run, in the order they were asked for, whether it has its result or not.
-    halted: BTreeMap<RunId, Vec<HaltId>>,
-}
-
-impl Tally {
-    fn of(work: &Work) -> Tally {
-        let r = &work.records;
-        let mut tally = Tally {
-            started: r.started.iter().map(|s| s.run).collect(),
-            finished: r.finished.iter().map(|f| f.run).collect(),
-            abandoned: r.abandoned.iter().map(|a| a.run).collect(),
-            began: BTreeMap::new(),
-            ended: BTreeMap::new(),
-            done: r.done.iter().map(|d| d.halt).collect(),
-            halted: BTreeMap::new(),
-        };
-        for round in &r.rounds {
-            *tally.began.entry(round.run).or_default() += 1;
-        }
-        for returned in &r.returned {
-            *tally.ended.entry(returned.run).or_default() += 1;
-        }
-        for halt in &r.halted {
-            tally.halted.entry(halt.run).or_default().push(halt.halt);
-        }
-        tally
-    }
-
-    /// How many rounds of the run began.
-    fn began(&self, run: RunId) -> usize {
-        // default: a run no round of which began has begun none.
-        self.began.get(&run).copied().unwrap_or(0)
-    }
-
-    /// How many rounds of the run ended.
-    fn rounds_ended(&self, run: RunId) -> usize {
-        // default: a run no round of which ended has ended none.
-        self.ended.get(&run).copied().unwrap_or(0)
-    }
-
-    /// Whether the run has neither finished nor been abandoned.
-    fn open(&self, run: RunId) -> bool {
-        self.started.contains(&run) && !self.finished.contains(&run) && !self.abandoned.contains(&run)
-    }
-
-    /// The calls of the run that have no result.
-    fn open_halts(&self, run: RunId) -> impl Iterator<Item = HaltId> + '_ {
-        (self.halted.get(&run).into_iter().flatten())
-            .copied()
-            .filter(|halt| !self.done.contains(halt))
-    }
-
-    /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result.
-    fn at_rest(&self, work: &Work) -> bool {
-        (self.started.iter()).all(|run| self.began(*run) == self.rounds_ended(*run))
-            && work.records.halted.iter().all(|c| self.done.contains(&c.halt))
-    }
-
-    /// The calls that have no result and are no longer wanted: those of a run that was abandoned, and, once the work
-    /// has ended, every one.
-    fn unwanted(&self, ended: bool, work: &Work) -> Vec<HaltId> {
-        (work.records.halted.iter())
-            .filter(|c| !self.done.contains(&c.halt) && (ended || self.abandoned.contains(&c.run)))
-            .map(|c| c.halt)
-            .collect()
-    }
-}
-
 /// The calls that have no result and are no longer wanted: those of a run that was abandoned, and, once the work has
-/// ended, every one.
+/// ended, every one; as the index kept of the records finds the calls that have none.
 fn unwanted(ended: bool, work: &Work) -> Vec<HaltId> {
-    Tally::of(work).unwanted(ended, work)
+    let r = &work.records;
+    (r.open_halts().into_iter())
+        .filter(|c| ended || r.run_abandoned(c.run))
+        .map(|c| c.halt)
+        .collect()
 }
 
 /// Whether what the work holds outside is being let go: it has ended, and the letting go is to be done, once what is
@@ -395,14 +328,8 @@ pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
 /// was last reopened; and no failure to let go waits for the owner, as the engine's pause of the work after its end
 /// that the owner has not let on from.
 fn release(end: Option<End>, work: &Work) -> Option<End> {
-    // The runs and the calls are read only where there is something to let go, which is only once the work has ended:
-    // a work that goes on reads none of them, at every thing it takes.
-    to_let_go(end, work).filter(|_| Tally::of(work).at_rest(work))
-}
-
-/// [`release`], the work's runs and calls read already in `tally`.
-fn release_by(end: Option<End>, work: &Work, tally: &Tally) -> Option<End> {
-    to_let_go(end, work).filter(|_| tally.at_rest(work))
+    // The runs and the calls are read only where there is something to let go, which is only once the work has ended.
+    to_let_go(end, work).filter(|_| at_rest(work))
 }
 
 /// How the work ended, where it has (`end`) and what it holds outside is to be let go, whatever is under way of it
@@ -434,7 +361,9 @@ fn letting_go_failed(end: End, r: &decide::Records) -> bool {
 /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result, so
 /// that nothing more of what it does will be recorded but by a new run.
 pub fn at_rest(work: &Work) -> bool {
-    Tally::of(work).at_rest(work)
+    // The runs whose rounds are under way and the calls with no result, as the index kept of the records keeps them.
+    let r = &work.records;
+    (r.unended_runs().into_iter()).all(|run| r.started_of(run).is_none()) && r.open_halts().is_empty()
 }
 
 /// Adds what happened to the records, with what is to be done outside for it alone, or refuses what cannot have
@@ -893,10 +822,14 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if !work.records.followed() {
                 return Err(Refused::NotFollowed);
             }
+            // The message marked, found by its number among the talk's, which go up by one as each is said, or as the
+            // run's write of the cell's words at its place, through the index kept of the records.
             let there = match &of {
-                Heard::Talk { n } => (work.talked.iter()).any(|m| m.n == *n && m.who == work::talk::Who::Architect),
-                Heard::Reply { block, at } => (work.records.finished.iter())
-                    .any(|f| f.at == *at && f.writes.iter().any(|w| &w.block == block && !w.empty)),
+                Heard::Talk { n } => {
+                    let k = work.talked.partition_point(|m| m.n < *n);
+                    (work.talked.get(k)).is_some_and(|m| m.n == *n && m.who == work::talk::Who::Architect)
+                }
+                Heard::Reply { block, at } => (work.records.run_write_at(block, *at)).is_some_and(|w| !w.empty),
             };
             if !there {
                 return Err(Refused::NoSuchMessage);

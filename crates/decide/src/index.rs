@@ -123,6 +123,8 @@ pub(crate) struct Index {
     blocks: BTreeMap<BlockId, BlockAt>,
     /// Every halt the halts, results and holdings name.
     halts: SharedMap<HaltId, HaltAt>,
+    /// The halts made that have no result, in the order of their names: those under way, or waited on.
+    open_halts: Vec<HaltId>,
     /// Every question, by its name.
     questions: SharedMap<String, questions::Entries>,
     /// The questions that stand with no answer to their latest version, by their names: one leaves once it is answered
@@ -184,6 +186,7 @@ impl Copies for Index {
             cells,
             blocks,
             halts,
+            open_halts,
             questions,
             unanswered,
             pauses,
@@ -197,6 +200,7 @@ impl Copies for Index {
             + cells.copies()
             + blocks.copies()
             + halts.copies()
+            + open_halts.copies()
             + questions.copies()
             + unanswered.copies()
             + pauses.copies()
@@ -650,6 +654,10 @@ impl Index {
             did.entry(q.run).or_default().questions.push(i);
         }
         index.did = did.into();
+        index.open_halts = (halts.iter())
+            .filter(|(_, at)| at.made.is_some() && at.done.is_none())
+            .map(|(halt, _)| *halt)
+            .collect();
         index.halts = halts.into();
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
@@ -956,6 +964,7 @@ impl PartialEq for Index {
             && named(&self.cells) == named(&other.cells)
             && self.blocks == other.blocks
             && self.halts == other.halts
+            && self.open_halts == other.open_halts
             && self.questions == other.questions
             && self.unanswered == other.unanswered
             && self.pauses == other.pauses

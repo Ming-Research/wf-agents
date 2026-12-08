@@ -163,8 +163,8 @@ pub mod watched;
 
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 pub mod outage;
 
@@ -674,10 +674,6 @@ struct Checks {
 
 #[cfg(test)]
 thread_local! {
-    /// How many entries of works were read on this thread as steps read their works before the walk ([`follows`]),
-    /// through the index kept of their records or from their lists, which count what is read of them: what a test of
-    /// what one more step reads counts, beside what the tally reads.
-    static FOLLOWS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the merged checks of a project were worked out from the works' records on this thread
     /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
     static CHECKS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -896,9 +892,16 @@ struct Held {
     /// Each line's session the work keeps warm as its records, its item and the policy say ([`warm::of_records`]), which
     /// a wake takes its next ping from. Worked out again each time the work grows or its item changes.
     warm: Vec<warm::Kept>,
-    /// What the work adds to the judgments of the rounds and calls of its flow ([`judged::Part`]). Worked out again each
-    /// time the work grows.
-    part: judged::Part,
+    /// What the work adds to the judgments of the rounds and calls of its flow ([`judged::Part`]): worked out from its
+    /// records when the judgments are read, once for each time the work grows, so that no step of it reads them all.
+    part: OnceLock<judged::Part>,
+    /// What the reports of the work's rounds and pings tell of its models' prices ([`prices::Learned`]), which its
+    /// warm sessions read. Caught up with the tally, and started over with it.
+    learned: prices::Learned,
+    /// Who did each thing a person did to the work, each once, as the work keeps them ([`Work::acted`]), with the place
+    /// of the latest thing read: what an act of one of them reaching the work's item is read by. Caught up each time the
+    /// work grows, and started over as it is read again from the store.
+    actors: (decide::SharedMap<work::Actor, ()>, Option<Seq>),
     /// A number that changes each time anything the driver holds of the work changes, its records, its item or the
     /// version of its flow it is on, and is never given twice in the process: what a reader that keeps what it worked
     /// out of the work knows it by ([`Driver::revision`]).
@@ -2478,11 +2481,10 @@ impl Driver {
         let begins_a_wait = match &event {
             Event::Failed { run, failure, .. } if failure.shared() => {
                 let held = &self.works[&work];
+                // The run's start and what became of it, as the index kept of the records finds them.
                 let r = &held.work.records;
-                let open = r.started.iter().any(|s| s.run == *run)
-                    && !r.finished.iter().any(|f| f.run == *run)
-                    && !r.abandoned.iter().any(|a| a.run == *run);
-                let cell = r.started.iter().find(|s| s.run == *run).map(|s| &s.cell);
+                let open = r.run_open(*run);
+                let cell = r.started_of(*run).map(|s| &s.cell);
                 let act = cell.is_some_and(|cell| {
                     (held.flow.cells.iter()).any(|spec| spec.id == *cell && spec.kind == flow::Kind::Engine)
                 });
@@ -2498,7 +2500,7 @@ impl Driver {
                 why,
                 failure: Failure::NoModel,
                 ..
-            } => (self.works[&work].work.ran.iter().rev())
+            } => (self.works[&work].work.ran.back())
                 .find(|ran| ran.run == *run)
                 .map(|ran| (ran.on.clone(), why.clone())),
             _ => None,
@@ -3234,11 +3236,17 @@ impl Driver {
         let Some(policy) = &self.policy else {
             return judged::Judged::default();
         };
+        // The works of the flow of the work named, or of every flow where none is: the part of a work on another flow
+        // is no history of it, and is not worked out.
+        let flow = work
+            .and_then(|work| self.works.get(&work))
+            .map(|held| held.head.flow.as_str());
         let works: Vec<judged::Of<'_>> = (self.shown())
+            .filter(|held| flow.is_none_or(|flow| held.head.flow == flow))
             .map(|held| judged::Of {
                 number: held.head.number,
                 flow: &held.head.flow,
-                part: &held.part,
+                part: held.part(model_of(Some(policy))),
             })
             .collect();
         judged::judged(&works, |number| work.is_none_or(|w| w == number), policy.samples, now)
@@ -3264,7 +3272,7 @@ impl Driver {
             return event;
         };
         if let Some(held) = self.works.get(&work).filter(|held| held.on.installed())
-            && let Some(started) = held.work.records.started.iter().find(|s| s.run == run)
+            && let Some(started) = held.work.records.started_of(run)
         {
             came.calls_line = self.calls_line(work, &started.cell);
         }
@@ -5377,7 +5385,9 @@ impl Held {
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
-            part: judged::Part::default(),
+            part: OnceLock::new(),
+            learned: prices::Learned::default(),
+            actors: (decide::SharedMap::new(), None),
             revision: 0,
             launch,
             stored,
@@ -5402,8 +5412,26 @@ impl Held {
         // it has none to wait on, and holding the work must not fail.
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
         self.warm.clear();
-        self.part = self.part_of(model_of(policy));
+        self.learned = prices::Learned::default();
+        self.actors = (decide::SharedMap::new(), None);
+        self.actors_up();
+        self.part = OnceLock::new();
         self.revision = next_revision();
+    }
+
+    /// Catches the actors of the work up with who did the things it kept since the latest read ([`Held::actors`]).
+    fn actors_up(&mut self) {
+        let (actors, read) = &mut self.actors;
+        let from = match read {
+            Some(last) => std::ops::Bound::Excluded(*last),
+            None => std::ops::Bound::Unbounded,
+        };
+        for (at, acted) in self.work.acted.range((from, std::ops::Bound::Unbounded)) {
+            *read = Some(*at);
+            if !actors.contains_key(&acted.by) {
+                actors.insert(acted.by.clone(), ());
+            }
+        }
     }
 
     /// Drops from memory the text of each result of the work that the store keeps none of and that no round will be
@@ -5427,6 +5455,12 @@ impl Held {
         for call in work.given_for_good(&held_alone) {
             self.work.results.remove(&call);
         }
+    }
+
+    /// What the work adds to the judgments of its flow ([`Held::part`]), worked out where it was not since the work last
+    /// grew.
+    fn part(&self, model_of: prices::ModelOf<'_>) -> &judged::Part {
+        self.part.get_or_init(|| self.part_of(model_of))
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
@@ -5480,7 +5514,8 @@ impl Held {
             self.turned.clear();
         }
         self.warm_again(policy);
-        self.part = self.part_of(model_of(policy));
+        self.actors_up();
+        self.part = OnceLock::new();
         self.revision = next_revision();
         Ok(())
     }
@@ -5491,7 +5526,11 @@ impl Held {
         self.warm = match policy {
             Some(policy) if self.standing == Standing::Going => {
                 let spent = self.tally.totals().0;
-                let work = (&self.work, &self.tally);
+                if let Some(warm) = &policy.warm {
+                    self.learned
+                        .catch_up(&self.work, &self.tally, &*policy.model_of, &warm.shape);
+                }
+                let work = (&self.work, &self.tally, &self.learned);
                 warm::of_records(&self.flow, self.head.number, work, &self.item, policy, spent)
             }
             _ => Vec::new(),
@@ -5656,7 +5695,8 @@ fn stamp(work: &mut Work, before: Seq, acted: Option<&Acted>) {
     let Some(acted) = acted else {
         return;
     };
-    if let Some(moment) = work.moments.iter().rev().find(|moment| moment.from >= before) {
+    // The latest moment first: the step's, where it added one.
+    if let Some(moment) = work.moments.back().find(|moment| moment.from >= before) {
         work.acted.insert(moment.from, acted.clone());
     }
 }
@@ -5668,6 +5708,8 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.tally = history::Tally::default();
+    held.learned = prices::Learned::default();
+    held.actors = (decide::SharedMap::new(), None);
     held.words = news::Words::default();
     held.card = news::Card::default();
     // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
@@ -5989,14 +6031,10 @@ pub(crate) fn follows(
     policy: Option<&Policy>,
     ended: Option<decide::RunId>,
 ) -> Vec<Event> {
-    #[cfg(test)]
-    let read = decide::entries_read();
     tally_up(tally, flow, on, work, policy);
     let mut events = sessions::follow(flow, number, work, tally, item, policy);
     events.extend(start(flow, work));
     events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, on, policy, run)));
-    #[cfg(test)]
-    FOLLOWS_READ.with(|counted| counted.set(counted.get() + decide::entries_read() - read));
     events
 }
 
@@ -6271,9 +6309,10 @@ mod tests {
 
     // A read of the judgments of every work, or of the tests' times of the merged checks, reads what the driver keeps of
     // each work and works out nothing of it again where nothing changed: what a work adds to the judgments is worked
-    // out as it grows, that work's alone, and a project's merged checks once a work of it merged or a merged work
-    // changed. Fails where a read works out each work's part again, or the checks of a project none of whose works
-    // changed, as each read of the System view did with every work in the store.
+    // out at the first read after it grew, that work's alone, and never by a step of it; and a project's merged checks
+    // once a work of it merged or a merged work changed. Fails where a read works out each work's part again, or the
+    // checks of a project none of whose works changed, as each read of the System view did with every work in the
+    // store; or where a step works out a part, which reads every round and call of the work.
     #[test]
     fn a_read_of_the_judgments_and_the_tests_times_works_out_nothing_again_where_nothing_changed() {
         let dir = tempfile::tempdir().expect("a directory for the store");
@@ -6303,9 +6342,9 @@ mod tests {
             hands_in(&mut driver, &mut now, *work, "merged");
         }
         let going = written(&mut driver, &mut now);
-        worked_out();
+        assert_eq!(worked_out().0, 0, "no step works out a work's part");
         let (judged, tested) = (driver.judged(None, now), driver.tested());
-        assert_eq!(worked_out().0, 0, "no work's part is worked out by a read");
+        assert!(worked_out().0 > 0, "the first read works out the works' parts");
         assert_eq!(tested.len(), 1);
         assert_eq!(tested[0].checks, 3, "the three merged checks: {tested:?}");
         assert_eq!((driver.judged(None, now), driver.tested()), (judged, tested.clone()));
@@ -6317,7 +6356,7 @@ mod tests {
         let (merged, was) = (revisions(&driver), driver.revision(going));
         let fast = reading(going, "call/1", work::Source::Fast);
         (driver.happened(now, going, fast)).expect("the reading is taken");
-        assert!(worked_out().0 > 0, "the work that grew has its part worked out");
+        assert_eq!(worked_out().0, 0, "the step of the work that grew works out no part");
         assert_ne!(driver.revision(going), was, "the work that grew has a new revision");
         assert_eq!(
             revisions(&driver),
@@ -6328,8 +6367,8 @@ mod tests {
         assert_eq!(driver.tested(), tested);
         assert_eq!(
             worked_out(),
-            (0, 0),
-            "a read after one work grew works out nothing of the others"
+            (1, 0),
+            "a read after one work grew works out its part alone, and nothing of the others"
         );
         // It merges: the next read of the tests' times works out its project's checks once, with its own.
         hands_in(&mut driver, &mut now, going, "merged");
@@ -6756,9 +6795,52 @@ mod tests {
         }
     }
 
-    /// The try of the round of the run under way, on the policy's model.
-    fn tried(driver: &mut Driver, now: &mut Time, work: WorkNumber, run: decide::RunId) {
+    /// The entries the work's tally read, and those of its records and of the work read through the index kept of the
+    /// records or the counted lists and maps, so far on this thread.
+    fn read_so_far() -> u64 {
+        history::TALLY_READ.with(std::cell::Cell::get) as u64 + decide::entries_read()
+    }
+
+    /// How many entries each thing a step took read, by what it was, in the order the steps took them.
+    type Reads = Vec<(&'static str, u64)>;
+
+    /// Takes the thing that happened to the work in a whole step, a second after the last, keeping under this name how
+    /// many entries the step read ([`read_so_far`]).
+    fn taken(
+        driver: &mut Driver,
+        now: &mut Time,
+        work: WorkNumber,
+        (reads, name): (&mut Reads, &'static str),
+        event: Event,
+    ) {
         now.0 += 1_000;
+        let read = read_so_far();
+        (driver.happened(*now, work, event)).unwrap_or_else(|failed| panic!("{name} is not taken: {failed:?}"));
+        reads.push((name, read_so_far() - read));
+    }
+
+    /// The run of the round of the work given to be done, read as a test reads it, counting nothing.
+    fn given_round(driver: &Driver, work: WorkNumber) -> decide::RunId {
+        decide::uncounted(|| round_of(driver, work))
+    }
+
+    /// One more request of the owner's to the work of [`endless`], each thing it brings taken in a whole step, which
+    /// reads the work before the walk, keeps it and works it out after: the writer's run, whose first round reads under
+    /// half of what its session held and is stopped by the run guard, which begins a new session of its line, and, the
+    /// work paused for the miss of the session's cache and let on, whose second round hands in its text; then the
+    /// merge's round. With how many entries each step read. The first such request finds no session gone on in, and so
+    /// no miss and no pause.
+    fn one_more(driver: &mut Driver, now: &mut Time, work: WorkNumber) -> Reads {
+        let mut reads = Reads::new();
+        let request = Event::Wrote {
+            block: BlockId::from("request"),
+            by: decide::Outsider::Person,
+            content: "Write it.".to_string(),
+            matters: true,
+            value: None,
+        };
+        taken(driver, now, work, (&mut reads, "the request"), request);
+        let run = given_round(driver, work);
         let on = engine::RanOn {
             program: "claude".to_string(),
             level: "1".to_string(),
@@ -6767,35 +6849,12 @@ mod tests {
             directory: None,
             account: None,
         };
-        (driver.happened(*now, work, Event::Ran { run, attempt: 1, on })).expect("the try is taken");
-    }
-
-    /// The entries the work's tally read, and those of its records read through their index as its steps read it
-    /// before the walk, so far on this thread.
-    fn read_so_far() -> u64 {
-        history::TALLY_READ.with(std::cell::Cell::get) as u64 + FOLLOWS_READ.with(std::cell::Cell::get)
-    }
-
-    /// One more request of the owner's to the work of [`endless`], each thing it brings taken in a whole step, which
-    /// reads the work before the walk, keeps it and works it out after: the writer's run, whose first round reads under
-    /// half of what its session held and is stopped by the run guard, which begins a new session of its line, and, the
-    /// work paused for the miss of the session's cache and let on, whose second round hands in its text; then the
-    /// merge's round. With how many entries the tally read through those steps, and the records read through their
-    /// index as the steps read the work before the walk. The first such request finds no session gone on in, and so no
-    /// miss and no pause.
-    fn one_more(driver: &mut Driver, now: &mut Time, work: WorkNumber) -> u64 {
-        let read = read_so_far();
-        now.0 += 1_000;
-        let request = Event::Wrote {
-            block: BlockId::from("request"),
-            by: decide::Outsider::Person,
-            content: "Write it.".to_string(),
-            matters: true,
-            value: None,
+        let ran = Event::Ran {
+            run,
+            attempt: 1,
+            on: on.clone(),
         };
-        (driver.happened(*now, work, request)).expect("the request is taken");
-        let run = round_of(driver, work);
-        tried(driver, now, work, run);
+        taken(driver, now, work, (&mut reads, "the try"), ran);
         let measures = work::Measures {
             model_calls: 3,
             first_read: Some(10),
@@ -6804,17 +6863,12 @@ mod tests {
             received: true,
             ..work::Measures::default()
         };
-        (driver.happened(
-            *now,
-            work,
-            Event::Measured {
-                run,
-                attempt: 1,
-                measures,
-            },
-        ))
-        .expect("the measures are taken");
-        now.0 += 1_000;
+        let measured = Event::Measured {
+            run,
+            attempt: 1,
+            measures,
+        };
+        taken(driver, now, work, (&mut reads, "the try's measures"), measured);
         let guarded = Event::Failed {
             run,
             why: "The run guard stopped the round.".to_string(),
@@ -6823,14 +6877,17 @@ mod tests {
             hindrance: None,
             spent: writers_spend(),
         };
-        (driver.happened(*now, work, guarded)).expect("the guard's stop is taken");
-        if decide::paused(&driver.works[&work].work.records) {
-            now.0 += 1_000;
-            (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
+        taken(driver, now, work, (&mut reads, "the guard's stop"), guarded);
+        if decide::uncounted(|| decide::paused(&driver.works[&work].work.records)) {
+            taken(driver, now, work, (&mut reads, "the letting on"), Event::Resumed);
         }
-        let again = round_of(driver, work);
-        tried(driver, now, work, again);
-        now.0 += 1_000;
+        let again = given_round(driver, work);
+        let ran = Event::Ran {
+            run: again,
+            attempt: 1,
+            on,
+        };
+        taken(driver, now, work, (&mut reads, "the try again"), ran);
         let handed = engine::Handed {
             block: BlockId::from("text"),
             content: "The text.".to_string(),
@@ -6842,9 +6899,21 @@ mod tests {
             came: engine::Came::hands_in(vec![handed]),
             spent: writers_spend(),
         };
-        (driver.happened(*now, work, returned)).expect("the return is taken");
-        hands_in(driver, now, work, "merged");
-        read_so_far() - read
+        taken(driver, now, work, (&mut reads, "the writer's return"), returned);
+        let merge = given_round(driver, work);
+        let merged = engine::Handed {
+            block: BlockId::from("merged"),
+            content: "The merged.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let returned = Event::Returned {
+            run: merge,
+            came: engine::Came::hands_in(vec![merged]),
+            spent: engine::Spent::NOTHING,
+        };
+        taken(driver, now, work, (&mut reads, "the merge's return"), returned);
+        reads
     }
 
     /// What reading the misses of the cache of the work's latest run of the writer reads, as a page of its history reads
@@ -6862,19 +6931,21 @@ mod tests {
         (read, misses.len())
     }
 
-    // One more request of the owner's, read through whole steps: what each step reads before the walk (whether a line
-    // begins a new session, as at the installation's number and after a round the run guard stopped; what its session
-    // was begun on and last held; the round that ended and missed its session's cache) comes from the work's tally,
-    // caught up inside the step and after it, and from the index kept of the records, which read as many entries of a
-    // longer history as of a shorter one; and so do the misses of the latest run as a page reads them. Fails where the
-    // tally starts over at a step, as where a step's moment came after a catch-up inside it, or where a reading inside a
-    // step or of a page reads every round, or every entry of a list, of the work, through the tally, the index or the
-    // list itself. What it counts is what the tally, the kept index and the work's lists count, so a plain scan of a
-    // list inside a step, as of the pauses in `start` or of every list for the next place, is counted too.
+    // One more request of the owner's to a work that never ends, read through whole steps: everything each step reads of
+    // the work, before the walk, in it, as it keeps the work and as it works the work out after (how the work stands,
+    // its tally, its rounds as the waits read them, the turn's stretches, the sessions it keeps warm and the prices they
+    // are worth pinging by), reads as many entries of a longer history as of a shorter one, thing by thing; and so do
+    // the misses of the latest run as a page reads them. What it counts is what the tally, the kept index and the
+    // counted lists and maps of the records and the work count, so a plain scan of a list inside a step is counted too.
+    // Fails where the tally starts over at a step, as where a step's moment came after a catch-up inside it, or where a
+    // step reads every round, or every entry of a list, of the work, however it reads it.
     #[test]
     fn a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, work) = endless_work(&mut now);
+        // The first request finds no session gone on in; in the second, the version each block had before is its first,
+        // which nothing comes before: the third and the fourth are measured.
+        one_more(&mut driver, &mut now, work);
         one_more(&mut driver, &mut now, work);
         let short = one_more(&mut driver, &mut now, work);
         let (page_short, missed) = misses_of_the_latest_run(&driver, work);
@@ -6891,16 +6962,16 @@ mod tests {
             decide::lettings_on(records).len() >= 2,
             "the work was paused for the miss and let on"
         );
-        assert!(short > 0, "the steps read the tally");
+        assert!(short.iter().any(|(_, read)| *read > 0), "the steps read nothing");
         assert_eq!(
             one_more(&mut driver, &mut now, work),
             short,
-            "entries read through the steps of one more request after two and after one"
+            "entries read by each step of one more request after three and after two"
         );
         assert_eq!(
             misses_of_the_latest_run(&driver, work),
             (page_short, 1),
-            "entries read for the misses of the latest run after two requests and after one"
+            "entries read for the misses of the latest run after four requests and after three"
         );
     }
 

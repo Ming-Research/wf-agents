@@ -2,8 +2,9 @@
 //! `judged-by-own-history`): what an agent's round cost and how long it took, how long a round of an act of the
 //! engine's own took, such as the check before the merge, which waits for the project's CI, and how long a call of a
 //! tool took and how large its result was, such as the one that runs the project's fast tests. None of it stops
-//! anything, and none of it is stored: what each work adds is worked out from its records each time the work grows,
-//! and the driver keeps it with the work ([`Part`]); the judgments are worked out from what the works keep whenever
+//! anything, and none of it is stored: what each work adds is worked out from its records when the judgments are first
+//! read after the work grew, and the driver keeps it with the work until it grows again ([`Part`]), so that no step of
+//! the work reads every round and call of it; the judgments are worked out from what the works keep whenever
 //! they are read (principle `state-from-records`), for the owner's page and the command line to say what went past its
 //! line. What stops a round is the run guard's alone ([`crate::history`]).
 //!
