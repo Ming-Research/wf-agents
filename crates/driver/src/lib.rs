@@ -7627,8 +7627,9 @@ mod tests {
     #[test]
     fn a_save_reads_the_results_and_rounds_added_since_the_last_one() {
         let not_kept: BTreeSet<String> = ["query".to_string()].into();
+        // Each reading starts from a copy of the same work, as the driver holds it.
+        let (_dir, driver, one, _) = two_works();
         let read = |calls: u64| {
-            let (_dir, driver, one, _) = two_works();
             let mut held = driver.works[&one].clone();
             let mut script = Script { place: 10_000 };
             script.starts(&mut held, 1001, &[]);
