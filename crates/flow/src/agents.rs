@@ -828,8 +828,8 @@ impl Declaration {
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a file the
     /// session names that it does not have, a merge method the host does not take, a check or a lock command that
     /// names none, a lock file that is no path inside the checkout, what is wrong with the paths it protects
-    /// ([`Protected::faults`]), a workflow's time limit that is not a time, and what is wrong with a measurement
-    /// ([`Measurement::faults`]).
+    /// ([`Protected::faults`]), a workflow's time limit that is not a time, what is wrong with the checks run first
+    /// ([`CiFull::first_checks`]), and what is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         for part in &beside.session.parts {
@@ -871,6 +871,7 @@ impl Declaration {
             }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
+            faults.extend(ci.full.first_checks_faults(&ci.fast));
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
             }
@@ -1644,6 +1645,27 @@ pub struct CiFull {
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
+    /// The checks of the fast workflow, each one of `ci.fast.checks`, that the check before a merge runs by name on the
+    /// commit it checks, beside the full workflows, such as a static check most reds fall in: one that fails cancels the
+    /// full runs. None, as where it is left out, runs the full workflows alone.
+    #[serde(default)]
+    pub first_checks: Vec<String>,
+}
+
+impl CiFull {
+    /// What is wrong with the first checks, each in words with its key: a name that is none of the fast workflow's
+    /// checks, which the fast workflow could not run by name, and a name written twice.
+    fn first_checks_faults(&self, fast: &CiFast) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (n, name) in self.first_checks.iter().enumerate() {
+            if !fast.checks.contains(name) {
+                faults.push(format!("ci.full.first_checks: {name:?} is none of ci.fast.checks"));
+            } else if self.first_checks[..n].contains(name) {
+                faults.push(format!("ci.full.first_checks: names {name} twice"));
+            }
+        }
+        faults
+    }
 }
 
 fn runner_input() -> String {
@@ -3067,6 +3089,16 @@ pub struct Check {
     /// A check, as it is named among `{tests}`: `{check}` its name.
     pub check_named: String,
     pub tests_between: String,
+    /// What the check says of the checks the project runs first beside the full workflows (`first_checks` of
+    /// `[ci.full]`): `{checks}` those it says, each as `check_named` says it, joined by `tests_between`, `{commit}`,
+    /// `{run}` what their run found as a result says it and `{url}` its link. Where one failed, what the check says opens
+    /// with `first_checks_red`; a check that failed there and passed when run again is said as `first_checks_flaky`, in
+    /// place of `flaky_check`, `{failed}` the link of their run; where they came to no verdict, a note says
+    /// `first_checks_not_judged`, and where the fast workflow could not run them, `first_checks_not_run`, `{why}` why.
+    pub first_checks_red: String,
+    pub first_checks_flaky: String,
+    pub first_checks_not_judged: String,
+    pub first_checks_not_run: String,
     /// A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of
     /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
     /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.

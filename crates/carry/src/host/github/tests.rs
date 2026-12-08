@@ -7,6 +7,8 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `first`: a check whose project runs some checks first, beside the full workflows, whose runs are cancelled as soon
+//!   as one of those checks fails.
 //! - `reran`: a check whose full workflow ended with a job red that no failed test of its own explains, which is run
 //!   again once on the commit, as soon as its run has ended.
 //! - `slow`: a check where a test new to the project passed and took longer than the limit the project declares for one
@@ -39,6 +41,7 @@ mod continued;
 mod ended;
 mod ends;
 mod failures;
+mod first;
 mod found;
 mod interleaved;
 mod loads;
@@ -151,6 +154,7 @@ fn ci() -> flow::agents::Ci {
             test_stop_input: "test_stop".to_string(),
             work_input: String::new(),
             results: "test-results".to_string(),
+            first_checks: Vec::new(),
         },
         measure: std::collections::BTreeMap::new(),
         nightly: None,

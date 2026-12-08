@@ -210,6 +210,13 @@ still its parent, and, for a squash, to the pull request's branch in the same pu
 request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
 `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
 
+A project may name checks of its fast workflow that the check runs first, beside the full workflows
+(`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them
+by name on the same commit as the full workflows start. Once one of them fails, the engine cancels the full runs that go
+on, runs what failed again on the commit and on main's head, and fails or holds the work by that; where it passes when
+run again, each full run that was cancelled is asked for anew, a full run that had ended stands, and they judge the
+commit. A project that names none runs the full workflows alone.
+
 On each project's repository, a rule of main that only pull requests or passing checks may change it, kept by branch
 protection or by a ruleset, refuses that push: give the engine's GitHub App the right to bypass each such rule. A rule
 that main takes only signed commits refuses it whatever the bypass, as the engine signs no commit. GitHub's answer to a

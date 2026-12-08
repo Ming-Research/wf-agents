@@ -414,6 +414,34 @@ fn a_request_and_an_hour_within_their_lines_say_nothing() {
     assert_eq!(said(&h), []);
 }
 
+// The run of the checks a project runs first, which a round of the check before a merge asks for beside the full
+// workflows, is a part of the check and no fast request: it is not in the history of the requests, and as the work's
+// last reading it is not judged as one, however long it ran (40 s against the line of 10 s the twenty earlier hours draw,
+// which a request of the same jobs is said past). Fails where the history or the judgment of one request takes it in.
+#[test]
+fn the_run_of_the_first_checks_is_no_fast_request() {
+    let (mut h, a) = after_twenty_hours();
+    let first = Reading {
+        source: work::timed::Source::First,
+        ..fast(900, 20 * HOUR, 40_000, &[])
+    };
+    h.on(a, Event::Timed { reading: first });
+    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 10 * MINUTE), ENGINE, a), Ok(0));
+    assert_eq!(said(&h), []);
+    let kept = h.d().work(a).expect("the work").work;
+    let all = requests_of(std::iter::once((a, kept)));
+    assert_eq!(all.len(), 20, "the twenty earlier requests alone");
+    assert!(all.iter().all(|request| request.asking != "call/900"));
+    // The same run asked for by a call is a request, said past the line: the run above is left out for its source alone.
+    h.on(
+        a,
+        Event::Timed {
+            reading: fast(901, 20 * HOUR, 40_000, &[]),
+        },
+    );
+    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 10 * MINUTE), ENGINE, a), Ok(1));
+}
+
 // Eighteen earlier hours are too few to draw a line from, however long the request is: nothing is said. Fails where a
 // history of fewer than 19 hours judges.
 #[test]

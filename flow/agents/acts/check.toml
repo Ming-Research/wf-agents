@@ -52,6 +52,20 @@ test_named = "`{test}`"
 check_named = "`{check}`"
 tests_between = ", "
 
+# What the check before a merge says of the checks the project runs first (`first_checks` of `[ci.full]`), which the
+# fast workflow runs by name on the commit beside the full workflows. Filled in a run: `{checks}` the first checks it
+# says, each as `check_named` says it, joined by `tests_between`; `{commit}` the commit checked; `{run}` what their run
+# found, as a result says it, and `{url}` its link; `{check}`, `{failed}` and `{again}` as in `flaky_check`, `{failed}`
+# the link of the run of the first checks; `{why}` why the fast workflow could not run them. Where one failed, the full
+# workflows still running are cancelled and what failed is run again, as `again_on_commit` says: `first_checks_red`
+# opens what the check says of it, and a check that passed when run again is said as `first_checks_flaky`, among the
+# notes and as an observation, and the full workflows judge the commit, each run cancelled asked for anew. Where the
+# first checks came to no verdict, or could not be run, the full workflows alone judged the commit, and a note says so.
+first_checks_red = "The checks the project runs first, {checks}, did not pass on the commit {commit}, and the full workflows still running beside them were cancelled:\n\n{run}"
+first_checks_flaky = "The check `{check}` failed on the commit {commit} when the checks the project runs first were run ({failed}), and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+first_checks_not_judged = "The checks the project runs first, {checks}, came to no verdict on the commit {commit} ({url}), so the full workflows ran to their end and judged it alone."
+first_checks_not_run = "The checks the project runs first were not run beside the full workflows, which alone judged the commit: {why}"
+
 # A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of `[ci]`)
 # in the full workflows is run again by the fast workflow on the commit, and once more where it took longer again. Where
 # it took longer in all three, it fails the commit as `too_slow` says, with `{test}` its name, `{times}` what it took in

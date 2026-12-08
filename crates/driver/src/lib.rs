@@ -3187,10 +3187,7 @@ impl Driver {
         let held = self.works.get(&work)?;
         (held.work.timed.iter().rev())
             .filter(|timed| {
-                matches!(
-                    timed.reading.source,
-                    work::timed::Source::Fast | work::timed::Source::Full
-                )
+                timed.reading.source.of_fast_workflow() || timed.reading.source == work::timed::Source::Full
             })
             .find_map(|timed| timed.reading.picked.as_ref().map(|picked| picked.machine.clone()))
     }
@@ -4286,8 +4283,8 @@ impl Driver {
     }
 
     /// What a machine held in its latest hour, as the words of a queue's observation say it ([`requests::cause`]): the
-    /// fast jobs of each project, the jobs of the full workflows and the measurements' turns, worked out from the works'
-    /// records and the turns kept now.
+    /// fast jobs of each project, the jobs of the check's own runs (the full workflows and the run of the checks a project
+    /// runs first beside them) and the measurements' turns, worked out from the works' records and the turns kept now.
     fn queue_cause(&self, words: &flow::agents::ObservedWords, now: Time, machine: &str) -> String {
         let projects: BTreeSet<Option<&str>> = (self.works.values()).map(|held| held.item.project.as_deref()).collect();
         let kept: Vec<(String, Arc<FastRequests>)> = (projects.into_iter())
@@ -4303,7 +4300,11 @@ impl Driver {
         let mut full: BTreeMap<u64, u64> = BTreeMap::new();
         for held in self.works.values() {
             let readings = work::timed::each_run_once(held.work.timed.iter().map(|timed| &timed.reading));
-            for reading in readings.filter(|reading| reading.source == work::timed::Source::Full) {
+            // The check's own runs: the full workflows and the run of the checks the project runs first beside them.
+            let checks = |reading: &&work::timed::Reading| {
+                matches!(reading.source, work::timed::Source::Full | work::timed::Source::First)
+            };
+            for reading in readings.filter(checks) {
                 for job in reading
                     .jobs
                     .iter()
@@ -4334,7 +4335,7 @@ impl Driver {
             return Ok(0);
         };
         let reading = &last.reading;
-        if reading.source != work::timed::Source::Fast {
+        if !requests::is_request(reading) {
             return Ok(0);
         }
         let asked = requests::asked_of(&held.work, &reading.asking);

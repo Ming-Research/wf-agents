@@ -427,12 +427,12 @@ async fn the_pick_and_the_wait_after_it_read_the_runs_made_since_the_call_began_
 }
 
 /// The installation's machines, where every job on the machine `nuc` is dispatched by the engine.
-fn nuc_engine_only() -> Arc<Machines> {
+pub(super) fn nuc_engine_only() -> Arc<Machines> {
     Arc::new(Machines::new(Arc::new(service::SystemClock)).engine_only(["nuc".to_string()]))
 }
 
 /// A measurement of the work 9 asks for the machine.
-fn measuring_on(machine: &'static str) -> HoldOf<'static> {
+pub(super) fn measuring_on(machine: &'static str) -> HoldOf<'static> {
     HoldOf {
         machine,
         work: WorkNumber(9),

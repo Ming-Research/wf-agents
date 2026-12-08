@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     /// A run of the fast workflow, which a call of `run_tests` asked for: it runs only the tests and checks it names.
     Fast,
+    /// The run of the fast workflow that a round of the check before the merge asks for on the commit it checks, beside
+    /// the full workflows: it runs by name only the checks the project runs first (`ci.full.first_checks`).
+    First,
     /// A run of the full workflows, which a round of the check before the merge asked for.
     Full,
     /// A host's run of the project's check command, which reads no JUnit: it has no job and no test, and says so by
@@ -29,6 +32,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Fast => "fast",
+            Source::First => "first",
             Source::Full => "full",
             Source::Command => "command",
             Source::Nightly => "nightly",
@@ -38,15 +42,24 @@ impl Source {
 
     /// The source a name the store keeps names; none for any other.
     pub fn named(name: &str) -> Option<Source> {
-        [
-            Source::Fast,
-            Source::Full,
-            Source::Command,
-            Source::Nightly,
-            Source::Measure,
-        ]
-        .into_iter()
-        .find(|s| s.as_str() == name)
+        Source::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+
+    /// Every source, each once.
+    pub const ALL: [Source; 6] = [
+        Source::Fast,
+        Source::First,
+        Source::Full,
+        Source::Command,
+        Source::Nightly,
+        Source::Measure,
+    ];
+
+    /// Whether it is a run of the fast workflow, read as such: its jobs, its steps and the machine it was placed on are
+    /// those of a fast run, whoever asked for it. Whether it is a request of the fast workflow, which the history of
+    /// the fast requests holds, is another question (`driver::requests::is_request`).
+    pub fn of_fast_workflow(self) -> bool {
+        matches!(self, Source::Fast | Source::First)
     }
 }
 
@@ -499,15 +512,36 @@ mod tests {
         };
         assert!(!run("a", 0).same_run(&second));
         assert!(second.same_run(&second.clone()));
-        for source in [
-            Source::Fast,
-            Source::Full,
-            Source::Command,
-            Source::Nightly,
-            Source::Measure,
-        ] {
+        for source in Source::ALL {
             assert_eq!(Source::named(source.as_str()), Some(source));
         }
+    }
+
+    // The run of the checks the project runs first and the run again of what it failed are both runs of the fast workflow
+    // that one round of the check asks for, on one commit, neither of them again: only their source tells them apart, so
+    // that the second is not dropped as the first read again. Both are runs of the fast workflow; the run again alone is a
+    // request of it.
+    #[test]
+    fn the_first_checks_run_and_a_run_again_of_one_round_on_one_commit_are_two_runs() {
+        let run = |source: Source| Reading {
+            asking: "run/1/round/1".to_string(),
+            source,
+            commit: "c".to_string(),
+            workflow: "fast.yml".to_string(),
+            again: 0,
+            slice: 0,
+            measure: String::new(),
+            base: None,
+            steps: Vec::new(),
+            picked: None,
+            run: None,
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        assert!(!run(Source::First).same_run(&run(Source::Fast)));
+        assert!(run(Source::First).same_run(&run(Source::First)));
+        let fast: Vec<Source> = (Source::ALL.into_iter()).filter(|s| s.of_fast_workflow()).collect();
+        assert_eq!(fast, [Source::Fast, Source::First]);
     }
 
     // The run a round of the check tried again read once more is counted once: the readings of the two rounds have the

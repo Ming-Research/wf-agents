@@ -817,11 +817,11 @@ impl Service {
                 };
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
-                    if reading.source == work::Source::Fast && !reading.steps.is_empty());
-                // A run of the fast workflow that gave the times of its jobs may be slow for its project, or may make the
-                // project's fast jobs take more of the machine in an hour than they usually do.
+                    if reading.source.of_fast_workflow() && !reading.steps.is_empty());
+                // A fast request that gave the times of its jobs may be slow for its project, or may make the project's
+                // fast jobs take more of the machine in an hour than they usually do.
                 let jobs = matches!(&event, Event::Timed { reading }
-                    if reading.source == work::Source::Fast && !reading.jobs.is_empty());
+                    if driver::requests::is_request(reading) && !reading.jobs.is_empty());
                 // A slice of a measurement that failed may make a step fail for a second work.
                 let measured = matches!(&event, Event::Timed { reading } if reading.source == work::Source::Measure);
                 let mut todos = self.give_event(now, work, event)?;
@@ -3560,13 +3560,13 @@ mod tests {
         assert!(o.text.contains("the work has no run 9"), "{}", o.text);
     }
 
-    /// The run of this number of the fast workflow, which stood on the commit `c<n>` of main, made at `n` and merged by
-    /// the work `merged`, whose compiling of a crate took `millis` on the machine `m`.
-    fn stepped(run: u64, n: u64, merged: Option<u64>, millis: u64) -> Event {
+    /// The run of this number of the fast workflow, read as `source`, which stood on the commit `c<n>` of main, made at
+    /// `n` and merged by the work `merged`, whose compiling of a crate took `millis` on the machine `m`.
+    fn stepped(source: work::Source, run: u64, n: u64, merged: Option<u64>, millis: u64) -> Event {
         Event::Timed {
             reading: work::Reading {
                 asking: format!("call/{run}"),
-                source: work::Source::Fast,
+                source,
                 commit: "c0ffee".to_string(),
                 workflow: "fast.yml".to_string(),
                 again: 0,
@@ -3598,15 +3598,30 @@ mod tests {
     // slow, adds none.
     #[tokio::test(start_paused = true)]
     async fn a_fast_run_that_shows_a_step_slower_adds_an_observation_of_the_engine_and_tells_those_who_listen() {
+        slower_step_is_said(work::Source::Fast);
+    }
+
+    // A run of the checks a project runs first is a run of the fast workflow: where it is the one that shows a step
+    // slower, after a history of fast requests, the loop says it as it takes it, as for a fast request. Fails where
+    // the loop looks at the steps of fast requests alone.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_of_the_first_checks_that_shows_a_step_slower_is_said_as_the_loop_takes_it() {
+        slower_step_is_said(work::Source::First);
+    }
+
+    /// Gives the loop runs of the fast workflow on 24 commits of main whose step took as long, then runs read as
+    /// `source` on the commits from the one that made the step slower, and checks what is said and when.
+    fn slower_step_is_said(source: work::Source) {
         let mut going = Going::new();
         let work = going.work;
         let mut changes = going.service.handle().changes();
         let mut told = false;
         let mut give = |going: &mut Going, n: u64, merged: Option<u64>, millis: u64| -> bool {
+            let source = if n < 24 { work::Source::Fast } else { source };
             for run in 0..2 {
                 let message = Message::Happened {
                     work,
-                    event: stepped(n * 2 + run, n, merged, millis),
+                    event: stepped(source, n * 2 + run, n, merged, millis),
                 };
                 going.service.take(message).expect("the loop takes it");
             }

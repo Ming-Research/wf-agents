@@ -15,8 +15,8 @@ Each thing has one name everywhere, named for what it is, and a name, field, rel
 Why: A second name is one more to learn. Two meanings in one tangle: a relation meant both dependency and grouping, and one status made an item read five ways, contradicting itself.
 
 ### principle report-all-at-once
-A check or a review reports every problem it finds in one pass, stopping early only when a later check depends on an earlier one passing. A requirement only a review would raise, such as measuring a change's effect on speed, is put in the worker's task, so that it is met in the same round.
-Why: Each problem found on its own, and each requirement raised first by a review, sends the work back one more round. (Article 3)
+A check or a review reports every problem it finds in one pass, stopping early only where a later check depends on an earlier one passing or a cheaper check most reds fall in has failed. What only a review would ask, such as measuring a change's effect on speed, is put in the worker's task.
+Why: Each problem found on its own, and each requirement raised first by a review, sends the work back one more round; but running a dear check to its end after a cheap one failed costs every red, where 21 of 242 merge checks were red in static or proof and at most 3 also elsewhere. (Article 3)
 
 ### principle every-field-has-a-reader
 Nothing is kept in a return, storage or the flow definition without a reader. A field is a text unless a reader reads a part of it exactly, and one another cell returns serves before a new one is made.

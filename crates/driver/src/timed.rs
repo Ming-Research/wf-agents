@@ -701,7 +701,9 @@ pub fn steps_slower<'a>(
             .collect()
     });
     let readings: Vec<(Option<&str>, &Reading)> = readings
-        .filter(|(_, reading)| matches!(reading.source, Source::Fast | Source::Nightly) && reading.base.is_some())
+        .filter(|(_, reading)| {
+            (reading.source.of_fast_workflow() || reading.source == Source::Nightly) && reading.base.is_some()
+        })
         .collect();
     // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
     let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();

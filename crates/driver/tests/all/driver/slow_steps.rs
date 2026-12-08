@@ -80,6 +80,16 @@ fn the_runs_of_the_full_workflows_and_of_a_host_command_are_not_in_the_history()
     assert_eq!(slower(&readings), Vec::new());
 }
 
+// The run of the checks a project runs first, which a round of the check before a merge asks for beside its full
+// workflows, is a run of the fast workflow, and its steps are those steps: a rise in such runs alone is named, as one in
+// the runs `run_tests` asked for is. Fails where the history takes the requests of `run_tests` alone.
+#[test]
+fn the_runs_of_the_first_checks_are_in_the_history_of_the_fast_runs() {
+    let named = slower(&series(Source::First, 25, 28, 3));
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c025");
+}
+
 // A rise is named the same however the runs are given: the commits are put in order by when they were made, and a
 // group's median does not depend on the order of its runs.
 #[test]

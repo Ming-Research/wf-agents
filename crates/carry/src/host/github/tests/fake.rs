@@ -376,13 +376,13 @@ impl Fake {
     }
 
     /// Has a runner take the runs by hand that are queued, and every one asked for from now on: each starts, and goes
-    /// on where `runs_go_on` says, else completes.
+    /// on where `runs_go_on` says, else completes. A run that has completed stays as it ended.
     pub(crate) fn start_runs(&self) {
         let mut kept = self.kept();
         kept.queued = false;
         let going = kept.going;
         kept.requeued = false;
-        for asked in &mut kept.runs {
+        for asked in (kept.runs.iter_mut()).filter(|asked| !asked.run.completed) {
             asked.run.started = true;
             asked.run.completed = !going;
             asked.taken = true;

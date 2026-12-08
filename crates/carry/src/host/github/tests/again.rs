@@ -661,6 +661,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         commit,
         asking,
         again: 0,
+        first: false,
         given: no_given(),
     };
     let (call, round) = (Asking::Call(HaltId(3)), Asking::Round(RunId(3), 1));

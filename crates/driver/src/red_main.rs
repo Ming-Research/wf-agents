@@ -1,19 +1,19 @@
 //! Whether the main branch of a project is red on a test or on a check the project's fast workflow runs by name, worked
 //! out from the works' records whenever it is read and stored nowhere (principle `state-from-records`).
 //!
-//! The check before a merge runs the tests and the named checks that failed the full workflows again, on the commit and,
-//! where they still fail there, on the head of main. Its runs are kept as readings of the work (module
-//! [`work::timed`]), all under the one asking of the round of the check: the full workflows on the commit checked, the
-//! fast workflow on that commit, and the fast workflow on the head of main. So a reading is a run on the head of main
-//! where its asking is a round of the check (`run/...`), its source is the fast workflow, and its commit is not one the
-//! full workflows of the same asking ran on. A call of `run_tests` (`call/...`) and the check's own runs on the commit
-//! checked are not.
+//! The check before a merge runs the tests and the named checks that failed the full workflows, or the checks the project
+//! runs first, again, on the commit and, where they still fail there, on the head of main. Its runs are kept as readings
+//! of the work (module [`work::timed`]), all under the one asking of the round of the check: the full workflows and the
+//! run of the checks run first on the commit checked, the fast workflow on that commit, and the fast workflow on the head
+//! of main. So a reading is a run on the head of main where its asking is a round of the check (`run/...`), its source is
+//! the fast workflow, and its commit is not one the full workflows or the checks run first of the same asking ran on. A
+//! call of `run_tests` (`call/...`) and the check's own runs on the commit checked are not.
 //!
-//! A merge is a reading of the head it lands as well, of what the work's full workflows found of the commit that was
-//! checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a check that
-//! passed. Each test and each named check that passed in those runs, and failed in none of them, passed on the head the
-//! merge landed, at the time of the merge. What the work found before it merged is no reading of main, whatever it
-//! passed: it ran on the commit checked, and the commit that main has once the work merges is another.
+//! A merge is a reading of the head it lands as well, of what the work's full workflows and checks run first found of the
+//! commit that was checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a
+//! check that passed. Each test and each named check that passed in those runs, and failed in none of them, passed on the
+//! head the merge landed, at the time of the merge. What the work found before it merged is no reading of main, whatever
+//! it passed: it ran on the commit checked, and the commit that main has once the work merges is another.
 //! The passes of a merge are read only where they matter: for a test or a check that is failing on main when the merge
 //! is made, which they end, and, where the merge landed the head main has, for each that has failed, so that a reading
 //! stands on that head. The others are not read, so that what is read does not grow with every merge made.
@@ -161,8 +161,10 @@ fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
     }
     let mut found = Vec::new();
     for readings in asked.values() {
+        // The commits the round checked: those its full workflows ran on, and that the run of the checks the project
+        // runs first ran on beside them, which a round tried again reads though it asks for no full workflow.
         let checked: BTreeSet<&str> = (readings.iter())
-            .filter(|t| t.reading.source == Source::Full)
+            .filter(|t| matches!(t.reading.source, Source::Full | Source::First))
             .map(|t| t.reading.commit.as_str())
             .collect();
         if checked.is_empty() {
@@ -187,9 +189,9 @@ fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
     found
 }
 
-/// What the merge of a work gives the head it landed, as the full workflows found the commit that was checked: the tests
-/// that `test` says yes to and the named checks that `check` says yes to that passed in them and failed in none of them.
-/// None where it gives none.
+/// What the merge of a work gives the head it landed, as the check's own runs found the commit that was checked (its full
+/// workflows, and the run of the checks the project runs first beside them): the tests that `test` says yes to and the
+/// named checks that `check` says yes to that passed in them and failed in none of them. None where it gives none.
 fn merge_said<'a>(
     work: &'a Work,
     merged: &'a work::Merged,
@@ -198,7 +200,7 @@ fn merge_said<'a>(
 ) -> Option<Said<'a>> {
     let full: Vec<&Reading> = (work.timed.iter())
         .map(|t| &t.reading)
-        .filter(|r| r.source == Source::Full && r.commit == merged.checked)
+        .filter(|r| matches!(r.source, Source::Full | Source::First) && r.commit == merged.checked)
         .collect();
     // What failed in any of the runs is no pass of the head the merge landed, whatever another run of it found.
     let failed_tests: BTreeSet<(&str, &str)> = (full.iter())
@@ -1326,6 +1328,75 @@ mod tests {
             known[0].checks,
             BTreeMap::from([("lint".to_string(), true)]),
             "`page` is no named check, `build` was cancelled, `format` and `typecheck` failed in a run, and `older_check` passed in a run of another commit"
+        );
+    }
+
+    // A round of the check tried again whose checks run first had already failed asks for no full workflow: the run of
+    // those checks on the commit tells the commit it checked, so its run on the head of main is a reading of main, and a
+    // named check that failed there makes main red. Fails where only the full workflows tell a round's commit checked.
+    #[test]
+    fn a_round_whose_first_checks_failed_and_ran_no_full_workflow_still_reads_main() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(30);
+        says(&mut work, 1, "main at A");
+        let asking = "run/1/round/2";
+        let red = vec![job("lint", false, true)];
+        push(
+            &mut work,
+            5,
+            with_jobs(reading(asking, Source::First, "C", &[]), red.clone()),
+        );
+        push(
+            &mut work,
+            6,
+            with_jobs(reading(asking, Source::Fast, "C", &[]), red.clone()),
+        );
+        push(&mut work, 7, with_jobs(reading(asking, Source::Fast, "A", &[]), red));
+        let red = red_of(&[member(1, &work, &block, false)]).expect("main is red on the check");
+        assert_eq!(
+            red.checks,
+            [RedCheck {
+                name: "lint".to_string(),
+                head: "A".to_string()
+            }]
+        );
+        assert_eq!(red.since, Time(700), "the reading on main is the third of the round");
+    }
+
+    // The merge of a work whose checks run first passed a named check gives the head it landed that pass, as its full
+    // workflows' passes are: it ends main's red on the check, so a failure on a later head is a red of its own time, and
+    // the head the merge landed is known to pass it. Fails where a merge gives its head the passes of its full workflows
+    // alone, as `lint` is no job of the full workflows here.
+    #[test]
+    fn a_merge_gives_its_head_what_its_checks_run_first_passed() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at A");
+        check_of_jobs(&mut found, 5, "1", ("C", "A"), vec![job("lint", false, true)]);
+        let mut fixer = merged_fix(&[], Vec::new());
+        push(
+            &mut fixer,
+            31,
+            with_jobs(
+                reading("run/2/round/1", Source::First, "F", &[]),
+                vec![job("lint", true, true)],
+            ),
+        );
+        let both = |found: &Work| red_of(&[member(1, found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(both(&found).expect("red while main is at A").since, Time(700));
+        says(&mut found, 45, "main at M");
+        let known = known_of_project(&[member(1, &found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(known.len(), 1, "{known:?}");
+        assert_eq!(known[0].head, "M");
+        assert_eq!(known[0].checks, BTreeMap::from([("lint".to_string(), true)]));
+        says(&mut found, 50, "main at N");
+        check_of_jobs(&mut found, 55, "3", ("G", "N"), vec![job("lint", false, true)]);
+        let red = both(&found).expect("main is red again on the new head");
+        assert_eq!(red.checks[0].head, "N");
+        assert_eq!(
+            red.since,
+            Time(5700),
+            "the merge ended the red before, so this one is of its own time"
         );
     }
 

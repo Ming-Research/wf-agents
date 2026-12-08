@@ -33,9 +33,11 @@ On GitHub the check pushes the commit it judges, forced, to a branch only the en
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check before the merge runs the project's full workflows together by hand on the exact commit, each once or twice where a job is red with no failed test, and judges them by JUnit and jobs.
+The check runs the full workflows together on the exact commit, each once or twice, judged by JUnit and jobs, and the declared first checks beside them; a first check red cancels them.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
+- replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
+- rejected: the owner proposed running the first checks before the full workflows, and these only once they pass; the owner rejected it, because each check that passes would wait about 111 s more, 448 s becoming about 559 s (data: `research/premerge-first-checks-measured.md`).
 
 ### decision a-run-is-found-by-the-time-its-call-began
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
@@ -44,7 +46,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A round of the check tried again reads the runs earlier rounds asked for, a run again too, and asks only for workflows with none; a run is named by work, check run, workflow, commit and run again.
+A round tried again reads the runs earlier rounds asked for, asks for workflows with none, none once a first check is red; a run is named by work, check run, workflow, commit, run again and first.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
@@ -66,7 +68,7 @@ Where a full workflow's job is red with no failed test of its own to explain it,
 - rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
-A merge is kept with the commit the check judged where the commit it landed has the same tree, and main's new head then has the passes of the judged commit's full run, which end a red of main.
+A merge is kept with the commit the check judged where the commit it landed has the same tree; main's new head then has the passes of the judged commit's full and first runs, which end a red of main.
 - replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
 - rejected: an agent proposed waiting only for the nightly full run on main to give a new head its pass; the owner rejected it, because a red between a fix and the next night would not be reported for up to a day.
 - rejected: an agent proposed that the engine run the fast workflow on the new head after a merge that fixes main, as a cell of the flow; the owner rejected it, because every such merge would cost another CI run, and the step needs a cell of its own in the protected flow.

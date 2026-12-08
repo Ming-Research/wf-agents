@@ -111,12 +111,20 @@ pub fn asked_of(work: &Work, asking: &str) -> Vec<String> {
     }
 }
 
+/// Whether the reading is of a fast request: a run of the fast workflow that a call of `run_tests` asked for, or that
+/// the check before a merge asked for to run again what failed. The run of the checks a project runs first, which every
+/// round of the check asks for beside the full workflows ([`Source::First`]), is none: it is a part of the check, and the
+/// history of the fast requests, and each request judged against it, leave it out alike.
+pub fn is_request(reading: &Reading) -> bool {
+    reading.source == Source::Fast
+}
+
 /// The fast requests of these works, each run once, the oldest first; the newest [`REQUEST_HISTORY`] of them.
 pub fn requests_of<'a>(works: impl Iterator<Item = (WorkNumber, &'a Work)>) -> Vec<Request> {
     let mut all: Vec<Request> = Vec::new();
     for (number, work) in works {
         let readings = each_run_once(work.timed.iter().map(|timed| &timed.reading));
-        for reading in readings.filter(|reading| reading.source == Source::Fast) {
+        for reading in readings.filter(|reading| is_request(reading)) {
             all.extend(Request::of(number, reading, asked_of(work, &reading.asking)));
         }
     }

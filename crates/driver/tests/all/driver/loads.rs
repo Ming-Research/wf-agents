@@ -746,6 +746,18 @@ fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed(
         Some("14900k".to_string()),
         "the latest run says where"
     );
+    // The run of the checks a project runs first is a run of the fast workflow, and builds in the work's checkout as one.
+    h.on(
+        a,
+        Event::Timed {
+            reading: placed("run/1/round/2", Source::First, Some("nuc")),
+        },
+    );
+    assert_eq!(
+        h.d().built_on(a),
+        Some("nuc".to_string()),
+        "the run of the first checks says where"
+    );
     assert_eq!(h.d().built_on(b), None, "another work's runs are not this work's");
 }
 
@@ -829,7 +841,7 @@ fn a_queue_says_the_fast_jobs_of_its_latest_hour_against_the_hours_before_and_wh
         "the seconds are past the line of 10 s that its earlier hours draw",
         "the number of requests is past the line of 1 that its earlier hours draw",
         "the median run is within the line of its earlier hours",
-        "the jobs of the full workflows took 20 min (not judged, as its earlier hours are too few)",
+        "the jobs of the checks before a merge took 20 min (not judged, as its earlier hours are too few)",
         "the measurements that held the machine took 15 min (not judged, as its earlier hours are too few)",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
@@ -860,7 +872,7 @@ fn a_queue_says_the_full_jobs_of_its_latest_hour_against_their_own_earlier_hours
     assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
     let text = said(&h)[0].1.clone();
     for part in [
-        "the jobs of the full workflows took 20 min (past the line of 10 s that its earlier hours draw)",
+        "the jobs of the checks before a merge took 20 min (past the line of 10 s that its earlier hours draw)",
         "the seconds are not judged, as its earlier hours are too few",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
@@ -906,6 +918,33 @@ fn a_queue_in_an_ordinary_hour_says_the_fast_figures_within_their_lines_and_an_e
     );
 }
 
+// The run of the checks a project runs first is one of the check's own runs, beside its full workflows: its job of 20 min
+// in an hour after twenty hours of full jobs of 10 s is counted with them, past their line, and is not counted with the
+// fast requests, which have no earlier hour of their own. Fails where the run is left out of the check's jobs or counted
+// as a fast request.
+#[test]
+fn a_queue_counts_the_run_of_the_first_checks_among_the_jobs_of_the_checks() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    let first = Reading {
+        source: Source::First,
+        workflow: "fast.yml".to_string(),
+        ..full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE)
+    };
+    h.on(a, Event::Timed { reading: first });
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains(
+            "the jobs of the checks before a merge took 20 min (past the line of 10 s that its earlier hours draw)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("the fast jobs of"), "{text}");
+}
+
 // In an hour like the ones before it the jobs of the full workflows are within their line, and say so. Fails where a job of
 // an ordinary hour is said past its line.
 #[test]
@@ -923,7 +962,7 @@ fn a_queue_in_an_ordinary_hour_says_the_full_jobs_within_their_line() {
     assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
     let text = said(&h)[0].1.clone();
     assert!(
-        text.contains("the jobs of the full workflows took 10 s (within the line of its earlier hours)"),
+        text.contains("the jobs of the checks before a merge took 10 s (within the line of its earlier hours)"),
         "{text}"
     );
 }

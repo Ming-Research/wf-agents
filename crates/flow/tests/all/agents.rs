@@ -1142,6 +1142,39 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     );
 }
 
+// A project may name checks of its fast workflow that the check before a merge runs first, beside the full workflows: one
+// that names none is read with none, as it is read now; one that names some is read with them, in its order. A name that
+// is none of the fast workflow's checks, which it could not run by name, and a name given twice are refused, each fault
+// with its key, and every fault is said at once. Fails where such a declaration is read, or refused under another key.
+#[test]
+fn a_declaration_may_name_the_checks_run_first_among_the_fast_workflows_checks_once_each() {
+    let text = declaration_text();
+    let ci = |first: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\
+             checks = [\"static\", \"runtime\", \"proof\"]\n\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\n\
+             too_long = \"2h\"\n{first}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert!(
+        none.full.first_checks.is_empty(),
+        "a declaration that names none runs none first"
+    );
+    let named = declared(&ci("first_checks = [\"proof\", \"static\"]\n")).unwrap();
+    assert_eq!(
+        named.ci.expect("it declares both").full.first_checks,
+        ["proof", "static"]
+    );
+    let refused = declared(&ci("first_checks = [\"lint\", \"static\", \"static\"]\n")).unwrap_err();
+    for fault in [
+        "ci.full.first_checks: \"lint\" is none of ci.fast.checks",
+        "ci.full.first_checks: names static twice",
+    ] {
+        assert!(refused.contains(fault), "{fault} is not in {refused}");
+    }
+}
+
 // A workflow names the machines it may run on in the order of preference, as a list; the engine picks one for each run, so
 // a measurement must give its workflow the machine picked by an input that holds `{runner}`. An empty list, an empty or a
 // repeated name, a measurement that gives no `{runner}`, and the key of the single machine of an earlier engine are

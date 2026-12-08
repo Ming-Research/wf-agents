@@ -716,6 +716,7 @@ impl<A: Api> Host for GitHub<A> {
             commit,
             asking,
             again: 0,
+            first: false,
             given: &given,
         };
         let verdict = self.judge_full(request, main, stop).await?;
@@ -1089,6 +1090,7 @@ impl<A: Api> GitHub<A> {
                 commit: &commit,
                 asking,
                 again: 0,
+                first: false,
                 given: &given,
             };
             // The fast workflow first, then each measurement in the order named, each given the commit the work's
