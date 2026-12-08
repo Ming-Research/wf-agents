@@ -413,10 +413,14 @@ fn a_slot_of_a_project_that_comes_free_goes_to_its_own_waiting_work_and_none_of_
         flows(),
         BTreeMap::from([(PROJECT.to_string(), 1), (OTHER.to_string(), 1)]),
     );
+    // The calls that add the items and let them on are checked after each by other tests, in two projects too, as at a
+    // work taking a slot of its own project; here the tool's call and the slots changed are.
+    h.checking = false;
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
     let (_, other) = h.add_let_on(of_project(OTHER, new_item("other", &[], "plain")));
     let (_, other_waits) = h.add_let_on(of_project(OTHER, new_item("other waits", &[], "plain")));
     let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
+    h.checking = true;
     assert_eq!(h.round(other).1, "write");
     assert!(
         other_waits < two,
@@ -429,7 +433,9 @@ fn a_slot_of_a_project_that_comes_free_goes_to_its_own_waiting_work_and_none_of_
     assert_eq!(h.round(two).1, "write");
     assert_eq!(h.d().held(other_waits), Some(Holder::Slot));
     // A slot added to the other project goes to its waiting work at once, and to none of the tests' project's.
+    h.checking = false;
     let (_, three) = h.add_let_on(new_item("three", &[], "plain"));
+    h.checking = true;
     assert_eq!(h.d().held(three), Some(Holder::Slot));
     assert_eq!(
         rounds(&h.set_slots_of(OTHER, 2)),

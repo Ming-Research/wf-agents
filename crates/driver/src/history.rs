@@ -3961,9 +3961,8 @@ mod tests {
         }
     }
 
-    /// Catches the tally up with the work on the version of the flow named `version`, cells read as `now` reads them,
-    /// and holds it to the reading of the whole.
-    fn agrees(tally: &mut Tally, work: &Work, version: &str, now: &dyn Fn(&CellId) -> Option<CellId>, what: &str) {
+    /// Catches the tally up with the work on the version of the flow named `version`, cells read as `now` reads them.
+    fn catches_up(tally: &mut Tally, work: &Work, version: &str, now: &dyn Fn(&CellId) -> Option<CellId>) {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
@@ -3971,6 +3970,12 @@ mod tests {
             now,
             &as_named,
         );
+    }
+
+    /// Catches the tally up with the work on the version of the flow named `version`, cells read as `now` reads them,
+    /// and holds it to the reading of the whole.
+    fn agrees(tally: &mut Tally, work: &Work, version: &str, now: &dyn Fn(&CellId) -> Option<CellId>, what: &str) {
+        catches_up(tally, work, version, now);
         let samples = samples_read(work, &line_of_cell, now, &as_named);
         assert_eq!(tally.samples(), samples.as_slice(), "the samples, {what}");
         assert_eq!(
@@ -4119,17 +4124,44 @@ mod tests {
         ]
     }
 
-    // A tally caught up after each entry the engine records gives what reading the whole records gives then: fails
-    // where a round is worked out with something it lacks, or a later round is told the wrong context before it.
-    #[test]
-    fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole() {
+    /// Builds the work of [`grown_steps`] step by step, catching a tally up after each step, and holds the tally to the
+    /// reading of the whole after the steps of `compared` alone: the work and the tally after the last step. Each
+    /// comparison reads the whole work, so the tests below deal the steps out among them, each catching up at every step.
+    fn grown_comparing(compared: std::ops::Range<usize>) -> (Grown, Tally) {
         let now = |cell: &CellId| Some(cell.clone());
         let mut grown = Grown::default();
         let mut tally = Tally::default();
         for (n, step) in grown_steps().iter().enumerate() {
             step(&mut grown);
-            agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
+            if compared.contains(&n) {
+                agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
+            } else {
+                catches_up(&mut tally, &grown.work, "1", &now);
+            }
         }
+        (grown, tally)
+    }
+
+    // A tally caught up after each entry the engine records gives what reading the whole records gives then, after each
+    // of the first 35 steps: fails where a round is worked out with something it lacks, or a later round is told the
+    // wrong context before it.
+    #[test]
+    fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_first_steps() {
+        grown_comparing(0..35);
+    }
+
+    // As the test above, after each of the steps from the 36th to the 50th.
+    #[test]
+    fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_middle_steps() {
+        grown_comparing(35..50);
+    }
+
+    // As the test above, after each step from the 51st on, and on another version and through a reading after the
+    // last.
+    #[test]
+    fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_last_steps() {
+        let (mut grown, mut tally) = grown_comparing(50..usize::MAX);
+        assert_eq!(grown_steps().len(), 61, "the steps the three tests deal out");
         // Where a call had its result, the try its result was given to and the run abandoned were compared at each step.
         let detail = tally.detail();
         assert!(!detail.done.is_empty() && !detail.fills.is_empty() && !detail.sent.is_empty());

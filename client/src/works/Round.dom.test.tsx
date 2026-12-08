@@ -32,6 +32,7 @@ import { runPageOf } from './pages';
 import { placeSteps } from './placing';
 import { type Source, SourceContext, readerOf } from './source';
 import { StepTab } from './StepPanel';
+import { UsageTab } from './Usage';
 import { usagePageOf } from './used';
 import { WorkScreen } from './WorkView';
 
@@ -423,8 +424,9 @@ describe('what a work used', () => {
   });
 
   // The tab reads the work's usage again as a round of the work ends, and not as anything else happens to it, and the
-  // sessions a press read stay held under the latest. Fails where the tab reads at every moment of the work, or drops
-  // what the owner read further back.
+  // sessions a press read stay held under the latest. The tab is drawn alone, again with each page; that it is a tab of
+  // the item window is the first test's. Fails where the tab reads at every moment of the work, or drops what the owner
+  // read further back.
   it('reads again as a round ends, keeping the sessions read at a press', async () => {
     const asked: UsageAsked[] = [];
     let sessionCount = 25;
@@ -451,7 +453,7 @@ describe('what a work used', () => {
       act(() =>
         root.render(
           <SourceContext.Provider value={source}>
-            <WorkScreen page={p} onActed={() => undefined} />
+            <UsageTab page={p} />
           </SourceContext.Provider>,
         ),
       );
@@ -459,10 +461,7 @@ describe('what a work used', () => {
     const page = fixtureWork(41);
     draw(page);
     await settle();
-    const window = container.querySelector('aside') as HTMLElement;
-    await click(button(window, 'Usage'));
-    const panel = window.querySelector('.drawer-body') as HTMLElement;
-    const fold = () => [...panel.querySelectorAll('section.cw-fold')][3];
+    const fold = () => [...container.querySelectorAll('section.cw-fold')][3];
     const numbers = () =>
       [...fold().querySelectorAll('li.list-row > span:nth-child(2) > span:last-child')].map((n) => Number(n.textContent));
     const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);

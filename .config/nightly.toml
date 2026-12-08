@@ -171,3 +171,17 @@ rust = [
   "binary_id(=engine::all) & test(=engine_loop::bounded::a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one)",
   "binary_id(=engine::all) & test(=engine_loop::bounded::the_talk_and_its_marks_read_as_many_entries_of_a_long_history_as_of_a_short_one)",
 ]
+
+[group.decide-every-place]
+why = "The decide test that reads a work that went round twice (121 entries) through the index kept with its records after each of its entries, and holds each reading (the decision, the view, the rows of runs, and of each run what it was told, its rounds and whether it is open) to the same reading through an index built anew. It catches a catch-up of the kept index that is wrong at a place of a long history: the tests run before every merge hold every catch-up of every crate's works to an index built anew, but no other test reads a history of two rounds at every place, and a shorter history loses the cases only a second round has. Each place is read six ways against an index built anew, so the test took 0.81 s and 0.80 s in two full runs of 8 December 2026. The records with an entry of every kind, read the same way, stay a test run before every merge. `paths` holds what the test's program is built from: the crate and the crates its tests use, the workspace's manifest and lock, the configuration of cargo and the toolchain. A merge that changes none of them cannot change what the test finds."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/reading/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "rust-toolchain.toml",
+]
+rust = ["binary_id(=decide::all) & test(=walk::kept::the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work_that_went_round_twice)"]

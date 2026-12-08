@@ -314,14 +314,20 @@ fn records_changed_in_place_are_read_next_as_records_with_no_index_kept() {
 }
 
 // A work that went round twice, holding every kind of entry the walk reads, read after each of its entries: fails
-// where bringing the index up by an entry gives another index than building it anew.
+// where bringing the index up by an entry gives another index than building it anew. It runs in the nightly group
+// `decide-every-place` (`.config/nightly.toml`), and before every merge that changes what it is built from.
 #[test]
-fn the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work() {
+fn the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work_that_went_round_twice() {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
     super::bounded::time_round(&mut w);
     grows_alike(&w.flow, &w.records);
-    // Records with an entry of every kind each list can hold.
+}
+
+// Records with an entry of every kind each list can hold, read after each of their entries: fails where bringing the
+// index up by an entry of some kind gives another index than building it anew.
+#[test]
+fn the_kept_index_reads_as_one_built_anew_at_every_place_of_records_with_every_kind_of_entry() {
     let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
     grows_alike(&w.flow, &super::before::every_kind());
 }

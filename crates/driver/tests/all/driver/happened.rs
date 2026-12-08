@@ -555,7 +555,11 @@ fn a_stop_in_a_batchs_call_keeps_neither_the_batch_nor_its_entries() {
     let why = "The greeting is done another way.";
     for (plan, ops) in cuts {
         let mut h = H::with(vec![acting_keeper(), plain()]);
+        // The calls that make the two projects are checked after each by the test above; here the stop and what
+        // follows it are.
+        h.checking = false;
         let two = two_projects(&mut h);
+        h.checking = true;
         let acts = || vec![adding("b", two.top), cancelling(two.x.0)];
         let works = h.reader.works().expect("the works are read").len();
         h.arm(plan);

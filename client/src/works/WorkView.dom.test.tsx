@@ -27,7 +27,7 @@ import {
 import { pauseDiffers } from './marks';
 import { latestPartOf, partOf, runPageOf } from './pages';
 import { placeSteps } from './placing';
-import { type Source, SourceContext, readerOf } from './source';
+import { type Source, SourceContext, readerOf, useWorkParts } from './source';
 import {
   CHOSEN_SECTION,
   EARLIER_RUNS_WORDS,
@@ -1183,17 +1183,43 @@ describe("a work's history read a part at a time", () => {
     expect(before).toHaveLength(1);
   });
 
-  /// A work of 55 runs drawn as the view reads it, its part before the latest read at a press: the source, the places
+  /// What the view draws its history from, read as the view reads it (`useWorkParts`) and drawn as no more than how
+  /// many runs the page holds, how many come before them, and the press that reads the part before them: the tests of
+  /// the parts held as the work goes on read it, and leave the drawing of the rows to the tests that draw the view.
+  function PartsHeld({ work }: { work: number }) {
+    const { value, more } = useWorkParts(work);
+    return (
+      <p
+        className="parts-held"
+        data-runs={value === null ? 0 : runsOf(value).length}
+        // default: nothing comes before the parts held.
+        data-earlier={more?.runs ?? 0}
+      >
+        {more?.read && (
+          <button type="button" onClick={more.read}>
+            earlier
+          </button>
+        )}
+      </p>
+    );
+  }
+  /// How many runs the parts held hold, and how many come before them, as `PartsHeld` draws them.
+  const held = (page: HTMLElement) => {
+    const p = page.querySelector<HTMLElement>('p.parts-held');
+    return { runs: Number(p?.dataset.runs), earlier: Number(p?.dataset.earlier) };
+  };
+
+  /// A work of 55 runs read as the view reads it, its part before the latest read at a press: the source, the places
   /// the parts before were read before, the page drawn, how many runs it has, and when it began.
   async function readBack() {
     const now = Date.now();
     const whole = { page: manyRuns(55, now) };
     const all = runsOf(whole.page).length;
     const { source, before } = partsSource(whole);
-    const page = draw(<WorkView work={900} />, source);
+    const page = draw(<PartsHeld work={900} />, source);
     await settle();
-    await click(earlierRow(page));
-    expect(runRows(page)).toHaveLength(all);
+    await click(button(page, 'earlier'));
+    expect(held(page).runs).toBe(all);
     return { whole, source, before, page, all, now };
   }
 
@@ -1205,20 +1231,19 @@ describe("a work's history read a part at a time", () => {
     act(() => source.changed(quiet));
     await settle();
     await settle();
-    expect(runRows(page)).toHaveLength(all + 1);
+    expect(held(page).runs).toBe(all + 1);
     expect(before, 'the part right before the latest').toHaveLength(2);
   });
 
   // As the work goes on past a part's runs, the part right before the latest reaches none of those read, and they are
-  // dropped, the latest 50 drawn with the row of earlier runs. Fails where a gap is drawn shut.
+  // dropped, the latest 50 held with the runs before them to be read. Fails where a gap is shut.
   it('drops the parts read where the work went on past a part', async () => {
     const { whole, source, page, now } = await readBack();
     whole.page = manyRuns(110, now + 55 * 30 * 60_000);
     act(() => source.changed(quiet));
     await settle();
     await settle();
-    expect(runRows(page)).toHaveLength(50);
-    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(runsOf(whole.page).length - 50));
+    expect(held(page)).toEqual({ runs: 50, earlier: runsOf(whole.page).length - 50 });
   });
 
   // A change of the work reads its latest part again and no part before it, but a part that held a run still open as
@@ -1226,9 +1251,10 @@ describe("a work's history read a part at a time", () => {
   // drawn as it ended. Fails where a change reads every part, or where a run of a part read before is drawn open after
   // it ended.
   it('reads the latest part again as the work changes, and a part read before again once a run it held open has ended', async () => {
-    const ended = manyRuns(70);
+    // The fewest runs that put a run before the latest part's 50, and the run open among them.
+    const ended = manyRuns(55);
     const open = structuredClone(ended);
-    const run = runsOf(open)[10];
+    const run = runsOf(open)[2];
     if (run.kind !== 'run') throw new Error('a run');
     run.end = null;
     const whole = { page: open };

@@ -559,6 +559,10 @@ fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
 #[test]
 fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
     let mut h = harness();
+    // The calls that make the items and the engine's pause are checked after each by other tests: the root, the item
+    // under it and its letting on by the test of a work the engine paused let on by the owner alone, the engine's pause
+    // by the attention's test of a work the engine paused while it waits for a tool. Here the batches are.
+    h.checking = false;
     let (root, keeper) = root(&mut h);
     let (own, work) = under(&mut h, "Greet the user", root);
     h.let_on(work);
@@ -571,6 +575,7 @@ fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the
             batch: None,
         },
     );
+    h.checking = true;
     let pause = || BatchAct::Pause {
         item: Named::Item(own),
         why: "Wait for the goodbye.".to_string(),
