@@ -110,7 +110,8 @@ impl Turned {
                 // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
                 // (the engine pauses the works going on as it opens and lets them on at the same time); the stretch
                 // before it, where it ended now and stood as the work does now, goes on.
-                // Each stretch from the last on may change, and one may be added after it.
+                // Each stretch from the last on may change, and one may be added after it; where the last is taken back,
+                // the one before it may go on.
                 self.changed_from(self.spans.len().saturating_sub(1));
                 if self
                     .spans
@@ -118,6 +119,7 @@ impl Turned {
                     .is_some_and(|span| span.until.is_none() && span.from == at)
                 {
                     self.spans.pop();
+                    self.changed_from(self.spans.len().saturating_sub(1));
                 } else if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
                     last.until = Some(at);
                 }
@@ -649,12 +651,14 @@ mod tests {
         }
     }
 
+    /// Of each work, its project and its stretches of the turn.
+    type Stretches = BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>;
+
+    /// A change of a work's stretches: what it is, the work, its project, its stretches, and the first of them changed.
+    type Step<'a> = (&'a str, u64, Option<&'a str>, Vec<TurnSpan>, Option<usize>);
+
     /// The works of the project with a stretch that reaches `since`, by a scan of every work's stretches.
-    fn scanned(
-        works: &BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>,
-        project: Option<&str>,
-        since: u64,
-    ) -> BTreeSet<WorkNumber> {
+    fn scanned(works: &Stretches, project: Option<&str>, since: u64) -> BTreeSet<WorkNumber> {
         (works.iter())
             .filter(|(_, (of, spans))| {
                 of.as_deref() == project && spans.iter().any(|span| span.until.is_none_or(|until| until.0 >= since))
@@ -670,8 +674,8 @@ mod tests {
     #[test]
     fn the_works_whose_turns_reach_a_time_kept_as_they_change_are_those_a_scan_finds() {
         let mut turns = Turns::default();
-        let mut works: BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)> = BTreeMap::new();
-        let check = |turns: &Turns, works: &BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>, step: &str| {
+        let mut works = Stretches::new();
+        let check = |turns: &Turns, works: &Stretches, step: &str| {
             for project in [None, Some("p")] {
                 for since in (0..200).step_by(5) {
                     assert_eq!(
@@ -682,8 +686,7 @@ mod tests {
                 }
             }
         };
-        // Each change: the work, its project, its stretches, and the first of them changed.
-        let steps: Vec<(&str, u64, Option<&str>, Vec<TurnSpan>, Option<usize>)> = vec![
+        let steps: Vec<Step<'_>> = vec![
             ("a first stretch", 1, Some("p"), vec![held(10, None)], Some(0)),
             ("another work's", 2, Some("p"), vec![held(20, Some(30))], Some(0)),
             ("the first ended", 1, Some("p"), vec![held(10, Some(40))], Some(0)),
