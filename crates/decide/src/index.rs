@@ -55,20 +55,24 @@ pub fn entries_read() -> u64 {
 
 /// Counts entries read through an index on this thread ([`ENTRIES_READ`]), but within [`uncounted`].
 pub(crate) fn count_entries(entries: u64) {
+    #[cfg(debug_assertions)]
     if UNCOUNTED.with(Cell::get) > 0 {
         return;
     }
     ENTRIES_READ.with(|read| read.set(read.get() + entries));
 }
 
+#[cfg(debug_assertions)]
 thread_local! {
     /// How many readings that count nothing ([`uncounted`]) this thread is within.
     static UNCOUNTED: Cell<u32> = const { Cell::new(0) };
 }
 
 /// What `read` gives, counting nothing it reads ([`ENTRIES_READ`]): what holds the index brought up against the index
-/// built anew, a reading against a copy of the records, or a reading of the last entries against the whole lists, built
-/// with debug assertions, reads in it, so that a test counts what the engine's own path reads. For debug checks alone.
+/// built anew, a reading against a copy of the records, or a reading of the last entries against the whole lists, reads
+/// in it, so that a test counts what the engine's own path reads. It is built only with debug assertions, so that a
+/// build without them refuses any use of it outside a debug check.
+#[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn uncounted<T>(read: impl FnOnce() -> T) -> T {
     /// Leaves the reading that counts nothing as it ends, whether it ends or panics.

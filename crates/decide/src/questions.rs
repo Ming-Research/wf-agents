@@ -58,6 +58,7 @@ impl Standing<'_> {
 
 /// Each question of the work as it stands now, by its name: one pass over the questions, then one over the answers.
 pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
+    crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
     (entries(records).into_iter())
         .map(|(name, entries)| (name, entries.standing(records)))
         .collect()
@@ -72,6 +73,7 @@ pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
 pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standing<'_>> {
     let standing: BTreeMap<&str, Standing<'_>> = records.with_index(|index, checked, _| {
         if !(index.orderly() && checked.result().is_ok()) {
+            crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
             return (entries_of(records, Some(before)).into_iter())
                 .map(|(name, entries)| (name, entries.standing(records)))
                 .collect();
@@ -81,7 +83,8 @@ pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standi
             .map(|standing| (standing.latest.name.as_str(), standing))
             .collect()
     });
-    if cfg!(debug_assertions) {
+    #[cfg(debug_assertions)]
+    {
         crate::index::uncounted(|| {
             let copy = records.before(before);
             assert!(
@@ -178,7 +181,7 @@ impl Entries {
 }
 
 /// Where the entries of each question of the work are, by its name: one pass over the questions, then one over the
-/// answers.
+/// answers, read without counting, as whoever reads them counts every entry: the index as it is built, by hand.
 pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
     entries_of(records, None)
 }
@@ -188,7 +191,13 @@ pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
 fn entries_of(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Entries> {
     let read = |at: Seq| before.is_none_or(|before| at < before);
     let mut entries: BTreeMap<&str, Entries> = BTreeMap::new();
-    for (i, q) in records.questions.iter().enumerate().filter(|(_, q)| read(q.at)) {
+    for (i, q) in records
+        .questions
+        .tail_from(0)
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| read(q.at))
+    {
         match entries.get_mut(q.name.as_str()) {
             Some(question) => question.version(i, records),
             None => {
@@ -196,7 +205,13 @@ fn entries_of(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Entries>
             }
         }
     }
-    for (i, a) in records.answers.iter().enumerate().filter(|(_, a)| read(a.at)) {
+    for (i, a) in records
+        .answers
+        .tail_from(0)
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| read(a.at))
+    {
         if let Some(question) = entries.get_mut(a.question.as_str()) {
             question.answered(i, records);
         }

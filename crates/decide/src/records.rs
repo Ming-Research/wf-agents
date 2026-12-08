@@ -234,38 +234,42 @@ impl Records {
         !self.done.iter().any(|d| d.halt == halt) && !self.done.iter().any(|d| d.halt == held.wait)
     }
 
-    /// The place of every entry of the records, in no order: each entry takes a place of its own.
+    /// The place of every entry of the records, in no order: each entry takes a place of its own. Read without counting,
+    /// by the index, which counts what it reads by hand, and by [`Records::next_place`], which counts every entry.
     pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {
-        (self.started.iter().map(|e| e.at))
-            .chain(self.rounds.iter().map(|e| e.at))
-            .chain(self.returned.iter().map(|e| e.at))
-            .chain(self.halted.iter().map(|e| e.at))
-            .chain(self.done.iter().map(|e| e.at))
-            .chain(self.held.iter().map(|e| e.at))
-            .chain(self.finished.iter().map(|e| e.at))
-            .chain(self.abandoned.iter().map(|e| e.at))
-            .chain(self.put_in.iter().map(|e| e.at))
-            .chain(self.hurried.iter().map(|e| e.at))
-            .chain(self.written.iter().map(|e| e.at))
-            .chain(self.questions.iter().map(|e| e.at))
-            .chain(self.answers.iter().map(|e| e.at))
-            .chain(self.let_go.iter().map(|e| e.at))
-            .chain(self.pauses.iter().map(|e| e.at))
-            .chain(self.follows.iter().map(|e| e.at))
-            .chain(self.clears.iter().map(|e| e.at))
-            .chain(self.read_marks.iter().map(|e| e.at))
-            .chain(self.merge_sent.iter().map(|e| e.at))
-            .chain(self.merge_settled.iter().map(|e| e.at))
-            .chain(self.cancels.iter().copied())
-            .chain(self.reopens.iter().copied())
-            .chain(self.outside_merges.iter().map(|e| e.at))
-            .chain(self.releases.iter().copied())
+        (self.started.tail_from(0).iter().map(|e| e.at))
+            .chain(self.rounds.tail_from(0).iter().map(|e| e.at))
+            .chain(self.returned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.halted.tail_from(0).iter().map(|e| e.at))
+            .chain(self.done.tail_from(0).iter().map(|e| e.at))
+            .chain(self.held.tail_from(0).iter().map(|e| e.at))
+            .chain(self.finished.tail_from(0).iter().map(|e| e.at))
+            .chain(self.abandoned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.put_in.tail_from(0).iter().map(|e| e.at))
+            .chain(self.hurried.tail_from(0).iter().map(|e| e.at))
+            .chain(self.written.tail_from(0).iter().map(|e| e.at))
+            .chain(self.questions.tail_from(0).iter().map(|e| e.at))
+            .chain(self.answers.tail_from(0).iter().map(|e| e.at))
+            .chain(self.let_go.tail_from(0).iter().map(|e| e.at))
+            .chain(self.pauses.tail_from(0).iter().map(|e| e.at))
+            .chain(self.follows.tail_from(0).iter().map(|e| e.at))
+            .chain(self.clears.tail_from(0).iter().map(|e| e.at))
+            .chain(self.read_marks.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_sent.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_settled.tail_from(0).iter().map(|e| e.at))
+            .chain(self.cancels.tail_from(0).iter().copied())
+            .chain(self.reopens.tail_from(0).iter().copied())
+            .chain(self.outside_merges.tail_from(0).iter().map(|e| e.at))
+            .chain(self.releases.tail_from(0).iter().copied())
     }
 
-    /// The place the next entry would take: one after the latest of every entry's.
+    /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
     pub fn next_place(&self) -> Seq {
+        let (read, latest) =
+            (self.entry_places()).fold((0u64, None), |(read, latest), at| (read + 1, latest.max(Some(at))));
+        crate::index::count_entries(read);
         // default: records with no entry give place 0, which is the first place.
-        Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
+        Seq(latest.map_or(0, |at| at.0 + 1))
     }
 
     /// The follow entry that stands: the latest, which says whether the item is followed.

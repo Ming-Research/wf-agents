@@ -322,17 +322,21 @@ impl Work {
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
     /// adds an entry to the records asks for it, and gives the entry this place. The engine adds each entry at the
     /// next place, at the end of its list, so the latest entry is the last of one of the lists: the last entry of each
-    /// list is read alone, and a debug check holds the place to the one after the latest of every entry, read without
-    /// counting it ([`decide::uncounted`]).
+    /// list is read alone, and a build with debug assertions holds the place to the one after the latest of every entry,
+    /// read without counting it.
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
         let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
-        debug_assert!(
+        #[cfg(debug_assertions)]
+        {
             // default: as above, a work with no entry has the first place next.
-            decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1)) == next,
-            "the latest entry of the work is the last of one of its lists, and the next place is {}",
-            next.0
-        );
+            let whole = decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1));
+            assert!(
+                whole == next,
+                "the latest entry of the work is the last of one of its lists, and the next place is {}",
+                next.0
+            );
+        }
         next
     }
 

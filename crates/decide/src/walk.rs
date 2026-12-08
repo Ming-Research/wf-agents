@@ -546,7 +546,8 @@ pub fn stuck_blocks(
             waits_for: None,
         };
         if checked.result().is_err() || finish_fault(&ix, &finish) {
-            if cfg!(debug_assertions) {
+            #[cfg(debug_assertions)]
+            {
                 crate::index::uncounted(|| {
                     let mut with = records.clone();
                     with.finished.push(finish);
@@ -570,7 +571,8 @@ pub fn stuck_blocks(
             }));
             let supposing = Indexed::supposing(records, index, &finish).expect("the run started");
             let decision = decide_on(&Walk::new(flow, supposing), Room::FREE);
-            if cfg!(debug_assertions) {
+            #[cfg(debug_assertions)]
+            {
                 crate::index::uncounted(|| {
                     let mut with = records.clone();
                     with.finished.push(finish.clone());
@@ -704,7 +706,8 @@ pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option
         let began = Walk::new(flow, read_before(records, index, readable, r.started.at, &copy_then));
         let told = told_on(flow, &walk, &began, &r);
         let read = caught + walk.ix().read() + began.ix().read();
-        if cfg!(debug_assertions) {
+        #[cfg(debug_assertions)]
+        {
             crate::index::uncounted(|| {
                 let now = before.map(|before| records.before(before));
                 // default: with no place given, the records are read as they stand.
