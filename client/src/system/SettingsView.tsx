@@ -27,10 +27,10 @@ import {
   tones,
   useAccent,
 } from '../accent';
-import { Button, Coded, PanelPart, Switch } from '../parts';
+import { Button, Coded, PanelPart, ReadFailed, Switch } from '../parts';
 import { useChanges, useReading } from '../works/source';
 import { useNow } from '../works/marks';
-import { clock, duration, fullTime } from '../works/words';
+import { clock, duration, fullTime, readAgainWords } from '../works/words';
 import {
   type AccountAsked,
   type AccountDone,
@@ -324,9 +324,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         </span>
       </div>
       {failed !== null && (
-        <p className="read-failed" role="alert">
-          The settings could not be read again: {failed}. What is shown is from before.
-        </p>
+        <ReadFailed>{readAgainWords('settings', failed)}</ReadFailed>
       )}
       <main className="view-page">
         {page.unreadable !== null && (

@@ -353,6 +353,15 @@ export function ListRow({ children }: { children: ReactNode }) {
   return <li className="list-row">{children}</li>;
 }
 
+/// The line that says what a page could not read, and why: the one look of every such line, its words given by the page.
+export function ReadFailed({ children }: { children: ReactNode }) {
+  return (
+    <p className="read-failed" role="alert">
+      {children}
+    </p>
+  );
+}
+
 /// An attribute as the flow's files write it: its key, then its value (principle definitions-shown-as-written).
 export function Attr({ name, value }: { name: string; value: ReactNode }) {
   return (

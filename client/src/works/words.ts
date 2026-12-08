@@ -1,7 +1,9 @@
-// The works page's words for what the interface gives as data: what a work does now, what it waits for, why a run
-// ran, what a call is, who wrote a version, and what was taken; and the pieces a line of words is made of. Each is
-// worded here once, and every part of the page that shows one takes its words from here; the
-// names of the marks are the table's (`marks.tsx`).
+// The page's words for what the interface gives as data: the works page's words (what a work does now, what it waits
+// for, why a run ran, what a call is, who wrote a version, and what was taken), the console's and the System view's
+// too, the sentences of a read that failed again (the works, work, observations and settings pages) and of a flow file
+// that could not be read (the flow page's two sites), and the pieces a line of words is made of. Each is worded here
+// once, and every part of the page that shows one takes its words from here; the names of the marks are the table's
+// (`marks.tsx`).
 
 import type {
   Ends,
@@ -27,6 +29,7 @@ import type {
   Writer,
 } from '../works-api';
 import type { OrderBy, Way } from './placing';
+import type { Period } from '../route';
 import { waitsOf } from './waiting';
 
 /// What a list grouped by project says where the installation's projects could not be read: why, and that the list holds
@@ -34,6 +37,50 @@ import { waitsOf } from './waiting';
 /// observations).
 export const projectsUnreadable = (why: string): string =>
   `The page could not read the installation's projects: ${why}. A project with no item yet is not listed.`;
+
+/// The span the System view counts over: its name in the links, and its title on pointing at it.
+export const SPAN_WORDS: Record<Period, { name: string; title: string }> = {
+  week: { name: 'This week', title: "From this week's Monday" },
+  '4w': { name: '4 weeks', title: 'From the Monday three weeks before this one' },
+  all: { name: 'All time', title: 'Everything the engine recorded' },
+};
+
+/// The subject of each read of the System view that can fail, as its line says it.
+const READ_SAYS = {
+  works: 'The works could not be read',
+  engine: 'The engine could not be read',
+  span: 'The span could not be read',
+  going: 'What the rounds under way have come to could not be read',
+} as const;
+
+/// The line of the System view that says which of its reads failed, each with why, in the order the view draws them,
+/// and that what is shown is from before.
+export function systemReadFailedWords(failed: { read: 'works' | 'engine' | 'span' | 'going'; why: string }[]): string {
+  return `${failed.map((f) => `${READ_SAYS[f.read]}: ${f.why}.`).join(' ')} What is shown is from before.`;
+}
+
+/// The Copies row of the System view, when the copies could not be read, with why.
+export const copiesFailedWords = (why: string): string => `could not be read: ${why}`;
+
+/// The list of each page that could not be read again, by the name the page gives it.
+const AGAIN_SUBJECTS = {
+  observations: 'The observations',
+  settings: 'The settings',
+  work: 'The work',
+  works: 'The works',
+} as const;
+
+/// A page's list that could not be read again, with why, and that what is shown is from before.
+export function readAgainWords(what: keyof typeof AGAIN_SUBJECTS, why: string): string {
+  return `${AGAIN_SUBJECTS[what]} could not be read again: ${why}. What is shown is from before.`;
+}
+
+/// What an agent is sent that could not be read, with why: the flow is shown without it.
+export const agentSentUnreadable = (why: string): string =>
+  `What an agent is sent could not be read, and the flow is shown without it: ${why}`;
+
+/// A tool's file that could not be read, with why.
+export const toolFileUnreadable = (why: string): string => `The tool's file could not be read: ${why}`;
 
 /// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
 /// link out of the page, by its words.
@@ -1051,3 +1098,445 @@ export function hasEnded(summary: Pick<Summary, 'now'>): boolean {
   return summary.now.kind === 'merged' || summary.now.kind === 'cancelled';
 }
 
+
+// The System view's words. The view, its parts and the modules that say its figures take every word they show from here.
+// A module keeps the choice of which word goes and the figures; a sentence with a value in it is worded here, the value
+// given as a plain number or text.
+
+/// The word for no figure: a count, a time or a cost that is nothing.
+export const NONE_WORD = 'none';
+
+/// The view's own words: its name, the reads it says it is waiting for, its parts' labels and their common heads.
+export const SYSTEM_WORDS = {
+  name: 'System',
+  spanLabel: 'The span the numbers count over',
+  readingSystem: 'Reading the system',
+  readingSpan: 'Reading the span',
+  partNow: 'Now',
+  partProduced: 'Produced',
+  partWaited: 'Waited',
+  partSpent: 'Spent',
+  partGoneWrong: 'Gone wrong',
+  partLoad: 'Load',
+  weekByWeek: 'Week by week',
+} as const;
+
+/// The words two or more parts of the System view share, each worded once: a part that shows one takes it from here.
+export const SYSTEM_SHARED_WORDS = {
+  longest: 'longest',
+  notKept: 'not kept',
+  slotsTaken: 'Slots taken',
+  worksRunning: 'Works running',
+  theEarliest: 'the earliest',
+} as const;
+
+/// A list's note of how many more it leaves out, and which they are.
+export const moreWords = (count: number, which: string): string => `and ${count} more, ${which}`;
+
+/// A list's note of how many more it leaves out, when the rows it leaves are not told apart.
+export const andMoreWords = (count: number): string => `and ${count} more`;
+
+/// The words of the Now part.
+export const NOW_WORDS = {
+  engine: 'Engine',
+  notGiven: 'not given',
+  slots: 'Slots',
+  slotsTitle: 'Rounds of agents under way, of how many may be at once: agents.slots',
+  slotsTaken: (taken: number, slots: number): string => `${taken} taken of ${slots}`,
+  shared: 'The wait every work shares',
+  mainOf: (project: string): string => `Main of ${project}`,
+  nightlyOf: (workflow: string, project: string): string => `Nightly ${workflow} of ${project}`,
+  theRun: 'the run',
+  copies: 'Copies of the database',
+  reading: 'reading',
+  roundsUnder: 'Rounds under way',
+  noRoundUnder: 'No round is under way',
+  heads: { work: 'Work', item: 'Item', project: 'Project', cell: 'Cell', since: 'Since', toGo: 'To go' },
+  listHeads: { work: 'Work', item: 'Item', now: 'Now', last: 'Last' },
+  nothingYet: 'nothing yet',
+  notKnown: 'not known',
+  restTitle:
+    'How much longer the round is expected to take: the median of what the rounds of its cell that took longer had left at this point',
+  longerThanAny: 'longer than any before',
+  aboutWords: (ms: number): string => `about ${duration(ms)}`,
+  stopping: (since: number, atOnce: boolean, ends: string): string =>
+    `Stopping since ${clock(since)}${atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`,
+  endsExpected: (ms: number): string => `, expected in about ${duration(ms)}`,
+  endsLonger: ', one of them having taken longer than any round of its cell before',
+  engineSaid: (going: number, paused: number, byEngine: number, since: number | null): string => {
+    const goes = `${going} ${going === 1 ? 'work goes' : 'works go'} on`;
+    if (paused === 0) return goes;
+    const byEngineWords = byEngine > 0 ? `, ${byEngine} of them by the engine as it started again` : '';
+    const sinceWords = since === null ? '' : `, the earliest batch since ${clock(since)}`;
+    return `${goes}, ${paused} paused together${byEngineWords}${sinceWords}: none of those begins a round but to answer a note`;
+  },
+  calls: ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'],
+  contextTitle: "The whole prompt of the round's latest call, in tokens",
+  noneYet: 'none yet',
+  noneYetTitle: "Told once the round has made a call; an engine's own act makes none",
+  says: {
+    added: "The tokens the round's context has grown by since it began.",
+    perCall: 'The tokens its context has grown by for each call after the first, told from the second call.',
+    perThousand:
+      'The tokens its context has grown by since the round began, for each thousand characters of the message it was given: a round whose message is large is expected to grow more.',
+    cost: "What the round's calls cost so far, priced from the calls at their model's prices.",
+  },
+  guard:
+    'The run guard stops a round only where its growth over the round, its growth for each call after the first and its growth for each thousand characters of the message it was given are all past their lines.',
+  noLine: (says: string): string => `${says} No line yet: too few rounds to give one.`,
+  lineSaid: (says: string, line: string, which: string, past: boolean): string =>
+    `${says} Its line is ${line}, which ${which}; it is ${past ? 'past' : 'within'} it.`,
+  ofValue: (value: string): string => ` of ${value}`,
+};
+
+/// The words of a round's figure and its guard: what the figure says, and the guard that stops the round.
+export const runGuardSays = (says: string): string => `${says} ${NOW_WORDS.guard}`;
+
+const NEVER = 'never';
+
+/// The words of the copies of the database, and of the facts beside them.
+export const COPIES_WORDS = {
+  localOnly:
+    'Copies of the database stay on this machine, on the disk they guard against losing: no place off it is set',
+  noneTaken: 'No copy of the database has been taken',
+  clock: "A copy of the database is dated in the future: the engine's clock is wrong",
+  ago: (time: number | null, now: number): string => (time === null ? NEVER : `${duration(now - time)} ago`),
+  taken: (ago: string): string => `The newest copy of the database was taken ${ago}`,
+  takenAndKept: (ago: string): string => `The newest copy of the database was taken ${ago}, and is kept off this machine`,
+  pending: (n: number): string => `${n} ${n === 1 ? 'copy' : 'copies'} of the database not yet kept off this machine`,
+  failed: (step: string, why: string): string => `Keeping the database's copies failed at ${step}: ${why}`,
+  at: (time: number | null): string => (time === null ? NEVER : clock(time)),
+  factTaken: (time: number | null): string => ` · newest taken ${COPIES_WORDS.at(time)}`,
+  factKept: (time: number | null): string => ` · newest kept off this machine ${COPIES_WORDS.at(time)}`,
+  factPending: (n: number): string => ` · ${n} not yet kept off it`,
+  factLastFailed: (time: number, step: string, why: string): string =>
+    ` · last failed ${clock(time)}, at ${step}: ${why}`,
+};
+
+/// The words of the Produced part: its tiles, the cost's notes and the heads of its lists.
+export const PRODUCED_WORDS = {
+  merged: 'Works merged',
+  cancelled: 'Works cancelled',
+  added: 'Items added',
+  toMerge: 'To merge, on average',
+  toMergeTitle: "From a merged work's first round to its merge",
+  mergeCost: "A merge's cost, on average",
+  mergeCostTitle:
+    'What the span spent in all, the rounds that ended in it and the keep-warm pings, for each work merged in it: what the works that did not merge and the rounds sent back or failed cost is in it. Beside it, what the merged works cost themselves on average, from their first round to the merge, some of which may be before the span.',
+  notSaid: (n: number): string => `${n} not said`,
+  mergedOwn: (usd: string): string => `the merged works' own: ${usd}`,
+  mergedHeads: ['Item', 'Work', 'Merged', 'Took', 'Under way', 'Cost'],
+  cancelledHeads: ['Item', 'Work', 'Cancelled', 'Why'],
+  addedHeads: ['Item', 'Work', 'Added'],
+  outsideHeads: ['Project', 'Commit', 'Committed', 'Author', 'Subject', 'Pull request'],
+  unreachableHeads: ['Project', 'Item', 'Work', 'Recorded', 'How', 'Pull request'],
+  notByHeads: ['Project', 'Commit', 'On main', 'Author', 'Committer', 'Subject'],
+};
+
+/// The name each cause of a wait has in a tile and as a head of the week table, and what it counts, said on pointing at it.
+export const WAIT_WORDS: Record<'owner' | 'items' | 'slot' | 'turn' | 'paused', { name: string; title: string }> = {
+  owner: { name: 'For you', title: 'A work stopped for what only you can give: an answer, a decision, a fault to mend' },
+  items: { name: 'For items', title: 'A work stopped for the items its item depends on to merge or be cancelled' },
+  slot: {
+    name: 'For a slot',
+    title: 'The engine would have begun a round of an agent, and no slot was free: the rounds under way took them all',
+  },
+  turn: {
+    name: 'For its turn',
+    title: 'A work stopped for the turn of its project to check and merge, which another work of the project held',
+  },
+  paused: { name: 'Paused', title: 'A pause held the work, by itself or together with others, or a stop of the engine' },
+};
+
+/// The words the Waited part says besides: its tiles that are not a cause, its table's heads, and what it says where it
+/// does not know.
+export const WAITED_WORDS = {
+  stops: 'stops',
+  total: 'in all',
+  median: 'median',
+  ci: 'For CI',
+  ciTitle: "A call or a round of the work waited for a run of the project's CI to end",
+  queued: 'Job in the queue',
+  queuedTitle: 'How long a job of those runs waited for a runner before it started',
+  takingTitle: 'How many works held a slot, on average over the span and at most at once, of the most slots there were',
+  runningTitle: 'How many works had a round or a tool running, on average over the span and at most at once',
+  week: 'Week of',
+  keptInPart: 'kept in part',
+  notKeptTitle: 'The engine kept the number of slots only from the time it began to',
+  unseparated:
+    'Waits of works that ended before a wait for a slot was told apart are in none of these: they are kept as anything else.',
+  uncounted: 'works are not counted: their flow was not kept.',
+  beforeFirstRound:
+    "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
+};
+
+/// The words of the Waited part's count of stops, calls and jobs.
+export const WAITED_COUNTED: Record<'stop' | 'call' | 'job', string> = { stop: 'stop', call: 'call', job: 'job' };
+
+/// A count of stops, calls or jobs, in the singular for one.
+export function waitedCountWords(n: number, kind: 'stop' | 'call' | 'job'): string {
+  const word = WAITED_COUNTED[kind];
+  return `${n} ${n === 1 ? word : `${word}s`}`;
+}
+
+/// The tile's hint of a cause: what it counts, the longest stop that ended where there was one, and how a stop still going
+/// on counts.
+export function waitTitleWords(title: string, longestMs: number | null): string {
+  const longest = longestMs === null ? '' : `The longest stop that ended: ${duration(longestMs)}. `;
+  return `${title}. ${longest}Counted where a stop ended; a stop still going on counts its time so far.`;
+}
+
+/// The hint of the queue's tile for a span the engine kept it in: the jobs run before it kept it say none.
+export const queuedTitleWords = (): string => `${WAITED_WORDS.queuedTitle}. Jobs run before the engine kept it say none.`;
+
+/// The tile's note of the queue: the longest job's wait and how many jobs there were.
+export const queuedMoreWords = (longestMs: number, jobs: number): string =>
+  `${SYSTEM_SHARED_WORDS.longest} ${duration(longestMs)} · ${waitedCountWords(jobs, 'job')}`;
+
+/// How many slots there were, as the engine kept them over a stretch: said `not kept` where it kept none in it, and `kept
+/// in part` beside the number where it kept them only from some time within it, so that the number is not read as the
+/// slots of the whole stretch.
+export function slotsWords(slots: number | null, recorded: boolean): string {
+  if (slots === null) return SYSTEM_SHARED_WORDS.notKept;
+  return recorded ? `${slots}` : `${slots} (${WAITED_WORDS.keptInPart})`;
+}
+
+/// A count of works at most at once.
+export const atMostWords = (peak: number): string => `${peak} at most`;
+
+/// The tile's note of the slots taken: at most at once, of how many there were.
+export const takingMoreWords = (peak: number, slots: number | null, recorded: boolean): string =>
+  `${atMostWords(peak)}, of ${slotsWords(slots, recorded)}`;
+
+/// A count of works on average, which the engine counts in thousandths, to one place after the point.
+export const worksAverage = (thousandths: number): string => (thousandths / 1000).toFixed(1);
+
+/// How many works held a slot, or ran: on average, and at most at once; and, for a slot, of how many there were.
+export function crowdWords(average: number, peak: number, slots?: number | null, recorded = true): string {
+  const of = slots === undefined ? '' : `, of ${slotsWords(slots, recorded)}`;
+  return `${worksAverage(average)} avg, ${peak} at most${of}`;
+}
+
+/// What the occupancy of a stretch counts, said on pointing at it, and that the engine kept the slots only from some time
+/// where it did not keep them over the whole stretch.
+export function takingTitleWords(recorded: boolean): string {
+  return `${WAITED_WORDS.takingTitle}${recorded ? '' : `. ${WAITED_WORDS.notKeptTitle}`}`;
+}
+
+/// A tile's more of the stops that ended: their median and their longest.
+export const endedStopsWords = (medianMs: number, longestMs: number): string =>
+  `${WAITED_WORDS.median} ${duration(medianMs)}, ${SYSTEM_SHARED_WORDS.longest} ${duration(longestMs)}`;
+
+/// The words of the Spent part: its tiles, the week and the lists by project, cell, model and work.
+export const SPENT_WORDS = {
+  cost: 'Cost',
+  rounds: 'Rounds',
+  underWay: 'Under way',
+  underWayTitle: 'How long the rounds were under way',
+  tokens: 'Tokens',
+  cache: 'Read from the cache',
+  cacheTitle: 'The share of the tokens sent that the prompt cache gave',
+  keepWarm: 'Keep-warm pings',
+  pingsTitle: (n: number): string => `${n} pings, which keep the sessions of lines that wait in the prompt cache`,
+  keepWarmTitle: (n: number): string => `${n} keep-warm pings`,
+  weekHeads: ['Week of', 'Cost', 'Rounds', 'Pings', 'Merged', 'Cancelled', 'Added', 'Sent back', 'Failed', 'Outside flow', 'Not on main'],
+  byProject: 'By project',
+  projectHeads: ['Project', 'Rounds', 'Under way', 'Cost', 'Share'],
+  byCell: 'By cell',
+  noRoundEnded: 'No round ended in the span',
+  cellHeads: ['Cell', 'Flow', 'Rounds', 'Under way', 'Cost', 'Share'],
+  byModel: 'By model',
+  modelHeads: ['Model', 'Rounds', 'Tokens', 'Cost', 'Share'],
+  costliest: 'The costliest works',
+  costliestHeads: ['Work', 'Item', 'Rounds', 'Under way', 'Cost', 'Share'],
+};
+
+/// The words a round's model is shown as, where the engine kept no model of it or it was an engine's own act.
+export const RAN_ON_WORDS = {
+  act: "none: the engine's own acts",
+  notRecorded: "not recorded: agents' rounds kept before their tries were",
+};
+
+/// The words of the Gone wrong part: its tiles, the rounds sent back by item, and the rounds that failed.
+export const GONE_WRONG_WORDS = {
+  sentBack: 'Rounds sent back',
+  sentBackTitle:
+    'Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item',
+  failed: 'Rounds failed',
+  sentBackByItem: 'Rounds sent back, by item',
+  leastSentBack: 'the items sent back least',
+  sentBackHeads: ['Item', 'Work', 'Sent back', 'Reasons', 'Cells', 'Cost', 'Latest'],
+  countTitle: "How many of the item's rounds were given back what the round before handed in",
+  reasonsTitle: (counted: string): string =>
+    `${counted}: each reason by its key in [faults] of agents/return/sent_back.toml and the block or name it is about, with how many of these rounds were told it; the work's Step gives what was recorded of each`,
+  cellsTitle: (counted: string): string => `${counted}: each cell with how many of these rounds ran it`,
+  tookTitle: (underWay: number): string =>
+    underWay === 0 ? 'What these rounds took' : `What these rounds took, but ${underWay} still under way, counted once it ends`,
+  latestFailed: 'The latest rounds that failed',
+  noRoundFailed: 'No round failed in the span',
+  failedHeads: ['Ended', 'Work', 'Item', 'Cell', 'Cause', 'Why'],
+};
+
+/// The words of the red main of a project: the tests that fail on its head, and the works that wait for it.
+export function redMainSaidWords(said: {
+  named: string[];
+  more: number;
+  heads: string[];
+  failing: number;
+  since: number;
+  waiting: number;
+}): string {
+  const more = said.more > 0 ? ` and ${said.more} more` : '';
+  const waiting =
+    said.waiting === 0 ? 'no work waits for it' : `${said.waiting} ${said.waiting === 1 ? 'work waits' : 'works wait'} for it to pass`;
+  return `${said.named.join(', ')}${more} ${said.failing === 1 ? 'fails' : 'fail'} on its head ${said.heads.join(', ')}, since ${clock(said.since)}; ${waiting}`;
+}
+
+/// The words of a nightly workflow that failed on main, and of what could not be read of it.
+export const NIGHTLY_WORDS = {
+  failedOn: (commit: string, ended: number): string => `failed on commit ${commit}, in the run that ended ${clock(ended)}`,
+  jobsUnreadable: (why: string): string => `its jobs could not be read: ${why}`,
+  failedJobs: (said: string): string => `failed jobs: ${said}`,
+  testsUnreadable: (why: string): string => `the results of its tests could not be read: ${why}`,
+  failedTests: (said: string): string => `failed tests: ${said}`,
+  unbuilt: (said: string): string => `units not built: ${said}`,
+  redSince: (since: number): string => `red since ${clock(since)}`,
+  counted: (shown: string, more: number): string => (more > 0 ? `${shown} and ${more} more` : shown),
+  notRun: (since: number, why: string, last: number | undefined): string =>
+    `has not run on main as it usually does, since ${clock(since)}: ${why}${last === undefined ? '' : `; its latest run began ${clock(last)}`}`,
+  cadenceUnknown: (since: number): string => `has run once, so how often it runs is not known, since ${clock(since)}`,
+  held: (since: number, why: string): string => `could not be read, since ${clock(since)}; the engine reads it again: ${why}`,
+  refused: (since: number, why: string): string =>
+    `was refused by GitHub, since ${clock(since)}, which waiting does not mend: ${why}`,
+};
+
+/// The words of a project's main whose head could not be read, since when and why.
+export const headUnreadableWords = (since: number, why: string): string =>
+  `the head has not been read since ${clock(since)}: ${why}`;
+
+/// The words of the Load part: its tiles, its tables and what it says where it does not know.
+export const LOAD_WORDS = {
+  requests: 'Requests',
+  requestsTitle:
+    "The requests the pages made of the engine in the sampled minutes, answered, failed (answered with a fault of the engine's) and given up before any answer",
+  failed: 'failed',
+  failedHead: 'Failed',
+  longestHead: 'Longest',
+  longestTitle:
+    'How long the slowest answered request of the route took, from the engine taking it to giving the answer',
+  givenUp: 'given up',
+  answer: 'Answer',
+  answerTitle:
+    "How long an answered request took on average, from the engine taking it to giving the answer, which includes what it waited for in the engine's loop; a page that reads and draws it takes longer",
+  processor: 'Processor',
+  processorTitle:
+    "The processor the engine's own process used, as a share of one core, on average over the sampled minutes; the programs it runs are not counted",
+  busiest: 'in the busiest minute',
+  loop: 'Loop busy',
+  loopTitle:
+    "How much of the sampled time the engine's loop was busy taking what came to it, and the longest it took one thing in a minute: the pages' reads wait in its one queue",
+  longestThing: 'longest thing',
+  routes: 'Routes',
+  routesTitle: 'The routes the pages asked of the engine in the span; press the tile to list them with how each went',
+  routesLabel: 'Routes asked of',
+  daysHead: 'Day by day',
+  none: 'none',
+  avg: 'avg',
+  busy: 'busy',
+  atMost: 'at most',
+  plus: '+',
+  day: 'Day',
+  runningTitle: 'How many works had a round or a tool running on the day, on average and at most at once',
+  failedTitle:
+    "How many requests were answered with a fault of the engine's, and how many were given up before any answer was given",
+  noRoutes: 'No route was asked of in the sampled minutes.',
+  unreadable: "The samples of the engine's load could not be read",
+  route: 'Route',
+  method: 'Method',
+  partial:
+    'Minutes with no sample, where the engine did not run, are in none of these figures; a day says how many it was sampled for.',
+  minutes: 'Sampled',
+  minutesTitle: 'How many minutes of the day the engine sampled itself: it keeps no sample of a minute it did not run',
+};
+
+/// The words of a load cell's failures: how many were answered with a fault, and how many were given up.
+export const loadFailuresWords = (failures: number, aborted: number): string =>
+  `${failures} ${LOAD_WORDS.failed}${aborted === 0 ? '' : ` · ${aborted} ${LOAD_WORDS.givenUp}`}`;
+
+/// The words of a load cell's failures, with the plus sign between the two.
+export const failedCellWords = (failures: number, aborted: number): string =>
+  aborted === 0 ? `${failures}` : `${failures} ${LOAD_WORDS.plus} ${aborted} ${LOAD_WORDS.givenUp}`;
+
+/// The processor in a load cell: the share of one core on average, and in the busiest minute.
+export const processorCellWords = (average: string, busiest: string): string =>
+  `${average} ${LOAD_WORDS.avg}, ${busiest} ${LOAD_WORDS.atMost}`;
+
+/// The processor of the busiest minute, in words.
+export const busiestWords = (percent: string): string => `${percent} ${LOAD_WORDS.busiest}`;
+
+/// The loop in a load cell: the share of the sampled time it was busy, and the longest it took one thing in a minute.
+export const loopCellWords = (average: string, longest: string): string =>
+  `${average} ${LOAD_WORDS.busy}, ${longest} ${LOAD_WORDS.atMost}`;
+
+/// The longest answer of a route, and of the loop's longest thing, in words.
+export const longestMillisWords = (longest: string): string => `${SYSTEM_SHARED_WORDS.longest} ${longest}`;
+export const longestThingWords = (longest: string): string => `${LOAD_WORDS.longestThing} ${longest}`;
+
+/// The note under the day table of the days it leaves out: how many, and that they are the earliest.
+export const moreDaysWords = (count: number): string => `and ${count} more days, ${SYSTEM_SHARED_WORDS.theEarliest}`;
+
+/// The words of the outside-flow tables: the commits, merges and projects that cannot be said of, in words.
+export const OUTSIDE_WORDS = {
+  commits: 'Commits outside the flow',
+  merges: 'Merges not on main',
+  commitsTitle:
+    "The commits of main in the span that came in by no pull request of a work the engine merged: merged by hand, pushed to main, or the pull request of a work whose item was ended as merged outside the engine. Counted from the project's first work, or from the latest merge of a work the engine kept no pull request for.",
+  mergesTitle:
+    'The works recorded as merged in the span, by the engine or by their item being ended as merged outside it, whose pull request is the pull request of no commit of main.',
+  notBy: 'Commits not by the identity',
+  notByTitle:
+    "The commits of main in the span, brought in by any parent, whose author or committer is not the installation's identity, which every commit of the works is by: made by GitHub's own merge, on GitHub's site, or by a push from elsewhere. Each is timed by when it came into main, however long before it was made, and counted from the same time as the commits outside the flow.",
+  cannotTitle: 'The projects the engine cannot say it of are named below.',
+  cannotWithout:
+    'its host has no pull requests, so the engine cannot say which commits of its main came in through the flow',
+  cannotUnreadable: (since: number, why: string): string =>
+    `the commits of its main have not been read since ${clock(since)}: ${why}`,
+  engineMerged: 'the engine merged it',
+  endedOutside: 'its item was ended as merged outside the engine',
+  untold: (count: number, since: number | undefined): string =>
+    `${count} ${count === 1 ? 'work' : 'works'} the engine merged ${count === 1 ? 'has' : 'have'} no pull request kept, so commits are counted from ${since === undefined ? 'no time' : clock(since)}`,
+  pulls: (pulls: number[]): string => (pulls.length === 0 ? 'none' : pulls.map((pull) => `pull request ${pull}`).join(', ')),
+};
+
+/// The words of a standing: the tile's name and what it counts, for each standing the view draws a tile of. The running
+/// standing has none: the view draws no tile for the rounds under way, which are in their own list.
+export const STANDING_WORDS: Record<
+  'stuck' | 'broken' | 'owner' | 'due' | 'others' | 'paused' | 'notStarted',
+  { name: string; title: string }
+> = {
+  stuck: { name: STATE.stuck, title: 'At a fault, or stalled: no cell can move it on' },
+  broken: { name: STATE.broken, title: 'Its state cannot be worked out; the card on its item says why' },
+  owner: { name: STATE.owner, title: 'Each has a card on its item in the console, where you act on it' },
+  due: {
+    name: 'Due',
+    title: 'Its next round begins once a slot is free, or once its pause is lifted',
+  },
+  others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
+  paused: {
+    name: STATE.paused,
+    title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on',
+  },
+  notStarted: {
+    name: STATE.notStarted,
+    title: 'Paused, and no round of it has begun: it begins once you let it on',
+  },
+};
+
+/// The words of the parts the System view and the settings view share: a tile's hint for the list it counts, and the
+/// project of an item added before items had projects.
+export const SHARED_PARTS_WORDS = {
+  foldList: 'Fold the list away',
+  showList: 'Show the list it counts',
+  noProject: 'none',
+  noProjectTitle: 'Items added before items had projects belong to none',
+};

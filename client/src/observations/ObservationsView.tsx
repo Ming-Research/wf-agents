@@ -20,11 +20,11 @@ import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKeptFoldedGroups, useKeptProjectOrder } from '../kept';
 import { projectsAsked, usesFixtures } from '../mock-data';
 import { type Observation, type ObservationsPage, loadObservations } from '../observations-api';
-import { Attr, ProjectGroup, RoundLink } from '../parts';
+import { Attr, ProjectGroup, ReadFailed, RoundLink } from '../parts';
 import { groupByProject } from '../projects';
 import { WorkLink } from '../system/parts';
 import { useChanges, useProjects, useReading } from '../works/source';
-import { clock, fullTime, itemName, projectsUnreadable } from '../works/words';
+import { clock, fullTime, itemName, projectsUnreadable, readAgainWords } from '../works/words';
 
 /// Where the view reads the observations from.
 export interface ObservationsSource {
@@ -99,14 +99,10 @@ export function ObservationsList({ page, projects, projectsFailed = null, failed
         <span className="view-facts">{observations.length} observations</span>
       </div>
       {projectsFailed !== null && (
-        <p className="read-failed" role="alert">
-          {projectsUnreadable(projectsFailed)}
-        </p>
+        <ReadFailed>{projectsUnreadable(projectsFailed)}</ReadFailed>
       )}
       {failed !== null && (
-        <p className="read-failed" role="alert">
-          The observations could not be read again: {failed}. What is shown is from before.
-        </p>
+        <ReadFailed>{readAgainWords('observations', failed)}</ReadFailed>
       )}
       <main className="list-view">
         {groups.length === 0 ? (

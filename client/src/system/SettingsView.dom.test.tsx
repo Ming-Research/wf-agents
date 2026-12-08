@@ -331,6 +331,22 @@ describe('the Settings view', () => {
     ]);
   });
 
+  it('says that the file could not be read again after a refusal, with why, and that what is shown is from before', async () => {
+    const s = settingsSource();
+    s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
+    const page = draw(s.source);
+    await settle();
+    type(box(page, 'agents.slots'), '5');
+    s.source.loadSettings = async () => {
+      throw new Error('the engine is not running');
+    };
+    act(() => save(page).click());
+    await settle();
+    expect(page.querySelector('.read-failed')?.textContent).toBe(
+      'The settings could not be read again: the engine is not running. What is shown is from before.',
+    );
+  });
+
   it('keeps what was typed through a refusal, the file changed under it, and a reload, and drops a key the file now has', async () => {
     const s = settingsSource();
     s.refuse = 'install.toml changed since the page read it: read it again, and change it then';

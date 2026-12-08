@@ -4,7 +4,7 @@
 // its own, and shows a project whose main is not known to be red no row. A nightly workflow of the project that failed
 // on main, and one the engine cannot say as it is (`crates/driver`, module `nightly`), are said here in the same way.
 
-import { clock } from '../works/words';
+import { NIGHTLY_WORDS, redMainSaidWords } from '../works/words';
 import type { NightlyRed, NightlyUnknown, RedMain } from './api';
 
 /// How many of the tests and checks that fail a row names; the rest are counted.
@@ -14,47 +14,46 @@ const TESTS = 5;
 export function redMainWords(red: RedMain): string {
   // default: the engine leaves `checks` out of a project whose checks did not fail.
   const failing = [...red.tests, ...(red.checks ?? [])];
-  const named = failing.slice(0, TESTS).map((thing) => thing.name);
-  const more = failing.length > TESTS ? ` and ${failing.length - TESTS} more` : '';
-  const heads = [...new Set(failing.map((thing) => thing.head.slice(0, 12)))].join(', ');
-  const waiting =
-    red.waiting.length === 0
-      ? 'no work waits for it'
-      : `${red.waiting.length} ${red.waiting.length === 1 ? 'work waits' : 'works wait'} for it to pass`;
-  return `${named.join(', ')}${more} ${failing.length === 1 ? 'fails' : 'fail'} on its head ${heads}, since ${clock(red.since)}; ${waiting}`;
+  return redMainSaidWords({
+    named: failing.slice(0, TESTS).map((thing) => thing.name),
+    more: Math.max(0, failing.length - TESTS),
+    heads: [...new Set(failing.map((thing) => thing.head.slice(0, 12)))],
+    failing: failing.length,
+    since: red.since,
+    waiting: red.waiting.length,
+  });
 }
 
 /// The first few of these names, and how many more there are: those the list leaves out, and the ones it holds past what
 /// a row names.
 function counted(names: string[], leftOut = 0): string {
   const more = Math.max(0, names.length - TESTS) + leftOut;
-  const shown = names.slice(0, TESTS).join(', ');
-  return more > 0 ? `${shown} and ${more} more` : shown;
+  return NIGHTLY_WORDS.counted(names.slice(0, TESTS).join(', '), more);
 }
 
 /// A nightly workflow that failed on main, since when main has been red: the commit its run was on and when it ended, the
 /// jobs and the tests that failed, the first few by name and the rest counted; where the jobs or the results of its tests
 /// could not be read, that, with why, and no test or job is said to have failed.
 export function nightlyRedWords(red: NightlyRed, since: number): string {
-  const parts = [`failed on commit ${red.commit.slice(0, 12)}, in the run that ended ${clock(red.ended)}`];
+  const parts = [NIGHTLY_WORDS.failedOn(red.commit.slice(0, 12), red.ended)];
   if (red.jobsUnreadable !== undefined) {
-    parts.push(`its jobs could not be read: ${red.jobsUnreadable}`);
+    parts.push(NIGHTLY_WORDS.jobsUnreadable(red.jobsUnreadable));
   } else if (red.jobs.length > 0) {
-    parts.push(`failed jobs: ${counted(red.jobs.map((job) => job.name))}`);
+    parts.push(NIGHTLY_WORDS.failedJobs(counted(red.jobs.map((job) => job.name))));
   }
   if (red.testsUnreadable !== undefined) {
-    parts.push(`the results of its tests could not be read: ${red.testsUnreadable}`);
+    parts.push(NIGHTLY_WORDS.testsUnreadable(red.testsUnreadable));
   } else {
     // default: the engine leaves `more` out where no failed test was left out of what it names, which is none.
     const more = red.more ?? 0;
     if (red.failed.length > 0 || more > 0) {
-      parts.push(`failed tests: ${counted(red.failed.map((test) => test.name), more)}`);
+      parts.push(NIGHTLY_WORDS.failedTests(counted(red.failed.map((test) => test.name), more)));
     }
     if (red.unbuilt.length > 0) {
-      parts.push(`units not built: ${counted(red.unbuilt.map((unit) => unit.unit))}`);
+      parts.push(NIGHTLY_WORDS.unbuilt(counted(red.unbuilt.map((unit) => unit.unit))));
     }
   }
-  parts.push(`red since ${clock(since)}`);
+  parts.push(NIGHTLY_WORDS.redSince(since));
   return parts.join('; ');
 }
 
@@ -71,19 +70,16 @@ export function nightlyReds(reds: RedMain[]): { project: string; since: number; 
 /// why and when it last ran; that it ran once and how often it runs is not known; or that GitHub could not be read for it,
 /// with why, and whether the engine tries again by itself.
 export function nightlyUnknownWords(unknown: NightlyUnknown): string {
-  const since = `since ${clock(unknown.since)}`;
   const { reason } = unknown;
   switch (reason.kind) {
-    case 'notRun': {
-      const last = reason.last === undefined ? '' : `; its latest run began ${clock(reason.last)}`;
-      return `has not run on main as it usually does, ${since}: ${reason.why}${last}`;
-    }
+    case 'notRun':
+      return NIGHTLY_WORDS.notRun(unknown.since, reason.why, reason.last);
     case 'cadenceUnknown':
-      return `has run once, so how often it runs is not known, ${since}`;
+      return NIGHTLY_WORDS.cadenceUnknown(unknown.since);
     case 'unreadable':
       return reason.held
-        ? `could not be read, ${since}; the engine reads it again: ${reason.why}`
-        : `was refused by GitHub, ${since}, which waiting does not mend: ${reason.why}`;
+        ? NIGHTLY_WORDS.held(unknown.since, reason.why)
+        : NIGHTLY_WORDS.refused(unknown.since, reason.why);
   }
 }
 

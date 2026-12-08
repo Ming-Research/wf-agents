@@ -2,7 +2,7 @@
 // to a work and to an item, and a project's name.
 
 import type { ReactNode } from 'react';
-import { itemName, workName } from '../works/words';
+import { itemName, SHARED_PARTS_WORDS, workName } from '../works/words';
 
 /// A number that stands alone, with what it counts under it, and, small after the number, what more it says. Where it
 /// counts a list, pressing it unfolds the list under the numbers, and folds it again.
@@ -37,7 +37,7 @@ export function Tile({ value, label, more, title, open, onOpen }: {
       className="tile tile-opens"
       aria-expanded={open}
       // default: `title` is an optional prop: the hint says what the button does where none is given.
-      title={title ?? (open ? 'Fold the list away' : 'Show the list it counts')}
+      title={title ?? (open ? SHARED_PARTS_WORDS.foldList : SHARED_PARTS_WORDS.showList)}
       onClick={onOpen}
     >
       {inner}
@@ -96,8 +96,8 @@ export function ItemName({ item, title }: { item: number; title?: string }) {
 /// which says so on the pointer's tip.
 export function ProjectName({ project }: { project: string | null }) {
   return project === null ? (
-    <span className="muted" title="Items added before items had projects belong to none">
-      none
+    <span className="muted" title={SHARED_PARTS_WORDS.noProjectTitle}>
+      {SHARED_PARTS_WORDS.noProject}
     </span>
   ) : (
     <span className="mono" title={project}>

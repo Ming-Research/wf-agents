@@ -5,7 +5,7 @@
 import type { Period } from '../route';
 import type { Spent, Summary, Unmet } from '../works-api';
 import { waitsOnOwner } from '../works/waiting';
-import { STATE, stateOf, waitingFor } from '../works/words';
+import { stateOf } from '../works/words';
 import type { Merged, SentBack } from './api';
 
 /// Where a work stands now, as the owner acts on it, each work in one place: it is stuck at a fault, or stalled, no
@@ -14,24 +14,8 @@ import type { Merged, SentBack } from './api';
 /// gives; it is paused, by the owner or together with the others, and what waits on the owner is not it; it is paused and no round of it has begun. What needs the owner comes first.
 export const STANDINGS = ['stuck', 'broken', 'owner', 'running', 'due', 'others', 'paused', 'notStarted'] as const;
 export type Standing = (typeof STANDINGS)[number];
-
-/// The tiles' names, the states' own words, and what each counts, said on pointing at it.
-export const STANDING_WORDS: Record<Standing, { name: string; title: string }> = {
-  stuck: { name: STATE.stuck, title: 'At a fault, or stalled: no cell can move it on' },
-  broken: { name: STATE.broken, title: 'Its state cannot be worked out; the card on its item says why' },
-  owner: { name: STATE.owner, title: 'Each has a card on its item in the console, where you act on it' },
-  running: { name: STATE.running, title: 'A round of it is under way' },
-  due: {
-    name: 'Due',
-    title: "Its next round begins once a slot is free, or once its pause is lifted",
-  },
-  others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
-  paused: { name: STATE.paused, title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on' },
-  notStarted: {
-    name: STATE.notStarted,
-    title: 'Paused, and no round of it has begun: it begins once you let it on',
-  },
-};
+/// The standings the view draws a tile for: the running ones are in their own list of the rounds under way, not among the tiles.
+export type ShownStanding = Exclude<Standing, 'running'>;
 
 /// Where a work stands now; none once it has ended.
 export function standingOf(work: Summary): Standing | null {

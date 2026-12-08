@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Copies, CopiesState } from '../works-api';
+import type { Copies } from '../works-api';
 import { fixtureCopies } from '../works/fixtures';
-import { copiesTone, copiesWords } from './copies';
+import { copiesTone, copiesWords, type ShownCopies, type ShownState } from './copies';
 
 const HOUR = 60 * 60 * 1000;
 
 /// The copies as the engine gives them in this state, at the fixtures' time.
-function copiesIn(state: CopiesState, over: Partial<Copies> = {}): Copies {
+function copiesIn(state: ShownState, over: Partial<Omit<Copies, 'state'>> = {}): ShownCopies {
   return { ...fixtureCopies(), state, ...over };
 }
 
@@ -18,7 +18,7 @@ describe('the words of the copies of the database', () => {
     expect(copiesTone(copies)).toBe('quiet');
   });
 
-  const warned: [string, CopiesState, 'warn' | 'failed', string][] = [
+  const warned: [string, ShownState, 'warn' | 'failed', string][] = [
     ['kept on this machine only', { kind: 'localOnly' }, 'warn', 'stay on this machine, on the disk they guard against losing'],
     ['not yet kept off the machine', { kind: 'pending', n: 2 }, 'warn', '2 copies of the database not yet kept off this machine'],
     ['too old', { kind: 'stale', since: fixtureCopies().now - 30 * HOUR }, 'warn', 'was taken 1d 6h ago'],

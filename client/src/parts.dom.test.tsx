@@ -5,7 +5,7 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { Bar, ProjectGroup, Tabs } from './parts';
+import { Bar, ProjectGroup, ReadFailed, Tabs } from './parts';
 import type { Region } from './works-api';
 import { aheadCount, aheadOf, unreadOf, unreadTotal } from './works/waiting';
 
@@ -199,5 +199,18 @@ describe("a project's group in a list grouped by project", () => {
     expect(button().querySelector('.mono:not(.project-count)')).toBeNull();
     expect(button().querySelector('.muted')?.textContent).toBe('no project');
     expect(button().title).toBe('Fold the works of no project: what was added before items had projects');
+  });
+});
+
+describe('the line that says a read failed', () => {
+  it('is a paragraph of class read-failed with role alert, holding what it is given', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<ReadFailed>The works could not be read: the server went away.</ReadFailed>));
+    const line = container.querySelector('p.read-failed');
+    expect(line?.getAttribute('role')).toBe('alert');
+    expect(line?.textContent).toBe('The works could not be read: the server went away.');
+    act(() => root.unmount());
   });
 });

@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { keyed } from '../testing';
 import type { Now, RanOn, Round, StateOf, Summary, Wait, Waited } from '../works-api';
 import {
+  SPAN_WORDS,
   STATE,
+  agentSentUnreadable,
   callState,
   callsWaited,
   causeWords,
   clock,
+  copiesFailedWords,
   costWords,
   dollars,
   duration,
@@ -21,15 +24,18 @@ import {
   outageWords,
   plain,
   ranLast,
+  readAgainWords,
   runTook,
   sentence,
   sessionWords,
   spentKeys,
+  systemReadFailedWords,
   stateOf,
   stateSaid,
   stateWords,
   stoppedAt,
   tokens,
+  toolFileUnreadable,
   tokensWords,
   unreadCount,
   waitCount,
@@ -625,6 +631,58 @@ describe('what the owner has not read of an item, in words', () => {
   it('counts the messages not read in one way, in the singular for one', () => {
     expect(unreadCount(1)).toBe('1 message you have not read');
     expect(unreadCount(3)).toBe('3 messages you have not read');
+  });
+});
+
+describe('what a page says of a read that failed again, and of a flow file that could not be read', () => {
+  it('says the list of each page that could not be read again, with why, and that what is shown is from before', () => {
+    expect(readAgainWords('observations', 'a')).toBe('The observations could not be read again: a. What is shown is from before.');
+    expect(readAgainWords('settings', 'b')).toBe('The settings could not be read again: b. What is shown is from before.');
+    expect(readAgainWords('work', 'c')).toBe('The work could not be read again: c. What is shown is from before.');
+    expect(readAgainWords('works', 'd')).toBe('The works could not be read again: d. What is shown is from before.');
+  });
+
+  it('says what an agent is sent that could not be read, and the flow shown without it, with why', () => {
+    expect(agentSentUnreadable('agents/return.toml cannot be read')).toBe(
+      'What an agent is sent could not be read, and the flow is shown without it: agents/return.toml cannot be read',
+    );
+  });
+
+  it("says a tool's file that could not be read, with why", () => {
+    expect(toolFileUnreadable('query.toml cannot be read')).toBe("The tool's file could not be read: query.toml cannot be read");
+  });
+});
+
+describe('what the System view says of a read that failed, and of its spans', () => {
+  it('says one failed read as its sentence, then that what is shown is from before', () => {
+    expect(systemReadFailedWords([{ read: 'works', why: 'the server went away' }])).toBe(
+      'The works could not be read: the server went away. What is shown is from before.',
+    );
+  });
+
+  it('says each failed read in the order the view draws them, one after another', () => {
+    expect(
+      systemReadFailedWords([
+        { read: 'works', why: 'a' },
+        { read: 'engine', why: 'b' },
+        { read: 'span', why: 'c' },
+        { read: 'going', why: 'd' },
+      ]),
+    ).toBe(
+      'The works could not be read: a. The engine could not be read: b. The span could not be read: c. What the rounds under way have come to could not be read: d. What is shown is from before.',
+    );
+  });
+
+  it('says a copy of the database that could not be read, with why', () => {
+    expect(copiesFailedWords('HTTP 500')).toBe('could not be read: HTTP 500');
+  });
+
+  it('names each span and says its title', () => {
+    expect(SPAN_WORDS).toEqual({
+      week: { name: 'This week', title: "From this week's Monday" },
+      '4w': { name: '4 weeks', title: 'From the Monday three weeks before this one' },
+      all: { name: 'All time', title: 'Everything the engine recorded' },
+    });
   });
 });
 

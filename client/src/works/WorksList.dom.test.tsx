@@ -221,6 +221,32 @@ describe('the list of works where the installation\'s projects cannot be read', 
   });
 });
 
+describe('the list of works read again', () => {
+  // Fails where a re-read that fails is taken as no change of the list, or where the line is said without what is shown
+  // from before.
+  it('says that the list could not be read again, with why, and that what is shown is from before', async () => {
+    const s = manySource(3);
+    let reads = 0;
+    const failing: Source = {
+      ...s.source,
+      loadItems: async (): Promise<Items> => {
+        reads += 1;
+        if (reads > 1) throw new Error('/api/v1/items answered 502');
+        return manyItems(3, null);
+      },
+    };
+    const page = draw(<WorksList />, failing);
+    await settle();
+    expect(page.querySelectorAll('tbody tr.work-row')).toHaveLength(3);
+    act(() => s.changed({ works: [2000], items: false, copies: false, accounts: false, observations: false }));
+    await settle();
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'The works could not be read again: /api/v1/items answered 502. What is shown is from before.',
+    );
+    expect(page.querySelectorAll('tbody tr.work-row')).toHaveLength(3);
+  });
+});
+
 describe('the list of works where the engine could not work out a state', () => {
   it('says a broken state in its row and keeps the figures worked out, and draws a dash for what it could not read', async () => {
     const [a, b, c] = structuredClone(fixtureItems().items);

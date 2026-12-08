@@ -14,7 +14,7 @@ import { type BarItems, Engine, useBarItems } from './Engine';
 import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
 import { aheadCount, installationWaits, unreadTotal, waitingCount } from './works/waiting';
-import { aheadCount as aheadWords, unreadCount, waitCount } from './works/words';
+import { aheadCount as aheadWords, agentSentUnreadable, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
 import { FLOWCHART_OWN, chartOf } from './graph/model';
 import { Legend, type MarkKey } from './marks';
@@ -22,7 +22,7 @@ import { FLOW_SHARED_MARKS, matrix } from './matrix';
 import { usesFixtures } from './mock-data';
 import { useNotifications } from './notify';
 import { ObservationsView } from './observations/ObservationsView';
-import { Bar, Drawer, Panel, Switch } from './parts';
+import { Bar, Drawer, Panel, ReadFailed, Switch } from './parts';
 import { CHOICE_KEYS, read, useKept, write } from './kept';
 import { type Route, goBack, hashOf, periodOf, replaceHash, tabOf, useRoute } from './route';
 import { type Serves, opensOnFlow, useServes } from './serves';
@@ -550,9 +550,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
         </div>
       </div>
       {given?.state === 'unreadable' && (
-        <p className="read-failed" role="alert">
-          What an agent is sent could not be read, and the flow is shown without it: {given.why}
-        </p>
+        <ReadFailed>{agentSentUnreadable(given.why)}</ReadFailed>
       )}
       <main className="view-body with-window">
         <Chart

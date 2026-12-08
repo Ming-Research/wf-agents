@@ -5,7 +5,8 @@ import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
 import { changeables, problem, unquoted } from './SettingsView';
 import { fixtureSettings } from './fixtures';
-import { STANDING_WORDS, cacheShare, mergeAverages, nextWeekStart, standingOf, summed, weekStarts } from './standing';
+import { STANDING_WORDS } from '../works/words';
+import { cacheShare, mergeAverages, nextWeekStart, standingOf, summed, weekStarts } from './standing';
 
 const spent = (usdMicros: number, inputTokens = 0, cachedTokens = 0, cacheWrittenTokens = 0, unsplitTokens = 0): Spent => ({
   usdMicros,

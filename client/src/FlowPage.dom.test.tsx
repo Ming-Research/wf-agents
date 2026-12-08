@@ -695,11 +695,13 @@ describe('what an agent is sent', () => {
     const why = 'agents/return.toml cannot be read';
     const flow = flowOf([cell('a', { tools: ['query'] })], {});
     const page = draw({ state: 'compiled', flow }, { state: 'unreadable', why });
-    expect(page.querySelector('.read-failed')?.textContent).toContain(why);
+    expect(page.querySelector('.read-failed')?.textContent).toBe(
+      `What an agent is sent could not be read, and the flow is shown without it: ${why}`,
+    );
     expect(page.querySelector('.matrix')).not.toBeNull();
     click(bandRow(page, 'tool-row', 'query').querySelector('.head-button'));
     const panel = page.querySelector('section[aria-label="Tool query"]') as HTMLElement;
-    expect(panel.querySelector('.read-failed')?.textContent).toContain(why);
+    expect(panel.querySelector('.read-failed')?.textContent).toBe(`The tool's file could not be read: ${why}`);
   });
 
   it('is said to have failed with why where its read fails, and the flow is read all the same', async () => {
