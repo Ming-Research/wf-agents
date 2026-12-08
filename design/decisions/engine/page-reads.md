@@ -46,7 +46,7 @@ The System view's part of a work reads its runs, calls, slots, pings, forks, pro
 - replaced: Working them out from every run, call, ping, reading and moment at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
 
 ### decision a-read-of-the-system-view-takes-of-each-part-what-its-span-can-show
-A read of the System view takes of each work's part only what its span can show: each list is kept in the order of its times and read from the span's start by halving.
+A read of the System view takes of each work's part only what its span can show, halving from the span's start each list kept in time order, and the stops and stretches by their latest end so far.
 - replaced: Passing over every entry of every work's part at each read, whatever the span, was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
 
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
