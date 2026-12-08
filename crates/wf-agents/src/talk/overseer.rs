@@ -10,7 +10,7 @@ use web::overseer_messages::{NewOverseerWords, OverseerMessage, OverseerMessages
 
 use super::said::{utc, who};
 use super::talks::TALK_MESSAGE;
-use super::{encoded, send};
+use super::{encoded, send, work_number};
 
 /// The project's messages with the overseer: the page of them the command asks for, read as one page from the engine,
 /// which never gives them whole.
@@ -62,7 +62,7 @@ fn messages_of(count: u64) -> String {
 fn said_by(message: &OverseerMessage) -> String {
     match (message.side, &message.by, message.after) {
         (Side::Architect, Actor::Architect { work, run, call, .. }, _) => {
-            format!("the architect, W{work} run {} call {}", run.0, call.0)
+            format!("the architect, {} run {} call {}", work_number(*work), run.0, call.0)
         }
         (Side::Architect, by, _) => format!("the architect, made by {}", who(Some(by))),
         (Side::Overseer, by, Some(after)) => format!("the overseer, by {}, read up to {after}", who(Some(by))),

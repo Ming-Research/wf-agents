@@ -353,16 +353,8 @@ mod tests {
     // its words.
     #[test]
     fn every_read_of_the_overseers_messages_searches_an_index_and_reads_no_table_through() {
-        for query in [
-            KEEP_REQUEST,
-            KEEP_WORDS,
-            PROJECTS,
-            LATEST,
-            FURTHEST,
-            AFTER,
-            MADE_BY,
-            PAGE,
-        ] {
+        // The overseer's words are kept by a plain insert, which reads nothing: their number is the latest one more.
+        for query in [KEEP_REQUEST, PROJECTS, LATEST, FURTHEST, AFTER, MADE_BY, PAGE] {
             let steps = plan(query);
             assert!(
                 steps.iter().any(|step| step.starts_with("SEARCH overseer_messages")),
