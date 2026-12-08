@@ -67,6 +67,10 @@ A measurement on a machine the installation names engine-only closes it and wait
 - replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
+### decision a-measurement-clears-only-its-own-runners-scratch-directory
+The scratch directory of a measurement job is named by its runner, and the job removes only that one when it begins.
+- replaced: The job removed every measurement scratch directory of the machine when it began was on main; the owner changed it, because the NUC has two runners and a job on the other runner lost its directory.
+
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
 The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
