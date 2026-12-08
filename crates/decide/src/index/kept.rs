@@ -19,8 +19,11 @@ use super::{
     BlockAt, Copies, FinishAt, Index, Placed, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of,
 };
 use crate::flow::{BlockId, CellId};
-use crate::questions::Entries;
-use crate::records::{Bearing, HaltId, Heard, Outsider, Questioned, Reach, RecordFault, Records, RunId, Seq, Started};
+use crate::questions::{Entries, Standing};
+use crate::records::{
+    Bearing, HaltId, Halted, Heard, Held, Outsider, PutIn, Questioned, Reach, RecordFault, Records, Returned, RunId,
+    Seq, Started, Written,
+};
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
@@ -317,6 +320,185 @@ impl Records {
             Some(self.done[first].at)
         })
     }
+
+    /// The entry that made the halt, the first where two name it, as the index kept of the records finds it.
+    pub fn halted_of(&self, halt: HaltId) -> Option<&Halted> {
+        self.with_index(|index, _, _| {
+            let made = index.halts.get(&halt)?.made?;
+            Some(&self.halted[made])
+        })
+    }
+
+    /// The halts the run made, in the order of the list, as the index kept of the records finds them.
+    pub fn halts_of_run(&self, run: RunId) -> Vec<&Halted> {
+        self.with_index(|index, _, _| match index.did.get(&run) {
+            Some(did) => did.halts.iter().map(|&i| &self.halted[i]).collect(),
+            // A run no halt names made none.
+            None => Vec::new(),
+        })
+    }
+
+    /// The versions put in to the run's rounds, in the order of the list, as the index kept of the records finds them.
+    pub fn put_in_of(&self, run: RunId) -> Vec<&PutIn> {
+        self.with_index(|index, _, _| match index.did.get(&run) {
+            Some(did) => did.put_in.iter().map(|&i| &self.put_in[i]).collect(),
+            // A run no version put in names was given none.
+            None => Vec::new(),
+        })
+    }
+
+    /// The returns of the run's rounds, in the order of the list, as the index kept of the records finds them.
+    pub fn returns_of_run(&self, run: RunId) -> Vec<&Returned> {
+        self.with_index(|index, _, _| match index.runs.runs.get(&run) {
+            Some(at) => at.returns.iter().map(|&i| &self.returned[i]).collect(),
+            // A run no round of which ended has no return.
+            None => Vec::new(),
+        })
+    }
+
+    /// The places the run's rounds began at, in the order of the list, as the index kept of the records holds them,
+    /// each counted as read.
+    pub fn round_places(&self, run: RunId) -> Vec<Seq> {
+        self.with_index(|index, _, _| {
+            let places: Vec<Seq> = match index.runs.runs.get(&run) {
+                Some(at) => at.rounds.iter().copied().collect(),
+                // A run no round of which began has none.
+                None => Vec::new(),
+            };
+            super::count_entries(places.len() as u64);
+            places
+        })
+    }
+
+    /// The place the run's round of this number began at, the first being one, as the index kept of the records holds
+    /// it, counted as read; none where the run began no round of that number.
+    pub fn round_place(&self, run: RunId, number: usize) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let place = index.runs.runs.get(&run)?.rounds.get(number.checked_sub(1)?).copied();
+            super::count_entries(u64::from(place.is_some()));
+            place
+        })
+    }
+
+    /// Whether the run was abandoned.
+    pub fn run_abandoned(&self, run: RunId) -> bool {
+        self.with_index(|index, _, _| (index.runs.runs.get(&run)).is_some_and(|at| at.abandoned.is_some()))
+    }
+
+    /// Whether the run finished.
+    pub fn run_finished(&self, run: RunId) -> bool {
+        self.with_index(|index, _, _| (index.runs.runs.get(&run)).is_some_and(|at| at.finish.is_some()))
+    }
+
+    /// The runs, started or not, more of whose rounds began than ended, in the order of their names, as the index kept of
+    /// the records finds them.
+    pub fn unended_runs(&self) -> Vec<RunId> {
+        self.with_index(|index, _, _| index.runs.unended.clone())
+    }
+
+    /// The run of the cell whose round is under way, where one is: a run of the cell that has neither finished nor been
+    /// abandoned and has begun more rounds than have ended. Read of the runs whose rounds are under way, the start of each
+    /// counted as read.
+    pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
+        self.with_index(|index, _, _| {
+            (index.runs.unended.iter().copied()).find(|run| {
+                let at = &index.runs.runs[run];
+                let open = at.finish.is_none() && at.abandoned.is_none();
+                open && at.start.is_some_and(|i| self.started[i].cell == *cell)
+            })
+        })
+    }
+
+    /// How many times the call was held, as the index kept of the records counts its holdings.
+    pub fn holds(&self, halt: HaltId) -> usize {
+        self.with_index(|index, _, _| {
+            // default: a call the index names in no holding was never held.
+            (index.halts.get(&halt)).map_or(0, |at| at.holdings.len())
+        })
+    }
+
+    /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
+    /// call is not asked again yet. Read through the index kept of the records: the call's latest holding alone.
+    pub fn is_held(&self, halt: HaltId) -> bool {
+        self.with_index(|index, _, _| {
+            let Some(at) = index.halts.get(&halt) else {
+                return false;
+            };
+            let Some(&latest) = at.holdings.last() else {
+                return false;
+            };
+            let wait = self.held[latest].wait;
+            at.done.is_none() && (index.halts.get(&wait)).is_none_or(|w| w.done.is_none())
+        })
+    }
+
+    /// The holdings of the calls held until this wait, in the order of the list, as the index kept of the records finds
+    /// them.
+    pub fn held_until(&self, wait: HaltId) -> Vec<&Held> {
+        self.with_index(|index, _, _| match index.halts.get(&wait) {
+            Some(at) => at.held_until.iter().map(|&i| &self.held[i]).collect(),
+            // A halt no holding names holds no call.
+            None => Vec::new(),
+        })
+    }
+
+    /// The names of the questions that stand with no answer to their latest version, in the order of the names, as the
+    /// index kept of the records keeps them: the latest version of each read.
+    pub fn unanswered(&self) -> Vec<&str> {
+        self.with_index(|index, _, _| {
+            (index.unanswered.keys())
+                .filter_map(|name| Some(self.questions[index.questions.get(name.as_str())?.latest].name.as_str()))
+                .collect()
+        })
+    }
+
+    /// The latest version of the question of this name, where it was asked, as the index kept of the records finds it.
+    pub fn latest_asked(&self, name: &str) -> Option<&Questioned> {
+        self.with_index(|index, _, _| Some(&self.questions[index.questions.get(name)?.latest]))
+    }
+
+    /// The question of this name as it stands now, where it was asked, as the index kept of the records finds it: its
+    /// latest version and that version's last answer read.
+    pub fn standing_of(&self, name: &str) -> Option<Standing<'_>> {
+        self.with_index(|index, _, _| {
+            let standing = index.questions.get(name)?.standing(self);
+            super::count_entries(1 + u64::from(standing.answer.is_some()));
+            Some(standing)
+        })
+    }
+
+    /// Every version of the question of this name, in the order of the list, as the index kept of the records finds them.
+    pub fn asked_versions(&self, name: &str) -> Vec<&Questioned> {
+        self.with_index(|index, _, _| match index.questions.get(name) {
+            Some(question) => question.versions.iter().map(|&i| &self.questions[i]).collect(),
+            // A question never asked has no version.
+            None => Vec::new(),
+        })
+    }
+
+    /// The block's latest version, where a person or the outside wrote it, as the index kept of the records finds it:
+    /// that one version read; none where a run wrote it, or the block has none.
+    pub fn latest_write(&self, block: &BlockId) -> Option<&Written> {
+        self.with_index(|index, _, _| match index.blocks.get(block)?.versions.last()?.write {
+            WriteAt::Written(i) => Some(&self.written[i]),
+            WriteAt::Run(..) => None,
+        })
+    }
+
+    /// The write of the block by a person or the outside at this place, where there is one: found by halving the block's
+    /// versions the index kept of the records holds.
+    pub fn written_at(&self, block: &BlockId, at: Seq) -> Option<&Written> {
+        self.with_index(|index, _, _| {
+            let versions = index.version_places(block, None);
+            let first = versions.partition_point(|v| v.at < at);
+            (versions.skip(first).iter())
+                .take_while(|v| v.at == at)
+                .find_map(|v| match v.write {
+                    WriteAt::Written(i) => Some(&self.written[i]),
+                    WriteAt::Run(..) => None,
+                })
+        })
+    }
 }
 
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
@@ -515,22 +697,23 @@ impl Kept {
         // What each run asked and was given, and what became of each halt.
         for (i, c) in r.halted.tail_from(0).iter().enumerate().skip(from[HALTED]) {
             index.did.get_or_default(c.run).halts.push(i);
-            index.halts.get_or_default(c.halt).halted = true;
+            index.halts.get_or_default(c.halt).made.get_or_insert(i);
         }
         for (i, d) in r.done.tail_from(0).iter().enumerate().skip(from[DONE]) {
             let halt = index.halts.get_or_default(d.halt);
-            if !halt.halted || halt.done.is_some() {
+            if halt.made.is_none() || halt.done.is_some() {
                 return None;
             }
             halt.done = Some(i);
         }
-        for h in r.held.tail_from(0).iter().skip(from[HELD]) {
-            if !(index.halts.get(&h.halt)).is_some_and(|halt| halt.halted)
-                || !(index.halts.get(&h.wait)).is_some_and(|halt| halt.halted)
+        for (i, h) in r.held.tail_from(0).iter().enumerate().skip(from[HELD]) {
+            if !(index.halts.get(&h.halt)).is_some_and(|halt| halt.made.is_some())
+                || !(index.halts.get(&h.wait)).is_some_and(|halt| halt.made.is_some())
             {
                 return None;
             }
-            index.halts.get_or_default(h.wait).waited = true;
+            index.halts.get_or_default(h.wait).held_until.push(i);
+            index.halts.get_or_default(h.halt).holdings.push(i);
         }
         for (i, p) in r.put_in.tail_from(0).iter().enumerate().skip(from[PUT_IN]) {
             if (index.runs.runs.get(&p.run)).is_some_and(finished_before) {
@@ -627,6 +810,11 @@ impl Kept {
                 continue;
             };
             let standing = question.standing(r);
+            if standing.unanswered() {
+                index.unanswered.insert(name.to_string(), ());
+            } else {
+                index.unanswered.remove(name);
+            }
             if standing.holds() {
                 let latest = question.latest;
                 let cell = named(&mut index.cells, &standing.latest.cell);
@@ -722,7 +910,7 @@ impl Kept {
             }
         }
         for c in r.halted.tail_from(0).iter().skip(from[HALTED]) {
-            let waits = (index.halts.get(&c.halt)).is_some_and(|halt| halt.waited);
+            let waits = (index.halts.get(&c.halt)).is_some_and(|halt| !halt.held_until.is_empty());
             let at = &index.runs.runs[&c.run];
             let finish = at.finish.map(|i| r.finished.at(i).at);
             let ended = finish.into_iter().chain(at.abandoned).any(|at| at < c.at);
