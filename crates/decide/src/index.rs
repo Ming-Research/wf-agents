@@ -616,7 +616,7 @@ impl Index {
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         // Each version with whether it holds nothing, as its write recorded it, read with the write.
-        let mut blocks: BTreeMap<BlockId, (Vec<(VersionAt, bool)>, Vec<Seq>)> = BTreeMap::new();
+        let mut blocks: BTreeMap<BlockId, (Vec<Placed>, Vec<Seq>)> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
             let (versions, people) = named(&mut blocks, &w.block);
             let version = VersionAt {
@@ -850,6 +850,9 @@ impl PartialEq for BlockAt {
         self.versions == other.versions && self.people == other.people && self.empty == other.empty
     }
 }
+
+/// A version as the index is built, with whether it holds nothing as its write recorded it.
+type Placed = (VersionAt, bool);
 
 /// The entry of the cell, block or other name, made where it has none. The name is copied only then: the map's entry
 /// would take a copy of it for every entry found under it.
