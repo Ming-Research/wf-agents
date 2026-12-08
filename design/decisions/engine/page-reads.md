@@ -49,6 +49,10 @@ The System view's part of a work reads its runs, calls, slots, pings, forks, pro
 A read of the System view takes of each work's part only what its span can show, halving from the span's start each list kept in time order, and the stops and stretches by their latest end so far.
 - replaced: Passing over every entry of every work's part at each read, whatever the span, was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
 
+### decision a-read-of-the-system-view-visits-no-work-that-ended-before-its-span
+A read of the System view visits the parts of works going on and of works whose part reaches its span, and no other; works whose waits are not known are counted among those.
+- replaced: Visiting the part of every work the driver holds, every merged and cancelled work of the installation's life among them, at each read was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
+
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.
 - replaced: The summary working these out from every run, round and call beside the rounds at each change of the work was on main; the owner changed it, because the summary is read at every change, and the work of a project's root never ends (data: `research/summary-from-the-tally-measured.md`).

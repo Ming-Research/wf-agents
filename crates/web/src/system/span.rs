@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use decide::{HaltId, RunId};
 use driver::Driver;
+use store::WorkNumber;
 use work::Time;
 
 use super::part::{Cause, Ended, Of, Part, Parts};
@@ -117,7 +118,13 @@ impl System {
         let mut by_project: BTreeMap<Option<String>, Spent> = BTreeMap::new();
         let mut by_cell: BTreeMap<(String, String), Spent> = BTreeMap::new();
         let mut by_model: BTreeMap<RanOn, Spent> = BTreeMap::new();
-        for (number, (_, _, part)) in &parts.kept {
+        // The span is read from its start, and its crowds from the earliest of its windows: its start, or a day the samples
+        // were kept on before it. The parts that end before then read nothing of it, and are not visited.
+        let since = from.map(|from| sampled_days.iter().copied().fold(from, u64::min));
+        let visited = parts.reaching(since);
+        let part_of = |number: &WorkNumber| &parts.kept[number].2;
+        for number in &visited {
+            let part = part_of(number);
             let (number, work, item) = (*number, part.work, part.item);
             // What of the part the span can show, each list read from its first entry that can fall in it.
             let in_span = part.in_span(from);
@@ -362,11 +369,8 @@ impl System {
         system.weeks = counted.into_values().rev().collect();
         // What the works waited for, over the span and in each week: each week from when it begins to when the next does,
         // the latest to now.
-        let held = || parts.kept.values().map(|(_, _, part)| part);
+        let held = || visited.iter().map(part_of);
         let slots = driver.slots_history();
-        // The crowds are read for the span's windows, its weeks' and the days of its load, the earliest of which is the
-        // span's start or a day the samples were kept on before it.
-        let since = from.map(|from| sampled_days.iter().copied().fold(from, u64::min));
         let crowds = Crowds::of(held(), since, now.0);
         system.waited = WaitedFor::of(held(), from, now.0, &crowds, slots);
         let starts: Vec<u64> = weeks.to_vec();
