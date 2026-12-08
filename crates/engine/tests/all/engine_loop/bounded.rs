@@ -258,41 +258,42 @@ fn words(w: &mut W) -> Reads {
     reads
 }
 
-/// The entries read for each thing taken in the third turn of a work and in its second, after a history twice as long.
-/// The first turn is no measure, as it does some things for the first time: it asks the question and follows the item.
-fn second_and_third(turn: fn(&mut W) -> Reads) -> (Reads, Reads) {
+/// The entries read for each thing taken in the fourth turn of a work and in its third, after a history half as long
+/// again. The first two turns are no measure: the first does some things for the first time, as it asks the question
+/// and follows the item, and in the second the version each block had before is its first, which nothing comes before.
+fn third_and_fourth(turn: fn(&mut W) -> Reads) -> (Reads, Reads) {
     let mut w = W {
         flow: endless(),
         work: Work::default(),
         clock: START,
     };
     turn(&mut w);
-    let second = turn(&mut w);
+    turn(&mut w);
     let third = turn(&mut w);
-    assert!(second.iter().any(|(_, read)| *read > 0), "the engine read nothing");
-    (second, third)
+    let fourth = turn(&mut w);
+    assert!(third.iter().any(|(_, read)| *read > 0), "the engine read nothing");
+    (third, fourth)
 }
 
-// Each kind of thing the engine takes of a work that never ends reads as many entries in its third turn as in its second,
-// after a history twice as long: every list of the work that a turn adds to holds twice as many entries, so that a
-// reading of a whole list reads more. Each test takes the things of one kind; the turns of each add to the lists those
-// things read. Each fails where taking any of them reads a whole list of the records or of the work, or a part of one that
-// grows with the work.
+// Each kind of thing the engine takes of a work that never ends reads as many entries in its fourth turn as in its third:
+// every list of the work that a turn adds to holds a third more entries, so that a reading of a whole list reads more.
+// Each test takes the things of one kind; the turns of each add to the lists those things read. Each fails where taking
+// any of them reads a whole list of the records or of the work, or a part of one that grows with the work.
 
 // The request that begins a round, a try and its measures, and a return that hands in. Fails where a run's start or its
 // rounds are found by a scan of every start or every round.
 #[test]
 fn a_round_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (second, third) = second_and_third(rounds);
-    assert_eq!(third, second, "entries read in the third turn and in the second");
+    let (third, fourth) = third_and_fourth(rounds);
+    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
 }
 
 // A failure and the pause it makes, a letting on, and the owner's pause. Fails where the run's log as its round failed is
 // read of every run's returns and halts.
 #[test]
 fn a_failure_and_a_pause_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (second, third) = second_and_third(pauses);
-    assert_eq!(third, second, "entries read in the third turn and in the second");
+    let (third, fourth) = third_and_fourth(pauses);
+    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
 }
 
 // A return that asks for a call, the host's question whether it waits, the call held, its wait, its cut and its run of
@@ -300,8 +301,8 @@ fn a_failure_and_a_pause_read_as_many_entries_of_a_long_history_as_of_a_short_on
 // of every halt or every holding, or a run of CI already kept by a scan of every one read.
 #[test]
 fn a_call_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (second, third) = second_and_third(calls);
-    assert_eq!(third, second, "entries read in the third turn and in the second");
+    let (third, fourth) = third_and_fourth(calls);
+    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
 }
 
 // A question asked and the owner's answer, which runs the writer. Fails where the questions that stand unanswered, or a
@@ -311,14 +312,14 @@ fn a_call_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
 // own.
 #[test]
 fn a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (second, third) = second_and_third(questions);
-    assert_eq!(third, second, "entries read in the third turn and in the second");
+    let (third, fourth) = third_and_fourth(questions);
+    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
 }
 
 // The owner's words and the writer's answer in them. Fails where the run of the writer's round under way is found by a
 // scan of every start.
 #[test]
 fn the_owners_words_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (second, third) = second_and_third(words);
-    assert_eq!(third, second, "entries read in the third turn and in the second");
+    let (third, fourth) = third_and_fourth(words);
+    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
 }
