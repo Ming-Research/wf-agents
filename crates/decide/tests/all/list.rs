@@ -1,7 +1,8 @@
 //! A list held from a position on (`List::hold_from`): positions stay counted from its first entry, it holds its last
-//! entry whatever it drops, and every reading or change that reaches before what it holds is refused.
+//! entry whatever it drops, and every reading or change that reaches before what it holds is refused. And a map held
+//! from a key on (`Map::hold_from`), which refuses every reading or change below it.
 
-use decide::{List, Seq};
+use decide::{List, Map, Seq};
 
 /// A list of ten entries, each its own position, held from the seventh.
 fn held() -> List<usize> {
@@ -75,4 +76,47 @@ fn every_other_reading_that_reaches_before_the_first_entry_held_is_refused() {
         std::panic::catch_unwind(move || last.pop()).is_err(),
         "the last entry held is kept"
     );
+}
+
+/// A map of ten entries, each keyed by its own place, held from the place 6.
+fn held_map() -> Map<Seq, usize> {
+    let mut map: Map<Seq, usize> = (0..10).map(|i| (Seq(i as u64), i)).collect();
+    map.hold_from(Seq(6));
+    map
+}
+
+// A map held from a key reads and writes the entries it holds by their keys, counts those it dropped, and stays held
+// from that key when asked to hold from a lower one. Fails where a key held is not found, the count forgets what was
+// dropped, or a reading below what is held is let through as one of keys the map never had.
+#[test]
+fn a_map_held_from_a_key_reads_and_writes_by_the_keys_it_holds() {
+    let mut map = held_map();
+    assert_eq!((map.len(), map.held_from()), (10, Some(&Seq(6))));
+    assert_eq!(
+        (map.get(&Seq(7)), map.last_key_value()),
+        (Some(&7), Some((&Seq(9), &9)))
+    );
+    assert_eq!(map.range(Seq(8)..).count(), 2);
+    map.insert(Seq(10), 10);
+    assert_eq!(map.len(), 11);
+    map.hold_from(Seq(2));
+    assert_eq!(
+        map.held_from(),
+        Some(&Seq(6)),
+        "a map is not held from a lower key after"
+    );
+}
+
+// A read or a write of a key below the lowest a map holds, and a read of the whole map, are refused. Fails where a
+// reader takes the part held for the whole map, or an entry is written where the map holds none.
+#[test]
+#[should_panic(expected = "reaches below the lowest key the map holds")]
+fn a_read_of_a_key_below_the_lowest_held_is_refused() {
+    held_map().get(&Seq(3));
+}
+
+#[test]
+#[should_panic(expected = "reaches below the lowest key the map holds")]
+fn a_map_held_from_a_key_read_whole_is_refused() {
+    held_map().iter().count();
 }

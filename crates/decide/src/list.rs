@@ -126,6 +126,11 @@ impl<T> List<T> {
         self.get(0)
     }
 
+    /// The first entry the list holds, counted as read where there is one: its first, where it holds every entry.
+    pub fn first_held(&self) -> Option<&T> {
+        self.get(self.first)
+    }
+
     pub fn last(&self) -> Option<&T> {
         let entry = self.entries.last();
         counted(usize::from(entry.is_some()));
@@ -153,6 +158,13 @@ impl<T> List<T> {
             refuse_before(self.first, "a search by halving");
         }
         self.first + k
+    }
+
+    /// The position, among the entries held, before the first the predicate does not hold of, the list being in the
+    /// order that makes it hold of a first part of it: never before the first entry held, which a list held from a
+    /// position is held from again by ([`List::hold_from`]). Gives no entry, and so counts none.
+    pub fn partition_point_held(&self, holds: impl FnMut(&T) -> bool) -> usize {
+        self.first + self.entries.partition_point(holds)
     }
 
     /// The entries after the first `n`, each counted as read; none where it holds no more.
@@ -579,54 +591,109 @@ impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for List<T> {
 }
 
 /// An ordered map that counts what is read of it, as a [`List`] does: its whole map, and each whole iteration, counts
-/// every entry; its own methods count the entries they give.
-#[derive(Deserialize)]
-#[serde(transparent)]
-pub struct Map<K: Ord, V>(BTreeMap<K, V>);
+/// every entry; its own methods count the entries they give. It may hold its entries from a key on ([`Map::hold_from`]),
+/// those of a lower key not held, and a read or a write that reaches below that key is refused as a [`List`]'s that
+/// reaches before what it holds is: a panic in every build.
+pub struct Map<K: Ord, V> {
+    /// The lowest key held, where the map holds its entries from a key on; none where it holds every entry.
+    from: Option<K>,
+    /// How many entries of a lower key were dropped: what the map's count counts beside those held.
+    dropped: usize,
+    entries: BTreeMap<K, V>,
+}
+
+/// Refuses a read or a write of a map that reaches below the lowest key it holds: a panic, in every build, as what the
+/// reader would be given is not what it asked for.
+#[track_caller]
+fn refuse_below(below: bool, what: &str) {
+    assert!(!below, "{what} reaches below the lowest key the map holds");
+}
 
 impl<K: Ord, V> Map<K, V> {
     pub fn new() -> Self {
-        Map(BTreeMap::new())
+        Map {
+            from: None,
+            dropped: 0,
+            entries: BTreeMap::new(),
+        }
     }
 
-    /// How many entries it holds, which reads none of them.
+    /// Whether this key is below the lowest the map holds.
+    fn below<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.from.as_ref().is_some_and(|from| key < from.borrow())
+    }
+
+    /// Refuses a reading of the map that reaches below its lowest key held: of every entry, or from its first.
+    #[track_caller]
+    fn refuse_whole(&self, what: &str) {
+        refuse_below(self.from.is_some(), what);
+    }
+
+    /// Drops the entries of a key below this one, and refuses a reading or a change below it from then on; nothing where
+    /// the map is held from this key or a higher one already. Reads none of the entries.
+    pub fn hold_from(&mut self, key: K) {
+        if self.from.as_ref().is_some_and(|from| key <= *from) {
+            return;
+        }
+        let kept = self.entries.split_off(&key);
+        self.dropped += self.entries.len();
+        self.entries = kept;
+        self.from = Some(key);
+    }
+
+    /// The lowest key the map holds its entries from, where it holds them from one.
+    pub fn held_from(&self) -> Option<&K> {
+        self.from.as_ref()
+    }
+
+    /// How many entries it has, those dropped with those held, which reads none of them.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.dropped + self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     /// The value of the key, counted as read where it holds one.
+    #[track_caller]
     pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {
-        let value = self.0.get(key);
+        refuse_below(self.below(key), "a read by key");
+        let value = self.entries.get(key);
         counted(usize::from(value.is_some()));
         value
     }
 
+    #[track_caller]
     pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
-        let value = self.0.get_mut(key);
+        refuse_below(self.below(key), "a read by key");
+        let value = self.entries.get_mut(key);
         counted(usize::from(value.is_some()));
         value
     }
 
+    #[track_caller]
     pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
     where
         K: Borrow<Q>,
     {
-        let entry = self.0.get_key_value(key);
+        refuse_below(self.below(key), "a read by key");
+        let entry = self.entries.get_key_value(key);
         counted(usize::from(entry.is_some()));
         entry
     }
 
     /// Whether it holds the key, which reads one entry where it does.
+    #[track_caller]
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -634,58 +701,83 @@ impl<K: Ord, V> Map<K, V> {
         self.get(key).is_some()
     }
 
+    #[track_caller]
     pub fn first_key_value(&self) -> Option<(&K, &V)> {
-        let entry = self.0.first_key_value();
+        self.refuse_whole("a read of the first entry");
+        let entry = self.entries.first_key_value();
         counted(usize::from(entry.is_some()));
         entry
     }
 
+    /// The entry of the highest key, counted as read; refused where the map holds none and dropped some.
+    #[track_caller]
     pub fn last_key_value(&self) -> Option<(&K, &V)> {
-        let entry = self.0.last_key_value();
+        refuse_below(self.entries.is_empty() && self.dropped > 0, "a read of the last entry");
+        let entry = self.entries.last_key_value();
         counted(usize::from(entry.is_some()));
         entry
     }
 
-    /// The entries in the range of keys, each counted as read as it is given.
+    /// The entries in the range of keys, each counted as read as it is given; a range that reaches below the lowest key
+    /// held is refused.
+    #[track_caller]
     pub fn range<Q: Ord + ?Sized, R: RangeBounds<Q>>(&self, range: R) -> impl DoubleEndedIterator<Item = (&K, &V)>
     where
         K: Borrow<Q>,
     {
-        self.0.range(range).inspect(|_| counted(1))
+        let below = match range.start_bound() {
+            std::ops::Bound::Included(start) | std::ops::Bound::Excluded(start) => self.below(start),
+            std::ops::Bound::Unbounded => self.from.is_some(),
+        };
+        refuse_below(below, "a read of a range");
+        self.entries.range(range).inspect(|_| counted(1))
     }
 
     /// The entry of the key, to be put in or changed, which reads one entry.
+    #[track_caller]
     pub fn entry(&mut self, key: K) -> btree_map::Entry<'_, K, V> {
+        refuse_below(self.below(&key), "a write by key");
         counted(1);
-        self.0.entry(key)
+        self.entries.entry(key)
     }
 
     /// Puts the value under the key: the one it held, where it held one.
+    #[track_caller]
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        self.0.insert(key, value)
+        refuse_below(self.below(&key), "a write by key");
+        self.entries.insert(key, value)
     }
 
+    #[track_caller]
     pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
     {
-        self.0.remove(key)
+        refuse_below(self.below(key), "a write by key");
+        self.entries.remove(key)
     }
 
     /// Keeps the entries the predicate holds of, every entry counted as read.
+    #[track_caller]
     pub fn retain(&mut self, keep: impl FnMut(&K, &mut V) -> bool) {
-        counted(self.0.len());
-        self.0.retain(keep);
+        self.refuse_whole("a change of every entry");
+        counted(self.entries.len());
+        self.entries.retain(keep);
     }
 
+    /// Takes every entry out: the map holds none, and dropped none.
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.from = None;
+        self.dropped = 0;
+        self.entries.clear();
     }
 
     /// The entries as an ordered map, every entry counted as read: what reads the map reads them uncounted.
+    #[track_caller]
     pub fn into_map(self) -> BTreeMap<K, V> {
-        counted(self.0.len());
-        self.0
+        self.refuse_whole("the map taken whole");
+        counted(self.entries.len());
+        self.entries
     }
 }
 
@@ -695,99 +787,133 @@ impl<K: Ord, V> Default for Map<K, V> {
     }
 }
 
-/// Every entry of the map is counted as read.
+/// Every entry of the map is counted as read; refused where the map holds its entries from a key on.
 impl<K: Ord, V> Deref for Map<K, V> {
     type Target = BTreeMap<K, V>;
 
+    #[track_caller]
     fn deref(&self) -> &BTreeMap<K, V> {
-        counted(self.0.len());
-        &self.0
+        self.refuse_whole("the map read whole");
+        counted(self.entries.len());
+        &self.entries
     }
 }
 
-/// Every entry of the map is counted as read.
+/// Every entry of the map is counted as read; refused where the map holds its entries from a key on.
 impl<K: Ord, V> DerefMut for Map<K, V> {
+    #[track_caller]
     fn deref_mut(&mut self) -> &mut BTreeMap<K, V> {
-        counted(self.0.len());
-        &mut self.0
+        self.refuse_whole("the map read whole");
+        counted(self.entries.len());
+        &mut self.entries
     }
 }
 
 impl<K: Ord + Borrow<Q>, Q: Ord + ?Sized, V> Index<&Q> for Map<K, V> {
     type Output = V;
 
+    #[track_caller]
     fn index(&self, key: &Q) -> &V {
+        refuse_below(self.below(key), "a read by key");
         counted(1);
-        &self.0[key]
+        &self.entries[key]
     }
 }
 
-/// A copy reads every entry, each counted as read.
+/// A copy reads every entry held, each counted as read, and holds them from the same key.
 impl<K: Ord + Clone, V: Clone> Clone for Map<K, V> {
     fn clone(&self) -> Self {
-        counted(self.0.len());
-        Map(self.0.clone())
+        counted(self.entries.len());
+        Map {
+            from: self.from.clone(),
+            dropped: self.dropped,
+            entries: self.entries.clone(),
+        }
     }
 }
 
-/// A comparison reads every entry of both maps, each counted as read.
+/// A comparison reads every entry held of both maps, each counted as read: two maps are alike where they hold the same
+/// entries from the same key, having dropped as many.
 impl<K: Ord, V: PartialEq> PartialEq for Map<K, V> {
     fn eq(&self, other: &Self) -> bool {
-        counted(self.0.len() + other.0.len());
-        self.0 == other.0
+        counted(self.entries.len() + other.entries.len());
+        self.from == other.from && self.dropped == other.dropped && self.entries == other.entries
     }
 }
 
 impl<K: Ord, V: Eq> Eq for Map<K, V> {}
 
-/// Every entry is counted as read.
+/// Every entry held is counted as read: printed as the ordered map of them, after the key they are held from where they
+/// are held from one.
 impl<K: Ord + fmt::Debug, V: fmt::Debug> fmt::Debug for Map<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        counted(self.0.len());
-        self.0.fmt(f)
+        counted(self.entries.len());
+        if let Some(from) = &self.from {
+            write!(f, "from {from:?}: ")?;
+        }
+        self.entries.fmt(f)
     }
 }
 
-/// Written as the ordered map it holds, every entry counted as read.
+/// Written as the ordered map it holds, every entry counted as read; refused where the map holds its entries from a key
+/// on, as what is written would read as the whole map.
 impl<K: Ord + Serialize, V: Serialize> Serialize for Map<K, V> {
+    #[track_caller]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        counted(self.0.len());
-        self.0.serialize(serializer)
+        self.refuse_whole("the map written whole");
+        counted(self.entries.len());
+        self.entries.serialize(serializer)
+    }
+}
+
+/// Read as the ordered map of every entry, held whole.
+impl<'de, K: Ord + Deserialize<'de>, V: Deserialize<'de>> Deserialize<'de> for Map<K, V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        BTreeMap::deserialize(deserializer).map(Map::from)
     }
 }
 
 impl<K: Ord, V> From<BTreeMap<K, V>> for Map<K, V> {
-    fn from(map: BTreeMap<K, V>) -> Self {
-        Map(map)
+    fn from(entries: BTreeMap<K, V>) -> Self {
+        Map {
+            from: None,
+            dropped: 0,
+            entries,
+        }
     }
 }
 
 impl<K: Ord, V, const N: usize> From<[(K, V); N]> for Map<K, V> {
     fn from(entries: [(K, V); N]) -> Self {
-        Map(entries.into())
+        Map::from(BTreeMap::from(entries))
     }
 }
 
 impl<K: Ord, V> FromIterator<(K, V)> for Map<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
-        Map(entries.into_iter().collect())
+        Map::from(entries.into_iter().collect::<BTreeMap<K, V>>())
     }
 }
 
 impl<K: Ord, V> Extend<(K, V)> for Map<K, V> {
+    #[track_caller]
     fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, entries: I) {
-        self.0.extend(entries);
+        for (key, value) in entries {
+            self.insert(key, value);
+        }
     }
 }
 
-/// Every entry is counted as read.
+/// Every entry is counted as read; refused where the map holds its entries from a key on.
 impl<K: Ord, V> IntoIterator for Map<K, V> {
     type Item = (K, V);
     type IntoIter = btree_map::IntoIter<K, V>;
 
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
-        counted(self.0.len());
-        self.0.into_iter()
+        self.refuse_whole("the map taken whole");
+        counted(self.entries.len());
+        self.entries.into_iter()
     }
 }
 
@@ -796,6 +922,7 @@ impl<'a, K: Ord, V> IntoIterator for &'a Map<K, V> {
     type Item = (&'a K, &'a V);
     type IntoIter = btree_map::Iter<'a, K, V>;
 
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -806,14 +933,17 @@ impl<'a, K: Ord, V> IntoIterator for &'a mut Map<K, V> {
     type Item = (&'a K, &'a mut V);
     type IntoIter = btree_map::IterMut<'a, K, V>;
 
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
     }
 }
 
 impl<K: Ord, V: PartialEq> PartialEq<BTreeMap<K, V>> for Map<K, V> {
+    #[track_caller]
     fn eq(&self, other: &BTreeMap<K, V>) -> bool {
-        counted(self.0.len());
-        self.0 == *other
+        self.refuse_whole("the map compared whole");
+        counted(self.entries.len());
+        self.entries == *other
     }
 }
