@@ -1659,7 +1659,8 @@ impl OnCopies<'_> {
             slot: false,
             turn: None,
         };
-        let gate = driver.holding();
+        // The item is new and pinned to none: the rounds the waits every work shares hold.
+        let gate = driver.holding().shared;
         let mut effects = Vec::new();
         for (event, by_person) in first.into_iter().chain([(Event::Look, false)]) {
             let before = kept.tick();
