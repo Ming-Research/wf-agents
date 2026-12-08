@@ -13,7 +13,7 @@
 //! tree alike, is that cell's: no read takes it, whatever line or act reads, but the one that hands it in, the run
 //! entered for those results (decision a-version-read-at-a-rounds-end-is-that-rounds).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use decide::{BlockId, Cause, RunId, Seq};
@@ -391,7 +391,7 @@ pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
 }
 
 /// What changed in the branch's data as the round of this number of the run began, as the context manager is given it
-/// (`context::Changes`): of each block of them named in `since`, from the version named there to the latest, what its
+/// (`context::Changes`): of each block of them and version named in `since`, from that version to the latest, what its
 /// datum says changed. The versions named are those the round may be told what changed since (`context::needs`), so
 /// that git is asked of no other. What the work's head changed is worked out through the merges on the branch, which
 /// runs the merge drivers the repository's configuration names: the configuration of `project` is refused before the
@@ -401,7 +401,7 @@ pub(crate) async fn changes(
     (run, number): (RunId, usize),
     (project, place): (&Project, &Place),
     reading: &Reading,
-    since: &BTreeMap<BlockId, Seq>,
+    since: &BTreeSet<(BlockId, Seq)>,
 ) -> Result<context::Changes, String> {
     let dir = &place.dir;
     let mut refused = false;

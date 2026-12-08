@@ -269,7 +269,7 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
         }
     }
     let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
-    let since = [(tree.clone(), Seq(1)), (head.clone(), Seq(4))].into();
+    let since = [(tree.clone(), Seq(1)), (head.clone(), Seq(4))].into_iter().collect();
     let changes = changes(
         (&reading_the_branch(), &work),
         (RunId(1), 1),
@@ -605,7 +605,7 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
         &repo.project.repo,
         &["config", "merge.x.driver", &program.display().to_string()],
     );
-    let since = [(BlockId::from("head"), Seq(1))].into();
+    let since = [(BlockId::from("head"), Seq(1))].into_iter().collect();
     let looked = changes(
         (&reading_the_branch(), &work),
         (RunId(1), 1),

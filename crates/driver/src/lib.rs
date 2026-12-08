@@ -7171,6 +7171,16 @@ mod tests {
         read
     }
 
+    /// One more measured request to the work `asked` ([`one_measured`]), and then the lines of the work `read` held to
+    /// those of the whole history ([`read_in_order`]): how many samples, act rounds and rows of runs of the tallies the
+    /// flow's history kept in order read, in the steps, where the end of a round reads the limit of calls, and after.
+    fn read_after(driver: &mut Driver, now: &mut Time, asked: WorkNumber, read: WorkNumber) -> usize {
+        history::IN_ORDER_READ.with(|count| count.set(0));
+        one_measured(driver, now, asked);
+        let in_the_steps = history::IN_ORDER_READ.with(|count| count.replace(0));
+        in_the_steps + read_in_order(driver, read)
+    }
+
     // The lines a round of a cell is judged by, the line of its act and its limit of calls are read from the flow's
     // history kept in order, and are those its whole history gives sorted, after every request; a read after one more
     // request reads that request's rounds alone, as many after four as after two; and a tally that starts over, as
@@ -7183,8 +7193,7 @@ mod tests {
         let (mut driver, work) = endless_work(&mut now);
         let mut reads = Vec::new();
         for _ in 0..4 {
-            one_measured(&mut driver, &mut now, work);
-            reads.push(read_in_order(&driver, work));
+            reads.push(read_after(&mut driver, &mut now, work, work));
         }
         let tally = &driver.works[&work].tally;
         assert!(tally.samples().len() >= 4, "each request's writer's round is history");
@@ -7233,14 +7242,14 @@ mod tests {
             .add(now, new, &work::Actor::Owner)
             .expect("the second item is added");
         (driver.happened(now, second, Event::Resumed)).expect("the second work is let on");
-        one_measured(&mut driver, &mut now, second);
+        let read = read_after(&mut driver, &mut now, second, first);
         let values = |driver: &Driver, work: WorkNumber| {
             let tally = &driver.works[&work].tally;
             tally.samples().len() + tally.act_rounds().len() + tally.streaks().len()
         };
         assert!(values(&driver, second) > 0, "the second work's rounds are history");
         assert_eq!(
-            read_in_order(&driver, first),
+            read,
             values(&driver, second),
             "a work that joins the flow adds its own rounds alone"
         );

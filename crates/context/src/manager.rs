@@ -564,10 +564,11 @@ pub struct Needs {
     /// The calls whose results the run's rounds are given, of which each entry is sent those its session lacks: what
     /// the carrier gives as each result ([`Carried::results`]).
     pub calls: Vec<HaltId>,
-    /// Of each datum the carrier compares itself that the cell is given its latest and its last version of, the version
-    /// the cell last worked from, earlier than the latest: what changed from it to the latest is what the carrier says
-    /// ([`Carried::changes`]).
-    pub since: BTreeMap<BlockId, Seq>,
+    /// Of each datum the carrier compares itself that the cell is given its latest and its last version of, each
+    /// version earlier than the latest that what changed may be told from: the one the cell last worked from, and the
+    /// latest one before the latest that the session holds. What changed from each to the latest is what the carrier
+    /// says ([`Carried::changes`]).
+    pub since: BTreeSet<(BlockId, Seq)>,
     /// Of each block of test results the cell is given (`holds_test_results`), each version a round of it may be given
     /// whole or compared from: those the kind it is given in picks, the latest, and the one the cell last worked from.
     /// What the carrier gives as each, cut, is what [`Carried::given_as`] holds of them.
@@ -601,6 +602,15 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
     // default: a round not yet recorded begins at the next place, as the doc of `start` says.
     let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
     let seen = seen_by(flow, records, cell, began);
+    // What the session holds, read only of a cell given a datum the carrier compares: what changed in one is told from
+    // the latest version before the latest that the session holds, where it does not hold the one the cell last worked
+    // from. A round anew holds nothing.
+    let held = match cell.line.as_deref() {
+        Some(line) if read.iter().any(|given| compared.contains(&given.block)) => {
+            held(flow, work, line, run, number, began)
+        }
+        _ => Held::default(),
+    };
     for given in read {
         let block = &given.block;
         // default: a datum with no versions is given none.
@@ -619,10 +629,12 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
         };
         // What changed since the version the cell last worked from is told of a datum given its last and its latest.
         let since = last.filter(|at| given.kind == InputKind::LastAndLatest && *at < latest.at);
-        if compared.contains(block)
-            && let Some(since) = since
-        {
-            needs.since.insert(block.clone(), since);
+        if compared.contains(block) && given.kind == InputKind::LastAndLatest {
+            let holds = |at: &Seq| held.versions.get(block).is_some_and(|h| h.contains(at));
+            let held_before = (all.iter().rev().map(|v| v.at)).find(|at| *at < latest.at && holds(at));
+            needs
+                .since
+                .extend(since.into_iter().chain(held_before).map(|at| (block.clone(), at)));
         }
         if tests(block) {
             let versions = (picked.iter().flatten().map(|v| v.at)).chain([latest.at]).chain(since);
