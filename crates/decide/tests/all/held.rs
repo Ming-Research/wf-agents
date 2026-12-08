@@ -82,3 +82,34 @@ fn a_list_held_from_a_place_past_its_entries_holds_its_last() {
 fn a_whole_list_of_records_held_from_a_place_is_refused() {
     held().started.iter().count();
 }
+
+// Records held from a place while the index kept of them has not read every entry dropped are brought up first: the
+// index read five runs, five more started, and the records are held from the eighth on; the runs between are read all
+// the same, and those still open are found. Fails where the hold drops entries the index never read, which would leave
+// runs it does not know.
+#[test]
+fn records_held_while_the_index_lags_are_read_up_to_every_entry_first() {
+    let mut records = Records::default();
+    let mut at = 0;
+    for n in 1..=5 {
+        at = run(&mut records, n, at, true);
+    }
+    assert!(
+        records.open_runs().is_empty(),
+        "the index read the five runs that finished"
+    );
+    // Each of these runs takes three places: the eighth starts two runs after the sixth.
+    let eighth = at + 2 * 3;
+    for n in 6..=10 {
+        at = run(&mut records, n, at, false);
+    }
+    records.hold_from(Seq(eighth));
+    assert_eq!(records.started.held_from(), 7);
+    let open: Vec<RunId> = (6..=10).map(RunId).collect();
+    assert_eq!(records.open_runs(), open);
+    assert_eq!(
+        records.started_of(RunId(6)).map(|s| s.run),
+        None,
+        "the sixth run's start is not held"
+    );
+}

@@ -43,8 +43,8 @@ pub fn count_read(entries: usize) {
 /// those before it are not held, and a position is counted from the list's first entry whatever is held, so that a
 /// position read once stays the same. A list holds its last entry whatever it drops, so that the latest entry of a
 /// list, which the next place and the next name are read from ([`crate::Records`], crate `work`), is always read. A
-/// read that reaches before the first entry held is refused: in a build with debug assertions, as the tests are, it
-/// panics, so that no reader takes a part of a list for the whole of it.
+/// read that reaches before the first entry held is refused, a panic in every build, so that no reader takes a part of
+/// a list for the whole of it; and so is a change that would leave a list that dropped entries holding none.
 pub struct List<T> {
     /// How many of the list's entries come before the first one held.
     first: usize,
@@ -52,11 +52,11 @@ pub struct List<T> {
     entries: Vec<T>,
 }
 
-/// Refuses a read that reaches before the first entry held, of a list that holds its entries from `first` on: a panic
-/// in a build with debug assertions, nothing in another.
+/// Refuses a read that reaches before the first entry held, of a list that holds its entries from `first` on: a panic,
+/// in every build, as what the reader would be given is not what it asked for.
 #[track_caller]
 fn refuse_before(first: usize, what: &str) {
-    debug_assert!(
+    assert!(
         first == 0,
         "{what} reaches before the first entry the list holds, at position {first}"
     );
@@ -230,8 +230,21 @@ impl<T> List<T> {
         self.entries.push(entry);
     }
 
+    /// Takes the last entry out; refused where it is the only one held of a list that dropped entries.
+    #[track_caller]
     pub fn pop(&mut self) -> Option<T> {
+        self.keeps_one(self.entries.len().saturating_sub(1));
         self.entries.pop()
+    }
+
+    /// Refuses a change that would leave this many entries held of a list that dropped entries, where that is none.
+    #[track_caller]
+    fn keeps_one(&self, held: usize) {
+        assert!(
+            held > 0 || self.first == 0,
+            "a change would leave none held of a list held from position {}",
+            self.first
+        );
     }
 
     #[track_caller]
@@ -244,6 +257,7 @@ impl<T> List<T> {
     #[track_caller]
     pub fn remove(&mut self, i: usize) -> T {
         let k = self.held(i).expect("an entry removed is one the list holds");
+        self.keeps_one(self.entries.len().saturating_sub(1));
         self.entries.remove(k)
     }
 
@@ -259,6 +273,7 @@ impl<T> List<T> {
     pub fn truncate(&mut self, len: usize) {
         // default: a length before the first held is refused, and every entry held goes.
         let k = self.held(len).unwrap_or(0);
+        self.keeps_one(k.min(self.entries.len()));
         self.entries.truncate(k);
     }
 
@@ -278,6 +293,7 @@ impl<T> List<T> {
     #[track_caller]
     pub fn drain<R: RangeBounds<usize>>(&mut self, range: R) -> std::vec::Drain<'_, T> {
         let held = self.held_range(range);
+        self.keeps_one(self.entries.len() - held.len().min(self.entries.len()));
         let drain = self.entries.drain(held);
         counted(drain.len());
         drain
@@ -288,6 +304,7 @@ impl<T> List<T> {
     pub fn split_off(&mut self, at: usize) -> List<T> {
         // default: a position before the first held is refused, and every entry held is taken.
         let k = self.held(at).unwrap_or(0);
+        self.keeps_one(k.min(self.entries.len()));
         let after = self.entries.split_off(k);
         counted(after.len());
         List::from(after)
@@ -847,5 +864,35 @@ mod tests {
     #[should_panic(expected = "reaches before the first entry the list holds")]
     fn a_read_from_the_end_back_past_the_first_entry_held_is_refused() {
         held().back().count();
+    }
+
+    // Each other reading that reaches before the first entry held is refused too: a search by halving that ends there,
+    // a read from a place before it, one from the end back that finds nothing held, and the list taken whole. And a
+    // change that would leave none held of a list that dropped entries is refused. Fails where any of them gives the
+    // part held as the whole, or a list is left with no last entry.
+    #[test]
+    fn every_other_reading_that_reaches_before_the_first_entry_held_is_refused() {
+        let refused = |read: fn(List<usize>)| std::panic::catch_unwind(|| read(held())).is_err();
+        assert!(refused(|list| {
+            list.partition_point(|&i| i < 3);
+        }));
+        assert!(refused(|list| {
+            list.since(Seq(2), |&i| Seq(i as u64));
+        }));
+        assert!(refused(|list| {
+            list.back_to(|&i| i == 3);
+        }));
+        assert!(refused(|list| {
+            list.into_vec();
+        }));
+        assert!(refused(|mut list| {
+            list.truncate(6);
+        }));
+        let mut last: List<usize> = (0..3).collect();
+        last.hold_from(2);
+        assert!(
+            std::panic::catch_unwind(move || last.pop()).is_err(),
+            "the last entry held is kept"
+        );
     }
 }

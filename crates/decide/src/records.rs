@@ -213,11 +213,13 @@ impl Records {
     }
 
     /// Holds each list of the records from its first entry at or after the place on, but its last entry, which a list
-    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. A position stays counted from each
-    /// list's first entry, so the index kept of the records stays as it is, and reads only the entries added after
-    /// those it read; a reading that would reach before what is held is refused, as one that would build the index
-    /// anew from the whole records is.
+    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. The index kept of the records is
+    /// brought up to them first, so that it has read every entry dropped; a position stays counted from each list's
+    /// first entry, so the index stays as it is, and reads only the entries added after. A reading that would reach
+    /// before what is held is refused, as one that would build the index anew from the whole records is.
     pub fn hold_from(&mut self, place: Seq) {
+        // The index kept of the records is brought up to every entry first, so that none it has not read is dropped.
+        self.with_index(|_, _, _| ());
         /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
         /// counting.
         fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {

@@ -406,9 +406,10 @@ is given are in the data's table above; the page's are in part 2.
   work's history. Each list of the records can hold its entries from a place on (`Records::hold_from`, crate `decide`,
   type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
   each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
-  before what is held is refused, a panic in a build with debug assertions, as the tests are. Nothing holds the
-  records so yet: W2-6b6 drops what lies before the window after each save. What still reads the whole records on the
-  engine's paths, each to be brought to the kept index:
+  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The
+  index kept of the records is brought up to them before they are held, so that it has read what is dropped. Nothing
+  holds the records so yet: W2-6b6 drops what lies before the window after each save. What still reads the whole
+  records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
     that began in it (W2-8b);
