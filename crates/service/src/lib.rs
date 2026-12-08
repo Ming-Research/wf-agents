@@ -2182,13 +2182,22 @@ impl Service {
         let Some(input) = input else {
             return Ok(None);
         };
-        let answer = |this: &mut Self, result: String| this.give_event(now, work, Event::Done { halt: call, result });
+        // A call refused before a batch is read of it is answered as a refused batch's is: that its batch was refused
+        // is kept with the answer.
+        let refuse = |this: &mut Self, result: String| {
+            let event = Event::Done {
+                halt: call,
+                result: result.clone(),
+            };
+            let given = this.driver.refuse_batch_call(now, (work, call), result);
+            this.carried(now, work, &Source::of_carrier(&event), event, given)
+        };
         if self.driver.batch_asked_before(work, call) {
-            return answer(self, act_tool::second(&acting)).map(Some);
+            return refuse(self, act_tool::second(&acting)).map(Some);
         }
         let mut read = match act_tool::read(&acting, input, &self.carriers.engine_project) {
             Ok(read) => read,
-            Err(result) => return answer(self, result).map(Some),
+            Err(result) => return refuse(self, result).map(Some),
         };
         let (why, acts) = (std::mem::take(&mut read.why), std::mem::take(&mut read.acts));
         let batch = self.driver.act_batch(now, (work, call), &why, acts, |batched| {

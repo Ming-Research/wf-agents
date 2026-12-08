@@ -751,6 +751,35 @@ fn a_call_after_another_of_the_same_return_is_a_second_batch() {
     assert!(!h.d().batch_asked_before(keeper, next));
 }
 
+// A call the loop refuses before reading a batch of it, a second batch of one return here, is answered with the words
+// it is given and kept as a refused batch, so that the owner's page draws it as refused; after a stop it reads the same.
+// Fails where such a call keeps no outcome, which the page would draw as not known, or loses its answer.
+#[test]
+fn a_call_refused_before_its_batch_is_read_is_answered_and_kept_as_refused() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let calls = asks_many(&mut h, keeper, 2);
+    h.act_batch(keeper, calls[0], "Nothing yet.", Vec::new());
+    let now = h.now();
+    let words = "Nothing was done: one return holds one batch of `act`, and this is a second.".to_string();
+    (h.dm().refuse_batch_call(now, (keeper, calls[1]), words.clone())).expect("the call is answered");
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(kept.results.get(&calls[1]).map(|r| r.to_string()), Some(words));
+    let refused = BatchOutcome {
+        made: false,
+        adds: Vec::new(),
+    };
+    let outcomes = |h: &H| h.d().batch_outcomes(keeper, &calls).expect("the store reads");
+    let made = BatchOutcome {
+        made: true,
+        adds: Vec::new(),
+    };
+    let both = BTreeMap::from([(calls[0], made), (calls[1], refused)]);
+    assert_eq!(outcomes(&h), both);
+    h.restart();
+    assert_eq!(outcomes(&h), both);
+}
+
 // A batch is held to how many open children it leaves an item with, as an act is, judged by what the whole batch
 // leaves: past the most it is refused as a whole, naming the items the adds would have made by their numbers.
 #[test]
