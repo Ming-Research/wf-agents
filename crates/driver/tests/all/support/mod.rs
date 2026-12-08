@@ -2206,6 +2206,10 @@ impl H {
                 );
             }
         }
+        // What is pending, and what holds every work at once, as the driver says them: worked out once for the check,
+        // which changes nothing of the driver, and read for each work.
+        let pending = d.pending();
+        let at_once = d.at_once();
         for kept in d.works() {
             let number = kept.head.number;
             // What the store holds, read through the moves as the driver read the work.
@@ -2220,14 +2224,14 @@ impl H {
             // A work on a version not installed, or on none kept, has ended there and is decided by no flow installed:
             // it stands ended, and nothing of it is to be done (decision a-work-that-ended-stays-on-its-version).
             if !kept.on.installed() {
-                let shown = d.view(number).expect("the work is shown").decision;
+                let shown = d.view_at(number, &at_once).expect("the work is shown").decision;
                 assert!(
                     matches!(shown, Decision::Ended(_)),
                     "work {} is on no version installed: {shown:?}",
                     number.0
                 );
                 assert!(
-                    !d.pending()
+                    !pending
                         .iter()
                         .any(|t| t.work == number && !matches!(t.effect, Effect::Release { .. })),
                     "work {} is on no version installed and has something to do",
@@ -2235,9 +2239,9 @@ impl H {
                 );
                 continue;
             }
-            let shown = d.view(number).expect("the work is shown").decision;
+            let shown = d.view_at(number, &at_once).expect("the work is shown").decision;
             if !self.faulty.contains(&number) {
-                self.agrees_with_what_is_pending(number, kept.flow, kept.work, &shown);
+                self.agrees_with_what_is_pending(&pending, number, (kept.flow, kept.work), &shown);
             }
             if !kept.work.records.started.is_empty() {
                 assert!(
@@ -2314,7 +2318,7 @@ impl H {
             .cloned()
             .collect();
         assert_eq!(
-            sorted(&d.pending()),
+            sorted(&pending),
             sorted(&outstanding),
             "what is pending is not what was given and not yet answered"
         );
@@ -2383,10 +2387,17 @@ impl H {
     /// work shares holds the rounds of the cell's agent, or a keep-warm ping of a line of the work every round of the
     /// line's cells; a work is busy with a run exactly when a round of that run is given to be done or, the run
     /// abandoned, being stopped; and a work paused began no round after the pause but of a run for what the owner said
-    /// to its cell ([`for_the_owner_s_word`]), and none given again after it failed.
-    fn agrees_with_what_is_pending(&self, number: WorkNumber, flow: &Compiled, work: &Work, shown: &Decision) {
+    /// to its cell ([`for_the_owner_s_word`]), and none given again after it failed. `pending` is what the driver says
+    /// is to be done, worked out once by the check that asks.
+    fn agrees_with_what_is_pending(
+        &self,
+        pending: &[Todo],
+        number: WorkNumber,
+        (flow, work): (&Compiled, &Work),
+        shown: &Decision,
+    ) {
         let paused = decide::paused(&work.records);
-        let rounds: Vec<RunId> = (self.d().pending().into_iter())
+        let rounds: Vec<RunId> = (pending.iter())
             .filter(|t| t.work == number)
             .filter_map(|t| match t.effect {
                 Effect::Round { run, .. } => Some(run),
@@ -2394,7 +2405,7 @@ impl H {
             })
             .collect();
         // The runs whose round is being stopped: the work of a cancelled work is not done while one is.
-        let stopping: Vec<RunId> = (self.d().pending().into_iter())
+        let stopping: Vec<RunId> = (pending.iter())
             .filter(|t| t.work == number)
             .filter_map(|t| match t.effect {
                 Effect::Stop { run } => Some(run),
