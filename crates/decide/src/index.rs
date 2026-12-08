@@ -1710,18 +1710,31 @@ impl<'a> Indexed<'a> {
             k -= 1;
             self.note();
             if skipped > 0 && empty.get(skipped - 1) == Some(&k) {
-                // A run of versions that hold nothing ends here: it is passed at once, its first found by halving the
-                // positions of those that hold nothing, along which a position less its place in the list is the same
-                // all through a run.
+                // A run of versions that hold nothing ends here: it is passed at once. Along the positions of those that
+                // hold nothing, a position less its place in the list is the same all through a run, so the run's first
+                // is found by doubling the step back from its last while that holds, then halving: as many looks as the
+                // run's length takes, whatever the list's.
                 let run = k - (skipped - 1);
+                let in_run = |i: usize| empty.get(i).is_some_and(|at| at - i == run);
                 let (mut low, mut high) = (0, skipped - 1);
+                let mut step = 1;
+                while step <= high {
+                    self.note();
+                    if in_run(high - step) {
+                        high -= step;
+                        step *= 2;
+                    } else {
+                        low = high - step + 1;
+                        break;
+                    }
+                }
                 while low < high {
                     let middle = low + (high - low) / 2;
                     self.note();
-                    if empty.get(middle).is_some_and(|at| at - middle < run) {
-                        low = middle + 1;
-                    } else {
+                    if in_run(middle) {
                         high = middle;
+                    } else {
+                        low = middle + 1;
                     }
                 }
                 skipped = low;

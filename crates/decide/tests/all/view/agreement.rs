@@ -278,9 +278,9 @@ fn emptied_p(empty: u64) -> decide::Records {
 }
 
 // The latest page of a block whose latest versions hold nothing passes them at once: it reads as many entries where
-// 4,990 versions that hold nothing follow its ten as where 40 do, but for the few more halvings of the longer run, the
-// run of them found by halving the positions of those that hold nothing. Fails where the page walks back over each
-// version that holds nothing.
+// 4,990 versions that hold nothing follow its ten as where 40 do, but for the few more doublings and halvings of the
+// longer run, the run's first found along the positions of those that hold nothing. Fails where the page walks back
+// over each version that holds nothing.
 #[test]
 fn a_page_passes_a_long_run_of_versions_that_hold_nothing_at_once() {
     let block = BlockId::from("p");
@@ -294,5 +294,5 @@ fn a_page_passes_a_long_run_of_versions_that_hold_nothing_at_once() {
         decide::entries_read() - before
     };
     let (short, long) = (read(&emptied_p(40)), read(&emptied_p(4_990)));
-    assert!(long <= short + 8, "{long} read past 4,990 against {short} past 40");
+    assert!(long <= short + 30, "{long} read past 4,990 against {short} past 40");
 }
