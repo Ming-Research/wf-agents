@@ -672,9 +672,10 @@ pub struct Detail {
     /// run of a cell before a part of the work's history began is read from here by halving, as a row of the part names
     /// what was written since. It grows by an entry for each start, for the work's life, as the records do.
     pub cell_starts: BTreeMap<CellId, Vec<decide::Seq>>,
-    /// Of each block with a version that holds something, the one cell whose runs wrote every such version, none where
-    /// two cells did or a person or the outside wrote one: whom a section of the card is, read without passing over the
-    /// block's versions ([`Detail::writer`]).
+    /// Of each block with a version that holds something, the one cell whose runs wrote every such version, by the one
+    /// rule of who wrote a version (an ask written into a cell's questions is the asking run's), none where two cells
+    /// did or one is no run's: whom a section of the card is, read without passing over the block's versions
+    /// ([`Detail::writer`]).
     pub writers: BTreeMap<decide::BlockId, Option<CellId>>,
 }
 
@@ -773,6 +774,28 @@ fn keep_all_in_order<T: Ord>(kept: &mut Vec<T>, mut new: Vec<T>) {
 fn pause_by_a_person(pause: &decide::Pause, reopened: &dyn Fn(decide::Seq) -> bool) -> bool {
     let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened(decide::Seq(before)));
     !pause.paused || (pause.by == decide::Pauser::Person && !reopening)
+}
+
+/// The cell of the run whose version a write of the work's records is, by the one rule of who wrote a version from
+/// outside ([`engine::asked::outside_author`]), each block's source as `from` gives it: of a cell's questions, the cell
+/// of the run that asked, found by halving; none of a person's write, the owner's answer, the engine's own question or
+/// any other write from outside, which are no cell's. `cell_of` gives the cell of a run, as its first start read says.
+fn asking_cell<'c>(
+    work: &Work,
+    written: &decide::Written,
+    from: &dyn Fn(&decide::BlockId) -> Option<String>,
+    cell_of: &dyn Fn(RunId) -> Option<&'c CellId>,
+) -> Option<CellId> {
+    match written.by {
+        decide::Outsider::Person => None,
+        decide::Outsider::Outside => {
+            let source = from(&written.block);
+            match engine::asked::outside_author(source.as_deref(), &work.records, written.at) {
+                engine::asked::Author::Run(run) => cell_of(run).cloned(),
+                engine::asked::Author::Owner | engine::asked::Author::Nobody => None,
+            }
+        }
+    }
 }
 
 /// Whether a write of the work's records is the owner's, an entry of the item's record ([`ByAPerson::Wrote`]): every
@@ -1423,7 +1446,8 @@ impl Tally {
             };
             kept.insert(kept.partition_point(|(at, _)| *at <= w.at), (w.at, m.written.len + j));
             if !w.empty {
-                self.detail.take_writer(&w.block, None);
+                let cell = asking_cell(work, w, from, &|run| self.cells.get(&run));
+                self.detail.take_writer(&w.block, cell.as_ref());
             }
         }
         // The entries of the item's record, and the engine's pauses: the reopens first, which say of a pause one place
@@ -2512,7 +2536,8 @@ pub(crate) fn detail_read(
         }
     }
     for w in r.written.iter().filter(|w| !w.empty) {
-        detail.take_writer(&w.block, None);
+        let cell = asking_cell(work, w, from, &|run| cells.get(&run).copied());
+        detail.take_writer(&w.block, cell.as_ref());
     }
     for (j, h) in r.halted.iter().enumerate() {
         detail.calls.entry(h.run).or_default().push(j);
