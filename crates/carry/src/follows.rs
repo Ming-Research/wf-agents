@@ -29,7 +29,7 @@ use crate::settings::Project;
 pub(crate) const PLACE: &str = "place";
 
 /// The acts that work on a work's branch, which a work that follows main has none of.
-const ON_A_BRANCH: [&str; 4] = ["start", "check", "mergeable", "merge"];
+const ON_A_BRANCH: [&str; 5] = ["start", "check", "mergeable", "landable", "merge"];
 
 /// Where the engine keeps the commit it last put the directory of a work that follows main at: a file beside the
 /// directory, named after it, as the checkouts of the work's checks are.

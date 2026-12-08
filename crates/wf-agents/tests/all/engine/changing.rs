@@ -142,7 +142,7 @@ fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_comm
     let script = format!(
         "{SCRIPT}\n[[merged]]\nproject = \"script\"\nnumber = 559\n\n\
          [[merged]]\nproject = \"script\"\nnumber = 561\ninto = \"other\"\n\n\
-         [[pulls]]\nproject = \"script\"\nnumber = 12\ntitle = \"Tune the page\"\nupdated = 0\n"
+         [[pulls]]\nproject = \"script\"\nnumber = 12\ntitle = \"Tune the page\"\nbranch = \"tune\"\nupdated = 0\n"
     );
     let place = Place::new(&script);
     let engine = Engine::start(&place);

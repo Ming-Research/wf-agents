@@ -513,11 +513,13 @@ fn a_work_held_back_for_items_comes_to_no_turn_begins_no_check_and_lets_go_of_th
 }
 
 /// A plan that a request runs, an act of the engine's own that looks at whether the work merges as the plan or main moves
-/// (it takes no slot and no turn), a review by an agent, the check that takes the turn and runs again where main moved,
-/// and the merge. The work waits for the turn at its check, its latest round the review's, an agent cell.
+/// (no agent carries it out, and it takes no slot and no turn), a review by an agent, the check that takes the turn and
+/// runs again where main moved, and the merge. The work waits for the turn at its check, its latest round the review's,
+/// an agent cell.
 fn waiting() -> World {
     let mut look = cell("look", &["plan", "main"], &["found"]);
     look.slot = false;
+    look.agent = false;
     let mut check = cell("check", &["opinion", "main"], &["verdict"]);
     check.turn = true;
     let mut land = cell("land", &["verdict"], &["landed"]);
