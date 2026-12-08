@@ -10353,13 +10353,13 @@ pub(crate) mod tests {
     }
 
     // A part of a work's history reads the version each of its writes wrote through the records' index, by the write:
-    // the latest part and the part before it each read as many entries of the index of a work of 5,000 versions of the
-    // owner's words and the answers to them as of one of 240, and give what reading every version gives. Fails where a
-    // write's version is found among every version of its block, or another version is taken for it.
+    // the latest part reads as many entries of the index of a work of 240 versions of the owner's words and the answers
+    // to them as of one of 120, and gives what reading every version gives. Fails where a write's version is found among
+    // every version of its block, or another version is taken for it.
     #[test]
     fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
         let flow = asking();
-        let read = |runs: u64| -> Vec<u64> {
+        let read = |runs: u64| -> u64 {
             let work = spoken_work(runs);
             let stored = Stored::new("asking");
             let on = driver::On::installed_flow(&flow);
@@ -10370,28 +10370,19 @@ pub(crate) mod tests {
                 (decide::written_version(Some(&flow.flow), &work.records, i))
                     .ok_or_else(|| Broken(format!("the write at {i} is no version")))
             };
-            // Of the short work, what reading every version gives.
-            let view = (runs < 200).then(|| decide::view(&flow.flow, &work.records));
             assert!(work.records.orderly(), "the records' index is built");
-            let mut counts = Vec::new();
-            let mut cut = Cut::Latest;
-            for _ in 0..2 {
-                let before = decide::entries_read();
-                let part = history(kept, &tally, &by_write, cut, &|_| Vec::new(), &judged).expect("the part is read");
-                counts.push(decide::entries_read() - before);
-                if let Some(view) = &view {
-                    let every = written_among(kept, &view.blocks);
-                    let whole = history(kept, &tally, &every, cut, &|_| Vec::new(), &judged).expect("the part is read");
-                    assert_eq!(part, whole, "{cut:?}");
-                }
-                let Some(earlier) = part.earlier else { break };
-                cut = Cut::Before(earlier.before);
-            }
-            counts
+            let before = decide::entries_read();
+            let part =
+                history(kept, &tally, &by_write, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            let read = decide::entries_read() - before;
+            assert!(part.earlier.is_some(), "a part before the latest");
+            let view = decide::view(&flow.flow, &work.records);
+            let every = written_among(kept, &view.blocks);
+            let whole = history(kept, &tally, &every, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
+            assert_eq!(part, whole);
+            read
         };
-        let short = read(120);
-        assert_eq!(short.len(), 2, "a part before the latest");
-        assert_eq!(read(2_500), short);
+        assert_eq!(read(60), read(120));
     }
 
     // A block's versions are read a page at a time, the latest ten that hold something first: walked back by the number

@@ -243,3 +243,18 @@ fn read_pages(records: &decide::Records, below: u64) -> [u64; 2] {
 fn a_page_of_a_blocks_versions_reads_as_many_entries_of_a_long_block_as_of_a_short_one() {
     assert_eq!(read_pages(&written_p(50), 26), read_pages(&written_p(5_000), 2_501));
 }
+
+// The version a write wrote, read by the write, reads as many entries of a block of 5,000 versions as of one of 50: the
+// block's versions at its place, found by halving. Fails where the write's version is looked for among every version.
+#[test]
+fn the_version_a_write_wrote_reads_as_many_entries_of_a_long_block_as_of_a_short_one() {
+    let read = |records: &decide::Records| {
+        assert!(records.orderly(), "the records' index is built");
+        let last = records.written.len() - 1;
+        let before = decide::entries_read();
+        let version = decide::written_version(None, records, last).expect("the write's version");
+        assert_eq!(version.at, records.written[last].at);
+        decide::entries_read() - before
+    };
+    assert_eq!(read(&written_p(50)), read(&written_p(5_000)));
+}
