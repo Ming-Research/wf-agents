@@ -8,8 +8,9 @@
 //! that a reading of the runs alone pays for no check. Built with debug assertions, as the tests are, an index caught up
 //! by the entries added is held to the one built anew, and its check, where it has one, to the whole check. An index
 //! read again with nothing added needs no such check: the records' lists are only added to, and the one way to change an
-//! entry in place empties the index kept ([`Records::change_in_place`]). An index built anew in the reading is that
-//! index already, and is not built again to be held to itself.
+//! entry in place empties the index kept ([`Records::change_in_place`]). So a reading whose lists have the lengths the
+//! index read them at takes it as it is, with nothing else worked out. An index built anew in the reading is that index
+//! already, and is not built again to be held to itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -184,35 +185,61 @@ fn positioned<T>(list: &List<T>, from: usize) -> impl Iterator<Item = (usize, &T
     (list.tail_from(from).iter().enumerate()).map(move |(k, entry)| (from + k, entry))
 }
 
+/// Each list of the records with its position among them and how an entry's place is read, in the order
+/// `Records::entry_places` reads them: `$each!(list, position, place)` for each, so that every reading of the lists in
+/// that order is written from this one list.
+macro_rules! each_list {
+    ($r:expr, $each:ident) => {
+        [
+            $each!(&$r.started, STARTED, |e| e.at),
+            $each!(&$r.rounds, ROUNDS, |e| e.at),
+            $each!(&$r.returned, RETURNED, |e| e.at),
+            $each!(&$r.halted, HALTED, |e| e.at),
+            $each!(&$r.done, DONE, |e| e.at),
+            $each!(&$r.held, HELD, |e| e.at),
+            $each!(&$r.finished, FINISHED, |e| e.at),
+            $each!(&$r.abandoned, ABANDONED, |e| e.at),
+            $each!(&$r.put_in, PUT_IN, |e| e.at),
+            $each!(&$r.hurried, HURRIED, |e| e.at),
+            $each!(&$r.written, WRITTEN, |e| e.at),
+            $each!(&$r.questions, QUESTIONS, |e| e.at),
+            $each!(&$r.answers, ANSWERS, |e| e.at),
+            $each!(&$r.let_go, LET_GO, |e| e.at),
+            $each!(&$r.pauses, PAUSES, |e| e.at),
+            $each!(&$r.follows, 15, |e| e.at),
+            $each!(&$r.clears, CLEARS, |e| e.at),
+            $each!(&$r.read_marks, READ_MARKS, |e| e.at),
+            $each!(&$r.merge_sent, 18, |e| e.at),
+            $each!(&$r.merge_settled, MERGE_SETTLED, |e| e.at),
+            $each!(&$r.cancels, 20, |at| *at),
+            $each!(&$r.reopens, REOPENS, |at| *at),
+            $each!(&$r.outside_merges, 22, |e| e.at),
+            $each!(&$r.releases, 23, |at| *at),
+        ]
+    };
+}
+
 /// Each list of the records as it stands against how far it was read, in the order `Records::entry_places` reads them.
 fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
-    let from = |list: usize| read[list].len;
-    [
-        tail(&r.started, from(STARTED), |e| e.at),
-        tail(&r.rounds, from(ROUNDS), |e| e.at),
-        tail(&r.returned, from(RETURNED), |e| e.at),
-        tail(&r.halted, from(HALTED), |e| e.at),
-        tail(&r.done, from(DONE), |e| e.at),
-        tail(&r.held, from(HELD), |e| e.at),
-        tail(&r.finished, from(FINISHED), |e| e.at),
-        tail(&r.abandoned, from(ABANDONED), |e| e.at),
-        tail(&r.put_in, from(PUT_IN), |e| e.at),
-        tail(&r.hurried, from(HURRIED), |e| e.at),
-        tail(&r.written, from(WRITTEN), |e| e.at),
-        tail(&r.questions, from(QUESTIONS), |e| e.at),
-        tail(&r.answers, from(ANSWERS), |e| e.at),
-        tail(&r.let_go, from(LET_GO), |e| e.at),
-        tail(&r.pauses, from(PAUSES), |e| e.at),
-        tail(&r.follows, from(15), |e| e.at),
-        tail(&r.clears, from(CLEARS), |e| e.at),
-        tail(&r.read_marks, from(READ_MARKS), |e| e.at),
-        tail(&r.merge_sent, from(18), |e| e.at),
-        tail(&r.merge_settled, from(MERGE_SETTLED), |e| e.at),
-        tail(&r.cancels, from(20), |at| *at),
-        tail(&r.reopens, from(REOPENS), |at| *at),
-        tail(&r.outside_merges, from(22), |e| e.at),
-        tail(&r.releases, from(23), |at| *at),
-    ]
+    macro_rules! tail_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            tail($list, read[$position].len, $at)
+        };
+    }
+    each_list!(r, tail_of)
+}
+
+/// Whether each list of the records has as many entries as it had when it was read, read without counting and with no
+/// entry read: then nothing was added since, as a list changes only by entries added at its end or through
+/// [`Records::change_in_place`], which empties the index kept, and a list held from a place on counts its positions
+/// from its first entry still ([`Records::hold_from`]).
+fn unchanged(r: &Records, read: &[ListRead; LISTS]) -> bool {
+    macro_rules! len_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            $list.len() == read[$position].len
+        };
+    }
+    each_list!(r, len_of).iter().all(|same| *same)
 }
 
 /// What checking the records finds, worked out the first time a reading asks for it ([`check`]).
@@ -627,7 +654,7 @@ impl Records {
 }
 
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
-/// where nothing was added since it was read; brought up by the entries added, where nothing it read was found at fault
+/// where nothing was added since it was read, which the lists' lengths alone say ([`unchanged`]); brought up by the entries added, where nothing it read was found at fault
 /// and the new entries let it ([`Kept::catch_up`]); built anew otherwise. Built with debug assertions, an index caught
 /// up is held to the one built anew, and its check, where it has one, to the whole check. An index taken again with
 /// nothing added is not: no code changes an entry of the records without emptying the index kept
@@ -649,6 +676,8 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
         (kept, read, false)
     };
     let (kept, read, caught_up) = match taken {
+        // Nothing added since the index read the records: it is theirs as it is, with nothing worked out.
+        Some(kept) if unchanged(records, &kept.lists) => (kept, 0, false),
         Some(kept) => {
             let tails = tails(records, &kept.lists);
             match kept.added(&tails) {

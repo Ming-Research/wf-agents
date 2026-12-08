@@ -76,6 +76,38 @@ fn a_list_held_from_a_place_past_its_entries_holds_its_last() {
     assert_eq!(records.finished.last().map(|f| f.at), Some(Seq(11)));
 }
 
+// Records held from a place past every entry of some of their lists, each of which holds its last entry, are read with
+// nothing added, taking the index kept as it is, and again after an entry is added to another list, bringing the index
+// up by that entry alone: neither reading reaches before what is held. Fails where a reading with nothing added works
+// the lists out against what was dropped, or where the entry added to one list sends the reading of another list,
+// held at its last entry, back before it, which would refuse the reading or build the index anew of entries held alone.
+#[test]
+fn records_held_past_a_lists_every_entry_are_read_with_nothing_added_and_after_an_entry_of_another_list() {
+    let mut records = held();
+    assert!(records.hold_from(Seq(1_000)));
+    assert_eq!(
+        records.started.held_from(),
+        2,
+        "the list of starts holds its last entry alone"
+    );
+    let built = decide::indexes_built();
+    assert_eq!(records.open_runs(), Vec::<RunId>::new());
+    assert_eq!(
+        decide::indexes_built(),
+        built,
+        "a reading with nothing added builds no index"
+    );
+    records.push_cancels(Seq(12));
+    assert_eq!(records.open_runs(), Vec::<RunId>::new());
+    assert_eq!(records.cancels.last(), Some(&Seq(12)));
+    assert_eq!(
+        decide::indexes_built(),
+        built,
+        "the entry added is read through the index kept"
+    );
+    assert_eq!(records.started_of(RunId(3)).map(|s| s.at), Some(Seq(8)));
+}
+
 // A reading of a whole list of records held from a place is refused. Fails where it is given the part held as the whole.
 #[test]
 #[should_panic(expected = "reaches before the first entry the list holds")]
