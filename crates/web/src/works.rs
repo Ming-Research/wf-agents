@@ -114,7 +114,7 @@ pub struct Outage {
     #[serde(default)]
     pub may_move: bool,
     /// Whether the limit that holds the rounds is the usage limit of the account the owner or the engine has left, and
-    /// the account now in use has not been checked: the check is due at once, and one round goes first once it finds the
+    /// the account now in use has not been checked: the check is due at once, and every work goes on once it finds the
     /// account well.
     #[serde(default)]
     pub unchecked: bool,
@@ -4739,6 +4739,7 @@ pub(crate) mod tests {
             run: decide::RunId(1),
             round: 1,
             since: work::Time(1_000),
+            began: work::Time(1_000),
             met: work::Time(2_000),
             resets: None,
             checked: None,

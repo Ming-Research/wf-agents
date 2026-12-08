@@ -225,6 +225,13 @@ fn cause(outage: &Outage) -> &'static str {
 fn outage(outage: &Outage) -> String {
     let what = capital(cause(outage));
     let until = match (outage.until, outage.first) {
+        // A check that finds the account well ends its usage limit for every work; any other cause lets one round go
+        // first.
+        (Until::Checked { at }, _) if outage.failure == Failure::UsageLimit => format!(
+            "The engine checks the outside itself at {}, touching no work's session, and every work goes on once it \
+             is well.",
+            utc(at)
+        ),
         (Until::Checked { at }, _) => format!(
             "The engine checks the outside itself at {}, touching no work's session, and one round goes first once it \
              is well.",

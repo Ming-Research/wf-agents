@@ -674,6 +674,46 @@ mod tests {
         assert_eq!(said.matches("Choose an account").count(), 1, "{said}");
     }
 
+    // `wait` says that every work goes on once the check finds the account at its usage limit well, and, for any other
+    // cause, that one round goes first. Fails where a usage limit is said to let one round go first.
+    #[test]
+    fn wait_says_every_work_goes_on_once_a_usage_limit_is_found_well_and_one_round_goes_first_for_other_causes() {
+        let hour = 3_600_000;
+        let said = |failure| {
+            let outage = Outage {
+                service: web::works::Service::Agents,
+                failure,
+                why: "You've hit your limit".to_string(),
+                work: 1,
+                run: 2,
+                round: 1,
+                since: hour,
+                checked: None,
+                until: Until::Checked { at: 3 * hour },
+                holds: true,
+                first: None,
+                may_move: false,
+                unchecked: false,
+            };
+            heed(
+                &Line::Agents {
+                    since: hour,
+                    outage,
+                    mend: None,
+                },
+                2 * hour,
+            )
+        };
+        let limit = said(Failure::UsageLimit);
+        assert!(limit.contains("and every work goes on once it is well."), "{limit}");
+        assert!(!limit.contains("goes first"), "{limit}");
+        let offline = said(Failure::Offline);
+        assert!(
+            offline.contains("and one round goes first once it is well."),
+            "{offline}"
+        );
+    }
+
     #[test]
     fn wait_says_a_red_main_with_its_tests_the_head_and_the_works_that_wait_for_it() {
         let hour = 3_600_000;

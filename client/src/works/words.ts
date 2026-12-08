@@ -343,7 +343,7 @@ export function outageWords(outage: Outage): string | null {
     return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}. It is well again: ${workName(outage.first)}'s ${what} goes first, and the rest begin once it comes back.`;
   }
   if (outage.unchecked) {
-    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}, under the account before the one now in use. The engine checks the account now in use at once, and one round goes first once it is well.`;
+    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}, under the account before the one now in use. The engine checks the account now in use at once, and every work goes on once it is well.`;
   }
   const found = outage.checked?.found;
   const down = outageDown(outage);

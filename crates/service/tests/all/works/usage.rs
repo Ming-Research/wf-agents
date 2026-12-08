@@ -237,3 +237,36 @@ async fn a_round_that_meets_the_usage_limit_says_the_accounts_changed() {
     }
     assert!(told.contains(&true), "{told:?}");
 }
+
+// A check that finds the account at its usage limit well ends that limit for the pages too: the account has no limit
+// any more, and whoever listens is told the accounts changed. Milliseconds of the paused clock, the scripted rounds: the
+// one test of the loop's wiring from a check's answer to the limits the pages read. Read before the next round of the
+// work fails with the limit again, which the script makes every round do.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_finds_the_account_well_ends_its_limit_for_the_pages() {
+    let mut trial = Trial::opened(
+        failing_as("usage_limit", Some(3_600_000)),
+        Some(Pings::default()),
+        Some(Arc::new(Looks::default())),
+    );
+    account(&mut trial, "first", AccountAct::Added);
+    account(&mut trial, "first", AccountAct::Taken);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    while trial.owners_call(work).is_none() {
+        assert!(trial.step().await.is_some(), "the plan calls the owner");
+    }
+    trial.let_go_on(work);
+    while !trial.service.driver().limits().contains_key("first") {
+        assert!(trial.step().await.is_some(), "the plan's round meets the limit");
+    }
+    let mut changes = trial.service.handle().changes();
+    while said(&trial, "first").is_none() {
+        assert!(trial.step().await.is_some(), "the check comes back");
+    }
+    assert!(
+        !trial.service.driver().limits().contains_key("first"),
+        "the check found the account well: its limit stands no more"
+    );
+    assert!(told_accounts(&mut changes), "the accounts changed");
+}

@@ -135,8 +135,10 @@ is, comes after those whose reset is, and accounts that reset together go in the
 each move once in `wf-agents wait`: from which account to which, why, and when the account it left resets, where that
 is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a
 usage limit says, since the owner may have reset it, does not move on from it before that check, and keeps using it
-until it reaches its limit again, after a restart too. The record of the limit lapses once a round under the account
-comes back.
+until it reaches its limit again, after a restart too. A check that finds an account able to run ends the usage limit
+that account met before the check, at once and for every work: every round begins, none goes first and none waits for
+it, and the Settings view and `wf-agents wait` say the limit no more. A limit otherwise lapses once a round under the
+account comes back.
 
 ## The engine's GitHub App
 

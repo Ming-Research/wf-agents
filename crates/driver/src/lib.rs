@@ -579,10 +579,14 @@ pub struct Driver {
     /// datum `fork_runs` gives each call's too; with none, a result is given whole.
     fork_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
-    /// where none was in use, with when the wait they were taken in began ([`Outage::since`]): a check speaks only of
+    /// where none was in use, with when the wait they were taken in began ([`Outage::began`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
-    /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `since`.
+    /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `began`.
     checked: BTreeMap<Option<String>, (Time, Checked)>,
+    /// When the latest check under each account found it well, kept apart from `checked`, whose entry a later check that
+    /// found it down replaces: a usage limit the account met before it stays ended, whatever a later check finds and
+    /// whichever account is in use.
+    well: BTreeMap<Option<String>, Time>,
     /// The latest look at the acts' host, while the acts' rounds wait for it: when, and whether it was reached.
     looked_at_host: Option<(Time, bool)>,
     /// When the driver was last told the time it asked for: a wake at or before it has been acted on. Lost in a stop,
@@ -1301,6 +1305,7 @@ impl Driver {
             tests_tool: tools.tests,
             fork_tool: tools.fork,
             checked: BTreeMap::new(),
+            well: BTreeMap::new(),
             looked_at_host: None,
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
@@ -2905,6 +2910,7 @@ impl Driver {
         // What a check found under this account before it was taken, as a candidate to move to or as the account in
         // use, is of the outside before: it is no check of the account taken, which is checked now.
         self.checked.remove(&Some(name.to_string()));
+        self.well.remove(&Some(name.to_string()));
         // The check under this account is asked for now: a time told at or after now, as in the same moment, would pass
         // it over as acted on.
         self.ticked = self.ticked.filter(|at| *at < now);
@@ -2998,7 +3004,15 @@ impl Driver {
 
     /// The usage limit of each account that stands, by the account's name, whether or not it is in use ([`outage`]).
     pub fn limits(&self) -> BTreeMap<String, Limit> {
-        outage::limits(self.rounds(), &self.answered)
+        outage::limits(self.rounds(), &self.answered, &self.well_checks())
+    }
+
+    /// When the latest check of the outside under each account found it well, by the account's name: a usage limit the
+    /// account met before it stands no more.
+    fn well_checks(&self) -> BTreeMap<String, Time> {
+        (self.well.iter())
+            .filter_map(|(account, at)| account.as_ref().map(|name| (name.clone(), *at)))
+            .collect()
     }
 
     /// The history of the rounds of every work on the flow of this name ([`history`]).
@@ -3219,11 +3233,11 @@ impl Driver {
     /// The wait of the service every work shares, if one stands, with what the outside said of it since it began.
     fn outage_of(&self, service: Service) -> Option<Outage> {
         let in_use = self.accounts.in_use();
-        let mut outage = outage::outage(service, self.rounds(), &self.answered, in_use)?;
+        let mut outage = outage::outage(service, self.rounds(), &self.answered, in_use, &self.well)?;
         match service {
             Service::Agents => {
                 outage.checked = (self.checked.get(&in_use.map(str::to_string)))
-                    .filter(|(of, _)| *of == outage.since)
+                    .filter(|(of, _)| *of == outage.began)
                     .map(|(_, checked)| checked.clone());
                 outage.switched = self.accounts.taken_at().filter(|at| *at >= outage.met);
                 // A limit older than the take of the account in use, even of the same account, is no basis for what its
@@ -3450,14 +3464,23 @@ impl Driver {
         let mut passed_over = false;
         let mut kept = false;
         if let Some(Check { under, began, found }) = check
-            && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
+            && let Some(outage) = outage::outage(
+                Service::Agents,
+                self.rounds(),
+                &self.answered,
+                under.as_deref(),
+                &BTreeMap::new(),
+            )
         {
             if began >= outage.met {
-                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.began);
                 // default: the first check under an account counts as one.
                 let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+                if found == Found::Well {
+                    self.well.insert(under.clone(), now);
+                }
                 self.checked
-                    .insert(under, (outage.since, Checked { taken, at: now, found }));
+                    .insert(under, (outage.began, Checked { taken, at: now, found }));
                 kept = true;
             } else {
                 passed_over = true;
@@ -3491,7 +3514,7 @@ impl Driver {
     /// Takes what a check under an account other than the one in use found, at the time the caller's clock gives, the
     /// check having been asked for to move to that account ([`Wake::candidate`]), and takes the account where the
     /// owner has let the engine move and the check found it well; gives what is to be done. The check is kept with the
-    /// `since` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
+    /// `began` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
     /// is one of the account in use, which the owner took while the check was under way: it was asked for to move to
     /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
     /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
@@ -3502,11 +3525,14 @@ impl Driver {
         if self.accounts.in_use() != Some(account)
             && let Some(outage) = self.agents_wait()
         {
-            let since = outage.since;
+            let since = outage.began;
             let key = Some(account.to_string());
             let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
             // default: the first check counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+            if found == Found::Well {
+                self.well.insert(key.clone(), now);
+            }
             self.checked.insert(key, (since, Checked { taken, at: now, found }));
         }
         let taken = match self.move_if_due(now) {

@@ -91,7 +91,7 @@ describe('the words of a round that failed and of the waits that follow', () => 
   it("says that the account now in use is checked first where the limit that holds the rounds is the account's before", () => {
     const words = outageWords(outage({ unchecked: true, mayMove: true }));
     expect(words).toMatch(
-      /^The account's usage limit was reached since [^.]*, under the account before the one now in use\. The engine checks the account now in use at once, and one round goes first once it is well\.$/,
+      /^The account's usage limit was reached since [^.]*, under the account before the one now in use\. The engine checks the account now in use at once, and every work goes on once it is well\.$/,
     );
     // It does not say the limit must reset, which is of the account left.
     expect(words).not.toContain('resets');
