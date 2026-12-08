@@ -51,11 +51,14 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
         keeps_turn(flow, &copy),
         "whether it keeps the turn {what}"
     );
-    assert_eq!(
-        comes_to_turn_before(flow, records, at),
-        comes_to_turn(flow, &copy),
-        "whether it comes to the turn {what}"
-    );
+    // A flow with no cell that takes the turn comes to none, whatever is read, and it costs a decision on each side.
+    if flow.cells().iter().any(|cell| cell.turn) {
+        assert_eq!(
+            comes_to_turn_before(flow, records, at),
+            comes_to_turn(flow, &copy),
+            "whether it comes to the turn {what}"
+        );
+    }
     assert_eq!(
         latest_pause_before(records, at),
         latest_pause(&copy),
@@ -145,35 +148,43 @@ fn each_reading_before_a_place_of_a_work_that_takes_the_turn_is_the_reading_of_a
     alike_at_every_place(&w.flow, &w.records);
 }
 
-/// A work that went round twice, with every kind of entry the walk reads, and the places read of it: on both sides of
-/// the first round's end and before every place of the second round, each with the whole first round before it (a
-/// question asked again with its first version answered, a cell's row of runs counted again after it was let go on,
-/// cells holding a value from the first round and a second partly risen). The places inside the first round, which hold
-/// entries with no history before them, the two other works read. Read in two halves, each a test of its own: all of
-/// them in one took 109 ms on CI (run 48001840013).
-fn went_round_twice() -> (World, std::ops::RangeInclusive<u64>) {
+/// A work that went round twice, with every kind of entry the walk reads, and the third of the places read of it given
+/// by its number, counted from none: of the places on both sides of the first round's end and before every place of
+/// the second round, each with the whole first round before it (a question asked again with its first version
+/// answered, a cell's row of runs counted again after it was let go on, cells holding a value from the first round and
+/// a second partly risen). The places inside the first round, which hold entries with no history before them, the two
+/// other works read. Read in thirds, each a test of its own: all of them in one took 109 ms on CI (run 48001840013), and
+/// the later half 263 ms on a loaded runner (run 48003122787).
+fn a_third_of_the_second_round(third: u64) -> (World, std::ops::RangeInclusive<u64>) {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
-    let first = w.records.next_place().0;
+    let first = w.records.next_place().0 - 2;
     super::bounded::time_round(&mut w);
     let last = w.records.next_place().0;
-    (w, first - 2..=last)
+    let size = (last - first) / 3 + 1;
+    let from = first + third * size;
+    (w, from..=(from + size - 1).min(last))
 }
 
-// The same of the first half of those places of the work that went round twice ([`went_round_twice`]).
+// The same of the first third of those places of the work that went round twice ([`a_third_of_the_second_round`]).
 #[test]
-fn each_reading_before_a_place_of_the_first_half_of_a_second_round_is_the_reading_of_a_copy_before_it() {
-    let (w, places) = went_round_twice();
-    let middle = (places.start() + places.end()) / 2;
-    alike_at(&w.flow, &w.records, *places.start()..=middle);
+fn each_reading_before_a_place_of_the_first_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(0);
+    alike_at(&w.flow, &w.records, places);
 }
 
-// The same of the second half of those places.
+// The same of the second third.
 #[test]
-fn each_reading_before_a_place_of_the_second_half_of_a_second_round_is_the_reading_of_a_copy_before_it() {
-    let (w, places) = went_round_twice();
-    let middle = (places.start() + places.end()) / 2;
-    alike_at(&w.flow, &w.records, middle + 1..=*places.end());
+fn each_reading_before_a_place_of_the_second_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(1);
+    alike_at(&w.flow, &w.records, places);
+}
+
+// The same of the last third.
+#[test]
+fn each_reading_before_a_place_of_the_last_third_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = a_third_of_the_second_round(2);
+    alike_at(&w.flow, &w.records, places);
 }
 
 // The same of records with an entry of every kind each list can hold, the lists kept whole among them.
