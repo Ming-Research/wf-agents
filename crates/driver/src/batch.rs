@@ -720,9 +720,9 @@ impl Driver {
             Ok(()) => self.happened_by_in_scope(now, asking, None, Event::Done { halt: call, result }),
             Err(fault) => Err(self.stop(Fault::Store(fault), false)),
         };
-        let ended = match done {
-            Ok(_) => self.store.commit_scope(),
-            Err(_) => self.store.roll_back_scope(),
+        let ended = match done.is_ok() {
+            true => self.store.commit_scope(),
+            false => self.store.roll_back_scope(),
         };
         match ended {
             Ok(()) => done,

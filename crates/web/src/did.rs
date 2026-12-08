@@ -1253,7 +1253,9 @@ mod tests {
         let outcomes = BTreeMap::from([(added, made(&[45])), (talked, made(&[])), (second, refused())]);
         let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &outcomes);
         let block = &part.blocks[0];
-        let batches: Vec<(u64, Option<bool>, Vec<(&str, Option<u64>)>)> = (block.batches.iter())
+        // Each batch by its call, whether it was made, and each act by its name with the item it reaches.
+        type Read<'a> = (u64, Option<bool>, Vec<(&'a str, Option<u64>)>);
+        let batches: Vec<Read<'_>> = (block.batches.iter())
             .map(|batch| {
                 let acts = batch.acts.iter().map(|act| (act.act.text.as_str(), act.item)).collect();
                 (batch.halt, batch.made, acts)

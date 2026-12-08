@@ -760,9 +760,8 @@ fn a_call_refused_before_its_batch_is_read_is_answered_and_kept_as_refused() {
     let (_, keeper) = root(&mut h);
     let calls = asks_many(&mut h, keeper, 2);
     h.act_batch(keeper, calls[0], "Nothing yet.", Vec::new());
-    let now = h.now();
     let words = "Nothing was done: one return holds one batch of `act`, and this is a second.".to_string();
-    (h.dm().refuse_batch_call(now, (keeper, calls[1]), words.clone())).expect("the call is answered");
+    h.refuse_batch_call(keeper, calls[1], &words);
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(kept.results.get(&calls[1]).map(|r| r.to_string()), Some(words));
     let refused = BatchOutcome {
