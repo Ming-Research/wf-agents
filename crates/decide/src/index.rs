@@ -125,6 +125,9 @@ pub(crate) struct Index {
     halts: SharedMap<HaltId, HaltAt>,
     /// Every question, by its name.
     questions: SharedMap<String, questions::Entries>,
+    /// The questions that stand with no answer to their latest version, by their names: one leaves once it is answered
+    /// or withdrawn, and one asked with no wait and never answered stays.
+    unanswered: SharedMap<String, ()>,
     /// The pauses and lettings on, by their positions, in the order of their places.
     pauses: SharedVec<usize>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
@@ -182,6 +185,7 @@ impl Copies for Index {
             blocks,
             halts,
             questions,
+            unanswered,
             pauses,
             own_letting_on: _,
             everything,
@@ -194,6 +198,7 @@ impl Copies for Index {
             + blocks.copies()
             + halts.copies()
             + questions.copies()
+            + unanswered.copies()
             + pauses.copies()
             + everything.copies()
             + marks.copies()
@@ -513,12 +518,16 @@ enum WriteAt {
 /// What the index keeps of one halt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct HaltAt {
-    /// Whether a halt of this name was made.
-    halted: bool,
+    /// The entry that made it, by its position, the first where two name it; none where no halt of this name was made.
+    made: Option<usize>,
     /// Its first result, by its position, where it has one.
     done: Option<usize>,
-    /// Whether a holding of a call made it the engine's wait.
-    waited: bool,
+    /// The holdings that made it the engine's wait, by their positions, in the order of the list: the calls held until
+    /// it has its result.
+    held_until: SharedVec<usize>,
+    /// The holdings of the call, by their positions, in the order of the list: each time the host could not carry it
+    /// out for now.
+    holdings: SharedVec<usize>,
 }
 
 impl Runs {
@@ -622,13 +631,14 @@ impl Index {
         let mut halts: BTreeMap<HaltId, HaltAt> = BTreeMap::new();
         for (i, c) in records.halted.tail_from(0).iter().enumerate() {
             did.entry(c.run).or_default().halts.push(i);
-            halts.entry(c.halt).or_default().halted = true;
+            halts.entry(c.halt).or_default().made.get_or_insert(i);
         }
         for (i, d) in records.done.tail_from(0).iter().enumerate() {
             halts.entry(d.halt).or_default().done.get_or_insert(i);
         }
-        for h in records.held.tail_from(0) {
-            halts.entry(h.wait).or_default().waited = true;
+        for (i, h) in records.held.tail_from(0).iter().enumerate() {
+            halts.entry(h.wait).or_default().held_until.push(i);
+            halts.entry(h.halt).or_default().holdings.push(i);
         }
         for (i, p) in records.put_in.tail_from(0).iter().enumerate() {
             did.entry(p.run).or_default().put_in.push(i);
@@ -727,6 +737,7 @@ impl Index {
             named(&mut index.cells, &id).let_go = places.into();
         }
         let mut asked: BTreeMap<String, questions::Entries> = BTreeMap::new();
+        let mut unanswered: BTreeMap<String, ()> = BTreeMap::new();
         for (name, question) in questions::entries(records) {
             let standing = question.standing(records);
             if standing.holds() {
@@ -734,9 +745,13 @@ impl Index {
                     .held
                     .push(question.latest);
             }
+            if standing.unanswered() {
+                unanswered.insert(name.to_owned(), ());
+            }
             asked.insert(name.to_owned(), question);
         }
         index.questions = asked.into();
+        index.unanswered = unanswered.into();
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
         pauses.sort_by_key(|&i| records.pauses.at(i).at);
         index.pauses = pauses.into();
@@ -942,6 +957,7 @@ impl PartialEq for Index {
             && self.blocks == other.blocks
             && self.halts == other.halts
             && self.questions == other.questions
+            && self.unanswered == other.unanswered
             && self.pauses == other.pauses
             && self.own_letting_on == other.own_letting_on
             && self.everything == other.everything
@@ -2059,7 +2075,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::ReturnedWithoutRound(*run));
         }
     }
-    let halted = |halt: &HaltId| index.halts.get(halt).is_some_and(|h| h.halted);
+    let halted = |halt: &HaltId| index.halts.get(halt).is_some_and(|h| h.made.is_some());
     let mut done = BTreeSet::new();
     for d in records.done.tail_from(0) {
         if !halted(&d.halt) {
@@ -2112,7 +2128,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
     for c in records.halted.tail_from(0) {
         // The engine's wait for a call held is made as the call is held, which is after the run that asked for it has
         // finished.
-        let waits = index.halts.get(&c.halt).is_some_and(|h| h.waited);
+        let waits = index.halts.get(&c.halt).is_some_and(|h| !h.held_until.is_empty());
         let run = &index.runs.runs[&c.run];
         let finish = run.finish.map(|i| records.finished.at(i).at);
         let ended = finish.into_iter().chain(run.abandoned).any(|at| at < c.at);
