@@ -181,6 +181,9 @@ fn created(id: u64) -> u64 {
     CLOCK_START + (id - 1000) * 1000
 }
 
+/// The repository the fake stands for, as the runners' listing names it.
+pub(crate) const REPOSITORY: &str = "acme/widgets";
+
 /// What the jobs of a run another request asked for come to, here: its tests cancelled.
 pub(crate) const ANOTHER_CALLS: &str = "cancelled by another call";
 
@@ -402,6 +405,7 @@ impl Fake {
     /// in GitHub's words.
     pub(crate) fn lists_runners(&self, repository: Layer, organisation: Option<Layer>) {
         self.kept().runners = Some(Runners {
+            named: REPOSITORY.to_string(),
             repository,
             organisation,
         });
@@ -1215,6 +1219,7 @@ impl Api for Fake {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         self.kept().runners.clone().unwrap_or(Runners {
+            named: REPOSITORY.to_string(),
             repository: Ok(Vec::new()),
             organisation: None,
         })

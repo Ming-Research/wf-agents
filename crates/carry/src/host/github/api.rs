@@ -235,6 +235,9 @@ pub type Layer = Result<Vec<Runner>, String>;
 /// The runners a repository's workflows may run on, as each layer they are registered at lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runners {
+    /// The full name of the repository, `owner/name`, which the repository's layer is of and whose owner is the
+    /// organisation's name.
+    pub named: String,
     /// The runners registered for the repository itself.
     pub repository: Layer,
     /// The runners registered for the organisation that owns the repository; none where its owner is no organisation.

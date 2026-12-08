@@ -165,7 +165,12 @@ no_halt = "the work has no halt {halt}"
 # measurements it is not run for on the machine, and `{failed}` each failed job said by `fault_failure`, joined by `; `,
 # which has `{work}`, `{measure}`, `{commit}` and `{run}`; `load_runners` where the engine listed
 # the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and `load_runners_unlisted` where
-# it has listed none. `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
+# it has listed none; `load_runners_unread` where it listed them and could not read every list, the same counts, each
+# at least that many, with `{why}`, the lists not read, and `load_runners_uncounted` where it could count none, with
+# `{ago}` and `{why}`; each list not read is said by `load_layer_repository` or `load_layer_organisation`, `{name}` the
+# repository or the organisation and `{why}` GitHub's words; `runners_title` (`{machine}`) and `runners_text`
+# (`{machine}`, `{why}` the lists not read, joined by `; `) where a machine's runners could not all be read.
+# `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
 # (`{figures}`, each said by `queue_cause_fast` for the fast jobs of a project, with `{project}`, `{took}`,
 # `{requests}`, `{median}` and the three states `{took_state}`, `{requests_state}` and `{median_state}`, or by
 # `queue_cause_other` for `{what}` (`queue_what_full`, `queue_what_held`), `{took}` and `{took_state}`; a state is said
@@ -207,6 +212,12 @@ fault_text = "On the machine {machine}, the job {job} of the workflow {workflow}
 fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
+load_runners_unread = "Its runners, as the engine listed them {ago} ago, though not every list could be read: at least {busy} of at least {online} online ones were busy. Not read: {why}."
+load_runners_uncounted = "The engine tried to list its runners {ago} ago and could count none of them, so it cannot say how many are busy. Not read: {why}."
+load_layer_repository = "the runners of the repository {name}, which GitHub's table of permissions says an App lists with the repository permission Administration (read) (GitHub said: {why})"
+load_layer_organisation = "the runners of the organisation {name}, which GitHub's table of permissions says an App lists with the organisation permission Self-hosted runners (read) (GitHub said: {why})"
+runners_title = "The engine cannot read all the runners of the machine {machine}"
+runners_text = "The engine could not read all the lists of the machine's runners. Not read: {why}. It counts the runners of the lists it can read as at least that many, and takes no machine whose idle runners it cannot count as having an idle one, so a fast request goes to the next machine its workflow may run on, where there is one. Where GitHub's words say the engine's App is refused, give the App that permission on GitHub and approve it again for the installation, or take this observation in to go without it: it is said again only for a list that is not named here."
 requests_title = "The fast checks of {project} are slow on the machine {machine}"
 requests_request = "The fast request {asking} of the work {work} ran {ran} after it waited {queued} for a runner. That is past the line of {line} that the run times of the project's earlier requests draw; their median is {median}. Its jobs, the longest first:\n{jobs}"
 requests_job = "- {name}: {took}"

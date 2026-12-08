@@ -472,3 +472,63 @@ fn a_file_before_the_kind_requests_of_a_machines_load_is_migrated_and_then_keeps
     load(&file, 4, "requests").expect("the kind `requests` is a kind of load");
     assert!(load(&file, 5, "other").is_err(), "a kind that is none is refused");
 }
+
+// Reference: the migration's own words (db/migrations/202612080300-keep-the-lists-of-a-machines-runners-an-observation-said-could-not-be-read.sql):
+// a file made before it holds the observations of a machine's load as they were and has no table of the lists of runners
+// an observation said could not be read; opened, each load reads as it was, and the file has the table a new file has,
+// which keeps the kind and the name of a list and refuses a kind that is none. Fails where the migration loses a row of
+// the loads, leaves the file otherwise than a new file's, or lets a list of a kind that is none be kept.
+#[test]
+fn a_file_before_the_lists_of_runners_not_read_is_migrated_and_then_keeps_them() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612080300", &d.work);
+    assert_eq!(done(&old.path), done_before("202612080300"));
+    let observation = |file: &rusqlite::Connection, number: u32| {
+        file.execute(
+            &format!(
+                "INSERT OR IGNORE INTO observations (number, text, project, reported_by, added_at, title) \
+                 VALUES ({number}, 'text', 'one', 'one', 1, 'title')"
+            ),
+            [],
+        )
+        .expect("an observation");
+    };
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        observation(&file, 1);
+        file.execute(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', 'queue', 1)",
+            [],
+        )
+        .expect("a load kept before");
+        assert!(
+            file.execute("SELECT 1 FROM reported_runner_layers", []).is_err(),
+            "the file before the migration has no such table"
+        );
+    }
+    drop(old.open());
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    let loads: String = file
+        .query_row(
+            "SELECT group_concat(machine || ' ' || kind || ' ' || observation, ', ') FROM reported_loads",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the loads are read");
+    assert_eq!(loads, "14900k queue 1");
+    observation(&file, 2);
+    let layer = |kind: &str| {
+        file.execute(
+            &format!(
+                "INSERT INTO reported_runner_layers (machine, layer, name, observation) \
+                 VALUES ('14900k', '{kind}', 'acme', 2)"
+            ),
+            [],
+        )
+    };
+    layer("organisation").expect("a list of the organisation's runners is kept");
+    assert!(layer("other").is_err(), "a kind of list that is none is refused");
+}

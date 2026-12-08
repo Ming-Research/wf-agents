@@ -73,7 +73,8 @@ main = "main"
 # # started is not cancelled, and its wait counts in the time it may take (`too_long`) until a runner is online again.
 # # GitHub's own machines count as online. To ask, the App
 # # needs to read the runners where they are registered: Administration read on the repository, or Self-hosted runners
-# # read on the organisation that owns it; one of them is enough.
+# # read on the organisation that owns it; one of them is enough where the runners are registered there. A list the App
+# # may not read adds no runner to the count, and the engine says it once in an observation (docs/installing.md).
 # start_minutes = 10
 # # The gh command line, or a path to it.
 # gh = "gh"

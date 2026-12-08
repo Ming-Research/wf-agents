@@ -68,9 +68,11 @@ A measurement on a machine the installation names engine-only closes it and wait
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
-The engine places a run on a declared machine: the work's build machine, never GitHub's own, if idle, else the first declared with an idle runner, else the build's; no measurement where a step fails.
+The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
+- replaced: A machine whose runners could not be listed was taken as having an idle runner, was on main; the owner changed it, because 14900K, whose runners could not be listed, stayed picked: all of the latest 200 fast requests of 12-07 went to it and none to github, 143 as build_here.
+- rejected: an agent proposed giving the App the repository permission Administration (read), to read the repository's list of runners; the owner rejected it, because it widens the App to a repository's administration settings and needs the installation approved again.
 
 ### decision the-engine-reads-the-nightly-workflows-of-a-project
 The engine reads the latest runs on main of each `[ci.nightly]` workflow its declaration names, as it starts and hourly, one request each, and runs none; they are kept in the installation's records.
@@ -105,6 +107,10 @@ The engine says once, in an observation, a step of a job that failed on a machin
 - rejected: an agent proposed saying it once and running the measurements as before, with a line in the failed result; the owner rejected it, because every request would still run in vain for seconds to minutes and each work would still ask the owner once.
 - rejected: an agent proposed checking, as the engine starts, the tools the project declares by a probe job on each measurement machine; the owner rejected it, because the list and the prepare step would be kept twice and drift, it finds only what the list holds, and each start sends one more job.
 - rejected: an agent proposed telling a fault by the measurement's name, the same measurement failing at the same step for two works; the owner rejected it, because one machine fault would be said once for each name and each would need two works to fail first, so the records may reach none.
+
+### decision a-runner-list-that-cannot-be-read-is-said-once-and-counts-no-idle-runner
+The engine counts a machine's idle runners from the lists it can read, takes none uncounted as idle, and says a list it cannot read once, and again after it is taken in only for a list not named.
+- rejected: an agent proposed only adding the reason to the queue, hold and beside observations, with no observation of its own; the owner rejected it, because runs go to github and no longer queue, so those observations would seldom appear and the fault would be unseen again.
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
 On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.

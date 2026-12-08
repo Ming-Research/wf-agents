@@ -180,7 +180,8 @@ async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after
 }
 
 // Where no layer lists an online runner and one could not be read, the engine cannot tell that none is online: the run is
-// cancelled, and its words say so, with GitHub's own, and do not say that none is.
+// cancelled, and its words say so, with GitHub's own and whose list each is (the repository's by its full name, the
+// organisation's by its name), and do not say that none is.
 #[tokio::test]
 async fn a_run_is_cancelled_saying_it_could_not_be_told_where_the_runners_cannot_be_read() {
     let hub = on_14900k(Hub::new());
@@ -190,8 +191,12 @@ async fn a_run_is_cancelled_saying_it_could_not_be_told_where_the_runners_cannot
     let (why, ()) = tokio::join!(asking(&hub), stopped_once_asked(&hub, 1));
     tokio::time::resume();
     let why = why.expect_err("not run");
+    assert!(why.starts_with("RUN-RUNNER-UNKNOWN fast.yml "), "{why}");
     assert!(
-        why.contains(" 14900k (HTTP 403: Resource not accessible") && why.starts_with("RUN-RUNNER-UNKNOWN fast.yml "),
+        why.contains(
+            " 14900k (the runners of the repository acme/widgets: HTTP 403: Resource not accessible by personal access token; \
+             the runners of the organisation acme: HTTP 403: Resource not accessible"
+        ),
         "{why}"
     );
     assert_eq!(cancelled(&hub), [1000]);

@@ -48,6 +48,32 @@ pub struct MachineFaultKey {
     pub step: String,
 }
 
+/// Which of the two lists of a repository's runners a list is: the repository's own, or its organisation's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LayerKind {
+    Repository,
+    Organisation,
+}
+
+impl LayerKind {
+    /// Its name as the table `reported_runner_layers` keeps it.
+    fn name(self) -> &'static str {
+        match self {
+            LayerKind::Repository => "repository",
+            LayerKind::Organisation => "organisation",
+        }
+    }
+}
+
+/// A list of runners the engine could not read, as the engine said it in an observation: which list it is and of whom,
+/// the repository's full name or the organisation's name. What is said of one is said once while its latest observation
+/// is not handled, and once it is handled again only for a list that observation did not name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RunnerLayer {
+    pub kind: LayerKind,
+    pub name: String,
+}
+
 /// An observation, as the owner's page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observation {
@@ -286,11 +312,13 @@ struct Row {
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
 /// `number`: it was added for a work, it says that a step became slower, it says that a CI machine's load went past
-/// the line of its own history, it says that a step of a job failed on a machine for several works, or it says that a
-/// declaration of main cannot be used (the last four name no work).
+/// the line of its own history, it says that a step of a job failed on a machine for several works, it says that a
+/// declaration of main cannot be used, or it says that lists of a machine's runners could not be read (the last five
+/// name no work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
      OR number IN (SELECT observation FROM reported_loads) \
      OR number IN (SELECT observation FROM reported_machine_faults) \
+     OR number IN (SELECT observation FROM reported_runner_layers) \
      OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
 
 impl Observations {
@@ -414,6 +442,7 @@ impl Observations {
              WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps)
                  OR o.number IN (SELECT observation FROM reported_loads)
                  OR o.number IN (SELECT observation FROM reported_machine_faults)
+                 OR o.number IN (SELECT observation FROM reported_runner_layers)
                  OR o.number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))
              ORDER BY o.number DESC",
         )?;
@@ -819,6 +848,77 @@ impl Observations {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![key.machine, key.workflow, key.job, key.step, number],
         )?;
+        tx.commit()?;
+        Ok(Some(number))
+    }
+
+    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction, which
+    /// lists, unless the latest observation kept for this machine is not handled yet, or is handled and every list in
+    /// `layers` is among those it named: the engine says it once while whoever plans the work has not taken it in, and
+    /// again only for a list that observation did not name, so that a list that is never to be read, which is a choice
+    /// of the installation's, is not said again once it was taken in. A list is told by its kind and name, never by the
+    /// words of the observation. Gives the observation's number, or none where nothing was added.
+    pub(crate) fn insert_unread_runners(
+        db: &mut Connection,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let latest: Option<u64> = tx
+            .query_row(
+                "SELECT MAX(observation) FROM reported_runner_layers WHERE machine = ?1",
+                params![machine],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(latest) = latest {
+            if !is_handled(&tx, latest)? {
+                return Ok(None);
+            }
+            let mut named = tx.prepare("SELECT layer, name FROM reported_runner_layers WHERE observation = ?1")?;
+            let named: BTreeSet<(String, String)> = named
+                .query_map(params![latest], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            if layers
+                .iter()
+                .all(|layer| named.contains(&(layer.kind.name().to_string(), layer.name.clone())))
+            {
+                return Ok(None);
+            }
+        }
+        tx.execute(
+            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.text,
+                new.project,
+                new.reported_by,
+                at.0,
+                new.title,
+                new.engine_work.map(|work| work.0)
+            ],
+        )?;
+        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
+            table: "observations",
+            message: e.to_string(),
+        })?;
+        let tags: BTreeSet<&String> = new.tags.iter().collect();
+        for tag in tags {
+            tx.execute(
+                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
+                params![number, tag],
+            )?;
+        }
+        let layers: BTreeSet<(&str, &String)> = layers.iter().map(|layer| (layer.kind.name(), &layer.name)).collect();
+        for (kind, name) in layers {
+            tx.execute(
+                "INSERT INTO reported_runner_layers (machine, layer, name, observation) VALUES (?1, ?2, ?3, ?4)",
+                params![machine, kind, name, number],
+            )?;
+        }
         tx.commit()?;
         Ok(Some(number))
     }

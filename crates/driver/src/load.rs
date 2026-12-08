@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow::agents::{ObservedWords, fill};
-use store::{MachineHold, WorkNumber};
+use store::{MachineHold, RunnerLayer, WorkNumber};
 use work::Time;
 use work::timed::Reading;
 
@@ -30,12 +30,25 @@ use crate::history::{HISTORY_SAMPLES, line};
 /// than a look in half a minute.
 pub const JUDGED_EVERY: u64 = 30_000;
 
+/// A list of a repository's runners that GitHub did not give: which list it is, of which repository or organisation,
+/// and GitHub's own words for why.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unread {
+    pub layer: RunnerLayer,
+    pub why: String,
+}
+
 /// How many of a machine's runners the engine listed were online and how many of those were busy, as GitHub's list said
-/// it, of the runners that carry the machine's label.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// it, of the runners that carry the machine's label, and the lists that could not be read: where there are any, the
+/// counts are of the lists read, so each is at least that many.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunnersSeen {
+    /// The repository, by its full name, whose project listed them: one machine is listed by every project that shares
+    /// it, and what each said stands apart from what another said.
+    pub source: String,
     pub online: usize,
     pub busy: usize,
+    pub unread: Vec<Unread>,
 }
 
 /// What a wait says of a machine, at the moment it says it.
@@ -72,13 +85,14 @@ struct Stretch {
     unseen: bool,
 }
 
-/// What the engine keeps in memory of the machines: when each was last judged, what its runners last said, whose
+/// What the engine keeps in memory of the machines: when each was last judged, what its runners last said to each project, whose
 /// measurement holds each, the stretch of holding under way, and the turns measurements asked for before. What the
 /// outside says at a moment, lost in a stop, and no record decides anything of it but the turns kept ([`MachineHold`]),
 /// which the history of the stretches is worked out from.
 #[derive(Debug, Default)]
 pub struct Loads {
-    runners: BTreeMap<String, (Time, RunnersSeen)>,
+    /// What each project's listing of the runners of each machine last said, by the machine and the project's repository.
+    runners: BTreeMap<(String, String), (Time, RunnersSeen)>,
     holders: BTreeMap<(String, WorkNumber), (Time, String)>,
     /// The runs of a work that wait in a machine's gate behind a measurement.
     behind: BTreeSet<(String, WorkNumber)>,
@@ -105,7 +119,8 @@ impl Loads {
         match seen {
             Seen::Beat => {}
             Seen::Runners(runners) => {
-                self.runners.insert(machine.to_string(), (now, runners));
+                self.runners
+                    .insert((machine.to_string(), runners.source.clone()), (now, runners));
             }
             Seen::Holds(Some(name)) => {
                 self.holders.insert((machine.to_string(), work), (now, name));
@@ -242,9 +257,44 @@ impl Loads {
         by_hour
     }
 
-    /// What its runners last said, and when.
+    /// What its runners last said, and when: the counts of the latest listing, of whichever project made it, and the
+    /// lists not read in the latest listing of each project, each once.
     pub fn runners_of(&self, machine: &str) -> Option<(Time, RunnersSeen)> {
-        self.runners.get(machine).copied()
+        let (at, latest) = (self.runners.iter())
+            .filter(|((on, _), _)| on == machine)
+            .map(|(_, listed)| listed)
+            .max_by_key(|(at, _)| *at)?;
+        Some((
+            *at,
+            RunnersSeen {
+                unread: self.unread_of(machine),
+                ..latest.clone()
+            },
+        ))
+    }
+
+    /// The lists of the machine's runners that the latest listing of each project could not read, each once, in order.
+    pub fn unread_of(&self, machine: &str) -> Vec<Unread> {
+        let unread: BTreeSet<&Unread> = (self.runners.iter())
+            .filter(|((on, _), _)| on == machine)
+            .flat_map(|(_, (_, seen))| seen.unread.iter())
+            .collect();
+        let mut once: Vec<Unread> = Vec::new();
+        for unread in unread {
+            if !once.iter().any(|kept| kept.layer == unread.layer) {
+                once.push(unread.clone());
+            }
+        }
+        once
+    }
+
+    /// The machines whose runners the latest listing of a project could not read in full.
+    pub fn unread_machines(&self) -> Vec<String> {
+        let machines: BTreeSet<&str> = (self.runners.iter())
+            .filter(|(_, (_, seen))| !seen.unread.is_empty())
+            .map(|((machine, _), _)| machine.as_str())
+            .collect();
+        machines.into_iter().map(str::to_string).collect()
     }
 
     /// Whether the machine is to be judged at this time: it was not judged in the last [`JUDGED_EVERY`] milliseconds.
@@ -362,20 +412,55 @@ fn works_of(works: impl IntoIterator<Item = WorkNumber>) -> String {
     }
 }
 
+/// The lists of runners that could not be read, as words: each with its repository or organisation, the permission
+/// GitHub's table asks of an App to list it, and GitHub's words for why it was not given.
+pub fn unread_said(words: &ObservedWords, unread: &[Unread]) -> String {
+    let said: Vec<String> = (unread.iter())
+        .map(|unread| {
+            let text = match unread.layer.kind {
+                store::LayerKind::Repository => &words.load_layer_repository,
+                store::LayerKind::Organisation => &words.load_layer_organisation,
+            };
+            fill(
+                text,
+                &[("name", unread.layer.name.as_str()), ("why", unread.why.as_str())],
+            )
+        })
+        .collect();
+    said.join("; ")
+}
+
 /// What the engine last heard of the machine's runners, as words: how many of those online were busy and how long ago it
-/// listed them, or that it listed none, so that an unlisted set is never taken for runners that are idle.
+/// listed them, with the lists it could not read and why, where there are any, so that each count is said to be at
+/// least that; or that it listed none, so that an unlisted set is never taken for runners that are idle.
 pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, RunnersSeen)>) -> String {
-    match seen {
-        Some((at, runners)) => fill(
-            &words.load_runners,
-            &[
-                ("busy", runners.busy.to_string().as_str()),
-                ("online", runners.online.to_string().as_str()),
-                ("ago", span(now.0.saturating_sub(at.0)).as_str()),
-            ],
-        ),
-        None => words.load_runners_unlisted.clone(),
+    let Some((at, runners)) = seen else {
+        return words.load_runners_unlisted.clone();
+    };
+    let ago = span(now.0.saturating_sub(at.0));
+    let counts = [
+        ("busy", runners.busy.to_string()),
+        ("online", runners.online.to_string()),
+        ("ago", ago.clone()),
+    ];
+    let counts: Vec<(&str, &str)> = counts.iter().map(|(key, value)| (*key, value.as_str())).collect();
+    if runners.unread.is_empty() {
+        return fill(&words.load_runners, &counts);
     }
+    let why = unread_said(words, &runners.unread);
+    let slots: Vec<(&str, &str)> = counts.iter().copied().chain([("why", why.as_str())]).collect();
+    match runners.online {
+        0 => fill(&words.load_runners_uncounted, &slots),
+        _ => fill(&words.load_runners_unread, &slots),
+    }
+}
+
+/// What the engine says to the architect of a machine whose runners it could not all read, as the title and the text of
+/// an observation, in the words of the flow: the lists it could not read, each with GitHub's words for why.
+pub fn say_runners(words: &ObservedWords, machine: &str, unread: &[Unread]) -> (String, String) {
+    let why = unread_said(words, unread);
+    let slots = [("machine", machine), ("why", why.as_str())];
+    (fill(&words.runners_title, &slots), fill(&words.runners_text, &slots))
 }
 
 /// Runs that waited for a runner of a machine longer than the machine's worst waits of earlier hours.
@@ -555,7 +640,34 @@ mod tests {
                 .to_string(),
             load_runners: "{busy} of {online} busy {ago} ago".to_string(),
             load_runners_unlisted: "runners not listed".to_string(),
+            load_runners_unread: "at least {busy} of at least {online} busy {ago} ago; not read: {why}".to_string(),
+            load_runners_uncounted: "none counted {ago} ago; not read: {why}".to_string(),
+            load_layer_repository: "repository {name} ({why})".to_string(),
+            load_layer_organisation: "organisation {name} ({why})".to_string(),
+            runners_title: "Runners of {machine}".to_string(),
+            runners_text: "Not read: {why}.".to_string(),
             ..ObservedWords::default()
+        }
+    }
+
+    /// What a project's listing of the runners said.
+    fn counted(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+        RunnersSeen {
+            source: source.to_string(),
+            online,
+            busy,
+            unread,
+        }
+    }
+
+    /// A list of runners that GitHub did not give, of the repository or of the organisation.
+    fn not_read(kind: store::LayerKind, name: &str, why: &str) -> Unread {
+        Unread {
+            layer: RunnerLayer {
+                kind,
+                name: name.to_string(),
+            },
+            why: why.to_string(),
         }
     }
 
@@ -833,8 +945,8 @@ mod tests {
             text,
             "2 runs (W12, W15) wait; W12 14 min past 5 min. runners not listed"
         );
-        let seen = Some((Time(940_000), RunnersSeen { online: 8, busy: 8 }));
-        let (_, text) = say_queue(&words(), Time(1_000_000), seen, &queue).expect("a run waits");
+        let seen = Some((Time(940_000), counted("acme/widgets", 8, 8, Vec::new())));
+        let (_, text) = say_queue(&words(), Time(1_000_000), seen.clone(), &queue).expect("a run waits");
         // No run waits: nothing is said, and no run of no work is named.
         let none = Queue {
             waiting: Vec::new(),
@@ -842,6 +954,120 @@ mod tests {
         };
         assert_eq!(say_queue(&words(), Time(1_000_000), seen, &none), None);
         assert!(text.ends_with("8 of 8 busy 60 s ago"), "{text}");
+    }
+
+    // What the engine last heard of the runners is said with the lists that could not be read: a count of the lists read is
+    // said as at least that many, with each list not read, whose it is and GitHub's words, and a listing that counted
+    // none says so and not that none are busy. Fails where a count of part of the lists is said as the machine's, or
+    // where a list not read is left out.
+    #[test]
+    fn the_words_of_the_runners_say_a_count_of_part_of_the_lists_as_at_least_and_the_lists_not_read() {
+        use store::LayerKind::{Organisation, Repository};
+        let at = |seen: RunnersSeen| Some((Time(940_000), seen));
+        let now = Time(1_000_000);
+        let partial = counted(
+            "acme/widgets",
+            3,
+            1,
+            vec![
+                not_read(Repository, "acme/widgets", "HTTP 403"),
+                not_read(Organisation, "acme", "HTTP 404"),
+            ],
+        );
+        assert_eq!(
+            runners_said(&words(), now, at(partial)),
+            "at least 1 of at least 3 busy 60 s ago; not read: repository acme/widgets (HTTP 403); organisation acme (HTTP 404)"
+        );
+        let none = counted(
+            "acme/widgets",
+            0,
+            0,
+            vec![not_read(Repository, "acme/widgets", "HTTP 403")],
+        );
+        assert_eq!(
+            runners_said(&words(), now, at(none)),
+            "none counted 60 s ago; not read: repository acme/widgets (HTTP 403)"
+        );
+        // Every list read says the count as it was said.
+        assert_eq!(
+            runners_said(&words(), now, at(counted("acme/widgets", 4, 2, Vec::new()))),
+            "2 of 4 busy 60 s ago"
+        );
+        let (title, text) = say_runners(&words(), "14900k", &[not_read(Organisation, "acme", "HTTP 404")]);
+        assert_eq!(
+            (title.as_str(), text.as_str()),
+            ("Runners of 14900k", "Not read: organisation acme (HTTP 404).")
+        );
+    }
+
+    // Two projects that share a machine each list its runners: what one said stands beside what the other said, and the
+    // lists not read are those of the latest listing of each project, so that a project that reads a list well clears it
+    // and one that does not leaves it. Fails where the later listing replaces the earlier one of another project, where a
+    // list read well later is still said not read, or where the same list of two projects is said twice.
+    #[test]
+    fn the_listings_of_two_projects_of_one_machine_stand_beside_each_other() {
+        use store::LayerKind::{Organisation, Repository};
+        let mut loads = Loads::default();
+        let work = WorkNumber(1);
+        let widgets = vec![
+            not_read(Repository, "acme/widgets", "HTTP 403"),
+            not_read(Organisation, "acme", "HTTP 404"),
+        ];
+        loads.seen(
+            Time(1),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/widgets", 1, 0, widgets.clone())),
+        );
+        let other = vec![
+            not_read(Repository, "acme/other", "HTTP 403"),
+            not_read(Organisation, "acme", "HTTP 404"),
+        ];
+        loads.seen(
+            Time(2),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/other", 3, 1, other)),
+        );
+        let (at, seen) = loads.runners_of("14900k").expect("listed");
+        assert_eq!(
+            (at, seen.source.as_str(), seen.online, seen.busy),
+            (Time(2), "acme/other", 3, 1)
+        );
+        let names: Vec<(store::LayerKind, &str)> = (seen.unread.iter())
+            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (Repository, "acme/other"),
+                (Repository, "acme/widgets"),
+                (Organisation, "acme")
+            ],
+            "each list of each project once, the organisation's one list of both"
+        );
+        assert_eq!(loads.unread_machines(), ["14900k"]);
+        // The other project reads its lists well: only what the first project could not read stands.
+        loads.seen(
+            Time(3),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/other", 3, 1, Vec::new())),
+        );
+        assert_eq!(loads.unread_of("14900k"), {
+            let mut left = widgets.clone();
+            left.sort();
+            left
+        });
+        loads.seen(
+            Time(4),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/widgets", 1, 0, Vec::new())),
+        );
+        assert_eq!(loads.unread_of("14900k"), []);
+        assert!(loads.unread_machines().is_empty());
+        assert_eq!(loads.runners_of("elsewhere"), None);
     }
 
     // The threshold a call of `run_tests` is given for a machine is where a wait is past the line of the machine's worst

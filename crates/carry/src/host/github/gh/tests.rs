@@ -1511,6 +1511,7 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_runners(dir.path(), "Organization", &none_listed(), &listed_runners());
     let runners = gh.runners().await;
+    assert_eq!(runners.named, "o/r", "the listing says the repository it is of");
     assert_eq!(runners.repository, Ok(Vec::new()));
     let busy = Runner {
         name: "a".to_string(),

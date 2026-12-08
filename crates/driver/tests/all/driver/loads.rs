@@ -7,9 +7,9 @@
 //! started was created, as the history's waits are, and past the line only by more than the 1 s of GitHub's stamps) and
 //! from the definition of each term, never from the code's own output.
 
-use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
+use driver::load::{JUDGED_EVERY, RunnersSeen, Seen, Unread};
 use driver::{Along, Queued, Under};
-use store::{HoldEnd, MachineHold, ObservationChange, Observations, Storage};
+use store::{HoldEnd, LayerKind, MachineHold, ObservationChange, Observations, RunnerLayer, Storage};
 use work::timed::{Job, Picked, Reading, Source};
 
 use super::test_times::{ENGINE, observed_works, reading, timed};
@@ -52,6 +52,39 @@ fn run_of(asking: &str, waits: &[u64], others: usize, from_hour: u64) -> Reading
     Reading {
         jobs,
         ..reading(asking)
+    }
+}
+
+/// What a project's listing of the machine's runners said: how many of the lists read were online and busy, and the lists
+/// it could not read.
+fn listing(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+    RunnersSeen {
+        source: source.to_string(),
+        online,
+        busy,
+        unread,
+    }
+}
+
+/// A list of the repository's runners that GitHub refused.
+fn repository_refused(name: &str) -> Unread {
+    Unread {
+        layer: RunnerLayer {
+            kind: LayerKind::Repository,
+            name: name.to_string(),
+        },
+        why: "HTTP 403: Resource not accessible by integration".to_string(),
+    }
+}
+
+/// A list of the organisation's runners that GitHub refused.
+fn organisation_refused(name: &str) -> Unread {
+    Unread {
+        layer: RunnerLayer {
+            kind: LayerKind::Organisation,
+            name: name.to_string(),
+        },
+        why: "HTTP 404: Not Found".to_string(),
     }
 }
 
@@ -137,7 +170,7 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     assert_eq!(h.dm().machine_seen(soon, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     // 60 s is past the line, and the engine has listed the runners: all 8 online are busy.
     let past = Time(began.0 + 60_000);
-    let runners = RunnersSeen { online: 8, busy: 8 };
+    let runners = listing("acme/widgets", 8, 8, Vec::new());
     assert_eq!(
         h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Runners(runners)),
         Ok(1)
@@ -893,4 +926,116 @@ fn a_queue_in_an_ordinary_hour_says_the_full_jobs_within_their_line() {
         text.contains("the jobs of the full workflows took 10 s (within the line of its earlier hours)"),
         "{text}"
     );
+}
+
+// A machine whose runners a listing could not read in full is said in an observation of the engine's own project that
+// `wait` lists, whether or not a run waits for it: once while it is not handled, not again once it is handled while the
+// lists not read are those it named, again for a list that observation did not name (the organisation's, whose name is
+// the front of the repository's full name), and not at all where every list is read. The observation names each list not
+// read and holds GitHub's words, and the permission GitHub's table asks for it. Fails where a listing read in full is
+// said, where the same list is said twice while it stands, where a handled observation is followed by another for the
+// same list, where a new list is not said because its name is part of the one said, or where a list is said with no name
+// or without GitHub's words.
+#[test]
+fn a_machine_whose_runners_cannot_all_be_read_is_said_once_and_again_only_for_a_list_not_said() {
+    let (mut h, a, _) = two_works();
+    let t0 = h.now();
+    let at = |after: u64| Time(t0.0 + after * JUDGED_EVERY + 1);
+    let seen = |h: &mut H, when: Time, unread: Vec<Unread>| {
+        let listed = listing("acme/widgets", 2, 1, unread);
+        h.dm().machine_seen(when, ENGINE, a, MACHINE, Seen::Runners(listed))
+    };
+    // Every list read: nothing is said.
+    assert_eq!(seen(&mut h, at(0), Vec::new()), Ok(0));
+    assert_eq!(said(&h), []);
+    // The repository's list refused: said, with its name, GitHub's words and the permission asked for it.
+    assert_eq!(seen(&mut h, at(1), vec![repository_refused("acme/widgets")]), Ok(1));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].project.as_deref(), Some(ENGINE));
+    assert_eq!(kept[0].engine_work, None);
+    assert!(
+        kept[0].title.as_deref().is_some_and(|t| t.contains(MACHINE)),
+        "{:?}",
+        kept[0].title
+    );
+    for part in [
+        "the repository acme/widgets",
+        "HTTP 403: Resource not accessible by integration",
+        "Administration",
+    ] {
+        assert!(kept[0].text.contains(part), "{part} is not in {}", kept[0].text);
+    }
+    assert_eq!(
+        observed_works(&h),
+        [None],
+        "`wait` lists it, with no work of its own to name"
+    );
+    // Said again while it stands, the list is not said again.
+    assert_eq!(seen(&mut h, at(2), vec![repository_refused("acme/widgets")]), Ok(0));
+    assert_eq!(said(&h).len(), 1);
+    // Handled, the same list is not said again: the installation may live without it.
+    handle(&mut h, kept[0].number);
+    assert_eq!(seen(&mut h, at(3), vec![repository_refused("acme/widgets")]), Ok(0));
+    assert_eq!(said(&h), []);
+    // The organisation's list is another list, though its name is the front of the repository's: it is said, with the
+    // repository's list, which is not read still.
+    assert_eq!(
+        seen(
+            &mut h,
+            at(4),
+            vec![repository_refused("acme/widgets"), organisation_refused("acme")]
+        ),
+        Ok(1)
+    );
+    let texts = said(&h);
+    assert_eq!(texts.len(), 1);
+    for part in [
+        "the organisation acme",
+        "HTTP 404: Not Found",
+        "the repository acme/widgets",
+    ] {
+        assert!(texts[0].1.contains(part), "{part} is not in {}", texts[0].1);
+    }
+    // Every list read again: nothing more is said.
+    assert_eq!(seen(&mut h, at(5), Vec::new()), Ok(0));
+    assert_eq!(said(&h).len(), 1);
+}
+
+// A queue's observation says the count of the lists that were read as at least that many, with the list that was not
+// read, whose it is and GitHub's words, in place of a count that says nothing of what is missing. The line is drawn from
+// the 20 waits of the first test of this file. Fails where the count is said as the machine's whole, or where the list
+// not read is left out of the queue's text.
+#[test]
+fn a_queue_says_the_count_of_the_lists_read_as_at_least_with_the_list_that_could_not_be_read() {
+    let (mut h, a, _) = two_works();
+    let waits: Vec<u64> = (1..=20).map(|n| n * 1_000).collect();
+    h.on(
+        a,
+        Event::Timed {
+            reading: run_of("call/1", &waits, 20, 0),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(began));
+    let past = Time(began.0 + 60_000);
+    let listed = listing("acme/widgets", 3, 2, vec![repository_refused("acme/widgets")]);
+    // The queue and the unread list are two observations.
+    assert_eq!(
+        h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Runners(listed)),
+        Ok(2)
+    );
+    let texts = said(&h);
+    let queue = texts
+        .iter()
+        .find(|(title, _)| title.starts_with("Runs wait"))
+        .expect("the queue is said");
+    for part in [
+        "at least 2 of at least 3 online ones were busy",
+        "the repository acme/widgets",
+        "HTTP 403: Resource not accessible by integration",
+    ] {
+        assert!(queue.1.contains(part), "{part} is not in {}", queue.1);
+    }
+    assert!(!queue.1.contains("2 of the 3 online ones were busy"), "{}", queue.1);
 }

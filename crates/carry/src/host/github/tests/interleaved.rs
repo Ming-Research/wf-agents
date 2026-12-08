@@ -19,7 +19,7 @@ use service::Clock;
 use store::WorkNumber;
 use work::Time;
 
-use super::super::machines::{Busy, Candidate, HoldOf, Machines, Why, choose};
+use super::super::machines::{Busy, Candidate, HoldOf, Idle, Machines, Why, choose};
 use crate::held::Stop;
 use crate::host::Failed;
 
@@ -138,7 +138,7 @@ async fn runs_placed_on_several_threads_never_overlap_a_turn_a_measurement_holds
         let (placements, refusals) = (placements.clone(), refusals.clone());
         placers.push(tokio::spawn(async move {
             while !done.load(Ordering::SeqCst) {
-                match machines.place(&nuc_only(), None, &|_| None) {
+                match machines.place(&nuc_only(), None, &|_| Idle::Unlimited) {
                     Ok(placed) => {
                         placements.fetch_add(1, Ordering::SeqCst);
                         assert!(
@@ -175,7 +175,7 @@ async fn runs_placed_on_several_threads_never_overlap_a_turn_a_measurement_holds
                 assert_eq!(machines.placed("nuc"), 0, "the turn was given beside a placed run");
                 tokio::task::yield_now().await;
                 assert!(
-                    machines.place(&nuc_only(), None, &|_| None).is_err(),
+                    machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
                     "closed to the end"
                 );
                 holding.store(false, Ordering::SeqCst);
@@ -234,7 +234,10 @@ async fn a_machine_two_measurements_ask_for_stays_closed_until_the_second_ends()
     let stop = Stop::never();
     let mut first = machines.hold(&stop, of(1)).expect("asked");
     let mut second = machines.hold(&stop, of(2)).expect("asked");
-    assert!(machines.place(&nuc_only(), None, &|_| None).is_err(), "closed by both");
+    assert!(
+        machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
+        "closed by both"
+    );
     let turn = machines
         .turn_held(&mut first, POLL)
         .await
@@ -250,16 +253,16 @@ async fn a_machine_two_measurements_ask_for_stays_closed_until_the_second_ends()
         drop(turn);
         drop(first);
         assert!(
-            machines.place(&nuc_only(), None, &|_| None).is_err(),
+            machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
             "still closed: the second's request is under way"
         );
         waiting.await.expect("waited").expect("the turn passes to the second")
     };
-    assert!(machines.place(&nuc_only(), None, &|_| None).is_err());
+    assert!(machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err());
     drop(turn);
     drop(second);
     machines
-        .place(&nuc_only(), None, &|_| None)
+        .place(&nuc_only(), None, &|_| Idle::Unlimited)
         .expect("open once both have ended");
 }
 
@@ -271,7 +274,7 @@ async fn a_measurement_told_to_stop_while_it_waits_for_a_placed_run_opens_the_ma
     let (machines, _quiet) = engine_only_nuc();
     let (stop_it, told) = tokio::sync::watch::channel(false);
     let stop = Stop::told_by(told);
-    let placed = machines.place(&nuc_only(), None, &|_| None).expect("placed");
+    let placed = machines.place(&nuc_only(), None, &|_| Idle::Unlimited).expect("placed");
     let mut hold = machines.hold(&stop, of(5)).expect("asked");
     let turn = {
         let waiting = machines.turn_held(&mut hold, POLL);
@@ -285,12 +288,12 @@ async fn a_measurement_told_to_stop_while_it_waits_for_a_placed_run_opens_the_ma
     };
     assert!(turn.is_none(), "told to stop, it has no turn");
     assert!(
-        machines.place(&nuc_only(), None, &|_| None).is_err(),
+        machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
         "closed while its request lives"
     );
     drop(hold);
     let again = machines
-        .place(&nuc_only(), None, &|_| None)
+        .place(&nuc_only(), None, &|_| Idle::Unlimited)
         .expect("open once the request is dropped");
     assert_eq!(machines.placed("nuc"), 2);
     drop((placed, again));
@@ -304,7 +307,7 @@ async fn a_measurement_told_to_stop_while_it_waits_for_a_placed_run_opens_the_ma
 fn a_run_said_started_twice_and_then_ended_takes_off_the_unstarted_count_only_itself() {
     let machines = Machines::new(Arc::new(Still));
     let declared = ["nuc".to_string(), "14900k".to_string()];
-    let two = |_: &str| Some(2);
+    let two = |_: &str| Idle::Known(2);
     let a = machines.place(&declared, None, &two).expect("placed");
     let b = machines.place(&declared, None, &two).expect("placed");
     assert_eq!((a.machine(), b.machine()), ("nuc", "nuc"));
@@ -328,7 +331,7 @@ fn a_run_said_started_twice_and_then_ended_takes_off_the_unstarted_count_only_it
 }
 
 // The pick over every combination of up to three machines declared, each open or closed and with no limit, no idle
-// runner or two, and the work's build nowhere, on each machine or on a machine not declared, against the rule as the
+// runner known or two, and the work's build nowhere, on each machine or on a machine not declared, against the rule as the
 // plan states it: the machines open are taken in order with the work's build first; the first of them that has an idle
 // runner (or no limit) is the place, `BuildHere` where it is the work's build, `First` otherwise; where none has one the
 // run queues on the first of that order; a lone machine is `Only`; none where all are closed. Fails where any
@@ -336,7 +339,7 @@ fn a_run_said_started_twice_and_then_ended_takes_off_the_unstarted_count_only_it
 #[test]
 fn the_pick_gives_the_place_and_reason_the_rule_gives_for_every_combination_of_up_to_three_machines() {
     let names = ["a", "b", "c"];
-    let idles = [None, Some(0u32), Some(2u32)];
+    let idles = [Idle::Unlimited, Idle::Known(0), Idle::Known(2)];
     let mut checked = 0;
     for count in 1..=3usize {
         for state in 0..(6usize.pow(count as u32)) {
@@ -366,7 +369,10 @@ fn the_pick_gives_the_place_and_reason_the_rule_gives_for_every_combination_of_u
                             let build = order.remove(at);
                             order.insert(0, build);
                         }
-                        let has_one = |n: &usize| candidates[*n].idle.is_none_or(|idle| idle > 0);
+                        let has_one = |n: &usize| match candidates[*n].idle {
+                            Idle::Unlimited => true,
+                            Idle::Known(idle) => idle > 0,
+                        };
                         match order.iter().copied().find(has_one) {
                             Some(n) if Some(names[n]) == built => Some((n, Why::BuildHere)),
                             Some(n) => Some((n, Why::First)),

@@ -298,6 +298,21 @@ pub struct ObservedWords {
     pub load_runners: String,
     /// What it says where it has listed none, which is not that none is busy.
     pub load_runners_unlisted: String,
+    /// What it says where it listed them and could not read every list: `{busy}` of the `{online}` online ones of those
+    /// read were busy, `{ago}` before, each at least that many, and `{why}` the lists not read as `load_layer_repository`
+    /// and `load_layer_organisation` say them.
+    pub load_runners_unread: String,
+    /// What it says where it tried to list them and could count none: `{ago}` before, and `{why}` as above.
+    pub load_runners_uncounted: String,
+    /// A list of the repository's runners that could not be read: `{name}` the repository and `{why}` GitHub's words.
+    pub load_layer_repository: String,
+    /// A list of the organisation's runners that could not be read: `{name}` the organisation and `{why}` GitHub's words.
+    pub load_layer_organisation: String,
+    /// The title of the one the engine adds where a machine's runners could not all be read, with `{machine}`.
+    pub runners_title: String,
+    /// Its text, with `{machine}` and `{why}`, the lists not read as `load_layer_repository` and `load_layer_organisation`
+    /// say them, joined by `; `.
+    pub runners_text: String,
     /// The title of the one the engine adds where a project's fast requests ran, or took of a machine in an hour, more
     /// than the project's own history says, with `{project}` and `{machine}`.
     pub requests_title: String,

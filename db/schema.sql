@@ -1055,6 +1055,20 @@ CREATE TABLE reported_machine_faults (
     PRIMARY KEY (observation)
 );
 
+-- What the engine said in an observation of a machine whose runners it could not list in full: the machine, which list
+-- of runners it could not read (`repository`: the runners of the repository a project is in, `organisation`: those of the
+-- organisation that owns it), whose it is by the repository's full name or the organisation's name, and the observation
+-- that named it, one row for each list that observation named. The engine adds no second observation of a machine while
+-- the latest of them is not handled, and, once it is handled, adds another only for a list that latest observation did
+-- not name.
+CREATE TABLE reported_runner_layers (
+    machine TEXT NOT NULL,
+    layer TEXT NOT NULL CHECK (layer IN ('repository', 'organisation')),
+    name TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation, layer, name)
+);
+
 -- The text of a project's declaration (`wf-agents.toml` on its main) as the engine read it, once for each text, by its
 -- digest (SHA-1, in hexadecimal).
 CREATE TABLE declaration_texts (

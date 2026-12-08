@@ -91,8 +91,8 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange, Observations,
-    Refusal, Selection, SlowStep, TagCount,
+    FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
+    Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
@@ -583,6 +583,17 @@ pub trait Storage {
         failed_at: u64,
     ) -> Result<Option<u64>, Fault>;
 
+    /// Adds an observation that says lists of a machine's runners could not be read, and keeps which lists, in one
+    /// transaction, and gives its number; none, and nothing added, where the latest observation kept for this machine is
+    /// not handled yet, or is handled and every list in `layers` is among those it named.
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault>;
+
     /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
     /// that observation's number.
     fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
@@ -1047,6 +1058,16 @@ impl Storage for Store {
         failed_at: u64,
     ) -> Result<Option<u64>, Fault> {
         Observations::insert_machine_fault(&mut self.db, new, at, key, failed_at)
+    }
+
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault> {
+        Observations::insert_unread_runners(&mut self.db, new, at, machine, layers)
     }
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {

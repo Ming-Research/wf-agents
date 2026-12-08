@@ -408,6 +408,18 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.fault_failure", &waits.observed.fault_failure),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
+        ("observed.load_runners_unread", &waits.observed.load_runners_unread),
+        (
+            "observed.load_runners_uncounted",
+            &waits.observed.load_runners_uncounted,
+        ),
+        ("observed.load_layer_repository", &waits.observed.load_layer_repository),
+        (
+            "observed.load_layer_organisation",
+            &waits.observed.load_layer_organisation,
+        ),
+        ("observed.runners_title", &waits.observed.runners_title),
+        ("observed.runners_text", &waits.observed.runners_text),
         ("observed.requests_title", &waits.observed.requests_title),
         ("observed.requests_request", &waits.observed.requests_request),
         ("observed.requests_job", &waits.observed.requests_job),
@@ -4044,7 +4056,8 @@ impl Driver {
     /// own history ([`load`]): runs that wait for a runner longer than the machine's worst waits of earlier hours, and measurements
     /// that hold it longer than its earlier stretches; and a job a measurement saw beside it on a machine only the
     /// engine dispatches to. A machine is judged once in half a minute, a job beside a measurement is said when it is
-    /// seen, and no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
+    /// seen, and no observation is added of a machine and kind whose latest is not handled. A machine whose runners a
+    /// listing could not read in full is said too ([`Driver::say_unread_runners`]). Gives how many it added.
     pub fn note_machines(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
@@ -4171,7 +4184,50 @@ impl Driver {
             let said = load::say_beside(&words, now, self.loads.runners_of(&machine), &beside);
             added += self.say_load(now, engine_project, &machine, "beside", said)?;
         }
+        // A machine whose runners a listing could not read in full is said whether or not a run waits for it, since a run
+        // that goes to another machine for it waits for none. The store tells what is new to say of it.
+        for machine in self.loads.unread_machines() {
+            if !self.loads.due(now, &format!("runners/{machine}")) {
+                continue;
+            }
+            let unread = self.loads.unread_of(&machine);
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
+            let said = load::say_runners(&words, &machine, &unread);
+            added += self.say_unread_runners(now, engine_project, &machine, &unread, said)?;
+        }
         Ok(added)
+    }
+
+    /// Adds the observation, of the engine's own project, that lists of a machine's runners could not be read, unless the
+    /// latest of the machine is not handled yet or names every list that could not be read. Gives how many it added.
+    /// Where the store fails, the driver stops.
+    fn say_unread_runners(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        machine: &str,
+        unread: &[load::Unread],
+        (title, text): (String, String),
+    ) -> Result<usize, Fault> {
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: engine_project.to_string(),
+            engine_work: None,
+        };
+        let layers: Vec<store::RunnerLayer> = unread.iter().map(|unread| unread.layer.clone()).collect();
+        match self.store.add_unread_runners_observation(&new, now, machine, &layers) {
+            Ok(added) => Ok(usize::from(added.is_some())),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// Adds the observation, of the engine's own project, that a machine's load is past its line, of this kind, unless the

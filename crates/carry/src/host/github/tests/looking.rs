@@ -368,6 +368,56 @@ async fn the_read_of_a_machines_runners_says_how_many_are_online_and_how_many_ar
     assert!(!said.contains(" busy,"), "{said}");
 }
 
+// A machine's runners that a list could not be read of are said with the count of the lists that were read as at least
+// that many, and with each list not read: whose it is, the repository's by its full name or the organisation's by its
+// name, and GitHub's words. The setting check is the engine's own read of GitHub as the App, so this is what shows the
+// owner why a list is refused. Fails where a count of part of the lists is said as the machine's, or where a list not
+// read is left out, is named otherwise or is said without GitHub's words.
+#[tokio::test]
+async fn the_read_of_a_machines_runners_says_the_lists_it_could_not_read_and_a_count_of_at_least() {
+    let hub = hub();
+    let github = hub.github();
+    let runners_said = |looked: Vec<Looked>| {
+        looked
+            .into_iter()
+            .find(|read| read.what == "whether a runner labelled 14900k is online")
+            .expect("the runners are read")
+            .said
+    };
+    let refusal = "HTTP 403: Resource not accessible by integration";
+    github.lists_runners(
+        Err(refusal.to_string()),
+        Some(Ok(vec![
+            Runner {
+                name: "one".to_string(),
+                online: true,
+                busy: Some(true),
+                labels: vec!["14900k".to_string()],
+            },
+            Runner {
+                name: "two".to_string(),
+                online: true,
+                busy: Some(false),
+                labels: vec!["14900k".to_string()],
+            },
+        ])),
+    );
+    let said = runners_said(hub.host.look(Time(NOW)).await).expect("a runner is online");
+    assert_eq!(
+        said,
+        format!("at least 2 online, at least 1 busy; not read: the runners of the repository acme/widgets: {refusal}")
+    );
+    // Neither list read: nothing is counted, and both lists are named with GitHub's words.
+    github.lists_runners(Err(refusal.to_string()), Some(Err(refusal.to_string())));
+    let said = runners_said(hub.host.look(Time(NOW)).await).expect_err("nothing can be told");
+    assert_eq!(
+        said,
+        format!(
+            "it cannot be told: the runners of the repository acme/widgets: {refusal}; the runners of the organisation acme: {refusal}"
+        )
+    );
+}
+
 // The reads of several projects are made together, each host's own as they are made of one host, and the App's requests,
 // which every project shares, are read once, by the first. The question of the runners of each host is held until both
 // have asked it. Fails where a host's reads wait for the reads of another host, or where the App's requests are read

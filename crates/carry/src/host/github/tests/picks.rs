@@ -4,7 +4,10 @@
 //! the run's reading, with why; and a run asked for before the engine started again stays on the machine its title
 //! names. The rules themselves, one by one, are the unit tests of [`super::super::machines`].
 
-use super::super::fake::CLOCK_START;
+use driver::load::{RunnersSeen, Seen, Unread};
+use store::{LayerKind, RunnerLayer};
+
+use super::super::fake::{CLOCK_START, REPOSITORY};
 use super::super::machines::HoldOf;
 use super::again::cut_off;
 use super::fast::{junit_green, measured, measuring, named, timings};
@@ -37,10 +40,10 @@ fn dispatched_to(hub: &Hub) -> String {
         .expect("the workflow is given its machine")
 }
 
-/// A request of the fast workflow for a test, as a call of the work whose build is on `built_on`; the readings the host
-/// said of the run it placed.
-async fn asks_as_the_work_of(hub: &Hub, built_on: Option<&str>) -> Vec<work::Reading> {
-    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+/// A request of the fast workflow for a test, as a call of the work whose build is on `built_on`; what the host said of
+/// the run it placed, through the channel.
+async fn asks(hub: &Hub, built_on: Option<&str>) -> tokio::sync::mpsc::UnboundedReceiver<service::Message> {
+    let (to, said) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::CallReply::new(WORK, HaltId(1), to);
     let mut stop = (Stop::never().hosting(reply.hosting())).built_on_machine(built_on.map(str::to_string));
     let place = hub.place();
@@ -55,7 +58,30 @@ async fn asks_as_the_work_of(hub: &Hub, built_on: Option<&str>) -> Vec<work::Rea
         .await)
         .expect("run")
         .expect("nothing stopped it");
-    super::ends::timed(&mut said)
+    said
+}
+
+/// A request of the fast workflow for a test, as a call of the work whose build is on `built_on`; the readings the host
+/// said of the run it placed.
+async fn asks_as_the_work_of(hub: &Hub, built_on: Option<&str>) -> Vec<work::Reading> {
+    super::ends::timed(&mut asks(hub, built_on).await)
+}
+
+/// What the host said of each machine's runners while it placed a request, by the machine, in order.
+async fn reads_of_runners_said_by(hub: &Hub, built_on: Option<&str>) -> Vec<(String, RunnersSeen)> {
+    let mut said = asks(hub, built_on).await;
+    let mut read = Vec::new();
+    while let Ok(message) = said.try_recv() {
+        if let service::Message::Machine {
+            machine,
+            seen: Seen::Runners(runners),
+            ..
+        } = message
+        {
+            read.push((machine, runners));
+        }
+    }
+    read
 }
 
 /// The machine and the reason a reading says it was placed by.
@@ -129,6 +155,181 @@ async fn a_request_of_a_work_last_run_on_githubs_own_machines_goes_to_the_first_
             "the 14900k busy: {busy_14900k}"
         );
     }
+}
+
+/// One online runner of the machine `14900k`, busy or idle as `busy` says, or saying nothing of it.
+fn runner_of_14900k(busy: Option<bool>) -> super::super::api::Runner {
+    runner("big-1", true, busy, "14900k")
+}
+
+/// What GitHub says where the token may not read a list of runners.
+fn refused_list() -> super::super::api::Layer {
+    Err("HTTP 403: Resource not accessible by integration".to_string())
+}
+
+// A machine whose idle runners cannot be counted is not taken for one that has an idle runner: where the repository's
+// list of runners is refused and the organisation's lists the machine's only runner busy, the request goes to GitHub's
+// own machines, as the first with an idle runner, though the machine is where the work's build is; before, the refused
+// list made the count unknown and the unknown count idle, so that every request queued on the machine. Fails where the
+// request is dispatched to `14900k`.
+#[tokio::test]
+async fn a_machine_whose_repository_list_is_refused_and_whose_listed_runner_is_busy_does_not_take_the_request() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github()
+        .lists_runners(refused_list(), Some(Ok(vec![runner_of_14900k(Some(true))])));
+    let readings = asks_as_the_work_of(&hub, Some("14900k")).await;
+    assert_eq!(dispatched_to(&hub), "github");
+    assert_eq!(placed_by(&readings), ("github".to_string(), "first".to_string()));
+}
+
+// The runners the lists that can be read give are counted where another list cannot be read: an idle runner of the
+// organisation's list takes the request, as the work's build, though the repository's list is refused. Fails where the
+// refused list makes the whole count unknown, which sends the request to GitHub's own machines.
+#[tokio::test]
+async fn a_machine_whose_repository_list_is_refused_takes_the_request_for_an_idle_runner_of_the_other_list() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github()
+        .lists_runners(refused_list(), Some(Ok(vec![runner_of_14900k(Some(false))])));
+    let readings = asks_as_the_work_of(&hub, Some("14900k")).await;
+    assert_eq!(dispatched_to(&hub), "14900k");
+    assert_eq!(placed_by(&readings), ("14900k".to_string(), "build_here".to_string()));
+}
+
+// Where neither list can be read nothing is known of the machine, which is none with an idle runner: the request goes
+// to GitHub's own machines. Fails where the machine's runners that cannot be listed are taken as idle.
+#[tokio::test]
+async fn a_machine_whose_lists_of_runners_are_both_refused_does_not_take_the_request() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github().lists_runners(refused_list(), Some(refused_list()));
+    let readings = asks_as_the_work_of(&hub, Some("14900k")).await;
+    assert_eq!(dispatched_to(&hub), "github");
+    assert_eq!(placed_by(&readings), ("github".to_string(), "first".to_string()));
+}
+
+// A runner whose busy state GitHub does not give is neither busy nor idle: it is not counted as an idle runner, so that
+// the request goes on to the next machine. Fails where it is counted idle.
+#[tokio::test]
+async fn a_runner_that_does_not_say_whether_it_is_busy_is_not_counted_as_idle() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github().lists_runners(Ok(vec![runner_of_14900k(None)]), None);
+    let readings = asks_as_the_work_of(&hub, Some("14900k")).await;
+    assert_eq!(dispatched_to(&hub), "github");
+    assert_eq!(placed_by(&readings), ("github".to_string(), "first".to_string()));
+}
+
+// A placement says to the work's loop what it read of each machine's runners, a list it could not read included, with
+// whose list it was and GitHub's words, so that a machine whose runners cannot be counted is seen where no run waits
+// for it. Fails where nothing is said at a placement, where a list not read is left out, or where the name of the
+// repository or of its organisation is not the one the list is of.
+#[tokio::test]
+async fn a_placement_says_what_it_read_of_each_machines_runners_and_the_lists_it_could_not_read() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github()
+        .lists_runners(refused_list(), Some(Ok(vec![runner_of_14900k(Some(true))])));
+    let read = reads_of_runners_said_by(&hub, Some("14900k")).await;
+    assert_eq!(
+        read,
+        [(
+            "14900k".to_string(),
+            RunnersSeen {
+                source: REPOSITORY.to_string(),
+                online: 1,
+                busy: 1,
+                unread: vec![Unread {
+                    layer: RunnerLayer {
+                        kind: LayerKind::Repository,
+                        name: REPOSITORY.to_string(),
+                    },
+                    why: refused_list().expect_err("refused"),
+                }],
+            }
+        )],
+        "GitHub's own machines are none of the runners listed"
+    );
+}
+
+// A count that claims to be whole is told to the work's loop only where every runner of the machine says whether it is
+// busy: where one does not, and every list was read, nothing is told, as the wait for a run tells nothing. Fails where
+// the placement tells the runner as one that is not busy, which makes the machine's busy runners fewer than they are.
+#[tokio::test]
+async fn a_placement_tells_no_count_of_a_machine_one_of_whose_runners_does_not_say_whether_it_is_busy() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github().lists_runners(
+        Ok(vec![
+            runner_of_14900k(None),
+            runner("big-2", true, Some(true), "14900k"),
+        ]),
+        None,
+    );
+    let read = reads_of_runners_said_by(&hub, Some("14900k")).await;
+    assert_eq!(read, [], "GitHub did not say whether big-1 is busy");
+    assert_eq!(dispatched_to(&hub), "github", "and it is not counted as idle either");
+}
+
+// Where a list could not be read, what the other lists give is already said to be at least that many, so a runner that
+// does not say whether it is busy is counted online and not busy, and the list not read is told. Fails where the list
+// not read is left out because of the runner, or where the runner is left out of the count of those online.
+#[tokio::test]
+async fn a_placement_tells_the_list_not_read_whatever_the_runners_of_the_others_say() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github()
+        .lists_runners(refused_list(), Some(Ok(vec![runner_of_14900k(None)])));
+    let read = reads_of_runners_said_by(&hub, Some("14900k")).await;
+    let [(machine, seen)] = &read[..] else {
+        panic!("one machine's runners were said: {read:?}")
+    };
+    assert_eq!(machine, "14900k");
+    assert_eq!((seen.online, seen.busy), (1, 0));
+    assert_eq!(
+        (seen.unread.iter())
+            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(LayerKind::Repository, REPOSITORY)]
+    );
+}
+
+// The organisation's list that is refused is named by the organisation, whose name is the owner of the repository, and not
+// by the repository; the count is of the list read. Fails where the list is named by the repository's full name.
+#[tokio::test]
+async fn an_organisations_list_that_is_refused_is_named_by_the_organisation() {
+    let hub = Hub::new().with(on_14900k_then_github);
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github()
+        .lists_runners(Ok(vec![runner_of_14900k(Some(false))]), Some(refused_list()));
+    let read = reads_of_runners_said_by(&hub, Some("14900k")).await;
+    let [(_, seen)] = &read[..] else {
+        panic!("one machine's runners were said: {read:?}")
+    };
+    assert_eq!((seen.online, seen.busy), (1, 0));
+    assert_eq!(
+        (seen.unread.iter())
+            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(LayerKind::Organisation, "acme")]
+    );
 }
 
 // A request given again after the engine started again, whose run is on GitHub already, stays on the machine the run's

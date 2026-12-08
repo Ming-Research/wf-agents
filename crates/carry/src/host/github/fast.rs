@@ -46,18 +46,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use driver::load::{RunnersSeen, Seen as OfMachine};
+use driver::load::{RunnersSeen, Seen as OfMachine, Unread};
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
 use flow::agents::{
     Ci, CiFast, CiFull, Measurement, MeasurementWords, Resolution, ResultWords, RunWords, Slice, Tool, fill,
 };
-use store::{HoldEnd, MachineHold, WorkNumber};
+use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
 use super::api::{Api, Check, File, Outcome, Run, Runners, WINDOW};
-use super::machines::{HoldOf, Placed, Why};
+use super::machines::{HoldOf, Idle, Placed, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, Given, log, output};
@@ -1417,32 +1417,28 @@ impl<A: Api> GitHub<A> {
     /// why GitHub could not say where a layer of the runners could not be read, since what part of the lists say is no
     /// count of the machine.
     async fn runners_of(&self, machine: &str) -> Result<Vec<(String, Option<bool>)>, Failed> {
-        let (runners, unread) = online_with_label(&self.api.runners().await, machine);
-        match unread.is_empty() {
-            true => Ok(runners),
+        let on_label = online_with_label(&self.api.runners().await, machine);
+        match on_label.unread.is_empty() {
+            true => Ok(on_label.runners),
             false => Err(Failed::passing(format!(
                 "GitHub did not list the runners of the machine {machine}: {}",
-                unread.join("; ")
+                on_label.reasons()
             ))),
         }
     }
 
-    /// How many runners of each machine declared are idle, as GitHub lists them: read once for all of them, and only
-    /// where there is more than one machine to choose from; none for GitHub's own machines, which have no limit, and for
-    /// a machine whose runners could not be told.
-    async fn idle_of(&self, declared: &[String]) -> BTreeMap<String, Option<u32>> {
-        let mut idle = BTreeMap::new();
+    /// What GitHub lists of the runners of each machine declared that is not GitHub's own: read once for all of them, and
+    /// only where there is more than one machine to choose from.
+    async fn listed_for(&self, declared: &[String]) -> BTreeMap<String, OnLabel> {
+        let mut listed = BTreeMap::new();
         if declared.len() < 2 {
-            return idle;
+            return listed;
         }
-        let listed = self.api.runners().await;
+        let runners = self.api.runners().await;
         for machine in declared.iter().filter(|machine| *machine != HOSTED) {
-            let (runners, unread) = online_with_label(&listed, machine);
-            let count = (unread.is_empty() && runners.iter().all(|(_, busy)| busy.is_some()))
-                .then(|| runners.iter().filter(|(_, busy)| *busy == Some(false)).count() as u32);
-            idle.insert(machine.clone(), count);
+            listed.insert(machine.clone(), online_with_label(&runners, machine));
         }
-        idle
+        listed
     }
 
     /// The machine a run of the call is on already, among those declared, as the title of the run says: a run asked for
@@ -1497,9 +1493,19 @@ impl<A: Api> GitHub<A> {
         let since = machines.now()?;
         let mut changes = machines.changes();
         loop {
-            let idle = self.idle_of(declared).await;
-            match machines.place(declared, stop.built_on(), &|machine| {
-                idle.get(machine).copied().flatten()
+            let listed = self.listed_for(declared).await;
+            // What was read is told as it was, a list that could not be read included, so that a machine whose runners
+            // cannot be counted is seen where no run waits for it.
+            for (machine, on_label) in &listed {
+                if let Some(seen) = on_label.seen() {
+                    stop.machine(machine, OfMachine::Runners(seen));
+                }
+            }
+            match machines.place(declared, stop.built_on(), &|machine| match listed.get(machine) {
+                Some(on_label) => Idle::Known(on_label.idle()),
+                None if machine == HOSTED => Idle::Unlimited,
+                // default: a machine that was not listed, as where there is one declared, is not known to have one idle.
+                None => Idle::Known(0),
             }) {
                 Ok(placed) => return Ok(Some(Pick { placed, earlier })),
                 Err(wait) => {
@@ -2893,25 +2899,20 @@ impl<A: Api> GitHub<A> {
     /// machines always are; any other is, where a layer lists an online runner, busy or not, with a label equal to it,
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
     /// not read runners is refused. With it, what the lists said of how many runners of this kind are online and how
-    /// many of those are busy, each runner counted once by its name however many layers list it: none where a layer
-    /// could not be read, or a runner online says nothing of whether it is busy, since a count of what part of the lists
-    /// said is no count of the machine.
+    /// many of those are busy, each runner counted once by its name however many layers list it, and the lists that
+    /// could not be read, so that where there are any each count is of the lists read and says at least that many
+    /// ([`OnLabel::seen`]): none where every list was read and a runner online says nothing of whether it is busy, since
+    /// a count with such a runner in it is no count.
     pub(super) async fn online_seen(&self, runner: &str) -> (Online, Option<RunnersSeen>) {
         if runner == HOSTED {
             return (Online::Yes, None);
         }
-        let (of_machine, unread) = online_with_label(&self.api.runners().await, runner);
-        let online = !of_machine.is_empty();
-        let known = of_machine.iter().all(|(_, busy)| busy.is_some());
-        let busy = of_machine.iter().filter(|(_, busy)| *busy == Some(true)).count();
-        let seen = (unread.is_empty() && known).then_some(RunnersSeen {
-            online: of_machine.len(),
-            busy,
-        });
-        let online = match (online, unread.is_empty()) {
+        let on_label = online_with_label(&self.api.runners().await, runner);
+        let seen = on_label.seen();
+        let online = match (!on_label.runners.is_empty(), on_label.unread.is_empty()) {
             (true, _) => Online::Yes,
             (false, true) => Online::No,
-            (false, false) => Online::Unknown(unread.join("; ")),
+            (false, false) => Online::Unknown(on_label.reasons()),
         };
         (online, seen)
     }
@@ -3905,18 +3906,76 @@ fn test_lines(
     lines
 }
 
-/// The online runners with the machine's label in one listing of the runners, each once by its name with whether it is
-/// busy (a runner the repository lists may be listed by its organisation too), and why each layer that could not be
-/// read could not. The label is compared ignoring the case.
-fn online_with_label(listed: &Runners, machine: &str) -> (Vec<(String, Option<bool>)>, Vec<String>) {
+/// What one listing of the runners says of a machine: the online runners with its label, each once by its name with
+/// whether it is busy (a runner the repository lists may be listed by its organisation too), and the lists that could
+/// not be read, each with whose it is and GitHub's words for why.
+struct OnLabel {
+    /// The repository the listing is of, by its full name.
+    source: String,
+    runners: Vec<(String, Option<bool>)>,
+    unread: Vec<Unread>,
+}
+
+impl OnLabel {
+    /// Whether every runner says whether it is busy.
+    fn known(&self) -> bool {
+        self.runners.iter().all(|(_, busy)| busy.is_some())
+    }
+
+    /// How many runners are known to be idle: at least that many where a list could not be read, and none counted among
+    /// those that do not say whether they are busy.
+    fn idle(&self) -> u32 {
+        self.runners.iter().filter(|(_, busy)| *busy == Some(false)).count() as u32
+    }
+
+    /// What the listing tells the engine of the machine's load: the counts of the lists read, and the lists not read. A
+    /// count says it is of the whole machine where every list was read, so that a runner that does not say whether it is
+    /// busy leaves none there; where a list was not read the count is already said to be at least that many, which such a
+    /// runner, counted online and not known busy, keeps true.
+    fn seen(&self) -> Option<RunnersSeen> {
+        (self.known() || !self.unread.is_empty()).then(|| RunnersSeen {
+            source: self.source.clone(),
+            online: self.runners.len(),
+            busy: self.runners.iter().filter(|(_, busy)| *busy == Some(true)).count(),
+            unread: self.unread.clone(),
+        })
+    }
+
+    /// The lists that could not be read, each with whose it is and GitHub's words for why, joined.
+    fn reasons(&self) -> String {
+        unread_said(&self.unread)
+    }
+}
+
+/// The lists of runners that could not be read, each as whose it is and GitHub's words for why, joined by `; `.
+pub(super) fn unread_said(unread: &[Unread]) -> String {
+    let said: Vec<String> = (unread.iter())
+        .map(|unread| {
+            let kind = match unread.layer.kind {
+                LayerKind::Repository => "the repository",
+                LayerKind::Organisation => "the organisation",
+            };
+            format!("the runners of {kind} {}: {}", unread.layer.name, unread.why)
+        })
+        .collect();
+    said.join("; ")
+}
+
+/// The online runners with the machine's label in one listing of the runners, and why each list that could not be read
+/// could not. The label is compared ignoring the case.
+fn online_with_label(listed: &Runners, machine: &str) -> OnLabel {
     let mut runners: Vec<(String, Option<bool>)> = Vec::new();
     let mut unread = Vec::new();
-    for layer in [Some(&listed.repository), listed.organisation.as_ref()]
-        .into_iter()
-        .flatten()
-    {
+    // default: the first part of a split of the repository's full name always exists, the owner's.
+    let organisation = listed.named.split('/').next().unwrap_or_default();
+    let layers = [
+        (LayerKind::Repository, listed.named.as_str(), Some(&listed.repository)),
+        (LayerKind::Organisation, organisation, listed.organisation.as_ref()),
+    ];
+    for (kind, name, layer) in layers {
         match layer {
-            Ok(layer) => {
+            None => {}
+            Some(Ok(layer)) => {
                 for runner in layer
                     .iter()
                     .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(machine)))
@@ -3926,10 +3985,20 @@ fn online_with_label(listed: &Runners, machine: &str) -> (Vec<(String, Option<bo
                     }
                 }
             }
-            Err(why) => unread.push(why.clone()),
+            Some(Err(why)) => unread.push(Unread {
+                layer: RunnerLayer {
+                    kind,
+                    name: name.to_string(),
+                },
+                why: why.clone(),
+            }),
         }
     }
-    (runners, unread)
+    OnLabel {
+        source: listed.named.clone(),
+        runners,
+        unread,
+    }
 }
 
 #[cfg(test)]

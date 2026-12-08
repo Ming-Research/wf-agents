@@ -3,8 +3,8 @@
 //! with a reason, taken in by an item or deleted.
 
 use store::{
-    FromRound, ItemNumber, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange, Observations,
-    Refusal, Selection, TagCount,
+    FromRound, ItemNumber, LayerKind, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
+    Observations, Refusal, RunnerLayer, Selection, TagCount,
 };
 use work::Said;
 
@@ -1310,4 +1310,126 @@ fn a_machine_fault_is_said_once_while_it_stands_unhandled_and_again_only_for_a_f
         store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), 14_500),
         Ok(Some(4))
     );
+}
+
+/// A list of runners the engine could not read, of this kind and name.
+fn unread(kind: LayerKind, name: &str) -> RunnerLayer {
+    RunnerLayer {
+        kind,
+        name: name.to_string(),
+    }
+}
+
+// Reference: the schema's own words (db/schema.sql, `reported_runner_layers`): the engine adds no second observation of a
+// machine's unread lists of runners while the latest of them is not handled, and, once it is handled, adds another only
+// for a list that latest observation did not name; a list is told by its kind and name, so that an organisation whose
+// name is the front of a repository's full name is a list of its own, and the lists of another machine are another key.
+// Each observation names every list that was unread when it was said, and counts among the engine's. Fails where it is
+// said twice while unhandled, where a handled one is followed at once by another for the lists it named, where a list is
+// taken for one already named because its name is part of a name said, where another machine's lists are taken for this
+// one's, where a list is left out of the rows kept, or where the observation is not the engine's.
+#[test]
+fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_not_named() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let said = adding("A list of runners could not be read.");
+    let repository = || unread(LayerKind::Repository, "acme/widgets");
+    let organisation = || unread(LayerKind::Organisation, "acme");
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(10_000), "14900k", &[repository()]),
+        Ok(Some(1))
+    );
+    // Unhandled, nothing is said again, a list more or not.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository()]),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository(), organisation()]),
+        Ok(None)
+    );
+    // Another machine is a key of its own.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "nuc", &[repository()]),
+        Ok(Some(2))
+    );
+    // Handled, the lists it named are not said again, the whole of them or a part.
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(12_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository()]),
+        Ok(None)
+    );
+    // The organisation's list is not the repository's: its name is the front of the repository's full name, which a
+    // search of the text of the observation would find, and it is said, with every list not read now.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository(), organisation()]),
+        Ok(Some(3))
+    );
+    // That one names both, so that the repository's list alone is no new list, and one of another repository is.
+    assert_eq!(
+        observations.change("Handled.", &[(3, ObservationChange::Deleted)], Time(14_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(15_000), "14900k", &[organisation()]),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(
+            &said,
+            Time(15_000),
+            "14900k",
+            &[unread(LayerKind::Repository, "acme/other")]
+        ),
+        Ok(Some(4))
+    );
+    // The reverse: after an observation that named only the organisation, the repository whose full name begins with it is
+    // a new list.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(16_000), "third", &[organisation()]),
+        Ok(Some(5))
+    );
+    assert_eq!(
+        observations.change("Handled.", &[(5, ObservationChange::Deleted)], Time(17_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(18_000), "third", &[repository()]),
+        Ok(Some(6))
+    );
+    // Every list an observation named is kept, with its machine, by its kind and name.
+    let rows = |sql: &str| -> Vec<(String, String, String, u64)> {
+        let file = Connection::open(&db.path).expect("the database opens");
+        let mut query = file.prepare(sql).expect("the query is made");
+        let rows = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .expect("the rows are read");
+        rows.map(|row| row.expect("a row")).collect()
+    };
+    assert_eq!(
+        rows("SELECT machine, layer, name, observation FROM reported_runner_layers ORDER BY observation, layer, name"),
+        [
+            ("14900k", "repository", "acme/widgets", 1),
+            ("nuc", "repository", "acme/widgets", 2),
+            ("14900k", "organisation", "acme", 3),
+            ("14900k", "repository", "acme/widgets", 3),
+            ("14900k", "repository", "acme/other", 4),
+            ("third", "organisation", "acme", 5),
+            ("third", "repository", "acme/widgets", 6),
+        ]
+        .map(|(machine, layer, name, observation)| (
+            machine.to_string(),
+            layer.to_string(),
+            name.to_string(),
+            observation
+        ))
+    );
+    // The engine's own observations list them, though they name no work: the ones not handled.
+    let numbers: Vec<u64> = (store.engine_observations().expect("read").iter())
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(numbers, [6, 4, 2]);
 }

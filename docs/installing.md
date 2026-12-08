@@ -150,6 +150,21 @@ are on GitHub, and is set up once, by the owner of the account that holds those 
    give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, and
    Checks and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
    a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps.
+
+   The engine lists a machine's runners in two lists: the repository's, and, where an organisation owns the
+   repository, the organisation's. GitHub's table of the permissions an App needs (docs.github.com, REST API,
+   "Permissions required for GitHub Apps") gives the repository's list (`GET /repos/{owner}/{repo}/actions/runners`)
+   the repository permission Administration, read, and the organisation's list (`GET /orgs/{org}/actions/runners`) the
+   organisation permission Self-hosted runners, read. The list above gives the App the second and not the first, so the
+   repository's list is expected to be refused. That is from the table and has not yet been confirmed by a real
+   listing: `wf-agents settings check` reads both lists as the App and prints, for each list that cannot be read, whose
+   it is and GitHub's own words.
+
+   Where a list cannot be read, the engine counts the runners of the lists it can read as at least that many, and does
+   not take a machine whose idle runners it cannot count as having one: a fast request goes to the next machine its
+   workflow may run on. It says the lists it cannot read once, in an observation of the engine's own, and says them
+   again, once the observation is taken in, only for a list that observation did not name. To read the repository's
+   list, give the App the repository permission Administration, read, and approve it again for the installation.
 2. Install it on the account, for every repository the engine reaches: each project's, and the one the copies are kept
    in.
 3. Make a private key on the App's page, and keep the file on the machine the engine runs on, readable by the user the
@@ -228,10 +243,12 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   `runners`, in the order of preference) is placed by the engine and given the machine as its input `runner`; the
   workflow's `runs-on` and its `run-name` use that input. A project's declaration puts a machine on the list only if its
   workflows take the input.
-- The engine places a run on the machine where the work's build is, if that machine has an idle runner, else on the
-  first machine declared that has one, else, where none has, on the machine of the build, where it waits for a runner.
-  GitHub's own machines (`github`) keep no build between runs, so a work whose latest run was there has no build
-  machine, and its next run goes to the first machine declared that has an idle runner. Each placement and why is kept
+- The engine places a run on the machine where the work's build is, if that machine is known to have an idle runner,
+  else on the first machine declared that is, else, where none is known to, on the machine of the build, where it waits
+  for a runner. A machine whose runners cannot be counted is not known to have an idle runner, and a runner that does not
+  say whether it is busy is not counted idle. GitHub's own machines (`github`) keep no build between runs and have no
+  limit, so a work whose latest run was there has no build machine, and its next run goes to the first machine declared
+  that is known to have an idle runner. Each placement and why is kept
   with the run's reading (`timed.picked_machine`, `timed.picked_why`).
 - Each slice of a measurement closes the machine from the moment it asks for its turn, so that no new run is placed
   there; it waits until the runs the engine placed there have ended and no runner of the machine is busy, and only then

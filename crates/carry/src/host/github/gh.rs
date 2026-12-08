@@ -528,6 +528,7 @@ impl Api for Gh {
             Err(why) => Some(Err(why)),
         };
         Runners {
+            named: self.repository.clone(),
             repository,
             organisation,
         }
