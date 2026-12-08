@@ -1,8 +1,8 @@
 //! The view of the asking work's project's items that could be let on now, as the planner's candidates are found
-//! ([`crate::plan::startable`]), in the order of the architect's rules (`architect/rules.md`, section 9) as far as the
-//! engine knows it: those the most items not paused wait for first, then the earliest added. The order the owner gave
-//! is kept in the architect's policy, and which item mends a red main no record says, so the view says it knows
-//! neither, and says whether main is red. Then the project's slots and how many are free, and each work going on with
+//! ([`crate::plan::startable`]), in the order of the architect's rules (`flow/agents/rules/architect.md`, section 9)
+//! as far as the engine knows it: those the most items not paused wait for first, then the earliest added. The order
+//! the owner gave is kept in the architect's policy, and which item mends a red main no record says, so the view says
+//! it knows neither, and says whether main is red. Then the project's slots and how many are free, and each work going on with
 //! what it does now; the files each changed the engine has only from git, which this view does not start, and says so.
 
 use driver::Driver;

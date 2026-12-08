@@ -2,12 +2,13 @@
 # makes all of them or none, before the other tools the same return asks for, so that their reads see what it made. The
 # asking work is the project's architect, the work of the project's root: an act reaches only the project's own items,
 # and on the root only says something in its talk and changes which items the root depends on. Beside the items, an act
-# tells another project's architect something, adds an observation, takes an observation into an item or deletes it,
-# or closes a pull request of the project's repository. Each act is kept with the architect of the project, the run and
-# the call, and the batch's reason is kept as the reason of each act that keeps one. The batch and its result are kept
-# under the call that asked for it, with what it made, so that a call given again after a stop is given the same result
-# and nothing is done twice; so its results are kept. A batch that closes pull requests is answered once the host has
-# said what came of each close, the host being asked after the batch is kept.
+# tells another project's architect something, or asks the overseer, the session outside the engine that does what no
+# act can; adds an observation, takes an observation into an item or deletes it; or closes a pull request of the
+# project's repository. Each act is kept with the architect of the project, the run and the call, and the batch's reason
+# is kept as the reason of each act that keeps one. The batch and its result are kept under the call that asked for it,
+# with what it made, so that a call given again after a stop is given the same result and nothing is done twice; so its
+# results are kept. A batch that closes pull requests is answered once the host has said what came of each close, the
+# host being asked after the batch is kept.
 words = '''
 `act`: changes your project's items, as one batch for one reason, made all of it or none, before your return's other
   tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
@@ -23,7 +24,8 @@ words = '''
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
     "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
   - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
-  - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB.
+  - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
+    `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
     fault of the flow or the engine.
   - `{"observations": ["O12"], "take_into": "#n"}` or `{"observations": ["O12"], "delete": true}`: of observations no
@@ -109,7 +111,7 @@ main_none = "no item would depend on it"
 orphaned = "{item} would stand at a root, with no item of your project that has not ended depending on it: put it under one in the same batch"
 no_observation = "\"{name}\" names no observation: write one as \"O12\""
 take_or_delete = "`observations` takes either `take_into` or `\"delete\": true`"
-own_project = "you are this project's architect: `tell` is for another project's"
+own_project = "you are this project's architect: `tell` is for another project's architect or the overseer"
 no_architect = "the project {project} has no architect to tell: none of its works keeps what other architects say"
 long_tell = "its words are {bytes} bytes, more than the {most} one `tell` takes: say what you ask or answer, and name the items that say the rest"
 pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the engine closes it as the work ends"
