@@ -1747,9 +1747,9 @@ impl Tally {
             return;
         };
         self.used.compactions += u64::from(spent.compactions);
+        // default: what a round took that breaks the rule its tokens are split by is a fault the tally names
+        // ([`Tally::fault`]), which the usage is refused with.
         let Ok(took) = TookInAll::of(&spent.took) else {
-            // default: what a round took that breaks the rule its tokens are split by is a fault the tally names
-            // ([`Tally::fault`]), which the usage is refused with.
             return;
         };
         let ms = end - from;
