@@ -529,7 +529,12 @@ mod tests {
         assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
         crate::git::tests::starts::made(
             &starts,
-            &[("git read", 16), ("git change", 5), ("declared", 1), ("overseer", 1)],
+            &[
+                ("git read", 16),
+                ("git change", 5),
+                ("declared", 1),
+                ("group stopper", 1),
+            ],
         );
     }
 

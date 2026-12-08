@@ -7,7 +7,7 @@
 //! The listing of the process table ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a thread of its
 //! own while a program of the pace runs, so how many an operation sees depends on how long its programs ran: it is not
 //! counted here. The tests of `crate::process` count it, as that purpose's doc says, and the test
-//! `a_run_of_a_program_starts_the_programs_counted_and_no_more` there counts what the overseer's shell starts by
+//! `a_run_of_a_program_starts_the_programs_counted_and_no_more` there counts what the group stopper's shell starts by
 //! itself, which the entry does not see.
 
 use std::collections::BTreeMap;
@@ -62,7 +62,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::Round(_) => "round",
         Purpose::OutsideCheck(_) => "outside check",
         Purpose::Declared => "declared",
-        Purpose::Overseer => "overseer",
+        Purpose::GroupStopper => "group stopper",
         Purpose::ProcessTable(_) => "process table",
         Purpose::ProcessLook(_) => "process look",
         Purpose::WorkingDirectory(_) => "working directory",
@@ -460,7 +460,12 @@ async fn a_call_of_run_tests_on_the_local_host() {
     said.expect("the tests are run").expect("they are not stopped");
     made(
         &starts,
-        &[("git read", 9), ("git change", 2), ("declared", 1), ("overseer", 1)],
+        &[
+            ("git read", 9),
+            ("git change", 2),
+            ("declared", 1),
+            ("group stopper", 1),
+        ],
     );
 }
 
@@ -488,7 +493,12 @@ async fn the_verdict_of_the_local_host() {
     verdict.expect("the check runs").expect("it is not stopped");
     made(
         &starts,
-        &[("git read", 3), ("git change", 2), ("declared", 1), ("overseer", 1)],
+        &[
+            ("git read", 3),
+            ("git change", 2),
+            ("declared", 1),
+            ("group stopper", 1),
+        ],
     );
 }
 
@@ -738,7 +748,7 @@ fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
     let before = under(root).len();
     record(Purpose::ProcessTable("ps"), None, &[]);
     record(Purpose::Declared, None, &[]);
-    record(Purpose::Overseer, None, &[]);
+    record(Purpose::GroupStopper, None, &[]);
     record(Purpose::ProcessLook("ps"), None, &[]);
     record(Purpose::GitHub("gh"), None, &["api"]);
     let (repo, elsewhere) = (root.join("repo"), Path::new("/elsewhere"));
@@ -749,7 +759,7 @@ fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
         &starts,
         &[
             ("declared", 1),
-            ("overseer", 1),
+            ("group stopper", 1),
             ("process look", 1),
             ("github", 1),
             ("git read", 1),
