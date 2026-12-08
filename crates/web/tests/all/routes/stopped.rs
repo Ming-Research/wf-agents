@@ -263,6 +263,16 @@ impl Storage for Failing {
     fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
         self.store.keep_overseer_request(by, words, at)
     }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, store::Fault> {
+        self.store.keep_overseer_words(said, after, words, at)
+    }
 }
 
 #[tokio::test(start_paused = true)]

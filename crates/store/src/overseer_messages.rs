@@ -31,6 +31,10 @@ const SIDE_OVERSEER: &str = "Overseer";
 const KEEP_REQUEST: &str = "INSERT INTO overseer_messages (project, n, at, who, by, after, text) VALUES \
      (?1, (SELECT COALESCE(MAX(n), 0) + 1 FROM overseer_messages WHERE project = ?1), ?2, 'Architect', ?3, NULL, ?4)";
 
+/// Keeps the overseer's words as the project's message of this number, the latest it had read given.
+const KEEP_WORDS: &str = "INSERT INTO overseer_messages (project, n, at, who, by, after, text) VALUES \
+     (?1, ?2, ?3, 'Overseer', ?4, ?5, ?6)";
+
 /// Each project that has a message, in the order of their names, found a project at a time by the primary key, so that
 /// the messages of a project are not read to find the next.
 const PROJECTS: &str = "WITH RECURSIVE named(project) AS (
@@ -47,9 +51,16 @@ const LATEST: &str = "SELECT MAX(n) FROM overseer_messages WHERE project = ?1";
 /// none where it has said nothing.
 const FURTHEST: &str = "SELECT MAX(after) FROM overseer_messages WHERE project = ?1 AND who = 'Overseer'";
 
-/// The project's requests numbered past this, the oldest first: those the overseer has not answered.
-const AFTER: &str =
-    "SELECT n, at, by FROM overseer_messages WHERE project = ?1 AND who = 'Architect' AND n > ?2 ORDER BY n";
+/// Of the project's requests numbered past this, those the overseer has not answered: how many, when the oldest and
+/// the newest were made, and the newest's number. The messages are searched by their number alone, and the side is
+/// told apart among those read, so that no message the overseer had read is read: searched by the side, they would be
+/// every request the project ever made.
+const AFTER: &str = "SELECT COUNT(CASE WHEN who = 'Architect' THEN 1 END), \
+     MIN(CASE WHEN who = 'Architect' THEN at END), MAX(CASE WHEN who = 'Architect' THEN at END), \
+     MAX(CASE WHEN who = 'Architect' THEN n END) FROM overseer_messages WHERE project = ?1 AND n > ?2";
+
+/// Who made the project's message of this number.
+const MADE_BY: &str = "SELECT by FROM overseer_messages WHERE project = ?1 AND n = ?2";
 
 /// The latest messages of the project numbered below this, at most so many, the latest first.
 const PAGE: &str = "SELECT n, at, who, by, after, text FROM overseer_messages WHERE project = ?1 AND n < ?2 \
@@ -86,6 +97,43 @@ pub(crate) fn keep_request(db: &Connection, by: &Actor, text: &str, at: Time) ->
     })?;
     execute(db, KEEP_REQUEST, params![project, sql(at.0), kept, text])?;
     Ok(())
+}
+
+/// The overseer's words said as having read more of a project's messages than there are: the latest it said it read,
+/// and the latest the project has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PastLatest {
+    pub after: u64,
+    pub latest: u64,
+}
+
+/// Keeps the overseer's words to the architect of the project, said by `by` at `at` as having read the project's
+/// messages up to `after`, as the project's next message, in the transaction of the connection, and gives its number.
+/// Refused, nothing being kept, where `after` is past the project's latest message: the overseer cannot have read it.
+pub(crate) fn keep_words(
+    db: &Connection,
+    (project, by): (&str, &Actor),
+    after: u64,
+    text: &str,
+    at: Time,
+) -> Result<Result<u64, PastLatest>, Fault> {
+    let latest: Option<u64> = db.query_row(LATEST, params![project], |row| row.get(0))?;
+    // default: a project with no message has read none, so its latest is 0, which only `after` 0 reaches.
+    let latest = latest.unwrap_or(0);
+    if after > latest {
+        return Ok(Err(PastLatest { after, latest }));
+    }
+    let kept = serde_json::to_string(by).map_err(|e| Fault::Value {
+        table: TABLE,
+        message: e.to_string(),
+    })?;
+    let n = latest + 1;
+    execute(
+        db,
+        KEEP_WORDS,
+        params![project, sql(n), sql(at.0), kept, sql(after), text],
+    )?;
+    Ok(Ok(n))
 }
 
 /// Which side said a message.
@@ -165,35 +213,31 @@ fn standing_of(db: &Connection, project: &str) -> Result<Option<OverseerStanding
         return Ok(None);
     };
     let read = furthest(db, project)?;
-    let mut query = db.prepare(AFTER)?;
-    let rows = query.query_map(params![project, sql(read)], |row| {
-        Ok((row.get::<_, u64>(1)?, row.get::<_, String>(2)?))
-    })?;
-    let mut said = Vec::new();
-    for row in rows {
-        let (at, by) = row?;
-        said.push((Time(at), by));
-    }
-    let asking = match said.last() {
-        None => None,
-        Some((_, by)) => match by_of(by)? {
-            Actor::Architect { work, .. } => Some(WorkNumber(work)),
-            other => {
-                return Err(Fault::Value {
-                    table: TABLE,
-                    message: format!("a request of {project} is not an architect's but {other:?}'s"),
-                });
-            }
-        },
-    };
-    let times = said.iter().map(|(at, _)| *at);
-    let requests = match (times.clone().min(), times.max()) {
-        (Some(first), Some(last)) => Some(Unanswered {
-            count: said.len() as u64,
-            first,
-            last,
-        }),
-        _ => None,
+    let (count, first, last, newest): (u64, Option<u64>, Option<u64>, Option<u64>) =
+        db.query_row(AFTER, params![project, sql(read)], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    let (requests, asking) = match (first, last, newest) {
+        (Some(first), Some(last), Some(newest)) => {
+            let by: String = db.query_row(MADE_BY, params![project, sql(newest)], |row| row.get(0))?;
+            let work = match by_of(&by)? {
+                Actor::Architect { work, .. } => WorkNumber(work),
+                other => {
+                    return Err(Fault::Value {
+                        table: TABLE,
+                        message: format!("a request of {project} is not an architect's but {other:?}'s"),
+                    });
+                }
+            };
+            let requests = Unanswered {
+                count,
+                first: Time(first),
+                last: Time(last),
+            };
+            (Some(requests), Some(work))
+        }
+        // None of the project's requests is past what the overseer read: every one is answered.
+        _ => (None, None),
     };
     Ok(Some(OverseerStanding {
         project: project.to_string(),
@@ -309,7 +353,16 @@ mod tests {
     // its words.
     #[test]
     fn every_read_of_the_overseers_messages_searches_an_index_and_reads_no_table_through() {
-        for query in [KEEP_REQUEST, PROJECTS, LATEST, FURTHEST, AFTER, PAGE] {
+        for query in [
+            KEEP_REQUEST,
+            KEEP_WORDS,
+            PROJECTS,
+            LATEST,
+            FURTHEST,
+            AFTER,
+            MADE_BY,
+            PAGE,
+        ] {
             let steps = plan(query);
             assert!(
                 steps.iter().any(|step| step.starts_with("SEARCH overseer_messages")),
@@ -326,5 +379,14 @@ mod tests {
                 .any(|step| step.contains("overseer_messages_read")),
             "the furthest the overseer read is found by the index of how far it read"
         );
+        // The requests the overseer has not answered are found by their numbers past what it read, so that what `wait`
+        // reads does not grow with the requests answered; searched by the side alone, it would read every request.
+        for query in [AFTER, MADE_BY] {
+            let steps = plan(query);
+            assert!(
+                steps.iter().any(|step| step.contains("n>?") || step.contains("n=?")),
+                "{query} searches by the number: {steps:?}"
+            );
+        }
     }
 }

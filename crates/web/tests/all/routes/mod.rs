@@ -30,6 +30,7 @@ mod look_lists;
 mod nightly;
 mod observations;
 mod other_sites;
+mod overseer_messages;
 mod page;
 mod pausing;
 mod planning;

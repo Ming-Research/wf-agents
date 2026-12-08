@@ -76,7 +76,7 @@ fn value(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<&str> {
 }
 
 /// The header that names who makes a request that changes an item or a work: `owner` for the owner's page, or
-/// `session:NAME` for a session, such as the architect's, which gives itself the name.
+/// `session:NAME` for a session, such as the overseer's, which gives itself the name.
 pub const ACTOR: &str = "x-wf-actor";
 
 /// The words that refuse a request that names nobody, said how to name one.
