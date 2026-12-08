@@ -241,6 +241,74 @@ pub fn versions_of_blocks(records: &Records, blocks: &[BlockId]) -> BTreeMap<Blo
     })
 }
 
+/// The versions the run wrote, by block, each block's in the order they were written, as [`ruled_versions_of_blocks`]
+/// gives them where the flow is given, else as [`versions_of_blocks`] does: the versions its finish wrote, each named by
+/// its write, and, of `answers`, the blocks whose versions answer the questions of a cell's run, each version written
+/// from outside in the window of a question the run's own agent asked, from the question to the next question or answer
+/// of the work. Read through the records' index from the run's own versions alone, each with its meaning read back
+/// through the versions written with their meaning unchanged before it, not from every version of the blocks.
+pub fn run_versions(
+    flow: Option<&Flow>,
+    records: &Records,
+    run: RunId,
+    answers: &[BlockId],
+) -> BTreeMap<BlockId, Vec<VersionView>> {
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let finished = ix.run(run).and_then(|view| view.finished);
+        // The windows of the run's own questions, worked out once for every block of answers.
+        let windows = (!answers.is_empty()).then(|| ix.asked_windows(run));
+        let mut blocks: Vec<&BlockId> = (finished.into_iter())
+            .flat_map(|finished| finished.writes.iter().map(|write| &write.block))
+            .chain(answers)
+            .collect();
+        blocks.sort();
+        blocks.dedup();
+        match flow {
+            Some(flow) => {
+                let walk = Walk::new(flow, Indexed::new(records, index));
+                wrote_by(
+                    &walk.meanings,
+                    &blocks,
+                    run,
+                    answers,
+                    windows.as_deref(),
+                    &|block, v| walk.ruled(block, v),
+                )
+            }
+            None => {
+                let meanings = Meanings::new(Indexed::new(records, index), None);
+                wrote_by(&meanings, &blocks, run, answers, windows.as_deref(), &|_, _| false)
+            }
+        }
+    })
+}
+
+/// The versions of these blocks the run wrote ([`run_versions`]), with the meaning each has, the blocks of `answers`
+/// read in the windows of the run's own questions (`windows`); `ruled` says which are a judge's points the owner ruled
+/// on. A block it wrote no version of is left out.
+fn wrote_by(
+    meanings: &Meanings<'_>,
+    blocks: &[&BlockId],
+    run: RunId,
+    answers: &[BlockId],
+    windows: Option<&[(Seq, Option<Seq>)]>,
+    ruled: &impl Fn(&BlockId, &Raw<'_>) -> bool,
+) -> BTreeMap<BlockId, Vec<VersionView>> {
+    (blocks.iter())
+        .filter_map(|block| {
+            let b = meanings.ix.block(block)?;
+            let wrote = meanings
+                .ix
+                .wrote_of(block, b, run, windows.filter(|_| answers.contains(*block)));
+            let views: Vec<VersionView> = (wrote.into_iter())
+                .map(|k| view_of(meanings, block, b, k, ruled))
+                .collect();
+            (!views.is_empty()).then(|| ((*block).clone(), views))
+        })
+        .collect()
+}
+
 /// Every version of each of these blocks that has one, with the meaning each has, for whoever shows them; `ruled` says
 /// which are a judge's points the owner ruled on.
 fn shown_of_blocks<'b>(
@@ -312,6 +380,19 @@ pub fn version_places(records: &Records, block: &BlockId, before: Option<Seq>) -
         });
     }
     places
+}
+
+/// The number among the block's versions, in the order they were written and counted from one, of the first version
+/// written at this place, as a page of the block's versions numbers it: at a place a person's or the outside's write
+/// and a run's share, the former's. Found by halving the versions the index kept of the records holds of the block;
+/// none where no version of the block was written there.
+pub fn first_version_number(records: &Records, block: &BlockId, at: Seq) -> Option<u64> {
+    records.with_index(|index, _, _| {
+        let versions = index.version_places(block, None);
+        let i = versions.partition_point(|v| v.at < at);
+        crate::index::count_entries(1);
+        (versions.get(i)).filter(|v| v.at == at).map(|_| i as u64 + 1)
+    })
 }
 
 /// The number of the block's version written at this place, as [`Records::number`] gives it, found by halving the

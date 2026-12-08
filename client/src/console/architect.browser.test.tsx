@@ -1,8 +1,10 @@
 // The window of a project's root, its architect's item, in a real browser (Chromium), where the page's styles lay it
-// out: what the architect does now is one line, with how many things wait on the owner at its right end; each act of a
-// batch it asked for stands on a line of its own; each change of an item's record says who made it and when on one
-// line, what it did under it; and P1's words, read a page at a time, draw the page before the oldest above it with the
-// message the owner read standing where it stood, and bring a reply `m` reads back to into view.
+// out: each act of a batch the architect asked for stands on a line of its own; what it did keeps the run under the
+// owner's eye where it stood as a run comes in above, and as a press reads the runs before the oldest under it, and
+// stands the line of what the owner read between the runs new to them, on the ground of what is new, and those read;
+// each change of an item's record says who made it and when on one line, what it did under it; and P1's words, read a
+// page at a time, draw the page before the oldest above it with the message the owner read standing where it stood, and
+// bring a reply `m` reads back to into view.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -13,10 +15,29 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import { type HaltPage, type Item, TALK_PAGE, type TalkPage, type VersionPage, type WorkPage } from '../works-api';
+import {
+  type DidBlock,
+  type DidPart,
+  type HaltPage,
+  type Item,
+  TALK_PAGE,
+  type TalkPage,
+  type VersionPage,
+  type WorkPage,
+} from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { PART_WORDS, WINDOW_SECTIONS } from '../works/words';
-import { BATCH_ANSWER, CONTENTS, architectPage, letOnItem, longWords, pagesOf } from './architect.fixtures';
+import { DID_WORDS, PART_WORDS, WINDOW_SECTIONS } from '../works/words';
+import {
+  BATCH_ANSWER,
+  CONTENTS,
+  architectDid,
+  architectPage,
+  didPartOf,
+  letOnItem,
+  longWords,
+  manyRuns,
+  pagesOf,
+} from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
 import type { Step } from '../works-api';
@@ -94,27 +115,14 @@ function draw(item: Item, page: WorkPage): HTMLElement {
 const box = (el: Element) => el.getBoundingClientRect();
 
 describe("the root's window, as the browser lays it out", () => {
-  it('says what the architect does now on one line, with what waits on the owner at its right end', async () => {
-    const { item, page } = architectPage(Date.now(), true);
-    const el = draw(item, page);
-    await expect.poll(() => el.querySelector('.cw-now-waits') !== null).toBe(true);
-    const line = el.querySelector('.cw-now') as HTMLElement;
-    const waits = el.querySelector('.cw-now-waits') as HTMLElement;
-    const cell = line.querySelector('.cell-id') as HTMLElement;
-    // One line: the cell and the count stand level, and the line is no taller than two of its words.
-    expect(Math.abs(box(cell).top - box(waits).top)).toBeLessThan(box(cell).height);
-    expect(box(line).height).toBeLessThan(2 * box(cell).height + 4);
-    expect(box(line).right - box(waits).right).toBeLessThan(2);
-  });
-
   it('stands each act of a batch on a line of its own, under the run that asked for it', async () => {
     const { item, page } = architectPage(Date.now());
     const el = draw(item, page);
-    await expect.poll(() => el.querySelectorAll('[data-run="7"] .cw-did li').length).toBe(3);
-    const acts = [...el.querySelectorAll('[data-run="7"] .cw-did li')].map(box);
+    await expect.poll(() => el.querySelectorAll('[data-did-run="7"] .cw-did li').length).toBe(3);
+    const acts = [...el.querySelectorAll('[data-did-run="7"] .cw-did li')].map(box);
     expect(acts[1].top).toBeGreaterThanOrEqual(acts[0].bottom - 1);
     expect(acts[2].top).toBeGreaterThanOrEqual(acts[1].bottom - 1);
-    const head = el.querySelector('[data-run="7"] > .status-line') as HTMLElement;
+    const head = el.querySelector('[data-did-run="7"] > .status-line') as HTMLElement;
     expect(acts[0].top).toBeGreaterThanOrEqual(box(head).bottom - 1);
   });
 
@@ -197,6 +205,179 @@ function inView(el: HTMLElement): boolean {
   const view = up === null ? { top: 0, bottom: window.innerHeight } : up.getBoundingClientRect();
   return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
 }
+
+/// The root's window in a panel of a fixed height that scrolls it, as the console draws it, what the work did being the
+/// runs `runs.now` holds as each read comes, the owner following the item and having read it `read` ago where any run is
+/// new; with the way to draw it again as the engine says what the work did changed, at the place given.
+function drawDid(runs: { now: DidBlock[] }, changed: number): { el: HTMLElement; again: (changed: number) => void } {
+  const { item, page } = architectPage(Date.now());
+  const read = Date.now() - 3 * 60 * 60_000;
+  const source: Source = {
+    ...SOURCE,
+    ...pagesOf(page),
+    loadDid: (_work, asked) => Promise.resolve(didPartOf(runs.now, asked, runs.now.some((b) => b.new) ? read : null)),
+  };
+  host = document.createElement('div');
+  host.className = 'console';
+  host.style.width = '640px';
+  host.style.height = '600px';
+  host.style.overflowY = 'auto';
+  document.body.append(host);
+  const r = createRoot(host);
+  root = r;
+  const at = (didChanged: number) => {
+    // The engine counts the part new where a run of it is, as it says each run.
+    const news = runs.now.some((b) => b.new) ? [{ kind: 'part' as const, part: 'did' }] : [];
+    const summary = { ...page.summary, followed: true, didChanged, news };
+    flushSync(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={{ ...item, work: summary }}
+              page={{ page: { ...page, summary } }}
+              act={() => Promise.resolve(null)}
+              loadVersion={SOURCE.loadVersion}
+              loadTalk={TALK}
+              sayInTalk={() => Promise.resolve({ n: 1 })}
+              onTitle={() => undefined}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+  };
+  at(changed);
+  return { el: host, again: at };
+}
+
+/// The block of the run of this number in what the work did, where it is drawn.
+const didRun = (el: HTMLElement, run: number) => el.querySelector<HTMLElement>(`[data-did-run="${run}"]`);
+
+/// The colour the browser gives the ground of what is new.
+function newGround(): string {
+  const probe = document.createElement('div');
+  probe.style.background = getComputedStyle(document.documentElement).getPropertyValue('--new-ground').trim();
+  document.body.append(probe);
+  const ground = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return ground;
+}
+
+describe('what the work did, as the browser lays it out', () => {
+  // The owner scrolled into what the work did and reads a run half way down the panel; a run comes in above, read as
+  // the engine says what the work did changed: the run under the owner's eye stands where it stood (principle
+  // owner-keeps-their-place). Fails where the runs read come in above and push what the owner reads down.
+  it("keeps the run under the owner's eye where it stood as a run comes in above", async () => {
+    const all = manyRuns(30, Date.now(), 1050);
+    const runs = { now: all };
+    const { el, again } = drawDid(runs, 1290);
+    await expect.poll(() => didRun(el, 115)).not.toBeNull();
+    const read = didRun(el, 115) as HTMLElement;
+    read.scrollIntoView({ block: 'center' });
+    const top = read.getBoundingClientRect().top;
+    expect(box(didRun(el, 129) as HTMLElement).bottom).toBeLessThan(box(el).top);
+    const came = { ...all[29], run: 200, at: 1300, time: Date.now(), new: true };
+    runs.now = [...all, came];
+    again(1300);
+    await expect.poll(() => didRun(el, 200)).not.toBeNull();
+    expect(didRun(el, 115)).toBe(read);
+    await expect.poll(() => Math.abs(read.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+  });
+
+  // The owner reads the newest runs, at the top of what the work did, and a run comes in above them: the newest run
+  // they read stands where it stood, the run that came above it. Fails where every run in view moves down as a run
+  // comes in at the top.
+  it('keeps the newest run where it stood as a run comes in above while the owner reads the top', async () => {
+    const all = manyRuns(30, Date.now(), 1050);
+    const runs = { now: all };
+    const { el, again } = drawDid(runs, 1290);
+    await expect.poll(() => didRun(el, 129)).not.toBeNull();
+    const newest = didRun(el, 129) as HTMLElement;
+    newest.scrollIntoView({ block: 'center' });
+    const top = newest.getBoundingClientRect().top;
+    runs.now = [...all, { ...all[29], run: 200, at: 1300, time: Date.now(), new: true }];
+    again(1300);
+    await expect.poll(() => didRun(el, 200)).not.toBeNull();
+    await expect.poll(() => Math.abs(newest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+  });
+
+  // The runs new to the owner stand on the ground of what is new, and those read on none; the line of what the owner
+  // read stands between them, under the last new run and over the first read one. Fails where the line stands among the
+  // new runs, or a new run cannot be told from a read one.
+  it('stands the line of what the owner read between the new runs, on the ground of what is new, and those read', async () => {
+    const { el } = drawDid({ now: manyRuns(30, Date.now(), 1250) }, 1290);
+    await expect.poll(() => el.querySelector('.cw-did-read')).not.toBeNull();
+    const line = box(el.querySelector('.cw-did-read') as HTMLElement);
+    const [lastNew, firstRead] = [didRun(el, 126) as HTMLElement, didRun(el, 125) as HTMLElement];
+    expect(line.top).toBeGreaterThanOrEqual(box(lastNew).bottom - 1);
+    expect(line.bottom).toBeLessThanOrEqual(box(firstRead).top + 1);
+    expect(getComputedStyle(lastNew).backgroundColor).toBe(newGround());
+    expect(getComputedStyle(firstRead).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  });
+
+  // A press of the button under the oldest run reads the ten before it, which come in under it: nothing in view
+  // moves. Fails where the runs read are drawn above the oldest, or the page jumps.
+  it('reads the ten runs before the oldest under it at a press, nothing in view moving', async () => {
+    const { el } = drawDid({ now: manyRuns(30, Date.now()) }, 1290);
+    await expect.poll(() => didRun(el, 127)).not.toBeNull();
+    const oldest = didRun(el, 127) as HTMLElement;
+    oldest.scrollIntoView({ block: 'center' });
+    const top = oldest.getBoundingClientRect().top;
+    const more = [...el.querySelectorAll('button')].find((b) => b.textContent === PART_WORDS.earlier(10));
+    if (more === undefined) throw new Error('no button reads the runs before the oldest');
+    more.click();
+    await expect.poll(() => didRun(el, 117)).not.toBeNull();
+    expect(Math.abs(oldest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    expect(box(didRun(el, 126) as HTMLElement).top).toBeGreaterThanOrEqual(box(oldest).bottom - 1);
+  });
+});
+
+describe('the window said drawn, as the browser draws it', () => {
+  // The window says it is drawn, which brings back the place the owner had scrolled to, only once what the work did is
+  // read too: said before, the place would be brought back over a part that then grows. Fails where the window is said
+  // drawn while what the work did is still being read.
+  it('is said drawn only once the first page of what the work did is read', async () => {
+    const { item, page } = architectPage(Date.now());
+    let give: (part: DidPart) => void = () => undefined;
+    const reading = new Promise<DidPart>((resolve) => {
+      give = resolve;
+    });
+    const told: (number | null)[] = [];
+    host = document.createElement('div');
+    host.className = 'console';
+    host.style.width = '640px';
+    document.body.append(host);
+    const r = createRoot(host);
+    root = r;
+    flushSync(() =>
+      r.render(
+        <SourceContext.Provider value={{ ...SOURCE, ...pagesOf(page), loadDid: () => reading }}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={{ page }}
+              act={() => Promise.resolve(null)}
+              loadVersion={SOURCE.loadVersion}
+              loadTalk={TALK}
+              sayInTalk={() => Promise.resolve({ n: 1 })}
+              onTitle={() => undefined}
+              onDrawn={(n) => told.push(n)}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    const el = host;
+    // The body and the talk are read: the policy stands, and the talk says it holds nothing.
+    await expect.poll(() => el.querySelector('.cw-version-line')).not.toBeNull();
+    await expect.poll(() => el.textContent?.includes(DID_WORDS.reading)).toBe(true);
+    expect(told).toEqual([]);
+    give(didPartOf(architectDid(page)));
+    await expect.poll(() => told).toEqual([item.number]);
+    expect(didRun(el, 7)).not.toBeNull();
+  });
+});
 
 describe("the section Policy, as the browser lays it out", () => {
   // The draft that waits for the owner stands in a frame inside Policy, and the line of it that is not in the policy in

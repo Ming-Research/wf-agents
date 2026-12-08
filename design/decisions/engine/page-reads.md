@@ -29,6 +29,10 @@ The page reads a section's earlier versions, and the words of a cell the card na
 - replaced: Reading every version of a section, and every version of the words of a cell the card names, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
 - rejected: an agent proposed reading every cell's words a page at a time, those Agents draws too; the owner rejected it, because an ordinary item's words do not grow without end, and its Agents section stays as it is.
 
+### decision what-a-work-did-is-read-a-page-at-a-time
+The page reads the runs of a work that did something a page at a time, the latest first, the first page reaching back to the oldest the owner has not read.
+- replaced: The Rounds section drawing every run from the work's whole page, and reading each batch's answer by a request of its own, was on main; the owner changed it, because the architect's work never ends.
+
 ### decision a-works-usage-is-worked-out-by-the-engine
 The engine works out a work's usage: its totals over the work's life, its time and context over the recent span, and its sessions a page at a time.
 - replaced: The page working the usage out from every round the work's page sent was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs, and its line of time would draw its whole life.
@@ -38,8 +42,8 @@ The engine gives the System view's lists of merges, cancels, items added, rounds
 - replaced: Sending every list of the span whole, for the view to count and sum, was on main; the owner changed it, because the merges, cancels and items added grow with the project's life, and the architect's work never ends, and nothing read again and again may grow so.
 
 ### decision the-system-views-part-of-a-work-is-carried-on-from-the-part-before
-The System view's part of a work reads its runs, calls, slots, pings, forks, processes left and readings of the CI from what is new since its part before and the tally, not from every run.
-- replaced: Working them out from every run, call, ping and reading at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
+The System view's part of a work reads its runs, calls, slots, pings, forks, processes left, CI readings and stops from what is new since its part before, stops from the run its last moment is in.
+- replaced: Working them out from every run, call, ping, reading and moment at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
 
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.
@@ -54,5 +58,5 @@ A part of a work's history is read back from its cut over its steps; it and one 
 - replaced: Placing every step, and reading every round, call, try and fill of the work, for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and a project's root never ends.
 
 ### decision a-page-reads-the-versions-of-the-blocks-it-can-show-alone
-A page of a block's versions or of a cell's words reads that block's versions alone, and a run's page those of the blocks its finish wrote and of every block of answers, asked or not.
+A page of a block's versions or of a cell's words reads that block's versions alone, and a run's page its own versions by their writes, each with its meaning read back.
 - replaced: Reading the versions of every block of the work through a walk of its flow for each such page was on main; the owner changed it, because these pages are read at each change, and the versions of a work that never ends grow for as long as it runs.

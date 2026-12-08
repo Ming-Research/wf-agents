@@ -101,6 +101,9 @@ pub(crate) struct Index {
     /// returned after it finished. The engine writes records so; records that are not are read before a place by a copy
     /// of them.
     orderly: bool,
+    /// Whether the questions and the answers are each in the order of their places, whatever the other lists are: what
+    /// finds the latest question and answer before a place by halving ([`Records::asked_and_answered_before`]).
+    asked_in_order: bool,
     /// Where the runs are, and what became of each.
     runs: Runs,
     /// What each run any of the halts, the versions put in and the tellings names was given or asked, by its name.
@@ -155,6 +158,7 @@ impl Copies for Index {
         let Index {
             latest: _,
             orderly: _,
+            asked_in_order: _,
             runs,
             did,
             cells,
@@ -275,6 +279,8 @@ struct RunDid {
     put_in: SharedVec<usize>,
     /// The tellings to hand in what it has, in the order of the list.
     hurried: SharedVec<usize>,
+    /// Its questions, each version of each, its agent's and those the engine asked as it, in the order of the list.
+    questions: SharedVec<usize>,
 }
 
 /// The runs of one cell.
@@ -594,6 +600,9 @@ impl Index {
         for (i, h) in records.hurried.tail_from(0).iter().enumerate() {
             did.entry(h.run).or_default().hurried.push(i);
         }
+        for (i, q) in records.questions.tail_from(0).iter().enumerate() {
+            did.entry(q.run).or_default().questions.push(i);
+        }
         index.did = did.into();
         index.halts = halts.into();
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
@@ -682,15 +691,23 @@ impl Index {
             .find(|&k| own_letting_on(records, index.pauses.all(), k))
             .map(|k| index.pauses[k]);
         index.orderly = orderly(records, &index);
+        index.asked_in_order = asked_in_order(records);
         index
     }
 }
 
+/// Whether the entries of a list are in the order of their places, each after the one before it.
+fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
+    list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
+}
+
+/// Whether the questions and the answers are each in the order of their places ([`Index::asked_in_order`]).
+fn asked_in_order(r: &Records) -> bool {
+    in_order(r.questions.tail_from(0), |e| e.at) && in_order(r.answers.tail_from(0), |e| e.at)
+}
+
 /// Whether the records can be read as they stood before a place through their index ([`Index::orderly`]).
 fn orderly(r: &Records, index: &Index) -> bool {
-    fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
-        list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
-    }
     let lists = in_order(r.started.tail_from(0), |e| e.at)
         && in_order(r.rounds.tail_from(0), |e| e.at)
         && in_order(r.returned.tail_from(0), |e| e.at)
@@ -757,6 +774,11 @@ impl Index {
         self.orderly
     }
 
+    /// Whether the questions and the answers are each in the order of their places ([`Index::asked_in_order`]).
+    pub(crate) fn asked_in_order(&self) -> bool {
+        self.asked_in_order
+    }
+
     /// The places of the block's versions written before the place `before`, or of all of them where none is given,
     /// in the order of the places.
     pub(crate) fn version_places(&self, block: &BlockId, before: Option<Seq>) -> Part<'_, VersionAt> {
@@ -792,6 +814,7 @@ impl PartialEq for Index {
         };
         self.latest == other.latest
             && self.orderly == other.orderly
+            && self.asked_in_order == other.asked_in_order
             && self.runs == other.runs
             && self.did == other.did
             && named(&self.cells) == named(&other.cells)
@@ -1619,6 +1642,87 @@ impl<'a> Indexed<'a> {
                 }
             }
         }
+    }
+
+    /// The positions among the block's versions (`versions`) of those the run wrote, in order: the version its finish
+    /// wrote of the block, named by its write, not only by its place, and, where the block's versions answer the
+    /// questions of a cell's run, each version written from outside in one of `windows`, those of the questions the
+    /// run's own agent asked ([`Indexed::asked_windows`]). Read of the records as they stand: the run's finish as the
+    /// index keeps it, and, by halving, the block's versions at the finish's place and in each window, each version
+    /// looked at counted.
+    pub(crate) fn wrote_of(
+        &self,
+        block: &BlockId,
+        versions: Versions<'a>,
+        run: RunId,
+        windows: Option<&[(Seq, Option<Seq>)]>,
+    ) -> Vec<usize> {
+        let r = self.records;
+        let list = versions.list;
+        let mut out = Vec::new();
+        if let Some(i) = self.index.runs.runs.get(&run).and_then(|at| at.finish) {
+            let finish = r.finished.at(i);
+            let mut k = list.partition_point(|v| v.at < finish.at);
+            while let Some(v) = list.get(k).filter(|v| v.at == finish.at) {
+                self.note();
+                if matches!(v.write, WriteAt::Run(f, j) if f == i && finish.writes[j].block == *block) {
+                    out.push(k);
+                }
+                k += 1;
+            }
+        }
+        if let Some(windows) = windows {
+            for &(asked, next) in windows {
+                let from = list.partition_point(|v| v.at <= asked);
+                // default: the window of a question no question or answer followed reaches to the block's last version.
+                let to = next.map_or(list.len(), |next| list.partition_point(|v| v.at <= next));
+                for k in from..to {
+                    self.note();
+                    let outside = (list.get(k)).is_some_and(
+                        |v| matches!(v.write, WriteAt::Written(w) if r.written.at(w).by == Outsider::Outside),
+                    );
+                    if outside {
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The window of each question the run's own agent asked, not the engine as the run, in the order of the list: from
+    /// the question's place to the next place a question or an answer of the work was written at, or to no end where
+    /// none was. A version of a block of answers written from outside in one is the run's, as the latest question and
+    /// answer before it say ([`Records::asked_and_answered_before`]). The run's questions are those the index keeps of
+    /// it; the next question and answer are found by halving where the questions and the answers are each in order,
+    /// else by reading them whole, each read counted.
+    pub(crate) fn asked_windows(&self, run: RunId) -> Vec<(Seq, Option<Seq>)> {
+        let r = self.records;
+        let asked = self.of_run(run, |did| did.questions.all());
+        let in_order = self.index.asked_in_order();
+        let mut out = Vec::new();
+        for &i in asked.iter() {
+            self.note();
+            let q = r.questions.at(i);
+            if q.engine {
+                continue;
+            }
+            let next = if in_order {
+                self.noted(2);
+                let question = r.questions.tail_from(i + 1).first().map(|next| next.at);
+                let answer = (r.answers.tail_from(r.answers.partition_point(|a| a.at <= q.at)).first()).map(|a| a.at);
+                [question, answer].into_iter().flatten().min()
+            } else {
+                self.noted(r.questions.len() + r.answers.len());
+                let questions = r.questions.tail_from(0).iter().map(|q| q.at);
+                let answers = r.answers.tail_from(0).iter().map(|a| a.at);
+                questions.chain(answers).filter(|at| *at > q.at).min()
+            };
+            out.push((q.at, next));
+        }
+        out
     }
 
     /// The first position below `below` of a version of the block written at this place.

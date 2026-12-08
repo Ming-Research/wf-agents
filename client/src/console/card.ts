@@ -1,18 +1,16 @@
 // What the item's window draws of the card its work's flow names, in the card's order: each datum a section, a cell's
 // questions and a cell's words each drawn as such, and each whether it stands now (`cardData`); each section the card
-// names, with the data drawn in it (`cardEntries`); and each part the page shows of every work where the
-// card puts it (what the work does now, the rounds it ran, the item's talk), so that the window names no flow and no
-// cell (principle engine-knows-no-cell); and what it draws of those parts, worked out here from the work's page, and of
-// the item's record of changes, from a page of the record (`RecordPart`). Pure, so that the window and its tests read
-// the same.
+// names, with the data drawn in it (`cardEntries`); and each part the page shows of every work where the card puts it
+// (what the work did, read a page at a time from the engine (`did.ts`), and the item's talk), so that the window names
+// no flow and no cell (principle engine-knows-no-cell); and what it draws of the item's record of changes, from a page
+// of the record (`RecordPart`). Pure, so that the window and its tests read the same.
 
 import type { CardShown } from '../api';
-import type { Actor, HaltRow, Question, RecordPart, Run, Version, WorkPage } from '../works-api';
+import type { Actor, Question, RecordPart, Version, WorkPage } from '../works-api';
 import { type ChangePiece, ADDED_PIECES, changedPieces, steppedPieces } from '../works/words';
-import type { HistoryRow } from '../works/placing';
 
 /// The parts the page shows of every work, by the word the card names each by after `@`.
-export const CARD_PARTS = ['now', 'rounds', 'talk'] as const;
+export const CARD_PARTS = ['did', 'talk'] as const;
 export type CardPart = (typeof CARD_PARTS)[number];
 
 /// What a name on the card begins with where it names a part, never a datum, as the flow's compiler reads it.
@@ -161,181 +159,6 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
 export const textsOf = (page: Pick<WorkPage, 'outline' | 'blocks' | 'questions' | 'summary'>): string[] =>
   cardData(page).flatMap((d) => (d.kind === 'text' ? [d.block] : []));
 
-/// The tool by which a project's architect changes the project's items, as the engine names it
-/// (`flow/agents/tools/act.toml`): a call of it is one batch of acts, `{"why": "...", "acts": [...]}`, each act an
-/// object that names its act by one of the keys `ACT_KEYS`, with the item it reaches as its value.
-export const ACT_TOOL = 'act';
-
-/// The keys that name an act in a batch of the tool `act`, as the design of the architect lists the acts
-/// (`docs/the-architect-in-the-flow.md`). An act named by a key not among them is read by its first key, so that an act
-/// the tool takes later is shown by its name and not passed over.
-const ACT_KEYS = [
-  'add',
-  'change',
-  'pause',
-  'resume',
-  'cancel',
-  'reopen',
-  'follow',
-  'remark',
-  'answer_split',
-  'talk',
-  'tell',
-  'observe',
-  'observations',
-  'close_pull',
-] as const;
-
-/// The keys of an act that hold its own words, in the order they are looked for: what its pause waits for, the words
-/// said on a pull request as it is closed, and what it says, as in a talk or to another project's architect. None of
-/// them is the batch's reason, `why`, which no act takes.
-const OWN_KEYS = ['until', 'comment', 'text'] as const;
-
-/// One act of a batch as the round asked for it: its name; what it names, as written (an item as `#721`, the name an
-/// earlier add gave its item, or the title of the item an add makes); the number of the item it names, where it names
-/// one by its number; and the other keys it was given, by their names, with the words of its own (`OWN_KEYS`): what a
-/// pause or an add keeps beside the batch's reason, what is said on a pull request as it is closed, or else what it
-/// says, as in a talk or to another project's architect.
-export interface AskedAct {
-  act: string;
-  names: string;
-  item: number | null;
-  keys: string[];
-  own: string | null;
-}
-
-/// A batch of the tool `act` as a round asked for it: the call, its reason and its acts.
-export interface AskedBatch {
-  halt: number;
-  why: string;
-  acts: AskedAct[];
-}
-
-/// An item's number where a text writes one as the engine does, `#721`, and nothing else.
-const numberIn = (text: string): number | null => {
-  const found = /^#(\d+)$/.exec(text.trim());
-  return found === null ? null : Number(found[1]);
-};
-
-/// A batch of the tool `act` read from what the call was given; none where it is no batch, which the engine's answer to
-/// the call says.
-export function batchOf(halt: number, input: string): AskedBatch | null {
-  let read: unknown;
-  try {
-    read = JSON.parse(input);
-  } catch { // default: an input that is not JSON is no batch, and the engine's answer to the call says why
-    return null;
-  }
-  if (typeof read !== 'object' || read === null) return null;
-  const { why, acts } = read as { why?: unknown; acts?: unknown };
-  if (typeof why !== 'string' || !Array.isArray(acts)) return null;
-  const asked = acts.flatMap((act): AskedAct[] => {
-    if (typeof act !== 'object' || act === null) return [];
-    const fields = act as Record<string, unknown>;
-    const keys = Object.keys(fields);
-    // default: an act named by no key the page knows is named by its first key.
-    const named = keys.find((k) => (ACT_KEYS as readonly string[]).includes(k)) ?? keys.at(0);
-    if (named === undefined) return [];
-    const value = fields[named];
-    const names = typeof value === 'string' ? value : JSON.stringify(value);
-    const ownKey = OWN_KEYS.find((k) => typeof fields[k] === 'string');
-    const own = ownKey === undefined ? null : String(fields[ownKey]);
-    return [
-      {
-        act: named,
-        names,
-        item: named === 'add' ? null : numberIn(names),
-        keys: keys.filter((k) => k !== named && k !== ownKey),
-        own,
-      },
-    ];
-  });
-  return { halt, why, acts: asked };
-}
-
-/// A run of the work as the part `@rounds` draws it, one line each: the run, its row of the work's history (what woke
-/// it, as the history names it), when it began and when it ended, none while it is open; the blocks it wrote, as its
-/// end says; the other tools its rounds asked for, by name, each once; each batch of acts its rounds asked for; and why
-/// its last round failed, where it did.
-export interface RunDone {
-  key: string;
-  run: Run;
-  row: HistoryRow | undefined;
-  began: number;
-  ended: number | null;
-  wrote: string[];
-  asked: string[];
-  batches: AskedBatch[];
-  failed: string | null;
-}
-
-/// The runs of the work, newest first, each with what its rounds asked for, read from the calls they became.
-export function runsDone(page: Pick<WorkPage, 'steps'>, rows: readonly HistoryRow[]): RunDone[] {
-  const out: RunDone[] = [];
-  for (const step of page.steps) {
-    if (step.kind !== 'run') continue;
-    const row = rows.find((r) => r.step.kind === 'run' && r.step.run === step.run);
-    // The calls of the run by their tool and input, in the order they were made: each ask of a round became the first
-    // not taken by an ask before it.
-    const calls = new Map<string, HaltRow[]>();
-    for (const h of step.halts) {
-      if (h.what.kind !== 'tool') continue;
-      const key = `${h.what.name}\n${h.what.input}`;
-      // default: a call of a tool and input not met yet starts a list of its own.
-      calls.set(key, [...(calls.get(key) ?? []), h]);
-    }
-    const asked: string[] = [];
-    const batches: AskedBatch[] = [];
-    for (const round of step.rounds) {
-      const back = round.back;
-      if (back?.kind !== 'asked') continue;
-      for (const ask of back.asks) {
-        if (ask.kind !== 'tool') continue;
-        if (ask.name !== ACT_TOOL) {
-          if (!asked.includes(ask.name)) asked.push(ask.name);
-          continue;
-        }
-        const call = calls.get(`${ask.name}\n${ask.input}`)?.shift();
-        const batch = call === undefined ? null : batchOf(call.halt, ask.input);
-        if (batch !== null) batches.push(batch);
-      }
-    }
-    const last = step.rounds.at(-1);
-    out.push({
-      key: `run ${step.run}`,
-      run: step,
-      row,
-      began: step.time,
-      // default: a run that has not ended has no time it ended.
-      ended: step.end?.time ?? null,
-      wrote: step.end?.kind === 'finished' ? step.end.writes.map((w) => w.block) : [],
-      asked,
-      batches,
-      failed: last?.back?.kind === 'failed' ? last.back.why : null,
-    });
-  }
-  return out.sort((a, b) => b.began - a.began || b.run.run - a.run.run);
-}
-
-/// What the work does now, as the part `@now` draws it: a round under way, with its run and what woke that run; or,
-/// between rounds, when the last round ended, none where no round has run.
-export type NowDoing =
-  | { kind: 'round'; cell: string; run: number; round: number; since: number; row: HistoryRow | undefined }
-  | { kind: 'between'; ended: number | null };
-
-/// What the work does now, from what the engine says it does and the rounds it ran.
-export function nowDoing(page: Pick<WorkPage, 'summary' | 'steps'>, rows: readonly HistoryRow[]): NowDoing {
-  const now = page.summary.now;
-  if (now.kind === 'round') {
-    const row = rows.find((r) => r.step.kind === 'run' && r.step.run === now.run);
-    return { kind: 'round', cell: now.cell, run: now.run, round: now.round, since: now.since, row };
-  }
-  const ends = page.steps.flatMap((s) =>
-    s.kind === 'run' ? s.rounds.flatMap((r) => (r.ended === null ? [] : [r.ended])) : [],
-  );
-  return { kind: 'between', ended: ends.length === 0 ? null : Math.max(...ends) };
-}
-
 /// A change in the item's record, as the window draws it: when, who made it, what it did and why, as whoever made it
 /// said; none where nothing was said or it was not kept.
 export interface ChangeDone {
@@ -378,10 +201,6 @@ export function changesDone(record: RecordPart): ChangeDone[] {
   }
   return out.sort((a, b) => b[0].time - a[0].time || b[1] - a[1] || b[2] - a[2]).map(([change]) => change);
 }
-
-/// How many of a list are shown at first, the rest a press away: what grows for as long as a work runs is shown by its
-/// live part first.
-export const SHOWN_FIRST = 10;
 
 /// The versions of a datum that hold something, as the engine says (`Version.empty`), in the order they were written:
 /// the last is the one its section shows.

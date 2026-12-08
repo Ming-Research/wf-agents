@@ -1693,7 +1693,7 @@ mod tests {
             }],
             card: vec![
                 CardEntry::Datum("text".into()),
-                CardEntry::Part(flow::CardPart::Now),
+                CardEntry::Part(flow::CardPart::Did),
                 CardEntry::Datum("plan".into()),
             ],
             earlier_ids: Vec::new(),
@@ -1707,7 +1707,7 @@ mod tests {
         assert!(view.kept);
         assert_eq!(
             shown(&view.card),
-            ["text", "@now", "plan"],
+            ["text", "@did", "plan"],
             "the version's card, not the flow installed's"
         );
         assert_eq!(view.data().collect::<Vec<_>>(), ["text", "plan"]);

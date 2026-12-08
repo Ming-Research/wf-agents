@@ -41,8 +41,9 @@ pub struct Outline {
     #[serde(default)]
     pub groups: Vec<OutlinedGroup>,
     /// What the item's card shows the owner of the work, in the order the flow names them, each kept as the name the
-    /// flow writes: an outline kept before the card could name a part reads each of its names as a datum.
-    #[serde(default)]
+    /// flow writes: an outline kept before the card could name a part reads each of its names as a datum, and one kept
+    /// while it named a part the page shows no more reads that name as naming nothing ([`crate::CardPart::RETIRED`]).
+    #[serde(default, deserialize_with = "crate::compile::kept_card")]
     pub card: Vec<CardEntry>,
     /// The table of earlier ids, oldest first.
     #[serde(default)]

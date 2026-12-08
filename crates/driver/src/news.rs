@@ -284,6 +284,17 @@ pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
         .collect()
 }
 
+/// Whether the part the page shows of every work, `part`, is new to the owner in the work's item, where `latest` is the
+/// place of the latest thing of the work it shows: the item is followed, its card names the part, and that place stands
+/// after what the owner has read. A part with nothing to show is new to none. What the work did is such a part, its
+/// latest thing the latest doing of a run (`history::Detail::did`), and the page counts it as it counts a section.
+pub fn part_is_new(work: &Work, card: &[CardEntry], part: flow::CardPart, latest: Option<Seq>) -> bool {
+    let records = &work.records;
+    records.followed()
+        && card.contains(&CardEntry::Part(part))
+        && latest.is_some_and(|at| records.is_after_baseline(at))
+}
+
 /// What is new to the owner in the work's item.
 pub fn of_work(kept: &Kept<'_>) -> News {
     news(kept.work, &card_of(kept), &replies_of(kept))
@@ -459,6 +470,35 @@ mod tests {
         let card = [CardEntry::Part(flow::CardPart::Talk), datum("plan_owner")];
         let found = news(&work, &card, &[]);
         assert_eq!(sections(&found), ["plan_owner"]);
+    }
+
+    // A part the card names is new where the item is followed and the latest thing it shows stands after what the owner
+    // read, as a section is: what the work did, by its latest doing. It is new to none where the card does not name it,
+    // the item is not followed, nothing is shown yet, or the owner cleared past it. Fails where the part is counted new
+    // of a card that does not show it, or stays new after the owner read it.
+    #[test]
+    fn a_part_the_card_names_is_new_where_its_latest_thing_stands_after_what_the_owner_read() {
+        let did = flow::CardPart::Did;
+        let card = [CardEntry::Part(did), datum("plan_owner")];
+        let mut work = Work::default();
+        run(&mut work, "plan_owner", 3, false);
+        assert!(
+            !part_is_new(&work, &card, did, Some(Seq(3))),
+            "new of an item not followed"
+        );
+        follow(&mut work, 4, true, FollowCause::Asked { why: None }, Some(2));
+        assert!(part_is_new(&work, &card, did, Some(Seq(3))));
+        assert!(!part_is_new(&work, &card, did, None), "new with nothing to show");
+        assert!(
+            !part_is_new(&work, &[datum("plan_owner")], did, Some(Seq(3))),
+            "new of a card that shows it not"
+        );
+        clear(&mut work, 5, 4);
+        assert!(
+            !part_is_new(&work, &card, did, Some(Seq(3))),
+            "new after the owner cleared past it"
+        );
+        assert!(part_is_new(&work, &card, did, Some(Seq(6))));
     }
 
     // Each datum a section of the card draws is a section of what is new, as a datum the card names by itself is, and

@@ -920,12 +920,21 @@ impl Storage for Failing {
         self.store.pull_closings()
     }
 
-    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), store::Fault> {
-        self.store.keep_adds(work, call, items)
+    fn keep_batch_outcome(
+        &mut self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        outcome: &store::BatchOutcome,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_batch_outcome(work, call, outcome)
     }
 
-    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
-        self.store.adds_of(work, call)
+    fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[decide::HaltId],
+    ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, store::Fault> {
+        self.store.batch_outcomes(work, calls)
     }
 }
 
@@ -2575,6 +2584,26 @@ impl H {
                 batched
             }
             Err(other) => panic!("the call of the batch was refused: {other:?}"),
+        }
+    }
+
+    /// The loop refuses the work's call of the tool `act` before reading a batch of it, answering it with `result`, which
+    /// the driver must take.
+    pub fn refuse_batch_call(&mut self, work: WorkNumber, call: HaltId, result: &str) {
+        let now = self.now();
+        match self.dm().refuse_batch_call(now, (work, call), result.to_string()) {
+            Ok(todos) => {
+                let done = Event::Done {
+                    halt: call,
+                    result: result.to_string(),
+                };
+                self.answered(work, &done);
+                self.given(&todos);
+                if self.checking {
+                    self.check();
+                }
+            }
+            Err(other) => panic!("the refusal of the call was refused: {other:?}"),
         }
     }
 
