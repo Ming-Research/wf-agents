@@ -26,7 +26,7 @@ use decide::{Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, pau
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
-use crate::held::{self, HeldChanged};
+use crate::held_all::{self, HeldChanged};
 
 /// How a work stands as to the turn of its project, from the stretches of its records.
 #[derive(Clone, Debug, Default)]
@@ -350,7 +350,7 @@ impl Turns {
         }
         // default: where the stretches changed from one past the last, the work has none from there on.
         let now = spans.get(from..).unwrap_or_default();
-        held_changed.project_at(project, held::turns_differ(&was, now));
+        held_changed.project_at(project, held_all::turns_differ(&was, now));
         for (i, span) in now.iter().enumerate() {
             ends.insert((end_of(span), number, from + i));
             kept.push(*span);

@@ -57,7 +57,7 @@ use flow::Outline;
 use store::WorkNumber;
 use work::{Back, Time, Work};
 
-use crate::held::{self, HeldChanged};
+use crate::held_all::{self, HeldChanged};
 
 use crate::accounts::Accounts;
 use crate::history::ListRead;
@@ -1121,7 +1121,7 @@ impl Kept {
     /// Works the stretches out again from the first one a change at `from` can reach, all of them where none is given:
     /// those that ended before it stay, as no round that began or failed at or after it changes them. Gives the earliest
     /// time the stretches worked out again differ from those they replace, none where they are the same
-    /// ([`held::outside_differ`]). Each stretch is made as [`Failed::spans`] makes it.
+    /// ([`held_all::outside_differ`]). Each stretch is made as [`Failed::spans`] makes it.
     fn work_out(&mut self, service: Service, from: Option<Time>) -> Option<Time> {
         let k = match from {
             Some(from) => (self.spans).partition_point(|span| span.until.is_some_and(|until| until < from)),
@@ -1157,7 +1157,7 @@ impl Kept {
             }
         }
         count_kept(was.len());
-        held::outside_differ(&was, &self.spans[k..])
+        held_all::outside_differ(&was, &self.spans[k..])
     }
 }
 
@@ -2297,7 +2297,7 @@ mod tests {
                     } else {
                         assert_eq!(
                             changed.every,
-                            held::outside_differ(&before, outside.spans()),
+                            held_all::outside_differ(&before, outside.spans()),
                             "seed {seed}, one work after another {by_work}, work {}, place {place}: when they changed",
                             number.0
                         );

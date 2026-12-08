@@ -125,7 +125,7 @@ pub mod changes;
 
 pub mod entries;
 
-pub mod held;
+pub mod held_all;
 
 pub mod history;
 
@@ -193,7 +193,7 @@ use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, Tur
 pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, Node, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
 pub use engine::{BETWEEN, TEXT};
-pub use held::{HeldAll, HeldChanged};
+pub use held_all::{HeldAll, HeldChanged};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
@@ -5141,7 +5141,7 @@ impl Driver {
             }
             if anew {
                 let was = std::mem::replace(outside, outage::Outside::of(self.rounds()));
-                changed.every_at(held::outside_differ(was.spans(), outside.spans()));
+                changed.every_at(held_all::outside_differ(was.spans(), outside.spans()));
             }
         }
         self.every.borrow()
