@@ -274,9 +274,10 @@ describe("the window of a project's root, whose card names the parts of every wo
   });
 
   // The owner's words to P1 and its replies stand in the draft's frame, with the box that writes to P1; no Agents
-  // stands to show them again. What is sent from the box goes to P1 itself, and Discuss on P1's question quotes it into
-  // that box. Fails where the words stand twice, where the box is not P1's, or where what is sent goes elsewhere.
-  it("draws the owner's words to P1 with the box that writes to P1", async () => {
+  // stands to show them again. What is typed in the box is kept, so that it stands when the window is drawn again
+  // (principle typed-words-are-kept), and Discuss on P1's question quotes it into that box. Fails where the words stand
+  // twice, where the box is not P1's, or where what was typed is lost.
+  it("draws the owner's words to P1 with the box that writes to P1, which keeps what is typed", async () => {
     const { item, page } = architectPage(Date.now(), true);
     const sent: Act[] = [];
     const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
@@ -288,28 +289,22 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(section(el, WINDOW_SECTIONS.agents)).toBeUndefined();
     const box = frame(el).querySelector('textarea') as HTMLTextAreaElement;
     expect(box.getAttribute('aria-label')).toBe('What to say to Draft the policy');
-    expect(el.querySelectorAll('textarea')).toHaveLength(2);
+    type(box, 'Half a thought');
+    // Drawn again, the box holds what was typed.
+    act(() => root?.unmount());
+    const again = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
+    const kept = frame(again).querySelector('textarea') as HTMLTextAreaElement;
+    expect(kept.value).toBe('Half a thought');
+    expect(again.querySelectorAll('textarea')).toHaveLength(2);
     // Sent, the words go to P1 itself.
-    type(box, 'The tree can wait.');
-    const send = [...frame(el).querySelectorAll('button')].find((b) => words(b) === 'Send');
+    type(kept, 'The tree can wait.');
+    const send = [...frame(again).querySelectorAll('button')].find((b) => words(b) === 'Send');
     await act(async () => send?.click());
     expect(sent).toEqual([{ kind: 'say', to: { kind: 'cell', cell: 'P1' }, words: 'The tree can wait.' }]);
     // Discuss on P1's question quotes it into P1's box.
-    const discuss = [...frame(el).querySelectorAll('button')].find((b) => words(b) === 'Discuss');
+    const discuss = [...frame(again).querySelectorAll('button')].find((b) => words(b) === 'Discuss');
     await act(async () => discuss?.click());
-    expect(words(frame(el).querySelector('.cw-quoted'))).toContain('Is the work to follow this draft of the policy?');
-  });
-
-  // What is typed in the box that writes to P1 is kept, so that it stands when the window is drawn again (principle
-  // typed-words-are-kept). Fails where what was typed is lost.
-  it('keeps what is typed in the box that writes to P1 as the window is drawn again', async () => {
-    const { item, page } = architectPage(Date.now(), true);
-    const el = await draw({ ...item, work: page.summary }, page, () => undefined);
-    const frame = (at: HTMLElement) => section(at, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
-    type(frame(el).querySelector('textarea') as HTMLTextAreaElement, 'Half a thought');
-    act(() => root?.unmount());
-    const again = await draw({ ...item, work: page.summary }, page, () => undefined);
-    expect((frame(again).querySelector('textarea') as HTMLTextAreaElement).value).toBe('Half a thought');
+    expect(words(frame(again).querySelector('.cw-quoted'))).toContain('Is the work to follow this draft of the policy?');
   });
 
   // The owner answered "Do not follow" and said nothing of what to change: the draft was not adopted, so it stands in
