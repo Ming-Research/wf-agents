@@ -275,10 +275,17 @@ impl<H> Tools<H> {
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
 /// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). A result of `version` is
-/// not among them: [`given_versions`] gives it.
-pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> BTreeMap<HaltId, String> {
-    (work.halts.iter())
-        .filter_map(|(call, asked)| {
+/// not among them: [`given_versions`] gives it. Of the calls named, which are those a round may be given
+/// (`context::needs`), so that no result is worked out that no round is sent.
+pub fn given(
+    work: &work::Work,
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
+) -> BTreeMap<HaltId, String> {
+    (calls.into_iter())
+        .filter_map(|call| {
+            let (call, asked) = work.halts.get_key_value(&call)?;
             let work::Halt::Asked(work::Ask::Tool { name, input }) = asked else {
                 return None;
             };
@@ -799,7 +806,7 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked"),
         );
         let work = work_with(&one, "{}");
-        let shown = given(&work, &tools, &dir);
+        let shown = given(&work, &tools, &dir, work.halts.keys().copied());
         let text = &shown[&HaltId(1)];
         let file = dir.join("1.txt");
         let each = format!(
@@ -835,7 +842,10 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked")
         );
         let work = work_with(&small, "{}");
-        assert_eq!(given(&work, &tools, &dir)[&HaltId(1)], small.trim_end());
+        assert_eq!(
+            given(&work, &tools, &dir, work.halts.keys().copied())[&HaltId(1)],
+            small.trim_end()
+        );
         assert!(wholes(&work, &tools, &dir).is_empty());
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
@@ -843,7 +853,7 @@ pub(crate) mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let work = work_with(&many, "{}");
-        let shown = given(&work, &tools, &dir);
+        let shown = given(&work, &tools, &dir, work.halts.keys().copied());
         let text = &shown[&HaltId(1)];
         let size = many.len();
         assert!(
@@ -913,7 +923,7 @@ pub(crate) mod tests {
             "the file holds the whole result"
         );
         assert!(dir.join("2.txt").is_file(), "a cut query result has its file too");
-        let given = given(&work, &tools, &dir);
+        let given = given(&work, &tools, &dir, work.halts.keys().copied());
         assert!(
             given[&HaltId(1)].contains(&file.display().to_string()),
             "{}",
@@ -933,7 +943,10 @@ pub(crate) mod tests {
         let work = work_with("short", "{\"rows\": []}");
         keep_wholes(&work, &bounded(), &dir).await.unwrap();
         assert!(!dir.exists());
-        assert_eq!(given(&work, &bounded(), &dir)[&HaltId(1)], "short");
+        assert_eq!(
+            given(&work, &bounded(), &dir, work.halts.keys().copied())[&HaltId(1)],
+            "short"
+        );
     }
 
     #[tokio::test]

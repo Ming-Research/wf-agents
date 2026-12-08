@@ -264,6 +264,38 @@ fn count_read(entries: usize) {
 #[cfg(not(test))]
 fn count_read(_: usize) {}
 
+#[cfg(test)]
+thread_local! {
+    /// How many samples, act rounds and rows of runs of the works' tallies a flow's history kept in order read on this
+    /// thread ([`InOrder`]). What a test of what a line read after one more round costs reads.
+    pub(crate) static IN_ORDER_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts what a flow's history kept in order read ([`IN_ORDER_READ`]).
+#[cfg(test)]
+fn count_in_order(read: usize) {
+    IN_ORDER_READ.with(|count| count.set(count.get() + read));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_in_order(_: usize) {}
+
+/// Which tally of this process a tally is: a number no other tally was given, a tally made, or started over, taking a
+/// new one, and a copy keeping its own. A tally's samples, act rounds and rows of runs are only added to while it keeps
+/// its number, so whoever keeps what it read of them knows by the number where the tally started over, taking back what
+/// it gave ([`InOrder`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TallyId(u64);
+
+impl Default for TallyId {
+    /// The next number, one never given before in this process.
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TallyId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// How far a list was read: how many of its entries, and the place of the last of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ListRead {
@@ -533,6 +565,8 @@ impl Used {
 /// the driver drops from memory is the text of results ([`work::Work::given_for_good`]), which the tally does not read.
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
+    /// Which tally it is ([`TallyId`]): a tally made, and one started over, takes a new one.
+    id: TallyId,
     /// What it was read by: the version of its flow the work was on, none where none was kept, and how many readings
     /// the work's records were read through.
     by: Option<(Option<String>, usize)>,
@@ -1022,6 +1056,11 @@ impl Tally {
             &as_recorded,
         );
         tally
+    }
+
+    /// Which tally it is: a new number where it started over ([`TallyId`]).
+    pub fn id(&self) -> TallyId {
+        self.id
     }
 
     /// The work's rounds that are history, in the order of the list of rounds.
@@ -2483,6 +2522,138 @@ impl Lines {
             on_main: Vec::new(),
             built_on: None,
         }
+    }
+}
+
+/// Values smallest first, each put in its place as it comes, so that a line reads them with no sort ([`Sorted`]).
+#[derive(Clone, Debug, Default)]
+struct Ranked(Vec<f64>);
+
+impl Ranked {
+    /// The value, put after every smaller one.
+    fn add(&mut self, value: f64) {
+        let place = self.0.partition_point(|v| v.total_cmp(&value).is_lt());
+        self.0.insert(place, value);
+    }
+}
+
+/// One kind of value of the rounds, or rows of runs, of a flow's history, smallest first: every one's, and each cell's
+/// apart.
+#[derive(Clone, Debug, Default)]
+struct OfKind {
+    every: Ranked,
+    cells: BTreeMap<CellId, Ranked>,
+}
+
+impl OfKind {
+    /// The value of a round or row of the cell, where it has one: none where the round does not tell it.
+    fn add(&mut self, cell: Option<&CellId>, value: Option<f64>) {
+        let Some(value) = value else {
+            return;
+        };
+        self.every.add(value);
+        if let Some(cell) = cell {
+            self.cells.entry(cell.clone()).or_default().add(value);
+        }
+    }
+
+    /// The line of the cell's own values, or of every one's ([`judged`]).
+    fn judged(&self, cell: &CellId, least: usize) -> Option<Line> {
+        // default: a cell with no value of this kind has none of its own, and is judged by every one's.
+        let own = self.cells.get(cell).map_or(&[][..], |own| own.0.as_slice());
+        judged_sorted(own, self.every.0.as_slice(), least, Scope::Cell, Scope::Flow)
+    }
+}
+
+/// A flow's history kept in order as the rounds and rows of runs of its works end: each kind of value the lines of a
+/// round are read from ([`Lines::of`]), how long each round that came back took ([`act_line`]) and how many runs each row
+/// had ([`calls_line`]), smallest first, so that a line reads its places with no sort, and one more round adds its own
+/// values alone. The driver keeps one for each flow, caught up with the tallies of the works on it.
+#[derive(Clone, Debug, Default)]
+pub struct InOrder {
+    added: OfKind,
+    rate: OfKind,
+    jump: OfKind,
+    jump_per_char: OfKind,
+    added_per_thousand_chars: OfKind,
+    time: OfKind,
+    /// What its rounds cost, of the rounds whose whole cost is known, by the model each ran on.
+    cost: BTreeMap<String, OfKind>,
+    /// How long each round that came back took, by its cell.
+    acts: BTreeMap<CellId, Ranked>,
+    /// How many runs each row of runs that asked for calls and dealt with nothing had.
+    runs: OfKind,
+}
+
+impl InOrder {
+    /// The rounds that are history, of a work's tally ([`Tally::samples`]), each value put in its place.
+    pub fn add_samples(&mut self, samples: &[Sample]) {
+        count_in_order(samples.len());
+        for s in samples {
+            let cell = s.cell.as_ref();
+            self.added.add(cell, Some(s.measures.added as f64));
+            self.rate.add(cell, s.measures.rate().map(|r| r as f64));
+            self.jump.add(cell, s.jump().map(|j| j as f64));
+            self.jump_per_char.add(cell, s.jump_per_char());
+            self.added_per_thousand_chars.add(cell, s.added_per_thousand_chars());
+            self.time.add(cell, s.ms.map(|ms| ms as f64));
+            // A round some of whose cost is not known tells no cost.
+            if let Some(model) = s.model.as_ref().filter(|_| !s.spent.took.unpriced) {
+                let cost = self.cost.entry(model.clone()).or_default();
+                cost.add(cell, Some(s.spent.took.usd_micros as f64));
+            }
+        }
+    }
+
+    /// The rounds that came back, of a work's tally ([`Tally::act_rounds`]), each of a cell put in its place.
+    pub fn add_act_rounds(&mut self, rounds: &[ActRound]) {
+        count_in_order(rounds.len());
+        for round in rounds {
+            if let Some(cell) = &round.cell {
+                self.acts.entry(cell.clone()).or_default().add(round.ms as f64);
+            }
+        }
+    }
+
+    /// The rows of runs, of a work's tally ([`Tally::streaks`]), each put in its place.
+    pub fn add_streaks(&mut self, streaks: &[Streaked]) {
+        count_in_order(streaks.len());
+        for streak in streaks {
+            self.runs.add(streak.cell.as_ref(), Some(f64::from(streak.runs)));
+        }
+    }
+
+    /// The lines of a round of the cell on the model, as [`Lines::of`] draws them from the same rounds.
+    pub fn lines(&self, cell: &CellId, model: &str, least: usize) -> Lines {
+        Lines {
+            added: self.added.judged(cell, least),
+            rate: self.rate.judged(cell, least),
+            jump: self.jump.judged(cell, least),
+            jump_per_char: self.jump_per_char.judged(cell, least),
+            added_per_thousand_chars: self.added_per_thousand_chars.judged(cell, least),
+            cost: (self.cost.get(model)).and_then(|cost| cost.judged(cell, least)),
+            time: self.time.judged(cell, least),
+            ..Lines::default()
+        }
+    }
+
+    /// The line a round of the cell's act is stopped at, as [`act_line`] draws it from the same rounds.
+    pub fn act_line(&self, cell: &CellId, least: usize) -> Option<f64> {
+        // default: a cell with no round that came back has no history, and so no line, as [`act_line`] gives.
+        let own = self.acts.get(cell).map_or(&[][..], |own| own.0.as_slice());
+        let none: &[f64] = &[];
+        judged_sorted(own, none, least, Scope::Cell, Scope::Flow).map(|line| line.value)
+    }
+
+    /// The most runs in a row of the cell that ask for calls and deal with nothing, as [`calls_line`] draws it from the
+    /// same rows.
+    pub fn calls_line(&self, cell: &CellId, least: usize) -> Option<decide::CallsLine> {
+        let line = self.runs.judged(cell, least)?;
+        Some(decide::CallsLine {
+            allowed: line.value.floor().max(1.0) as u32,
+            samples: line.samples as u32,
+            whole_flow: line.scope == Scope::Flow,
+        })
     }
 }
 
