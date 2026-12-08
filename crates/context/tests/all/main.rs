@@ -7,6 +7,11 @@ extern crate test_support;
 
 mod support;
 
+mod author;
 mod engineer;
+mod items;
+mod kinds;
 mod message;
+mod needs;
+mod queue;
 mod witness;

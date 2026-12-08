@@ -3,12 +3,19 @@
 # `last_and_latest`, what changed since the version the cell last worked from, or the latest whole where the change
 # would be longer; where the session lacks the version last worked from, the latest whole where it lacks that too, and
 # then the change, once in a session, where it is no longer than the latest; `all`, each version the session lacks,
-# whole. Whole is as far as `bound` below allows. `{choice}` in a text is `choice` below for a datum that is a
-# choice, and nothing for another; `{since}` is `since` below where the session lacks the version the cell last worked
-# from, an earlier one, and nothing otherwise. Filled in a run: `number`, `last_number`, `first_number`, `value`,
-# `content`; `diff`, each changed line with two on each side, or, of a datum whose versions the engine compares itself,
-# what it says changed: of the design tree the files, one to a line, of the work's head the command that shows what the
-# work itself changed; `each_version`, each later version as the first.
+# whole; `latest_entries`, of a record of entries, each of the latest so many versions, as many as the cell's file says,
+# that the session lacks, whole; `new_entries`, of a record of entries the cell watches, each version later than the
+# one the cell last worked from up to the one its run was told of, the last of the earliest so many new ones, as many
+# as the cell's file says, that the session lacks, whole, and after them `more` or `more_one` below where later new
+# ones wait for a later run; `open_and_newly_answered`, of a
+# cell's questions, the latest version of each question that stands with no answer, and of each answered since the
+# version the cell last worked from, its latest version and the answer, each the session lacks, whole. Whole is as far
+# as `bound` below allows. `{choice}` in a text is `choice`
+# below for a datum that is a choice, and nothing for another; `{since}` is `since` below where the session lacks the
+# version the cell last worked from, an earlier one, and nothing otherwise. Filled in a run: `number`, `last_number`,
+# `first_number`, `value`, `content`; `diff`, each changed line with two on each side, or, of a datum whose versions the
+# engine compares itself, what it says changed: of the design tree the files, one to a line, of the work's head the
+# command that shows what the work itself changed; `each_version`, each later version as the first.
 choice = ", with the value `{value}`"
 # What stands in place of a datum's content where the session holds its latest version already: `{number}` its latest
 # version, `{last_number}` the one the cell last worked from; `held_new` where the cell never worked from it, as a cell
@@ -34,7 +41,8 @@ gone = "{reference}: the design tree's latest version on the work's branch holds
 # `inside` between them (`{lines}` how many whole lines and `{bytes}` how many bytes were left out), and after it a line
 # of what was left out, in the words of the case: `cut` where it is the version's own, which the tool `version` gives
 # whole, `cut_given` where what is given is what stands in place of the version's own and the records do not hold it
-# (`entries` for the design tree), `cut_change` where it is what changed in a version. A version of a datum of what the
+# (`entries` for the design tree, or an entry with the item it names whole after it, of a datum whose file says
+# `names_item`), `cut_change` where it is what changed in a version. A version of a datum of what the
 # CI found of the tests is given with what each test said cut, and is told in `cut` by the bytes the records hold,
 # saying that much of it is left out, however much of it the bound or the cutting of each test left out. `{left}` is
 # the bytes left out, `{size}` the bytes there were, `{block}`, `{number}` as in the headings. A result of `version` is
@@ -60,4 +68,17 @@ whole = "## `{block}`, version {number}{choice}{by}{since}\n\n{content}"
 lacks_compared = "## `{block}`, version {number}{choice}{by}: this session has read none of it\n\n{content}"
 
 [all]
+text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"
+
+[latest_entries]
+text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"
+
+# After what is given of the new entries, where later new ones wait: `{left}` how many. Naming the datum in
+# `dealt_with` deals with the entries given alone; the later ones come in the next run.
+[new_entries]
+text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"
+more = "{left} later versions of `{block}`, new to you, are not given here: they come in a later message, once you name `{block}` in `dealt_with` for those given."
+more_one = "One later version of `{block}`, new to you, is not given here: it comes in a later message, once you name `{block}` in `dealt_with` for those given."
+
+[open_and_newly_answered]
 text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"

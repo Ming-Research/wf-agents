@@ -3,9 +3,9 @@
 //! message says ran it and writes the outputs of the cell its message names. The flows are the trial flow
 //! (`crates/service/tests/trial/flow`), whose agents ask and judge, `flow` here, which has the acts of an engineer's
 //! work, the deliver flow as the repository defines it (`flow/deliver`), whose one cell is the act that delivers a
-//! deliverable item, and the study flow (`flow/study`), which ends with a conclusion; the build of each may ask for the
-//! tool `query`, which the tests answer themselves, and may ask the owner a question it waits for. What is written
-//! beside the flows is this repository's (`flow/`).
+//! deliverable item, the study flow (`flow/study`), which ends with a conclusion, and `follows` here, whose work
+//! follows main with no branch; the build of each may ask for the tool `query`, which the tests answer themselves, and
+//! may ask the owner a question it waits for. What is written beside the flows is this repository's (`flow/`).
 //!
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
@@ -16,6 +16,7 @@ mod declared;
 mod delivering;
 mod expected;
 mod failing;
+mod following;
 mod forms;
 mod going;
 mod left;
@@ -381,6 +382,12 @@ pub enum On {
     /// The flow here with the look at whether the work merges between the build and the check, which writes what it
     /// finds in `mergeable_found`.
     Looking,
+    /// The trial flow with the engineer's line not compacted: it begins a new session at the installation's number
+    /// (`anew_at_limit`).
+    AnewAtLimit,
+    /// The flow here whose work follows main (`tests/real/follows`): the act `place` makes the work's directory at the
+    /// head of main, and the plan, on a line that follows main and only reads, runs again for each head of main said.
+    Follows,
 }
 
 /// What the fake was given in one call.
@@ -489,10 +496,11 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected => {
+        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
+        On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
         On::Deliver => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"),
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
@@ -524,6 +532,16 @@ fn compiled(on: On) -> Compiled {
             "title = \"Look\"\nkind = \"engine\"\nact = \"mergeable\"\nwatches = [\"code\", \"main\"]\noutputs = [\"mergeable_found\"]\n"
                 .to_string(),
         );
+    }
+    if let On::AnewAtLimit = on {
+        let line = "lines/engineer.toml";
+        assert!(
+            source.files.contains_key(line),
+            "the trial flow has the engineer's line"
+        );
+        source
+            .files
+            .insert(line.to_string(), "anew_at_limit = true\n".to_string());
     }
     if let On::Testing = on {
         let line = "lines/engineer.toml";
@@ -640,6 +658,7 @@ fn compiled(on: On) -> Compiled {
             "merge",
             "deliver",
             "conclude",
+            "place",
         ]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
@@ -1168,10 +1187,7 @@ fn open(
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
-    let mut flows = vec![flow.clone()];
-    if flow.name != "deliver" {
-        flows.push(compiled(On::Deliver));
-    }
+    let flows = vec![flow.clone(), home_flow()];
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1188,6 +1204,23 @@ fn open(
         driver::Launch::new("test", "claude"),
     )
     .expect("the loop opens")
+}
+
+/// The flow of the homes the tests' items stand under: the repository's deliver flow, named `home`, as one whose items
+/// stand at a root (`root = true`), so that a home is added with `--root` and only delivers what stands under it, where
+/// the repository's flow whose items stand at a root, the architect's, runs agents.
+fn home_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let mut source = flow::read(&dir).expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the homes compiles")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1231,6 +1264,7 @@ fn project(repo: &Path) -> Project {
     Project {
         repo: repo.to_path_buf(),
         main: "main".to_string(),
+        slots: 2,
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
@@ -1332,7 +1366,6 @@ impl Real {
                     })
                     .into(),
                 highest_level: None,
-                slots: 2,
                 env: Vec::new(),
                 subagents: Default::default(),
                 work_budget_usd: budget,
@@ -1505,7 +1538,7 @@ impl Real {
             title: "Home".to_string(),
             level: self.level.clone(),
             project: self.project.clone(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The home of an item a test adds.".to_string()),
             root: true,
             ..NewItem::default()
@@ -1524,9 +1557,9 @@ impl Real {
 
     /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
     /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
-    /// it and no cell that makes it. There it stands in for the start's act, which the trial flows have no cell of, so
-    /// that the tests of what the carriers do for its agents need none. The first item added is #2, its home being #1,
-    /// the second #4.
+    /// it and no cell that makes it, of the act `start` or `place`. There it stands in for the start's act, which the
+    /// trial flows have no cell of, so that the tests of what the carriers do for its agents need none. The first item
+    /// added is #2, its home being #1, the second #4.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
         let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {
@@ -1558,7 +1591,7 @@ impl Real {
             })
             .expect("the loop takes it");
         let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
-        let starts = (self.flow.cells.iter()).any(|cell| cell.act.as_deref() == Some("start"));
+        let starts = (self.flow.cells.iter()).any(|cell| matches!(cell.act.as_deref(), Some("start" | "place")));
         let agents = (self.flow.cells.iter()).any(|cell| cell.kind == flow::Kind::Agent);
         if !starts && agents {
             let project = self.settings.projects[&self.project].clone();

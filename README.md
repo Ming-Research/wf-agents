@@ -52,13 +52,13 @@ wf-agents runs coding agents through a defined flow.
   `<program>.before-<commit>`, and waits for the engine, which the system's restart starts again, to answer as the
   new build; [docs/installing.md](docs/installing.md) says what each step does and what stays by hand.
   To try it on the trial flow with a script, in `crates/service/tests/trial`:
-  `wf-agents run --data <an empty directory> --new --flow flow --flow ../../../../flow/deliver --script script.toml`
+  `wf-agents run --data <an empty directory> --new --flow flow --flow home --script script.toml`
   (`--new` makes the directory's store, and is given only where it holds none); set `WF_AGENTS_SESSION=<name>` in the
   shell first, which every command that changes an item or a work needs, as the engine keeps who made each change and
   refuses one that names nobody ([decision](design/decisions/engine/actors.md)); then, as an item is added under the item
-  of its own project that waits for it (`--under`) or as a root of the tree named with the owner (`--root`, only for a flow that does no
-  work of an agent's, such as deliver), the root first:
-  `wf-agents add --title "Home" --flow deliver --project script --root`, then
+  of its own project that waits for it (`--under`) or as a root of the tree (`--root`, only for a flow whose `flow.toml`
+  says `root = true`, such as `home` there), the root first:
+  `wf-agents add --title "Home" --flow home --project script --root`, then
   `wf-agents add --title "Greet the user" --flow trial --project script --under 1 --write "request=Greet the user."` and
   `wf-agents resume 2`,
   and `wf-agents list` or the pages to follow it; a work starts from the head of main, or from the head of a branch or a
@@ -84,7 +84,12 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark
   that the owner reads on the question's card and no agent is given, with
   `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
-  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. They read the
+  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A project's
+  architect asks the overseer, the session outside the engine that does what no act can, with its act `tell`;
+  `wf-agents wait` names each project whose architect asked what the overseer has not answered,
+  `wf-agents overseer-messages <project>` reads the messages between the two, each cut at 2,000 characters unless given
+  `--whole`, and `wf-agents tell <project> --after <message> --text <words>` says the overseer's words to the
+  architect as having read up to that message. They read the
   plan with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on
   and down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which opens with how many items

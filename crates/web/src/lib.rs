@@ -23,6 +23,8 @@
 //! - `GET /api/v1/backup`: how the copies of the database stand ([`copies`]).
 //! - The observations of the installation ([`observations`]).
 //! - `GET /api/v1/system`: how the whole system went over a span of time ([`system`]).
+//! - The views a cell reads by the tool `look`, which the engine's loop answers through [`look::Looking`], worked out by
+//!   the same code as these pages; the tree of a project's items among them ([`tree`]).
 //! - `GET` and `POST /api/v1/settings`, and its accounts: the installation's settings as their file writes them, and
 //!   what the owner changes of them ([`settings`]), where the engine runs on settings.
 //! - Any other path that is not under `/api/` is a file of the page, `index.html` when there is no such file.
@@ -41,19 +43,25 @@ extern crate test_support;
 pub mod attention;
 pub mod build;
 pub mod copies;
+pub mod did;
 pub mod given;
 mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod load;
+pub mod look;
 pub mod observations;
 pub mod outside;
+pub mod overseer_messages;
 pub mod page;
 pub mod plan;
 pub mod pulls;
+pub mod record;
 pub mod settings;
 pub mod system;
 pub mod talks;
+pub mod tree;
+pub mod usage;
 pub mod view;
 pub mod works;
 
@@ -201,16 +209,17 @@ impl Flows {
 }
 
 /// The interface, over these definitions, with the items and the works of the engine's loop, whose items
-/// are added at these levels, to these projects, and what needs whoever plans the work, by these times and these talks.
+/// are added at these levels, to these projects, and what needs whoever plans the work, by these times, these talks and
+/// these messages of the overseer's.
 pub fn with_works(
     flows: Flows,
     handle: service::Handle,
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    (talks, overseer): (talks::Talks, overseer_messages::OverseerMessages),
 ) -> Router {
-    router(flows).merge(interface::router(handle, levels, projects, times, talks))
+    router(flows).merge(interface::router(handle, levels, projects, times, (talks, overseer)))
 }
 
 /// [`with_works`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -221,9 +230,16 @@ pub fn with_works_over(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    (talks, overseer): (talks::Talks, overseer_messages::OverseerMessages),
 ) -> Router {
-    router(flows).merge(interface::router_over(cache, handle, levels, projects, times, talks))
+    router(flows).merge(interface::router_over(
+        cache,
+        handle,
+        levels,
+        projects,
+        times,
+        (talks, overseer),
+    ))
 }
 
 /// The same, with the route of how the copies of the database stand: of those the engine keeps, or of none.
@@ -233,10 +249,10 @@ pub fn with_works_and_copies(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    read: (talks::Talks, overseer_messages::OverseerMessages),
     copies: Option<Copies>,
 ) -> Router {
-    with_works(flows, handle.clone(), levels, projects, times, talks).merge(copies::router(handle, copies))
+    with_works(flows, handle.clone(), levels, projects, times, read).merge(copies::router(handle, copies))
 }
 
 /// The interface, over these definitions.

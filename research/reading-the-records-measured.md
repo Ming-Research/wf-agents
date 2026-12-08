@@ -112,7 +112,8 @@ test build was sixty times it, so the plan's criterion said to change the readin
 ### What was done: looking at the two ends of a run
 
 The kept deciding code is not changed: the owner rejected a reading kept beside the records (decision
-`the-deciding-code-reads-the-whole-records`) and a function of the deciding code that gives the decision at every place
+`the-deciding-code-reads-the-whole-records`, since replaced by
+`the-deciding-code-reads-the-records-through-a-kept-index`) and a function of the deciding code that gives the decision at every place
 in one pass, and said the bar is only for a rough look at where the time went and needs no exactness (decision
 `the-time-bar-looks-at-the-ends-of-a-run`). So the bar decides less often. `stretches_to` lists the times at which what
 holds the work may change, as before. Whether something of the work ran at a time, whether the time is inside the work's

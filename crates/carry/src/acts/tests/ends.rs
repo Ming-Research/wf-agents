@@ -222,7 +222,7 @@ fn written(blocks: &[(&str, &str)]) -> Work {
     let mut work = Work::default();
     for (block, content) in blocks {
         let at = work.tick();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: (*block).into(),
             by: Outsider::Person,
             matters: true,
@@ -231,7 +231,7 @@ fn written(blocks: &[(&str, &str)]) -> Work {
             empty: false,
             at,
         });
-        work.contents.insert(((*block).into(), at), (*content).to_string());
+        work.contents.insert(((*block).into(), at), (*content).into());
     }
     work
 }
@@ -330,6 +330,7 @@ fn starting(item: Item) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -377,7 +378,7 @@ async fn the_start_says_what_the_item_continues_and_the_start_of_one_that_contin
 fn checking(item: Item, mut kept: Work) -> Round {
     if work::sessions::began_at(&kept, RunId(4), 1).is_none() {
         let at = kept.tick();
-        kept.records.rounds.push(decide::Round { run: RunId(4), at });
+        kept.records.push_rounds(decide::Round { run: RunId(4), at });
         let moment = work::Moment {
             from: at,
             at: Time(1_765_000_000_000),
@@ -399,6 +400,7 @@ fn checking(item: Item, mut kept: Work) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -638,7 +640,7 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
     let code = format!("Greets the user, in commit {head}.");
     let held = |rounds: Vec<decide::Round>| {
         let mut kept = written(&[("code", code.as_str())]);
-        kept.records.rounds = rounds;
+        kept.records.extend_rounds(rounds);
         kept.moments = vec![
             work::Moment {
                 from: decide::Seq(1),
@@ -655,7 +657,8 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
                 at: work::Time(9_000),
                 launch: None,
             },
-        ];
+        ]
+        .into();
         checking(item("Greet the user"), kept)
     };
     let of_run = |run, at| decide::Round {
@@ -880,7 +883,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
     let cell = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some(act));
     let mut kept = Work::default();
     let at = kept.tick();
-    kept.records.written.push(Written {
+    kept.records.push_written(Written {
         block: "head".into(),
         by: Outsider::Outside,
         matters: true,
@@ -889,7 +892,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
         empty: false,
         at,
     });
-    kept.contents.insert(("head".into(), at), head.to_string());
+    kept.contents.insert(("head".into(), at), head.to_string().into());
     Round {
         work: WORK,
         flow: flow.clone(),
@@ -902,6 +905,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -976,7 +980,7 @@ fn checked_before(mut round: Round, checked: &str) -> Round {
     let check = (round.flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     let run = RunId(4);
     let at = kept.tick();
-    kept.records.started.push(decide::Started {
+    kept.records.push_started(decide::Started {
         run,
         cell: check.expect("the flow has a check").id.clone(),
         at,
@@ -985,7 +989,7 @@ fn checked_before(mut round: Round, checked: &str) -> Round {
     });
     let words = super::words().check;
     let at = kept.tick();
-    kept.records.finished.push(Finished {
+    kept.records.push_finished(Finished {
         run,
         at,
         writes: vec![decide::Write {
@@ -998,7 +1002,7 @@ fn checked_before(mut round: Round, checked: &str) -> Round {
         waits_for: None,
     });
     let said = fill(&words.first, &[("commit", checked)]);
-    kept.contents.insert(("passed".into(), at), said);
+    kept.contents.insert(("passed".into(), at), said.into());
     round.kept = Arc::new(kept);
     round
 }
@@ -1240,7 +1244,7 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
     let mut kept = (*round.kept).clone();
     for i in 1..=failures + 1 {
         let at = kept.tick();
-        kept.records.rounds.push(decide::Round { run: round.run, at });
+        kept.records.push_rounds(decide::Round { run: round.run, at });
         if i <= failures {
             kept.back.insert(
                 (round.run, i),
@@ -1249,7 +1253,8 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
                     failure: decide::run::Failure::Passing,
                     resets: None,
                     hindrance: None,
-                },
+                }
+                .into(),
             );
         }
     }

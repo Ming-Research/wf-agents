@@ -126,7 +126,7 @@ fn kept_on(
     script.slots = script.slots.or(Some(8));
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     let looking = Arc::new(Looking {
         acts: carriers.acts.clone(),
         asked: AtomicUsize::new(0),
@@ -280,8 +280,8 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
     assert_eq!(moved["items"][0]["title"], "Third, narrowed");
     assert_eq!(moved["items"][0]["dependsOn"], json!([2]));
     assert_eq!(cache.built(), built + 1);
-    // The third's dependency made the main one, the first stands under the third and not its home: the first is given
-    // as well.
+    // The third's dependency made the main one, the first stands under the third and not its home: the first is given;
+    // the third is as the page has it, the change kept in its record, which the list of items does not carry.
     let main = json!({
         "why": "The first stands under the third",
         "changes": [{ "kind": "main", "item": 6, "on": 2 }],
@@ -291,7 +291,7 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     let mained = read(router, Some(&cursor(&moved))).await;
-    assert_eq!(numbers(&mained), vec![2, 6]);
+    assert_eq!(numbers(&mained), vec![2]);
     assert_eq!(mained["items"][0]["mainDependent"], json!(6));
     assert_eq!(cache.built(), built + 3);
 }
@@ -331,7 +331,10 @@ impl Page {
             levels(),
             projects(),
             crate::routes::times(),
-            web::talks::Talks::none(),
+            (
+                web::talks::Talks::none(),
+                web::overseer_messages::OverseerMessages::none(),
+            ),
         );
         let from_nothing = read(&whole, None).await;
         let mut wholly: BTreeMap<u64, Value> = BTreeMap::new();
@@ -635,6 +638,122 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
         holders.values().any(|holders| holders.len() >= 2),
         "a work was told of a turn that passed on: {holders:?}"
     );
+}
+
+// A work whose flow never ends changes with time alone as what it spent leaves the last 24 hours: its summary is worked
+// out again then, and the pages are told to read the items, though nothing was recorded. The trial flow's merge is made
+// an act that ends no work; the work waits for the owner at its plan's limit, after three rounds that each cost
+// something, and nothing happens to it for a day.
+#[tokio::test(start_paused = true)]
+async fn a_work_whose_flow_never_ends_is_worked_out_again_and_told_as_its_spend_leaves_the_last_24_hours() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let (running, _, handle, _) = kept_on(trial_script(), BOUND_MS, None, &flow);
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Endless", json!([]), "trial")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(60_000).await;
+    let spent = |read: &Value| -> u64 {
+        let items = read["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["number"] == 2).expect("the item");
+        item["work"]["lately"]["usdMicros"]
+            .as_u64()
+            .expect("the spend of a work that never ends")
+    };
+    let first = read(router, None).await;
+    assert!(spent(&first) > 0, "its rounds cost something: {first}");
+    let mut changes = handle.changes();
+    pass(24 * 60 * 60 * 1000 + 60_000).await;
+    let mut told = false;
+    while let Ok(changed) = changes.try_recv() {
+        told |= changed.items;
+    }
+    assert!(told, "the pages were told to read the items, with nothing recorded");
+    let after = read(router, Some(&cursor(&first))).await;
+    assert!(numbers(&after).contains(&2), "the item changed: {after}");
+    assert_eq!(spent(&after), 0, "what it spent has left the last 24 hours");
+}
+
+// A run of a work whose flow never ends whose round the run guard stopped twice is abandoned, and the root card is told
+// of it for the next 24 hours: the item's summary counts it, with its last round, its cell and the engine's words of
+// why such a run is abandoned, and the run's page says why it was abandoned. A day later the summary is worked out again
+// with nothing recorded, the pages are told to read the items, and it no longer counts the run. The trial flow's merge
+// is made an act that ends no work; the guard stops the plan's first two rounds, and the plan's next run waits for the
+// owner at its limit, as the trial's plan does, so that nothing happens to the work for a day.
+#[tokio::test(start_paused = true)]
+async fn a_run_abandoned_for_the_run_guard_is_told_on_the_summary_for_24_hours_and_its_page_says_why() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let mut script = trial_script();
+    let rounds = &mut (script.flows.get_mut("trial").expect("the trial flow's script")).rounds;
+    let plan: Vec<_> = rounds.iter().filter(|round| round.cell == "plan").cloned().collect();
+    for round in (rounds.iter_mut()).filter(|round| round.cell == "plan" && round.run == 1 && round.round <= 2) {
+        round.asks = None;
+        round.fails = Some("The run guard stopped the round.".to_string());
+        round.failure = Some(Failure::Guarded);
+    }
+    rounds.extend(plan.into_iter().map(|mut round| {
+        round.run = 2;
+        round
+    }));
+    let (running, _, handle, _) = kept_on(script, BOUND_MS, None, &flow);
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Endless", json!([]), "trial")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(60_000).await;
+    let guarded = |read: &Value| -> Value {
+        let items = read["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["number"] == 2).expect("the item");
+        item["work"]["lately"]["guarded"].clone()
+    };
+    let first = read(router, None).await;
+    let told = guarded(&first);
+    assert_eq!(told["count"], 1, "{first}");
+    let why = told["why"].as_str().expect("the engine's words");
+    assert!(why.starts_with("The run guard stopped"), "{why}");
+    let run = &told["runs"][0];
+    assert_eq!((&run["cell"], &run["round"]), (&json!("plan"), &json!(2)));
+    let page = get_json(router, &format!("/api/v1/works/2/runs/{}", run["run"])).await;
+    assert_eq!(page["run"]["end"]["kind"], "abandoned", "{page}");
+    assert_eq!(page["run"]["end"]["why"], why);
+    let mut changes = handle.changes();
+    pass(24 * 60 * 60 * 1000 + 60_000).await;
+    let mut news = false;
+    while let Ok(changed) = changes.try_recv() {
+        news |= changed.items;
+    }
+    assert!(news, "the pages were told to read the items, with nothing recorded");
+    let after = read(router, Some(&cursor(&first))).await;
+    assert!(numbers(&after).contains(&2), "the item changed: {after}");
+    assert_eq!(guarded(&after), Value::Null, "the run has left the last 24 hours");
 }
 
 // A work with a round under way changes with time with no record: its summary is worked out again once the bound has

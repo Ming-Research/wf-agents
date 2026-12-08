@@ -11,6 +11,10 @@ Each time something happens to a work, the walk goes through the cells from the 
 - rejected: the owner proposed running as a batch every cell that had something new when the batch began, then the next batch from what they wrote; the owner rejected it, because the records alone give the same with no batch recorded, and what a cell of the pass makes new runs in that pass.
 - rejected: an agent proposed that the maker answers only once every review of what it made has seen its latest version; the owner rejected it, because the rules have only reads, writes and the runs that reads bring, and a condition made for reviews would be a new mechanism.
 
+### decision a-work-ends-only-by-a-cell-that-ends-it
+A work ends as merged when a cell whose act's file says the act ends a work has a run that finished; a work with no such cell ends only by a cancel or a merge outside the engine.
+- replaced: A work ending when its last cell had a run that finished was on main; the owner changed it, because the work of a project's root, the project's architect, stays for good, its last cell keeping the items as each new thing comes.
+
 ### decision conditions-and-preconditions
 A cell whose condition does not hold is passed, what it wrote still counting; a precondition holds the work at its cell, unless only a source outside the work makes it hold and the cell has run.
 - rejected: an agent proposed that what a cell wrote no longer counts while the walk passes it; the owner rejected it, because a cell that is not run leaves what it wrote valid, and only a veto, such as his refused approval, voids something.
@@ -36,9 +40,17 @@ A cell's runs in a row that only ask for calls are limited by the line of the hi
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
 
-### decision the-deciding-code-reads-the-whole-records
-The deciding code reads a work's whole records each time it decides, and keeps no reading of them beside the records.
-- rejected: an agent proposed a reading of the records kept and added to as each record comes; the owner rejected it, because the deciding code stays a function of flow, configuration and records alone, and a kept reading is a second state that must agree with them.
+### decision the-deciding-code-reads-the-records-through-a-kept-index
+The deciding code reads the records through an index kept with them, brought up by the entries added since and checked for those alone; the index reads them before a place or with a finish supposed.
+- replaced: Indexing and checking the whole records at each reading was on main; the owner changed it, because a work that never ends would read its whole history at every decision: 88 ms at 64,000 entries, the walk 0.011 ms of it (data: `research/deciding-on-growing-records-measured.md`).
+- replaced: Reading the records as they stood before a place, or with a return's finish added, through a copy of them indexed whole was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
+
+### decision records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index
+A work's records change only by entries added or through one path that empties the kept index; a debug build holds the kept index to one built anew at its first catch-up and every third after.
+- rejected: an agent proposed holding the kept index to one built anew only after a catch-up, leaving entries changeable in place; the owner rejected it, because an entry changed in place would then go uncaught, a loss the owner saw no need for.
+- rejected: an agent proposed building `decide` optimised in CI to keep the check at every reading; the owner rejected it, because CI must not get slower.
+- rejected: an agent proposed holding the kept index to one built anew at every catch-up; the owner rejected it, because it cost 9.27 s of a full run against the 10 s bound for every debug check (data: `research/debug-checks-bound-measured.md`).
+- rejected: an agent proposed comparing only what the new entries touch, the whole index on a doubling schedule; the owner rejected it, because it still built the index anew at each catch-up and left the debug checks at about 10.3 s, over the bound.
 
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
 A cancelled work, one merged outside the engine or one whose merge landed has ended only once no run of it is open and no round is under way; until then the first two show as moving and take no pause.

@@ -23,7 +23,8 @@ pub(super) async fn ask_talks(
     Ok(talks_said(&page, from, limit, project.as_deref(), clock()))
 }
 
-/// An item's talk.
+/// An item's talk: the page of it the command asks for, read as one page from the engine, which never gives a talk
+/// whole.
 pub(super) async fn ask_talk(
     address: SocketAddr,
     item: u64,
@@ -31,8 +32,23 @@ pub(super) async fn ask_talk(
     limit: usize,
     whole: bool,
 ) -> Result<String, String> {
-    let page: TalkPage = send(address, Method::GET, &format!("/api/v1/items/{item}/talk"), None::<&()>).await?;
+    let page: TalkPage = send(address, Method::GET, &talk_path(item, from, limit), None::<&()>).await?;
     Ok(talk_said(&page, from, limit, whole))
+}
+
+/// The page of the item's talk the command asks for: its latest `limit` messages, or, from a message on, the `limit`
+/// messages that end `limit` after it, the talk's messages being numbered from one with no gap; those of them before
+/// that message, where the talk ends sooner, are left out as it is said.
+fn talk_path(item: u64, from: Option<u64>, limit: usize) -> String {
+    let count = limit as u64;
+    match from {
+        // A message numbered 0 is none: from it is from the first.
+        Some(from) => format!(
+            "/api/v1/items/{item}/talk?before={}&count={count}",
+            from.max(1).saturating_add(count)
+        ),
+        None => format!("/api/v1/items/{item}/talk?count={count}"),
+    }
 }
 
 /// The architect says this in an item's talk.
@@ -136,12 +152,12 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
 }
 
 /// The most characters of a message of a talk that `talk` gives, unless it is asked for whole.
-const TALK_MESSAGE: usize = 2_000;
+pub(super) const TALK_MESSAGE: usize = 2_000;
 
-/// An item's talk: its messages from the one named on, or its latest `limit`, each with its number, who said it, when,
-/// how far its speaker had read and whether it is answered, then its text indented, at most [`TALK_MESSAGE`]
-/// characters of it unless `whole`, with where the whole is where some is left out; and what is left out of the talk,
-/// with the command that gives it.
+/// An item's talk, from the page of it the engine gave for what was asked: its messages from the one named on, or its
+/// latest `limit`, each with its number, who said it, when, how far its speaker had read and whether it is answered,
+/// then its text indented, at most [`TALK_MESSAGE`] characters of it unless `whole`, with where the whole is where some
+/// is left out; and what is left out of the talk, with the command that gives it, as the talk's latest number says.
 fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> String {
     let item = item_number(page.item);
     let project = page
@@ -150,24 +166,26 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
         // default: an item with no project is left out of the line.
         .map_or(String::new(), |project| format!(" of {project}"));
     let head = format!("Item {item} \"{}\"{project}:", cut_title(&page.title));
-    let Some(latest) = page.messages.last().map(|m| m.n) else {
+    let latest = page.latest;
+    if latest == 0 {
         return format!("{head} no one has said anything in its talk yet.");
+    }
+    // The page holds the latest messages below what was asked for: those before the message named are left out, and so
+    // is any past the limit.
+    let held: Vec<&web::talks::TalkMessage> = (page.messages.iter())
+        .filter(|m| from.is_none_or(|from| m.n >= from))
+        .collect();
+    let shown = &held[held.len().saturating_sub(limit)..];
+    let mut lines = vec![format!("{head} {}.", messages_of(latest))];
+    let earlier = match shown.first() {
+        Some(first) => first.n - 1,
+        // default: where nothing is shown, every message before the one named is earlier, or every one where none is.
+        None => from.map_or(latest, |from| from.saturating_sub(1).min(latest)),
     };
-    let start = match from {
-        Some(from) => page
-            .messages
-            .iter()
-            .position(|m| m.n >= from)
-            // default: a `from` past the last message gives an empty list, which is said.
-            .unwrap_or(page.messages.len()),
-        None => page.messages.len().saturating_sub(limit),
-    };
-    let shown: Vec<&web::talks::TalkMessage> = page.messages.iter().skip(start).take(limit).collect();
-    let mut lines = vec![format!("{head} {}.", messages_of(page.messages.len() as u64))];
-    if start > 0 {
+    if earlier > 0 {
         lines.push(format!(
             "{} earlier, left out: wf-agents talk {} --from 1",
-            messages_of(start as u64),
+            messages_of(earlier),
             page.item
         ));
     }
@@ -178,11 +196,11 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
     } else if shown.is_empty() {
         lines.push(format!(
             "No message is numbered {} or more; the latest is {latest}.",
-            // default: this is said only where a `from` was given, as with none every message is kept.
+            // default: this is said only where a `from` was given, as with none the latest are given.
             from.unwrap_or(0)
         ));
     }
-    for message in &shown {
+    for message in shown {
         let answered = if message.answered { "answered" } else { "unanswered" };
         lines.push(format!(
             "Message {}, the {}, {}, read up to {}, {answered}:",
@@ -204,13 +222,14 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
             ));
         }
     }
-    let after = start + shown.len();
-    if let Some(next) = page.messages.get(after) {
+    if let Some(last) = shown.last()
+        && last.n < latest
+    {
         lines.push(format!(
             "{} later, left out: wf-agents talk {} --from {}",
-            messages_of((page.messages.len() - after) as u64),
+            messages_of(latest - last.n),
             page.item,
-            next.n
+            last.n + 1
         ));
     }
     lines.push(format!(
@@ -278,6 +297,11 @@ mod tests {
             item: 7,
             title: "Greet".to_string(),
             project: Some("trial".to_string()),
+            latest: count,
+            answered: web::talks::Answered {
+                owner: count.saturating_sub(1),
+                architect: count.saturating_sub(1),
+            },
             messages: (1..=count)
                 .map(|n| web::talks::TalkMessage {
                     n,
@@ -291,13 +315,48 @@ mod tests {
         }
     }
 
+    /// The page of the talk the engine gives for what `talk` asks, as the route reads its path: the latest messages
+    /// numbered below `before`, at most `count` of them.
+    fn asked(whole: &TalkPage, from: Option<u64>, limit: usize) -> TalkPage {
+        let path = talk_path(whole.item, from, limit);
+        let number = |key: &str| {
+            (path.split(['?', '&']))
+                .find_map(|pair| pair.strip_prefix(key))
+                .map(|n| n.parse::<u64>().expect("a number"))
+        };
+        let (before, count) = (number("before="), number("count=").expect("a count"));
+        let below: Vec<_> = (whole.messages.iter())
+            .filter(|m| before.is_none_or(|before| m.n < before))
+            .cloned()
+            .collect();
+        let from = below.len().saturating_sub(count as usize);
+        TalkPage {
+            messages: below[from..].to_vec(),
+            ..whole.clone()
+        }
+    }
+
+    /// What `talk` says of a talk of this many messages, asked for these.
+    fn said_of(count: u64, from: Option<u64>, limit: usize, whole: bool) -> String {
+        talk_said(&asked(&talk_of(count), from, limit), from, limit, whole)
+    }
+
+    // The command asks the engine for one page: the latest `limit`, or the `limit` that end `limit` after the message
+    // named, a message numbered 0 being the first. Fails where it asks for the talk whole.
+    #[test]
+    fn the_command_asks_for_one_page_of_the_talk() {
+        assert_eq!(talk_path(7, None, 20), "/api/v1/items/7/talk?count=20");
+        assert_eq!(talk_path(7, Some(3), 5), "/api/v1/items/7/talk?before=8&count=5");
+        assert_eq!(talk_path(7, Some(0), 5), "/api/v1/items/7/talk?before=6&count=5");
+    }
+
     // A talk is said whole up to its limit, the latest messages first left out of nothing and the earlier ones left out
     // with how many and the command that gives them; from a message on, those after it are cut at the limit with how many
     // are left. Each message says who, when, how far its speaker had read, whether it is answered, and its whole text.
     // Fails where the cut says nothing of what it left out, or a message loses a line of its text.
     #[test]
     fn a_talk_is_said_with_its_latest_messages_and_what_is_left_out_and_how_to_get_it() {
-        let said = talk_said(&talk_of(25), None, 20, false);
+        let said = said_of(25, None, 20, false);
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(lines[0], "Item #7 \"Greet\" of trial: 25 messages.");
         assert_eq!(lines[1], "5 messages earlier, left out: wf-agents talk 7 --from 1");
@@ -313,7 +372,7 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("Message 5,"), "{said}");
-        let part = talk_said(&talk_of(25), Some(3), 5, false);
+        let part = said_of(25, Some(3), 5, false);
         assert!(
             part.contains("2 messages earlier, left out: wf-agents talk 7 --from 1"),
             "{part}"
@@ -326,12 +385,8 @@ mod tests {
             part.contains("18 messages later, left out: wf-agents talk 7 --from 8"),
             "{part}"
         );
-        let none = TalkPage {
-            messages: Vec::new(),
-            ..talk_of(0)
-        };
         assert_eq!(
-            talk_said(&none, None, 20, false),
+            said_of(0, None, 20, false),
             "Item #7 \"Greet\" of trial: no one has said anything in its talk yet."
         );
     }
@@ -340,7 +395,7 @@ mod tests {
     // having read it. Fails where it gives nothing of why it gives no message.
     #[test]
     fn a_talk_asked_from_past_its_latest_message_says_there_is_none_and_which_is_the_latest() {
-        let said = talk_said(&talk_of(25), Some(99), 20, false);
+        let said = said_of(25, Some(99), 20, false);
         assert!(
             said.contains("No message is numbered 99 or more; the latest is 25."),
             "{said}"
@@ -352,7 +407,7 @@ mod tests {
     // Fails where it says no message is numbered so.
     #[test]
     fn a_talk_asked_for_no_message_says_the_limit_is_why_none_is_given() {
-        let said = talk_said(&talk_of(25), None, 0, false);
+        let said = said_of(25, None, 0, false);
         assert!(
             said.contains("The limit is 0, so no message is given; the latest is 25."),
             "{said}"
@@ -371,8 +426,9 @@ mod tests {
         assert!(said(&["talk-say", "7", "--text", "Hi."]).is_err());
     }
 
-    // `talks` gives twenty items and `talk` twenty messages where no limit is asked. Fails where either has another
-    // default.
+    // `talks` gives twenty items and `talk` twenty messages where no limit is asked, and neither gives more than a
+    // hundred, which is the most one page of a talk holds; a limit of none is taken. Fails where either has another
+    // default, or takes a limit past a hundred.
     #[test]
     fn the_list_and_one_talk_give_twenty_where_no_limit_is_asked() {
         use clap::Parser;
@@ -389,6 +445,17 @@ mod tests {
             panic!("`talk` is not the command of one talk");
         };
         assert_eq!(limit, 20);
+        let parsed = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        for args in [
+            &["talks", "--limit", "100"][..],
+            &["talks", "--limit", "0"],
+            &["talk", "7", "--limit", "100"],
+            &["talk", "7", "--limit", "0"],
+        ] {
+            assert!(parsed(args).is_ok(), "{args:?} is refused");
+        }
+        assert!(parsed(&["talks", "--limit", "101"]).is_err());
+        assert!(parsed(&["talk", "7", "--limit", "101"]).is_err());
     }
 
     // A message of a talk longer than the bound is cut, says so, and gives the command that reads it whole; `--whole`
@@ -397,7 +464,7 @@ mod tests {
     fn a_long_message_of_a_talk_is_cut_with_the_command_that_gives_it_whole() {
         let mut page = talk_of(2);
         page.messages[0].text = "z".repeat(5_000);
-        let said = talk_said(&page, None, 20, false);
+        let said = talk_said(&asked(&page, None, 20), None, 20, false);
         assert!(
             !said.contains(&"z".repeat(TALK_MESSAGE + 1)),
             "{} characters",
@@ -410,7 +477,7 @@ mod tests {
             ),
             "{said}"
         );
-        let whole = talk_said(&page, Some(1), 1, true);
+        let whole = talk_said(&asked(&page, Some(1), 1), Some(1), 1, true);
         assert!(whole.contains(&"z".repeat(5_000)), "{whole}");
         assert!(!whole.contains("(cut:"), "{whole}");
         assert!(said.contains("Words 2.\n  More words."), "{said}");

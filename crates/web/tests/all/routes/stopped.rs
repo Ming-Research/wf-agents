@@ -50,6 +50,10 @@ impl Storage for Failing {
         self.store.works()
     }
 
+    fn part(&self, work: WorkNumber, from: decide::Seq, to: decide::Seq) -> Result<Work, store::Fault> {
+        self.store.part(work, from, to)
+    }
+
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
         self.store.load(work)
     }
@@ -59,6 +63,10 @@ impl Storage for Failing {
             return Err(store::Fault::Database("the disk is full".to_string()));
         }
         self.store.save(work, given)
+    }
+
+    fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
+        self.store.results_not_kept()
     }
 
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
@@ -113,8 +121,33 @@ impl Storage for Failing {
         self.store.add_observation(new, at)
     }
 
+    fn open_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.open_scope()
+    }
+
+    fn commit_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.commit_scope()
+    }
+
+    fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.roll_back_scope()
+    }
+
+    fn change_observations(
+        &mut self,
+        why: &str,
+        changes: &[(u64, store::ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<store::NotMade>>, store::Fault> {
+        self.store.change_observations(why, changes, at)
+    }
+
     fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {
         self.store.engine_observations()
+    }
+
+    fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
+        self.store.observations(selection)
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
@@ -144,6 +177,17 @@ impl Storage for Failing {
         said: &store::SlowStep,
     ) -> Result<u64, store::Fault> {
         self.store.add_slow_step_observation(new, at, said)
+    }
+
+    fn add_loop_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        work: store::WorkNumber,
+        line: &str,
+        session: u32,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_loop_observation(new, at, work, line, session)
     }
 
     fn add_load_observation(
@@ -228,6 +272,44 @@ impl Storage for Failing {
 
     fn outlines(&self) -> Result<Vec<store::KeptOutline>, store::Fault> {
         self.store.outlines()
+    }
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, store::Fault> {
+        self.store.pull_closings()
+    }
+
+    fn keep_batch_outcome(
+        &mut self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        outcome: &store::BatchOutcome,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_batch_outcome(work, call, outcome)
+    }
+
+    fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[decide::HaltId],
+    ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, store::Fault> {
+        self.store.batch_outcomes(work, calls)
+    }
+
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
+        self.store.keep_overseer_request(by, words, at)
+    }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, store::Fault> {
+        self.store.keep_overseer_words(said, after, words, at)
     }
 }
 

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Spent, Summary, Wait } from '../works-api';
+import type { Spent, Summary, Wait, Waited } from '../works-api';
 import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
-import { changeables, problem, unquoted } from './SettingsView';
+import { atOnce, changeables, problem, unquoted } from './SettingsView';
 import { fixtureSettings } from './fixtures';
 import { STANDING_WORDS } from '../works/words';
 import { cacheShare, mergeAverages, nextWeekStart, standingOf, summed, weekStarts } from './standing';
@@ -70,6 +70,14 @@ describe('where a work stands', () => {
     // A work held for main to move waits for what the owner does not give.
     const main = { kind: 'outside', source: 'main', cell: 'M1', why: 'What fails also fails on main.' } as const;
     expect(standingOf(work({ kind: 'waits', at: 'M2', on: [main] }))).toBe('others');
+    // A work at its last cell that nothing new runs waits for no one: it is idle, in a tile of its own named as its
+    // state is, which says what that is on pointing at it.
+    const talks: Waited = { kind: 'new', block: 'talks', by: [{ kind: 'outside', source: 'talks' }] };
+    expect(standingOf(work({ kind: 'waits', at: 'K1', on: [talks] }))).toBe('idle');
+    expect(STANDING_WORDS.idle.name).toBe('Idle');
+    expect(STANDING_WORDS.idle.title).toBe(
+      'Nothing new to do: the work stands at its last cell until something new comes',
+    );
     const stalled = { kind: 'stalled', at: 'M2', on: [{ test: 'checked = yes', words: 'checked = yes' }], by: [{ cell: 'M1', why: { kind: 'nothingNew' } }] } as const;
     // A stalled work is shown as a fault is.
     expect(standingOf(work({ ...stalled, on: [...stalled.on], by: [...stalled.by], why: 'x' }))).toBe('stuck');
@@ -123,7 +131,7 @@ describe('what the span adds up to', () => {
         { work: 2, item: 2, at: 9000, from: 7000, spent: spent(4_000_000) },
         { work: 3, item: 3, at: 9000, from: null, spent: spent(0) },
       ]),
-    ).toEqual({ took: 3000, usdMicros: 2_000_000 });
+    ).toEqual({ tookMs: 3000, usdMicros: 2_000_000 });
     expect(summed([{ spent: spent(10) }, { spent: null }, { spent: spent(5) }]).usdMicros).toBe(15);
   });
 
@@ -159,7 +167,6 @@ describe('the settings the page changes', () => {
     expect(keys.map((k) => [k.key, k.value, k.running, k.leftOut])).toEqual([
       ['owner.language', 'Chinese', null, false],
       ['agents.program', 'claude', null, false],
-      ['agents.slots', '3', '2', false],
       ['agents.highest_level', '', null, true],
       ['agents.programs.claude.command', 'claude', null, false],
       ['agents.programs.claude.compact_at.1', '500000', null, false],
@@ -169,7 +176,26 @@ describe('the settings the page changes', () => {
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
       ['items.highest_level', '3', null, false],
+      ['projects.wf-agents.slots', '3', '2', false],
+      ['projects.site.slots', '1', null, false],
+      ['projects.notes.slots', '1', null, false],
+      ['projects.drafts.slots', '1', 'none', false],
     ]);
+    // Each project's slots are the project's, shown in its section; the rest are the installation's.
+    expect(keys.filter((k) => k.project !== undefined).map((k) => k.project)).toEqual([
+      'wf-agents',
+      'site',
+      'notes',
+      'drafts',
+    ]);
+    expect(keys.filter((k) => atOnce(k.key)).map((k) => k.key)).toEqual([
+      'projects.wf-agents.slots',
+      'projects.site.slots',
+      'projects.notes.slots',
+      'projects.drafts.slots',
+    ]);
+    expect(atOnce('projects."a b".slots')).toBe(true);
+    expect(atOnce('agents.slots')).toBe(false);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
     expect(unquoted('12')).toBe('12');
@@ -179,11 +205,11 @@ describe('the settings the page changes', () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
     const named = { levels: ['1', '2', '3'], programs: ['claude', 'other'] };
-    expect(problem(of('agents.slots'), '4', named)).toBeNull();
-    expect(problem(of('agents.slots'), '64', named)).toBeNull();
+    expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
+    expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
     // No slots at all is the engine's to refuse, as the change is saved.
-    expect(problem(of('agents.slots'), '0', named)).toBeNull();
-    expect(problem(of('agents.slots'), '2.5', named)).toBe('agents.slots is a whole number');
+    expect(problem(of('projects.wf-agents.slots'), '0', named)).toBeNull();
+    expect(problem(of('projects.wf-agents.slots'), '2.5', named)).toBe('projects.wf-agents.slots is a whole number');
     expect(problem(of('owner.language'), ' English', named)).toBeNull();
     expect(problem(of('owner.language'), 'Eng\nlish', named)).toBe('owner.language is a name on one line');
     expect(problem(of('items.highest_level'), '9', named)).toBe('items.highest_level is one of the levels: 1, 2, 3');

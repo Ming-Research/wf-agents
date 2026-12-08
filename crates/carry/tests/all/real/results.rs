@@ -24,14 +24,14 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     };
     let mut real = Real::open(On::Entries, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let block = decide::BlockId::from("found");
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
     let whole = tests_said();
     let written: Vec<&str> = (versions.iter())
-        .map(|v| kept.contents[&(block.clone(), v.at)].as_str())
+        .map(|v| &*kept.contents[&(block.clone(), v.at)])
         .collect();
     assert_eq!(written, [whole.as_str()], "the work keeps what the plan wrote, whole");
     let calls = real.calls();
@@ -84,7 +84,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     );
     assert_eq!(
         whole_numbered(&kept.records, &kept.contents, "found", number),
-        Some(&whole),
+        Some(whole.as_str()),
         "the version the number names is the one the work keeps whole"
     );
     assert!(
@@ -104,7 +104,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     let long = long_said();
     assert_eq!(
         whole_numbered(&kept.records, &kept.contents, "long", number),
-        Some(&long),
+        Some(long.as_str()),
         "the version the number names is the one the work keeps whole"
     );
     assert!(
@@ -152,11 +152,11 @@ fn first_line_left_out(stdin: &str, mark: &str) -> String {
 /// block's versions.
 fn whole_numbered<'a>(
     records: &decide::Records,
-    contents: &'a std::collections::BTreeMap<(decide::BlockId, decide::Seq), String>,
+    contents: &'a std::collections::BTreeMap<(decide::BlockId, decide::Seq), std::sync::Arc<str>>,
     block: &str,
     number: u64,
-) -> Option<&'a String> {
+) -> Option<&'a str> {
     let block = decide::BlockId::from(block);
     let at = records.place([&block], number)?;
-    contents.get(&(block, at))
+    contents.get(&(block, at)).map(|c| &**c)
 }

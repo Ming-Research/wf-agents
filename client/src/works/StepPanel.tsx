@@ -7,13 +7,14 @@
 // calls it asked the engine for with their results, or what was sent back), what it took, and what its agent did, was
 // told and returned, each time's own when only where there were several. No number the engine keeps a run, a round or a call by is shown. Of a write of the owner's that woke no cell: what it did, the block's version and value, whether it changed
 // the block's meaning, and its content. Of another act: what was done, and when. With no row, that nothing has run yet.
-// A content is read only when the owner opens it.
+// A run is read whole from the engine as it is shown, whatever its age, with the sessions it began and the versions it
+// wrote (`RunPage`). A content is read only when the owner opens it.
 
-import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef } from 'react';
+import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { HaltRow, Following, Handed, Now, Round, Run, Step, Unmet, WorkPage } from '../works-api';
+import type { HaltRow, Following, Handed, Now, Round, Run, RunPage, Step, TryOf, Unmet, WorkPage } from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
@@ -36,6 +37,8 @@ import {
   isOpen,
   isWayRound,
   plain,
+  RESULT_NOT_KEPT,
+  RUN_WORDS,
   runTook,
   sentence,
   sessionWords,
@@ -61,9 +64,9 @@ function VersionName({ block, number }: { block: string; number: number | null }
   );
 }
 
-/// The version of the block written at this place, where there is one.
-const versionAt = (page: WorkPage, block: string, at: number) =>
-  page.blocks.find((b) => b.name === block)?.versions.find((v) => v.at === at);
+/// The version of the block written at this place, where there is one among these blocks.
+const versionAt = (blocks: RunPage['blocks'], block: string, at: number) =>
+  blocks.find((b) => b.name === block)?.versions.find((v) => v.at === at);
 
 /// What a run said of a change it handed in: whether it matters to the cells that read the block, its word, which the
 /// engine takes for prose and not for a choice.
@@ -86,7 +89,28 @@ function HandedRow({ handed, load, meaning }: { handed: Handed; load: () => Prom
   );
 }
 
-/// A call: what it is, its input for a tool, when it was made and done, and its result.
+/// Of a call whose result the engine does not hold, as one of a tool whose results are not kept: the message of the
+/// try of a round that gave the result, whole as it was sent, where a try was given it; else that no round was.
+function ResultSent({ sent, reader }: { sent: TryOf | null | undefined; reader: Reader }) {
+  if (sent === undefined || sent === null) return <span className="muted small">{RESULT_NOT_KEPT.none}</span>;
+  return (
+    <>
+      <span className="muted small">{RESULT_NOT_KEPT.sent}</span>
+      <Opener
+        label={RESULT_NOT_KEPT.message}
+        load={async () => {
+          const told = await reader.told(sent.run, sent.round, false);
+          const tried = told.tries[sent.attempt - 1];
+          if (tried === undefined) throw new Error(`The round kept no try ${sent.attempt} of its message`);
+          return tried.message;
+        }}
+      />
+    </>
+  );
+}
+
+/// A call: what it is, its input for a tool, when it was made and done, and its result; where the engine does not hold
+/// its result, the message that gave it.
 function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; abandoned: boolean }) {
   const what = row.what;
   return (
@@ -98,7 +122,8 @@ function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; ab
         {callState(row, abandoned)}
         {row.chars !== null ? `, ${chars(row.chars)}` : ''}
       </span>
-      {row.done !== null && (
+      {row.done !== null && row.chars === null && <ResultSent sent={row.sentIn} reader={reader} />}
+      {row.done !== null && row.chars !== null && (
         <Opener
           label="result"
           load={async () => {
@@ -280,8 +305,8 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
 /// What the engine made of a version a run wrote: whether it changed the block's meaning. A choice changes it when its
 /// value does, whatever the run said; prose, when the run said the change matters. A first version handed in as
 /// changing nothing has no meaning: the block has said nothing yet.
-function MeaningWord({ page, block, at }: { page: WorkPage; block: string; at: number }) {
-  const version = versionAt(page, block, at);
+function MeaningWord({ blocks, block, at }: { blocks: RunPage['blocks']; block: string; at: number }) {
+  const version = versionAt(blocks, block, at);
   if (!version) return null;
   if (version.meaning === null) return <span className="muted">said nothing yet</span>;
   return version.meaning === version.number ? (
@@ -310,12 +335,14 @@ function SessionLine({ step }: { step: SessionStep }) {
   );
 }
 
-/// Everything about a run.
-function RunStep({ run, mark, began, page, reader, shown }: {
+/// Everything about a run, as the engine gives it whole (`RunPage`).
+function RunStep({ run, mark, began, blocks, page, reader, shown }: {
   run: Run;
   mark: RunState;
   /// The new sessions it began.
   began: SessionStep[];
+  /// The blocks it wrote, with the versions of each it wrote.
+  blocks: RunPage['blocks'];
   page: WorkPage;
   reader: Reader;
   shown: boolean;
@@ -353,10 +380,8 @@ function RunStep({ run, mark, began, page, reader, shown }: {
     .filter((b) => b.version !== null && taken.has(b.block))
     .sort((a, b) => Number(changed.has(b.block)) - Number(changed.has(a.block)));
   // What it wrote before it finished, as a question it asked, apart from what it handed in as it finished.
-  const before = page.blocks.flatMap((b) =>
-    b.versions
-      .filter((v) => v.by.kind === 'run' && v.by.run === run.run && v.at !== end?.at)
-      .map((v) => ({ block: b.name, version: v })),
+  const before = blocks.flatMap((b) =>
+    b.versions.filter((v) => v.at !== end?.at).map((v) => ({ block: b.name, version: v })),
   );
   return (
     <>
@@ -417,7 +442,11 @@ function RunStep({ run, mark, began, page, reader, shown }: {
       </Fold>
       <Fold title="Handed in">
         {end === null && <p className="muted">Nothing yet</p>}
-        {end?.kind === 'abandoned' && <p>Abandoned {clock(end.time)}; it wrote nothing</p>}
+        {end?.kind === 'abandoned' && (
+          <p>
+            Abandoned {clock(end.time)}; it wrote nothing{end.why != null && <>. {end.why}</>}
+          </p>
+        )}
         {end?.kind === 'finished' && (
           <>
             <p>
@@ -427,7 +456,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
             <ul>
               {end.writes.map((w) => {
                 // The version the run wrote, read by its number among the block's versions.
-                const number = versionAt(page, w.block, end.at)?.number;
+                const number = versionAt(blocks, w.block, end.at)?.number;
                 return (
                   <HandedRow
                     key={w.block}
@@ -437,7 +466,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
                         ? Promise.reject(new Error(`The work shows no version of ${w.block} its run wrote`))
                         : reader.version(w.block, number)
                     }
-                    meaning={<MeaningWord page={page} block={w.block} at={end.at} />}
+                    meaning={<MeaningWord blocks={blocks} block={w.block} at={end.at} />}
                   />
                 );
               })}
@@ -487,7 +516,7 @@ function WriteStep({ step, row, page, reader }: {
   page: WorkPage;
   reader: Reader;
 }) {
-  const version = versionAt(page, step.block, step.at);
+  const version = versionAt(page.blocks, step.block, step.at);
   const who = writerWords(step.by);
   return (
     <>
@@ -570,33 +599,87 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
   );
 }
 
-/// The Step: the row of the work's history it is given, or, with none, that nothing has run yet. `shown` is
-/// whether the Step is in view, which what a round's agent does is followed or read only while it is.
-export function StepTab({ page, row, sessions, reader, shown }: {
+/// Why a read was refused, in its own words.
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/// A run as the Step holds it: read whole from the engine (`RunPage`), with the work's page it was read for, whose
+/// summary the run's mark is drawn by, so that the run and the state it is drawn in are of one moment.
+interface RunHeld {
+  got: RunPage;
+  page: WorkPage;
+}
+
+/// Whether a run may still change: it is open; or a round of it is under way, or a call of it has no result yet, as an
+/// abandoned run's round under way ends later and its calls are withdrawn later.
+const changing = (run: Run): boolean =>
+  run.end === null || run.rounds.some((r) => r.ended === null) || run.halts.some((h) => h.done === null);
+
+/// The run of this number, read whole from the engine (`RunPage`) while the Step is shown, whatever its age: as it is
+/// chosen, and again at each read of the work's page while the run may still change, once more where the page was read
+/// while the Step was not shown. The run drawn last stays drawn while another is read.
+function RunRead({ run, page, reader, shown }: { run: number; page: WorkPage; reader: Reader; shown: boolean }) {
+  const [held, setHeld] = useState<RunHeld | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const heldNow = useRef(held);
+  useEffect(() => {
+    heldNow.current = held;
+  });
+  useEffect(() => {
+    if (!shown) return;
+    const was = heldNow.current;
+    // The run held is read again only where it may still change and the page was read again since.
+    if (was !== null && was.got.run.run === run && (!changing(was.got.run) || was.page === page)) return;
+    let alive = true;
+    // default: the failure of the read is said where the run is drawn, and what was read stands.
+    reader.run(run).then(
+      (got) => {
+        if (!alive) return;
+        setHeld({ got, page });
+        setFailed(null);
+      },
+      (e: unknown) => alive && setFailed(why(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [reader, run, page, shown]);
+  const failedLine = failed === null ? null : <p className="failed small">{RUN_WORDS.unreadable(failed)}</p>;
+  if (held === null) return failed === null ? <p className="muted small">{RUN_WORDS.reading}</p> : failedLine;
+  const { got } = held;
+  return (
+    <>
+      {failedLine}
+      {/* Drawn anew for another run, so that nothing opened or followed of one run's rounds stands for another's. */}
+      <RunStep
+        key={got.run.run}
+        run={got.run}
+        mark={runState(got.run, held.page.summary)}
+        began={got.sessions}
+        blocks={got.blocks}
+        page={held.page}
+        reader={reader}
+        shown={shown}
+      />
+    </>
+  );
+}
+
+/// The Step: the run asked for by its number (`run`), read whatever part of the history is read; else the row of the
+/// work's history it is given, or, with none, that nothing has run yet. `shown` is whether the Step is in view, which
+/// what a round's agent does is followed or read only while it is.
+export function StepTab({ page, row, run, reader, shown }: {
   page: WorkPage;
   row: HistoryRow | undefined;
-  /// The new sessions each run began, by the run's number.
-  sessions: Map<number, SessionStep[]>;
+  run?: number;
   reader: Reader;
   shown: boolean;
 }) {
+  if (run !== undefined) return <RunRead run={run} page={page} reader={reader} shown={shown} />;
   if (row === undefined) return <p className="muted">Nothing has run yet</p>;
   const step = row.step;
   switch (step.kind) {
     case 'run':
-      // Drawn anew for another run, so that nothing opened or followed of one run's rounds stands for another's.
-      return (
-        <RunStep
-          key={step.run}
-          run={step}
-          mark={runState(step, page.summary)}
-          // default: a run that began no new session has none in the list.
-          began={sessions.get(step.run) ?? []}
-          page={page}
-          reader={reader}
-          shown={shown}
-        />
-      );
+      return <RunRead run={step.run} page={page} reader={reader} shown={shown} />;
     case 'wrote':
       return <WriteStep step={step} row={row} page={page} reader={reader} />;
     case 'session':

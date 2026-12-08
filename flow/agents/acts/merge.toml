@@ -19,3 +19,6 @@ unreviewed = "The work's head moved to {head} since the check passed: the review
 # `trees_unreadable`, `{why}` why they could not be read.
 different_tree = "The commit {commit} the merge landed on {main} has not the tree of {checked}, the commit the check passed, so what the check found of {checked} is no reading of {main}."
 trees_unreadable = "The trees of {commit}, which the merge landed on {main}, and of {checked}, the commit the check passed, could not be read to see that they are the same, so what the check found of {checked} is no reading of {main}: {why}"
+
+# A cell this act carries out ends its work as its run finishes: the work has merged once it has.
+ends_work = true

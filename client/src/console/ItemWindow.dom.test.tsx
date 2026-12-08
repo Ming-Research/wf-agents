@@ -7,19 +7,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
+import { hashOf } from '../route';
 import { keyed, outlineOf } from '../testing';
+import { fixtureDoing, fixtureWork } from '../works/fixtures';
 import { cellNowWords } from '../works/marks';
+import { runPageOf } from '../works/pages';
+import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  BAR_WORDS,
   CANCELLED_WHY,
   MESSAGE_BOX,
   NEW_WORD,
+  PART_WORDS,
   NO_LEVEL,
   REMARK_WORDS,
   REPLY_READ,
   TALK_WORDS,
   UNREAD_WORD,
   WINDOW_SECTIONS,
+  roundName,
   stateOf,
   stoppedAt,
   waitsItsTurn,
@@ -36,6 +43,7 @@ import type {
   Speaking,
   Step,
   TalkAdded,
+  TalkAsked,
   TalkMessage,
   TalkPage,
   Version,
@@ -45,7 +53,9 @@ import type {
 } from '../works-api';
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
-import { ItemPanel, type PageState } from './ItemWindow';
+import { age } from './items';
+import { ItemPanel, type ItemPanelProps, type PageState } from './ItemWindow';
+import { talkOf, talkPageOf } from './talk';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -90,7 +100,7 @@ const pageOf = (i: Item, speaking: Speaking[] = SPEAKING): PageState => ({
     title: i.title,
     level: i.level,
     project: i.project,
-    history: i.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: outlineOf(ASKING),
     flow: ASKING,
@@ -127,15 +137,17 @@ const answered =
     return Promise.resolve(answer);
   };
 
-/// An item's talk with the architect that holds these messages, as the engine gives it; what the owner says in it is
-/// kept in `said`, each answered with the number after the last, or held until the test lets it go where `held`.
+/// An item's talk with the architect that holds these messages, a page of it read as the engine gives it; what the owner
+/// says in it is kept in `said`, each answered with the number after the last, or held until the test lets it go where
+/// `held`.
 function talking(messages: TalkMessage[] = [], held = false) {
   const said: [number, NewTalkMessage][] = [];
   const answers: { yes: () => void; no: (why: string) => void }[] = [];
   return {
     said,
     answers,
-    loadTalk: (item: number): Promise<TalkPage> => Promise.resolve({ item, title: '', project: null, messages }),
+    loadTalk: (item: number, asked?: TalkAsked): Promise<TalkPage> =>
+      Promise.resolve(talkPageOf(talkOf(item, '', null, messages), asked)),
     sayInTalk: (item: number, m: NewTalkMessage): Promise<TalkAdded> => {
       said.push([item, m]);
       const n = { n: messages.length + said.length };
@@ -546,6 +558,24 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
+  // Reference: principle typed-words-are-kept: why a work is to be cancelled is kept as it is typed, by the work, so
+  // that it stands when the panel shows the item again or the page is read again, and is given up once the cancel is
+  // sent. Fails where the box holds its words only while it is drawn.
+  it('keeps why a work is to be cancelled as it is typed, until the cancel is sent', async () => {
+    const sent: Sent = [];
+    const el = draw(3, answered(sent));
+    await act(async () => button(el, 'Cancel').click());
+    type(el.querySelector('dialog textarea') as HTMLTextAreaElement, 'Joined into #4');
+    draw(2, answered(sent));
+    draw(3, answered(sent));
+    await act(async () => button(el, 'Cancel').click());
+    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
+    await act(async () => button(el, 'Cancel the work').click());
+    expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #4' }]]);
+    await act(async () => button(el, 'Cancel').click());
+    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('');
+  });
+
   // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
   // switch shows it paused and starts it, as the owner's own pause of the work is. A pause the engine wrote for a failure
   // is let on by its card, and the switch does not show it. Fails where the switch ignores the batch.
@@ -680,10 +710,11 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.cw-item > .status-line .cell-title')).toEqual(['Initial research']);
   });
 
-  it('waits for the work to be read before it offers the blocks to write in, and says so when it could not be', () => {
+  // Until the work is read, whether a line is left for Agents to offer is not known, so Agents is not drawn, and does not
+  // come and go on an item whose card draws every cell's words (principle owner-keeps-their-place).
+  it('waits for the work to be read before it draws Agents, and says so there when it could not be', () => {
     const el = draw(12, answered([]), null);
-    expect(agents(el).querySelector('textarea')).toBeNull();
-    expect(text(agents(el), 'p')).toEqual(["Reading the work's flow"]);
+    expect(agents(el)).toBeUndefined();
     draw(12, answered([]), { failed: '/api/v1/works/12 answered 500' });
     expect(text(agents(el), 'p')).toEqual(['The page could not read the work: /api/v1/works/12 answered 500']);
   });
@@ -744,6 +775,24 @@ function drawAsking(
 }
 
 describe("the work's state line, one part for every state", () => {
+  // The bar in the item's line is the engine's alone: of a work whose flow never ends it lays out the latest seven days,
+  // which the track says on pointing at it; and none is worked out of the work's page where the engine gives none.
+  // Fails where the track of a work that never ends does not say it shows only its latest days, or where the page draws
+  // a bar of its own.
+  it('draws the bar the engine gives, saying on each block where a work that never ends has it begin and end', () => {
+    const i = itemOf(2);
+    const until = Date.now() - 60_000;
+    const since = until - 7 * 24 * 3_600_000;
+    const el = draw({ ...i, work: { ...i.work, bar: 'mm..tt', barSpan: { since, until } } }, answered([]));
+    const said = BAR_WORDS.span(7, age(Date.now() - since).label, age(Date.now() - until).label);
+    const blocks = [...el.querySelectorAll<HTMLElement>('.cw-track .us-block')];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) expect(block.title.endsWith(`\n${said}`)).toBe(true);
+    const bare = draw({ ...i, work: { ...i.work, bar: undefined, barSpan: undefined } }, answered([]));
+    expect(bare.querySelector('.cw-track .us-track')?.getAttribute('title')).toBeNull();
+    expect(bare.querySelectorAll('.cw-track .us-block')).toHaveLength(0);
+  });
+
   const MIN = 60_000;
   /// Each cell of the fixture's flow, at rest but this one, which stands so.
   const cellsAt = (cell: string, state: CellNow['state']): CellNow[] =>
@@ -936,7 +985,7 @@ describe('the questions put to the owner, in the panel of the item selected', ()
       ['measure', 'read-time'],
       [
         question('measure'),
-        question('old', { answer: { option: 1, at: 40, why: null } }),
+        question('old', { answer: { option: 1, at: 40, why: null, wrote: null } }),
         question('read-time', { cell: 'review_plan', version: 48 }),
         question('gone', { withdrawn: 'Settled in the plan', ask: null, options: [] }),
       ],
@@ -1087,7 +1136,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
       at: 'merge',
       on: [{ kind: 'precondition', test: 'asked', words: 'asked = answered', by: [{ kind: 'owner' }] }],
     };
-    const old = question('old', { answer: { option: 1, at: 40, why: null } });
+    const old = question('old', { answer: { option: 1, at: 40, why: null, wrote: null } });
     const el = drawQuestions(merge, [question('measure'), old], answered(sent), [answering('measure')]);
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
@@ -1255,7 +1304,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const remark = { version: 30, at: Date.now() - 60_000, text: 'Take 2.' };
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
-      [question('old', { answer: { option: 2, at: 40, why: null }, remark })],
+      [question('old', { answer: { option: 2, at: 40, why: null, wrote: null }, remark })],
       answered([]),
     );
     // A question is drawn once the texts that may point to it are read.
@@ -1271,7 +1320,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
       [
-        question('old', { answer: { option: 2, at: 40, why: null } }),
+        question('old', { answer: { option: 2, at: 40, why: null, wrote: null } }),
         question('gone', { withdrawn: 'Settled in the plan', ask: null, options: [] }),
       ],
       answered([]),
@@ -1297,7 +1346,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     ];
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
-      [question('old', { options: worded, answer: { option: 2, at: 40, why: null } }), question('new', { options: worded })],
+      [question('old', { options: worded, answer: { option: 2, at: 40, why: null, wrote: null } }), question('new', { options: worded })],
       answered([]),
       [],
       { items: [{ number: 46, title: 'Link the numbers' } as Item] },
@@ -1510,6 +1559,54 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     const allFold = all.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
     expect(allFold.classList.contains('cw-fold-edits')).toBe(false);
     expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
+  });
+
+  // Only the words of a cell the card names are read a page at a time: an engineer's item, whose card names none, draws
+  // its research's words in Agents as they are read with the body, though its source gives pages of words, and Agents
+  // has no button that reads earlier messages. Fails where an ordinary item's Agents section is read or drawn by page.
+  it("reads an engineer item's words whole with the body and draws Agents as it was, though the source gives pages of words", async () => {
+    const asked: string[] = [];
+    const source: Source = {
+      ...INTERFACE,
+      loadWords: (work, block) => {
+        asked.push(`${work} ${block}`);
+        return Promise.reject(new Error('no page of words is read'));
+      },
+    };
+    const { item, page } = spoken(NEWS, true, undefined, UNREAD);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={page}
+              act={answered([])}
+              loadVersion={load}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(asked).toEqual([]);
+    const messages = [...agents(container).querySelectorAll<HTMLElement>('.cw-message')];
+    expect(messages.map((m) => m.getAttribute('data-message'))).toEqual([
+      'message research_words/1',
+      'message research_words/2',
+      'message research_words/3',
+      'message research_words/4',
+    ]);
+    expect(agents(container).querySelector('.cw-fold-count')?.textContent).toBe('4');
+    expect([...agents(container).querySelectorAll('button')].filter((b) => b.textContent?.includes('earlier'))).toEqual(
+      [],
+    );
   });
 
   it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
@@ -1997,7 +2094,8 @@ describe('the talk with the architect in the window', () => {
 
   it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
     const { el } = await talkPanel();
-    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0']);
+    // The window ends with the item's record of changes, which holds the item's adding alone.
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0', 'Changes 1']);
     expect(
       talkMessages(el).map((m) => [
         m.className,
@@ -2156,24 +2254,162 @@ describe('the talk with the architect in the window', () => {
     expect(architect(failed.el).querySelector('textarea')).not.toBeNull();
   });
 
-  it('reads the talk again each time the work has a new latest place, as each message said in it is, and not otherwise', async () => {
+  it('reads the talk again only when the number of its latest message changes, and not for any other entry of the work', async () => {
     let reads = 0;
     const counting: Talking = {
       ...talking(TALK),
-      loadTalk: (item) => {
+      loadTalk: (item, asked) => {
         reads += 1;
-        return talking(reads === 1 ? TALK.slice(0, 2) : TALK).loadTalk(item);
+        return talking(reads === 1 ? TALK.slice(0, 2) : TALK).loadTalk(item, asked);
       },
     };
     const { el, render, item } = await talkPanel({ talk: counting });
     expect(talkMessages(el)).toHaveLength(2);
     render(item);
     await act(async () => undefined);
-    expect(reads).toBe(1);
+    // A new entry of the work that is no message of the talk reads nothing.
     render({ ...item, work: { ...item.work, seen: 31 } });
+    await act(async () => undefined);
+    expect(reads).toBe(1);
+    render({ ...item, work: { ...item.work, seen: 32, talked: 3 } });
     await act(async () => undefined);
     expect(reads).toBe(2);
     expect(talkMessages(el)).toHaveLength(3);
+  });
+
+  /// A talk of this many messages, the owner's odd and the architect's even, each said a minute after the one before
+  /// and having read it.
+  const long = (count: number): TalkMessage[] =>
+    Array.from({ length: count }, (_, i) => ({
+      n: i + 1,
+      at: Date.now() - (count - i) * MIN,
+      from: i % 2 === 0 ? ('owner' as const) : ('architect' as const),
+      after: i,
+      text: `message ${i + 1}`,
+      answered: false,
+    }));
+  /// The numbers of the messages of the talk the window draws, in order.
+  const drawnNumbers = (el: HTMLElement) => talkMessages(el).map((m) => Number(m.getAttribute('data-talk')));
+  const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  it('draws the latest page of a long talk, counts every message, and reads the page before the oldest drawn at a press', async () => {
+    const asked: (TalkAsked | undefined)[] = [];
+    const t: Talking = {
+      ...talking(long(30)),
+      loadTalk: (item, a) => {
+        asked.push(a);
+        return talking(long(30)).loadTalk(item, a);
+      },
+    };
+    const { el } = await talkPanel({ talk: t });
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')[0]).toBe('Architect 30');
+    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
+    expect(drawnNumbers(el)).toEqual(numbers(15, 30));
+    expect(asked).toEqual([{ count: 8 }, { before: 23, count: 8 }]);
+    // The last page before the first holds what is left, and then no button stands.
+    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
+    await act(async () => button(architect(el), PART_WORDS.earlier(6)).click());
+    expect(drawnNumbers(el)).toEqual(numbers(1, 30));
+    expect(button(architect(el), PART_WORDS.earlier(8))).toBeUndefined();
+    // Each message is marked answered as the latest read says: the architect read up to 29, the owner up to 28.
+    expect(marks(el).slice(-3)).toEqual([REPLY_READ.read, TALK_WORDS.answered, REPLY_READ.read]);
+  });
+
+  it('adds what is said after the newest drawn, so that what is in view stays, the latest page again only where more than a page holds came', async () => {
+    let talk = long(10);
+    const asked: (TalkAsked | undefined)[] = [];
+    const t: Talking = {
+      ...talking(),
+      loadTalk: (item, a) => {
+        asked.push(a);
+        return talking(talk).loadTalk(item, a);
+      },
+    };
+    const { el, render, item } = await talkPanel({ talk: t });
+    expect(drawnNumbers(el)).toEqual(numbers(3, 10));
+    // Twenty more came between two reads: they are added after the newest drawn, and nothing drawn goes.
+    talk = long(30);
+    render({ ...item, work: { ...item.work, talked: 30 } });
+    await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(3, 30));
+    // More than a page holds came: the latest page is drawn again, rather than a gap left.
+    talk = long(200);
+    render({ ...item, work: { ...item.work, talked: 200 } });
+    await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(193, 200));
+    expect(asked).toEqual([{ count: 8 }, { before: 31, count: 20 }, { count: 8 }]);
+  });
+
+  it('reads the talk again at the next change of the work where a read failed, and not before', async () => {
+    let fails = true;
+    let reads = 0;
+    const t: Talking = {
+      ...talking(),
+      loadTalk: (item, a) => {
+        reads += 1;
+        return fails ? Promise.reject(new Error('the engine is down')) : talking(long(10)).loadTalk(item, a);
+      },
+    };
+    const { el, render, item } = await talkPanel({ talk: t });
+    expect(text(architect(el), 'p.failed')).toEqual([TALK_WORDS.unreadable('the engine is down')]);
+    render(item);
+    await act(async () => undefined);
+    expect(reads).toBe(1);
+    fails = false;
+    render({ ...item, work: { ...item.work, seen: 31 } });
+    await act(async () => undefined);
+    expect(reads).toBe(2);
+    expect(drawnNumbers(el)).toEqual(numbers(3, 10));
+    expect(text(architect(el), 'p.failed')).toEqual([]);
+  });
+
+  it('reads the pages before the oldest drawn until m reaches a message of the architect the owner has not read', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-talk') ?? '');
+    });
+    const told: boolean[] = [];
+    const { el, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 4 }], talk: talking(long(30)), told });
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    render(item, { way: 1, begin: true, seq: 1 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(4, 30));
+    expect(scrolled).toEqual(['4']);
+    expect(told).toEqual([true]);
+  });
+
+  // A page before the oldest drawn that could not be read as m walked back is read again as m walks once the work has
+  // changed since, though nothing new was said in the talk, which reads nothing again by itself: m then reaches the
+  // message the blue number counts, and the line that said the page could not be read goes. Fails where the failure
+  // stands until someone speaks, m passing the message by at every press.
+  it('reads a page before the oldest again as m walks once the work changed since it could not be read', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-talk') ?? '');
+    });
+    let fails = true;
+    const t: Talking = {
+      ...talking(long(30)),
+      loadTalk: (item, a) =>
+        a?.before !== undefined && fails
+          ? Promise.reject(new Error('the engine is down'))
+          : talking(long(30)).loadTalk(item, a),
+    };
+    const told: boolean[] = [];
+    const { el, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 10 }], talk: t, told });
+    render(item, { way: 1, begin: true, seq: 1 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    expect(text(architect(el), 'p.failed')).toHaveLength(1);
+    // The engine is up again and the work changed, nothing being said in the talk; the owner presses m again.
+    fails = false;
+    render({ ...item, work: { ...item.work, seen: 31 } }, { way: 1, begin: true, seq: 2 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(10, 30));
+    expect(scrolled).toEqual(['10']);
+    expect(told.at(-1)).toBe(true);
+    expect(text(architect(el), 'p.failed')).toEqual([]);
   });
 
   it('brings a message of the architect not read into view as m walks, opening the section where the owner folded it', async () => {
@@ -2218,11 +2454,13 @@ describe('what the window folds as it opens an item', () => {
       [{ kind: 'reply', block: 'implement_words', at: 9, version: 1 }],
     );
     await act(async () => undefined);
+    // The item's record of changes, its adding alone, starts folded whatever is new: it is read now and then.
     expect(heads(el)).toEqual([
       ['request', 'false'],
       ['solution New', 'true'],
       ['Architect 0', 'false'],
       ['Agents 0', 'true'],
+      ['Changes 1', 'false'],
     ]);
     act(() => (el.querySelector('.cw-fold-head') as HTMLButtonElement).click());
     act(() => button(el, 'Work').click());
@@ -2232,17 +2470,21 @@ describe('what the window folds as it opens an item', () => {
       ['solution New', 'true'],
       ['Architect 0', 'false'],
     ]);
-    // What starts folded is not kept as the owner's own fold: the next item opens as its own news say.
+    // What starts folded is not kept as the owner's own fold: the next item opens as its own news say, its record of
+    // changes folded as every item's is.
     const next = opened(3, []);
-    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
   });
 
   it('folds nothing where something waits on the owner, whose questions are not folded away, nor where nothing is new', () => {
-    // Item 12 waits on the owner, for the cell at its limit.
+    // Item 12 waits on the owner, for the cell at its limit. In either case the item's record of changes, last, starts
+    // folded, as it does for every item.
     const waiting = opened(12, [], [{ kind: 'talk', n: 1 }]);
-    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(waiting).at(-1)?.[0]).toBe('Changes 1');
     const quiet = opened(2, []);
-    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(quiet).at(-1)?.[0]).toBe('Changes 1');
   });
 
   it('opens Agents where it is folded when a question is taken to it, and brings its box into view with the question quoted', async () => {
@@ -2330,5 +2572,144 @@ describe('the window of a cancelled item', () => {
     draw(16, answered([]), read([], before));
     expect(reason(el)).toBeNull();
     expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+  });
+});
+
+describe('a round asked for from outside the window', () => {
+  // A round asked for from outside, as a click on a root card's mark of runs abandoned for the run guard asks, opens
+  // Step on that round's run, read by its number though the part of the work's history the window holds has no row of
+  // it, and names the round above it as a link that can be selected and copied. Fails where the window looks for the run
+  // among the rows it read, or names the round only where it cannot be copied.
+  it('opens Step on the run read by its number, and names the round as a link', async () => {
+    const whole = fixtureWork(42);
+    const run = whole.steps.find((s) => s.kind === 'run');
+    if (run?.kind !== 'run') throw new Error('the work has no run');
+    const asked: number[] = [];
+    const source: Source = {
+      ...INTERFACE,
+      loadRun: async (_work, n) => {
+        asked.push(n);
+        return runPageOf(whole, n);
+      },
+      // The round asked for is drawn open, and what its agent did read or followed.
+      loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
+      followDoing: () => () => undefined,
+    };
+    const item = ITEMS.items.find((i) => i.work != null);
+    if (item?.work == null) throw new Error('no item has a work');
+    // The history the window holds has no row of any run.
+    const page = pageOf(item);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={page}
+              act={answered([])}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
+              round={{ run: run.run, round: 1, seq: 1 }}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Step');
+    // Read by its number alone: once, or again where it may still change as the page draws again.
+    expect([...new Set(asked)]).toEqual([run.run]);
+    const number = item.work.number;
+    const link = container.querySelector<HTMLAnchorElement>(
+      `a[href="${hashOf({ view: 'work', work: number, run: run.run, round: 1 })}"]`,
+    );
+    expect(link?.textContent).toBe(roundName(number, run.run, 1));
+    expect(link?.className).toBe('link mono');
+    expect(container.textContent).not.toContain('Nothing has run yet');
+  });
+
+  // An ask the window took is not taken again by the window drawn anew for its item, as one is when another item is
+  // selected and then this one again, since the page keeps the asks taken: the round asked opens Step once, and the
+  // window drawn anew stays on the tab the owner chose since, naming no round on Step; the stop asked is brought into
+  // view once, and not again. Fails where the window keeps the asks it took for itself, so that one drawn anew takes
+  // the same ask again.
+  it('takes each ask once, though the window is drawn anew for another item and then this one again', async () => {
+    const whole = fixtureWork(42);
+    const run = whole.steps.find((s) => s.kind === 'run');
+    if (run?.kind !== 'run') throw new Error('the work has no run');
+    const source: Source = {
+      ...INTERFACE,
+      loadRun: async (_work, n) => runPageOf(whole, n),
+      loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
+      followDoing: () => () => undefined,
+    };
+    // Item 12, waiting for the owner's answer to its question, whose card is its one stop; and item 2, another.
+    const i = itemOf(12);
+    const asking: Item = { ...i, work: keyed({ ...i.work, waits: [answering('scope')] }) };
+    const p = pageOf(asking);
+    if (p === null || !('page' in p)) throw new Error('no page');
+    const asksPage: PageState = { page: { ...p.page, questions: [question('scope', { waits: true })] } };
+    const other = itemOf(2);
+    const taken = { current: { stop: 0, round: 0, area: 0 } };
+    const scrolled = vi.fn();
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled(this);
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    const show = async (item: Item, page: PageState, asks: Pick<ItemPanelProps, 'round' | 'stop'>) => {
+      act(() =>
+        r.render(
+          <SourceContext.Provider value={source}>
+            <ItemTitlesProvider items={null}>
+              <ItemPanel
+                item={item}
+                page={page}
+                act={answered([])}
+                loadTalk={SILENT.loadTalk}
+                sayInTalk={SILENT.sayInTalk}
+                taken={taken}
+                {...asks}
+              />
+            </ItemTitlesProvider>
+          </SourceContext.Provider>,
+        ),
+      );
+      for (let k = 0; k < 3; k += 1) await act(async () => undefined);
+    };
+    const tab = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    const choose = async (name: string) => {
+      const chosen = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === name);
+      if (chosen === undefined) throw new Error(`no tab ${name}`);
+      act(() => chosen.click());
+      for (let k = 0; k < 3; k += 1) await act(async () => undefined);
+    };
+    const named = () => container.querySelector('a.link.mono[href*="/runs/"]');
+    const round = { run: run.run, round: 1, seq: 1 };
+    await show(asking, asksPage, { round });
+    expect(tab()).toBe('Step');
+    expect(named()).not.toBeNull();
+    await show(other, pageOf(other), {});
+    await choose('Item');
+    await show(asking, asksPage, { round });
+    expect(tab()).toBe('Item');
+    await choose('Step');
+    expect(named()).toBeNull();
+    await choose('Item');
+    // The stop asked, beside the round taken before.
+    const stop = { at: 0, seq: 1 };
+    const atCard = () => scrolled.mock.calls.filter(([el]) => (el as Element).matches('[data-wait="answer-scope"]'));
+    await show(asking, asksPage, { round, stop });
+    expect(atCard()).toHaveLength(1);
+    await show(other, pageOf(other), {});
+    await show(asking, asksPage, { round, stop });
+    expect(atCard()).toHaveLength(1);
+    expect(tab()).toBe('Item');
   });
 });

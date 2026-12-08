@@ -1,0 +1,459 @@
+# Gives views of the items, their works, questions and talks as the engine works them out at that moment, run by the
+# engine: what `query` cannot give, as where a work stands, which the engine works out and does not store, and the talks
+# and remarks, which the store hides from agents. The views are worked out by the same code as the owner's page, so that
+# the page and the agent read the same. A view gives the moment it was worked out, writes a time as a moment with how
+# long ago it was, writes an item as `#n "title"`, and says what the engine does not know as not known.
+words = '''
+`look`: views of the items as the engine works them out now, as a list of at most ten views, such as
+  `[{"item": 721}, {"items": 0}]`, each an object that names one view:
+  - `{"item": n}`: the item #n: its head, what its work does now, its talk, its card, its other blocks, what it
+    depends on and what depends on it, its open questions, its course, its pull request and its latest runs. Talks and
+    remarks are given of your own project's items only.
+  - `{"items": 0}`: the tree of your project's items not ended, one line an item, each under the item that waits for
+    it; `{"items": n}`, the tree under #n. An item several wait for is drawn once, and pointed to elsewhere.
+  - `{"text": n, "block": "name"}`: the latest version of a block of #n whole; `version` asks another version.
+  - `{"recent": 0}`: what happened to your project's items in the last seven days, newest first; `{"recent": d}`, in
+    the last d days.
+  - `{"startable": 0}`: your project's items that could be let on now, its slots, and its works going on.
+  - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
+    `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
+  - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
+    it is given; `{"observations": n}`, On whole.
+  - `{"owner": 0}`: what in your project waits on the owner.
+  - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
+    branches on the host with no pull request and no item, as the host says when you ask.
+  - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
+    by and the works waiting for main; and each nightly workflow's latest run.
+  A view of one item gives at most 32 KB, each datum of its card 4 KB, a tree or a text 48 KB, what happened 24 KB,
+  the others 16 KB, and one request 96 KB: a view past that is not run, and is named. What is cut says how much is
+  left and the view to ask for the rest.'''
+# A result worked out from the engine's own records alone is not kept: the records keep that the call was answered and
+# when, and the round given the result holds it in its message; a call whose result a stop of the engine lost is made
+# again before a round is given it, and is worked out again then, at the moment it says. A call whose views read the
+# project's host, as `pulls` does, brings in what the records do not hold: the engine keeps its result, as a kept tool's
+# is, so that a round given it after a stop is given the same and the host is not read again for it.
+kept = false
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. One request holds ten views and 96 KB, so a return holds one.
+requests = 1
+
+# How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,
+# `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
+# many of the latest entries of those parts an item's view gives, `message` the bytes of each talk message it gives and
+# `datum` those of each datum of its card, which comes after the talk, so that a long card does not push the talk out;
+# `reason` the characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or
+# of a line of an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it
+# is asked 0; `around` the characters a match of a search gives on either side; `lines` the first lines of an
+# observation's text its line in the list gives.
+[bounds]
+views = 10
+total = 98304
+item = 32768
+items = 49152
+text = 49152
+datum = 4096
+pulls = 16384
+main = 16384
+talk = 10
+message = 1500
+course = 20
+runs = 10
+reason = 80
+recent = 24576
+days = 7
+startable = 16384
+search = 16384
+around = 100
+observations = 16384
+lines = 3
+owner = 16384
+line_chars = 160
+
+# What the result says, each text filled where it is said. `{item}` and `{items}` are filled with numbers written as
+# items' are (#721), `{work}` with one written as a work's (W12); `{at}`, `{since}` and `{until}` with a moment as
+# `moment` says it, but in `moment` and `worked_out`, where `{at}` is the time alone, `{ago}` how long ago it was;
+# `{named}` with an item as `named` says it, and `{by}` with who did a thing, as `owner`, `session`, `architect` or
+# `engine` says it. A cause or a reason someone wrote, `{why}`, stands after a colon.
+#
+# Of the whole result: `unreadable`, where the request is no list of views, `{error}` what the reading said;
+# `worked_out` first; `view` before each view, `{view}` the view as asked; `past_count` and `past_total` last, `{views}`
+# the views not run, `{most}` the most views of a request, `{bytes}` the most bytes of it. Of a view that is not given:
+# `refused`, `{why}` one of `no_view` (`{views}` the views there are), `two_views` (`{views}` the views it names),
+# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part` or `before_not_course`),
+# `not_a_value` (`{key}` and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view
+# takes only with another value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts),
+# `no_block`, `no_item`, `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound,
+# `{count}` how many. Of a part or a text cut: `cut`, `{left}` the bytes left of it and `{ask}` the view that gives the
+# rest; `past_end`, where `from` is past its end, `{from}` the byte asked from and `{size}` its bytes. Of what is not
+# known, or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another
+# project than the asking work's, `{project}` its project, or `no_project`.
+[texts]
+unreadable = "No view was given: the request is not a list of views, each an object such as `{\"item\": 721}`: {error}."
+worked_out = "Worked out at {at}."
+view = "## {view}"
+past_count = "Not run, as one request gives at most {most} views: {views}."
+past_total = "Not run, as the views before them came to the {bytes} bytes one request gives: {views}. Ask for them in another request."
+refused = "Not given: {why}."
+no_view = "it names no view: the views are {views}"
+two_views = "it names more than one view: {views}"
+not_taken = "`{view}` takes no {keys}"
+from_without_part = "`from` without `part`"
+before_not_course = "`before` without the part `course`"
+no_part = "an item has no part `{part}`; its parts are {parts}"
+not_a_value = "`{key}` holds {value}, which it does not take"
+no_block = "`text` names no `block`"
+no_item = "there is no item {item}"
+not_with = "`{key}` is not taken with `{view}` of {value}"
+no_words = "`search` holds no words"
+no_project_named = "no item is of the project {project}"
+left = "(Lines left out past the view's bound: {count}.)"
+cut = "(Cut here, {left} more bytes: ask `{ask}`.)"
+past_end = "Nothing is left from byte {from}: it is {size} bytes."
+moment = "{at} ({ago} ago)"
+unknown = "not known"
+none = "none"
+named = "{item} \"{title}\""
+other = "{named}, of {project}"
+no_project = "no project"
+# Who did a thing: the owner, a session by its name `{name}`, the architect of the project `{project}`, or the engine.
+owner = "the owner"
+session = "the session {name}"
+architect = "the architect of {project}"
+engine = "the engine"
+# The head of an item: `{project}`, `{level}`, `{flow}`, `{tags}` its own; `not_own` after it, where the item is of
+# another project than the asking work's.
+head = "{named}: project {project}, level {level}, flow {flow}, tags {tags}. Added by {by} at {at}."
+not_own = "Its talk and the remarks on its questions are not given: it is of another project."
+# What its work does now: `now`, `{now}` one of the texts below. A merge, a cancel or an end outside the engine says by
+# whom and why, `why` filling `{why}` where a reason was given. A pause says `{cell}` where it stands, and
+# `paused_waits` (`{items}` those not ended) or `paused_over` (`{items}` those it waited for) where it waits for items.
+# A wait says `{cell}` and `{what}`, the things it waits for, each one of the `waited_` texts, joined by `also`.
+now = "Now: {now}."
+now_fault = "its records are not those of a work: {words}"
+now_broken = "not known, as the engine could not work it out: {words}"
+now_merged = "merged by the engine at {at}"
+now_merged_outside = "ended as merged outside the engine, by {by} at {at}{why}"
+now_cancelled = "cancelled by {by} at {at}{why}"
+why = ": {why}"
+now_round = "a round of {cell} is under way since {since}"
+now_paused = "paused at {cell} by {by} since {since}{why}{waits}"
+now_not_begun = "not begun, paused at {cell} by {by} since {since}{why}{waits}"
+paused_waits = "; it waits for {items} to merge or be cancelled"
+paused_over = "; what it waited for is over, as {items} ended"
+now_waits = "waits at {cell} for {what}"
+also = "; and for "
+now_next = "about to go on at {cell}"
+now_stalled = "stalled at {cell}: {why}"
+# What a work waits for. A call of a tool: `{halt}` its number, `{tool}` its tool, `{how}` where it stands, as one of
+# the `call_` texts says it or nothing, and `call_held` names the obstacle, one of the `obstacle_` texts. `{by}` of a
+# precondition and of a new version is who can give it, each joined by `or`, as `owner`, `maker_source` or
+# `maker_cell` says it.
+waited_call = "the call {halt} of `{tool}`, made at {at}{how}"
+call_held = ", held until {until}: {obstacle}"
+call_machine = ", waiting since {since} for its turn on the machine {machine}"
+call_at = ", running at {link}"
+obstacle_limit = "GitHub's limit on its requests"
+obstacle_fault = "a fault of GitHub's"
+obstacle_no_runner = "no machine of the project's CI took the run"
+obstacle_network = "a fault of the network"
+waited_question = "the owner to answer the question {question}"
+waited_at_limit = "the owner to let the run go on past its limit"
+waited_wait = "the engine's wait until {until}, before the round is tried again"
+waited_precondition = "{by} to make this hold: {words}"
+waited_limit = "the owner to let it go on, as {cell} sent it back {runs} times in a row"
+waited_calls = "the owner to let it go on, as its last {runs} runs each asked for calls and dealt with nothing"
+waited_slot = "a free slot of its project"
+waited_agents = "the agents' service, down since {since}: {why}"
+waited_stopping = "the engine to start again, as it was asked to stop at {since}"
+waited_outside = "{source}, before {cell} runs again: {why}"
+waited_turn = "the project's turn to check and merge, which {work} has"
+waited_items = "the items it depends on to merge or be cancelled: {items}"
+waited_new = "{by} to write a new version of {block}"
+maker_source = "the source {source}"
+maker_cell = "the cell {cell}"
+or = " or "
+# What the work waits on the owner for, `{why}` each in its own words.
+waits_on_owner = "It waits on the owner:"
+wait_line = "- {why}"
+# The card: each datum the item's flow shows on its card, its latest version whole, `{block}` its name, `{version}` its
+# number and `{by}` who wrote it, as `person`, `engine` or `run_by` (`{cell}` and `{run}`) says it; `card_empty` where
+# it has no version. The other blocks: `block_line`, `{versions}` how many versions, `{chars}` the latest's characters.
+card = "Card:"
+datum = "### {block}, version {version}, by {by} at {at}:"
+card_empty = "### {block}: no version written."
+person = "a person"
+run_by = "{cell} in run {run}"
+blocks = "Other blocks:"
+block_line = "- {block}: {versions} versions, the latest {chars} characters, by {by} at {at}"
+# What the item depends on and what depends on it, one line each; `main_on` after an item drawn under this one, and
+# `main_by` after the item this one is drawn under.
+depends_on = "Depends on:"
+depended_on_by = "Depended on by:"
+dependency = "- {named}{main}"
+main_on = ", drawn under this item"
+main_by = ", which this item is drawn under"
+# The open questions: `{name}`, `{version}`, `{cell}` that asks it, `{at}` when, `{waits}` as `question_waits` says or
+# nothing, `{ask}` what it asks; each option, `{number}` counted from one, with what it does and follows; the option it
+# recommends; and the architect's remark on it, `{text}`.
+questions = "Open questions:"
+question = "- {name}, version {version}, asked by {cell} at {at}{waits}: {ask}"
+question_waits = ", the work waiting for the answer"
+option = "  {number}. {does}: {follows}"
+recommends = "  Recommended: {number}."
+remark = "  Remark of {at}: {text}"
+# The talk: `{count}` its messages; each `{n}`, by `{by}` (`owner`, or `architect_side`), `{after}` the message it had
+# read to, and `{text}`. `earlier` where earlier entries of a part are left out, `{count}` how many and `{ask}` the view
+# that gives them.
+talk = "Talk, {count} messages:"
+architect_side = "the architect"
+message = "- {n}. {by} at {at}, having read to {after}: {text}"
+earlier = "({count} earlier not given: ask `{ask}`.)"
+# The course: `{count}` its entries, of which a view gives a page: of those before the time a view asks with `before`,
+# or of all, the latest, as many as `course` of the bounds says, and every other of the oldest one's time; with
+# `earlier` where any come before the page, its `{ask}` asking with `before` the time of the page's oldest. Each entry
+# `{what}` at `{at}`, by `{by}`, with `why` where a reason was given. `{what}` is one of the `course_` texts: `{block}`
+# a block written, `{cell}` the cell let go on, `{title}`, `{level}`, `{tag}` and `{item}` what a change of the item
+# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`, and `{account}` and `{program}` the
+# account it was pinned to and the agents' program the account was added for.
+course = "Course, {count} entries:"
+entry = "- {at}: {what}, by {by}{why}"
+course_added = "added"
+course_paused = "paused"
+course_resumed = "let on"
+course_wrote = "{block} written"
+course_cancelled = "cancelled"
+course_merged = "merged"
+course_merged_outside = "ended as merged outside the engine"
+course_reopened = "reopened"
+course_let_go = "let go on at the limit of {cell}"
+course_title = "titled \"{title}\""
+course_level = "put at level {level}"
+course_depends_on = "made to depend on {item}"
+course_no_longer = "made to depend on {item} no longer"
+course_main = "made {item} drawn under it"
+course_tagged = "tagged {tag}"
+course_untagged = "untagged {tag}"
+course_continues = "made to continue {continues}"
+course_account = "pinned to the account {account} of {program}"
+course_no_account = "made to run under the account in use"
+course_holds = "made to stop before the check that precedes the merge"
+course_holds_not = "made to stop before the check that precedes the merge no longer"
+branch = "the branch {name}"
+pull = "PR{number}"
+# The pull request and the files the work changed.
+pull_request = "Pull request: PR{number}, {url}."
+no_pull = "Pull request: none."
+files = "Files changed: not known to this view, which does not read the work's repository."
+# The latest runs: `{run}`, `{cell}`, `{end}` as `run_open`, `run_finished` or `run_abandoned` says it, or
+# `run_abandoned_why` where the engine says why it abandoned the run (`{why}`, as `[abandoned]` of waits.toml says it),
+# `{failed}` as `run_failed` says it where its last round failed (`{why}` the first line of its cause), `{rounds}` how
+# many rounds it had, `{past}` as `run_past` says it where any of its rounds (`{rounds}`) or calls (`{calls}`) went past
+# the engine's lines, `{cost}` as `cost` says it, with `unpriced` where some cost is not known, and `{time}` how long its
+# rounds ran.
+runs = "Runs, {count}:"
+run = "- run {run}, {cell}: {end}{failed}; {rounds} rounds{past}; {cost}, {time}"
+run_open = "under way"
+run_finished = "finished at {at}"
+run_abandoned = "abandoned at {at}"
+run_abandoned_why = "abandoned at {at}: {why}"
+run_failed = ", its last round failed: {why}"
+run_past = ", past the engine's lines: {rounds} rounds and {calls} calls"
+cost = "${usd}"
+unpriced = " and more, not all of it priced"
+# The tree: `tree_all` of the project `{project}`, or `tree_under` of the item `{named}`, `{count}` the items drawn
+# whole; `tree_empty` where none is not ended. A line: `tree_line`, `{indent}` its depth, `{state}` what its work does
+# now as `now` words it, `{still}` as `tree_still` says how long nothing happened to it, `{ended}` as `tree_ended` says
+# the items under it that ended, `{progress}` as `tree_progress` says of an item that delivers, and `{past}` as
+# `tree_past` says where its rounds or calls went past the engine's lines. `tree_pointer` points to an item drawn whole
+# elsewhere, under `{where}`, or at the top of its own project's tree, as `tree_top` says. `folded` after an item whose
+# items under it are folded, and `tree_left` where lines are left out past the bound.
+tree_all = "The tree of {project}, {count} items not ended:"
+tree_under = "The tree under {named}, {count} items not ended:"
+tree_empty = "No item of {project} stands not ended."
+tree_line = "{indent}- {named}: {state}{still}{ended}{progress}{past}"
+tree_still = "; still for {ago}"
+tree_ended = "; under it ended: {merged} merged, {cancelled} cancelled"
+tree_progress = "; of what it delivers: {merged} merged, {open} open, {stuck} stuck or broken"
+tree_past = " [{count} past the engine's lines]"
+tree_pointer = "{indent}- {named}: drawn under {where}"
+tree_top = "the top of its project's tree"
+folded = "{indent}  ({count} items under it folded: ask `{ask}`.)"
+tree_left = "({count} more lines not given: ask the tree under an item, as `{\"items\": 721}`.)"
+# A text: `text_head` before it, `{block}`, `{version}` and `{count}` its versions, `{by}` who wrote it, `{bytes}` its
+# size; `no_text` where the item has no such version, `no_versions` where the block has none.
+text_head = "`{block}` of {named}, version {version} of {count}, by {by} at {at}, {bytes} bytes:"
+no_text = "{named} has no version {version} of `{block}`; it has {count}."
+no_versions = "{named} has no version of `{block}`."
+
+# What happened in the project: `recent_head` of the project `{project}` from `{from}` to `{to}`, or `recent_none`; a
+# line `recent_line`, `{what}` what happened: `recent_added` under the items `{items}`, or `recent_root` where it stands
+# under none; `recent_changed`, `{change}` one of the `course_` texts; `course_paused`, `course_resumed`, `course_wrote`
+# (a text someone wrote with a reason), `course_merged`, where a merge request the engine sent landed, `recent_ended`,
+# where its work ended at the cell `{cell}`, `{title}` its title, with no merge, as a study ends, `recent_outside`
+# (`{pull}` as `pull` says it), `course_cancelled` and `course_reopened`. `recent_cut` where lines are left out, `{ask}`
+# the view that gives them from the moment they begin at; `recent_lost` where more happened at one moment `{at}` than
+# one view holds, `{count}` the lines of it left out.
+recent_head = "What happened to the items of {project} from {from} to {to}, newest first:"
+recent_none = "Nothing happened to the items of {project} from {from} to {to}."
+recent_line = "- {at}: {named} {what}, by {by}{why}"
+recent_added = "added under {items}"
+recent_root = "added at the top of its project's tree"
+recent_changed = "changed: {change}"
+recent_outside = "ended as merged outside the engine by {pull}"
+recent_ended = "ended at {cell}, {title}"
+recent_cut = "(Lines left out: {count}; ask `{ask}`.)"
+recent_lost = "(Lines of {at} left out, as more happened at that moment than one view holds: {count}.)"
+# The items that could be let on now: `startable_head` of `{project}`, `{count}` of them, or `startable_none`; a line
+# `startable_line`, `{level}` its level, `{waiting}` how many items not paused wait for it, `{ago}` how long since it was
+# added, `{why}` the reason of its pause; `startable_waiting`, `{count}` the paused items whose pause waits for items not
+# ended; `red` where the project's main is red; `slots`, `{slots}` the project's slots and `{free}` how many are free, or
+# `slots_unknown`; `going`, `{count}` the works going on, each `going_line` with what it does now, `{state}`, as `now`
+# words it; `going_files` after them.
+startable_head = "Could be let on now in {project}, {count}, by how many items not paused wait for each, then the earliest added; the order the owner gave and which item mends a red main are not known to this view:"
+startable_none = "No item of {project} could be let on now."
+startable_line = "- {named}: level {level}; items not paused that wait for it: {waiting}; added {ago} ago{why}"
+startable_waiting = "Paused items whose pause waits for items to merge or be cancelled: {count}."
+red = "Main of {project} is red since {since}."
+slots = "Slots of {project}: {slots}, {free} free."
+slots_unknown = "Slots of {project}: not known."
+going = "Works going on, {count}:"
+going_line = "- {named}, {work}: {state}"
+going_files = "The files each work changed are not known to this view, which reads no work's repository."
+# A search: `search_head`, `{total}` the matches, `{text}` what was looked for and `{scope}` where, as `search_own`,
+# `search_own_all`, `search_other` or `search_other_all` says it of `{project}`; or `search_none`. A line `search_line`,
+# `{named}` the item or the observation, `{field}` where in it, as one of the `field_` texts says it (`{block}` a block,
+# `{at}` when a reason was given, `{n}` a talk message), `{snippet}` the text around the match, the match between « and
+# », and `{again}` as `again` says how many more times it is there; `search_left` where matches are left out.
+search_head = "Matches of \"{text}\" in {scope}, {total} in all:"
+search_none = "No match of \"{text}\" in {scope}."
+search_own = "the items of {project} not ended, their talks and the observations of {project} no item has taken in"
+search_own_all = "every item of {project}, their talks and every observation of {project}"
+search_other = "the titles and backgrounds of the items of {project} not ended"
+search_other_all = "the titles and backgrounds of every item of {project}"
+search_line = "- {named}, {field}: {snippet}{again}"
+field_title = "title"
+field_block = "`{block}`"
+field_reason = "reason of {at}"
+field_talk = "talk message {n}"
+field_text = "text"
+again = " (more mentions in it: {count})"
+search_left = "(Matches left out: {count}; narrow the search.)"
+# The observations: `observation` writes one's number, and `observation_named` one with its `{title}`.
+# `observations_head` of `{project}`, `{tag}` as `tagged` says it or nothing, `{count}` how many stand, or
+# `observations_none`; a line `observation_line`, `{tags}` its tags, `{by}` who reported it, as `reported_run` (`{cell}`,
+# `{work}` and `{run}` the run whose return carried it) or `reported_project` says it, then its first lines, each
+# `text_line`, and `more_lines` where more are left; `observations_cut` where observations are left out. One whole:
+# `observation_head`, `{taken}` as `taken_in` or `not_taken_in` says it, `{bytes}` the bytes of its text, then its text;
+# `no_observation` where there is none of that number. `observations_unread` where the store could not be read.
+observation = "O{number}"
+observation_named = "{observation} \"{title}\""
+observations_head = "Observations of {project} no item has taken in{tag}, newest first, {count}:"
+observations_none = "No observation of {project}{tag} stands that no item has taken in."
+tagged = ", tagged {tag}"
+observation_line = "- {named}: tags {tags}; reported by {by} at {at}"
+reported_run = "{cell} of {work}, run {run}"
+reported_project = "the project {project}"
+text_line = "  {line}"
+more_lines = "  (Lines left out: {count}; ask `{ask}`.)"
+observations_cut = "(Observations left out: {count}; ask `{ask}`.)"
+observation_head = "{named}: of {project}, tags {tags}; reported by {by} at {at}; {taken}; {bytes} bytes:"
+taken_in = "taken in by {named}"
+not_taken_in = "taken in by no item"
+no_observation = "there is no observation {observation}"
+observations_unread = "The observations could not be read: {why}."
+# What waits on the owner: `owner_head` of `{project}`, `{count}` the things, or `owner_none`; a line `owner_line`,
+# `{why}` the wait in a sentence, `{question}` as `owner_question` says the question it is (`{name}`, `{version}`) or
+# nothing; then `installation` and each `installation_line`, where the whole installation waits on the owner.
+owner_head = "What in {project} waits on the owner, {count}:"
+owner_none = "Nothing of {project} waits on the owner."
+owner_line = "- {named}: {why}{question}"
+owner_question = " (question {name}, version {version})"
+installation = "What the whole installation waits on the owner for, which is of no project:"
+installation_line = "- {why}, since {since}"
+# A view of the asking work's project, `pulls` or `main`: `no_own_project` where its item is of none. After the lines
+# that fit, `{count}` the lines left out and `{bytes}` the room the view had: `left_bound` where that was its bound,
+# and `left_alone` where the request's other views left it less.
+no_own_project = "Not given: the asking work's item is of no project, and this view is of its project."
+left_bound = "({count} more lines not given, past the {bytes} bytes this view gives.)"
+left_alone = "({count} more lines not given, past the {bytes} bytes the request left it: ask it alone in a request.)"
+# The host: `host_unread` where it was not read for the request. The open pull requests: `pulls_head`, `{count}` of
+# them, or why they are not known, or that the host has none. A line: `{pull}` as `pull` says it, `{draft}` as
+# `pull_draft` where it is one, `{ago}` how long the host has seen nothing happen to it, and `{by}` the items that
+# continue it, as `pull_by` says them (`{items}`, each as `pull_item_ended` says one whose work ended), or
+# `pull_no_item`. The branches with no pull request and no item: `branches_head`, `{count}` of them, or
+# `branches_head_unknown_pulls` where which have a pull request is not known; each line `{name}` and `{commit}`.
+host_unread = "Not given: the host of {project} was not read for this request."
+pulls_head = "Open pull requests of {project}, as its host said now, {count}:"
+pulls_unknown = "Open pull requests of {project}: not known, as its host could not say: {why}."
+pulls_without = "The host of {project} has no pull requests, as the local repository."
+pull_line = "- {pull} \"{title}\"{draft}, branch {branch}, still for {ago}: {by}"
+pull_draft = " (draft)"
+pull_by = "continued by {items}"
+pull_no_item = "no item continues it"
+pull_item_ended = "{named}, which ended"
+branches_head = "Branches of {project} on its host with no pull request and no item, {count}:"
+branches_head_unknown_pulls = "Branches of {project} on its host with no item, {count}, with or without a pull request:"
+branches_unknown = "Branches of {project} on its host: not known, as its host could not say: {why}."
+branches_without = "The host of {project} keeps no branches apart from the local repository."
+branch_line = "- {name}, at {commit}"
+# Main: its head as its works were last told, `{head}` the start of its name and `{commit}` as `main_commit` says it
+# where the line of main's commits holds it; or each head told, or none. `main_unread` where the watch of main could not
+# read it, the head said being the last read. Then `main_red`, `main_green` (`{tests}` and `{checks}` how many
+# passed), or `main_not_known`.
+main_head = "Main of {project}: its head is {head}{commit}, as its works were last told."
+main_commit = ", \"{subject}\", committed at {at}"
+main_heads = "Main of {project}: its works were last told more than one head: {heads}."
+main_no_head = "Main of {project}: its head is not known, as no work of it that has not ended is told main's head."
+main_unread = "Its head could not be read since {since}: {why}."
+main_red = "Red since {since}."
+main_green = "Green: the latest reading on {head} of each of its {tests} tests and {checks} checks passed."
+main_not_known = "Not known since {head}: no reading of a test or a check stands on it."
+main_not_known_no_head = "Not known, as its head is not known."
+# A red main: what fails, `{failing}` as `failing_test` or `failing_check` names it, and `{head}` where it last failed.
+# Where each came in, those that came in between the same two heads together: after `{passed}`, the head it last passed
+# on, up to `{failed}`, the head it first failed on, by `{count}` commits of main, each a `merge_line` (`{pulls}` as
+# `merge_pulls` says them, or nothing); or why that is not known, one of the `line_` texts. The works waiting for main,
+# each as `waiting_work` says it.
+failing = "Failing on its head:"
+failing_test = "test {name} of {unit}"
+failing_check = "check {name}"
+failing_line = "- {failing}, failed on {head}"
+came = "Where they came in:"
+came_range = "- {failing}: after {passed}, its last pass, to {failed}, its first failure, by {count} commits of main:"
+came_same = "- {failing}: it passed and then failed on {failed}, with no commit between."
+came_no_pass = "- {failing}: not known, as no reading of it passed before it first failed, on {failed}."
+came_unknown = "- {failing}: after {passed}, its last pass, to {failed}, its first failure; commits not known: {why}."
+line_not_read = "main's commits were not read yet"
+line_without = "the host has no pull requests, and main's commits are read only with them"
+line_unread = "main's commits could not be read since {since}: {why}"
+line_lacks = "main's commits as last read do not hold both heads in that order"
+merge_line = "  - {commit} \"{subject}\"{pulls}, committed at {at}"
+merge_pulls = ", by {pulls}"
+waiting = "Works waiting for main: {works}."
+waiting_work = "{work} of {named}"
+# The nightly workflows the project declares: each one's run that makes main red, with `{since}`, its failed jobs and
+# tests as far as they were read (`{more}` as `nightly_more` says the tests not named), and the units not built; and its
+# latest reading where that is another: passed, not known since `{since}` with `{why}`, or not read yet. `{run}` is the
+# run a reading rests on, as `nightly_run` says it, or nothing.
+nightly = "Nightly workflows:"
+nightly_none = "Nightly workflows: none declared."
+nightly_run = ", run {url} on {commit} at {at}"
+nightly_passed = "- {workflow}: passed{run}"
+nightly_failed = "- {workflow}: failed{run}; main red by it since {since}"
+nightly_failed_read = "- {workflow}: failed{run}"
+nightly_found_unknown = "  Why it failed is not known: the engine kept nothing of it."
+nightly_jobs = "  Failed jobs: {jobs}."
+nightly_jobs_unknown = "  Failed jobs: not known: {why}."
+nightly_tests = "  Failed tests: {tests}{more}."
+nightly_tests_unknown = "  Failed tests: not known: {why}."
+nightly_more = ", and {count} more"
+nightly_unbuilt = "  Not built: {units}."
+nightly_unbuilt_unit = "{unit}: {why}"
+nightly_not_known = "- {workflow}: not known since {since}: {why}{run}"
+nightly_once = "it ran once, so how often it runs is not known"
+nightly_unread = "- {workflow}: not read yet"
+
+# One request: a list of views, each an object naming one view by its key, with what that view takes.
+[request]
+type = "array"
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

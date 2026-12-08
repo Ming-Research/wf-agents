@@ -12,7 +12,7 @@ use store::{Continues, ItemChange, Store};
 use tokio::sync::oneshot;
 use work::Spent;
 
-use crate::works::{START, act_on, add_to, deliver_flow, trial_script};
+use crate::works::{START, act_on, add_to, home_flow, trial_script};
 
 /// The flow `placing`: the act that starts a work, then the act that merges it.
 fn placing() -> Compiled {
@@ -24,7 +24,9 @@ fn placing() -> Compiled {
         returns = 2
         calls = 3
     "#;
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         ("lines/main.toml", ""),
         ("blocks/place.toml", "shown = true\n"),
         ("blocks/merged.toml", "shown = true\n"),
@@ -106,12 +108,12 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     let dir = tempfile::tempdir().expect("a directory for the store");
     let store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
     let starting = Arc::new(Starting::default());
-    let mut carriers: Carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers: Carriers = Scripted::new(trial_script()).carriers(&crate::works::projects());
     carriers.acts = starting.clone();
     let clock: Arc<dyn service::Clock> = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![placing(), deliver_flow()],
+        vec![placing(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test", "claude"),
@@ -134,7 +136,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     };
     let (number, work) = add_to(&mut service, item);
 
-    let (resumed, taken) = act_on(&mut service, work, Act::Resume);
+    let (resumed, taken) = act_on(&mut service, work, Act::Resume { why: None });
     resumed.expect("the work is let on");
     taken.expect("the loop takes it");
     take_what_comes(&mut service, &mut inbox).await;
@@ -158,7 +160,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         answer.try_recv().expect("the loop answers at once"),
         Ok((vec![true], vec![]))
     );
-    let (resumed, taken) = act_on(&mut service, work, Act::Resume);
+    let (resumed, taken) = act_on(&mut service, work, Act::Resume { why: None });
     resumed.expect("the work is let on");
     taken.expect("the loop takes it");
     take_what_comes(&mut service, &mut inbox).await;

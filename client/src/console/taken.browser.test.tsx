@@ -14,6 +14,7 @@ import { outlineOf } from '../testing';
 import type { Step } from '../works-api';
 import { fixtureItems, fixtureSource } from './fixtures';
 import { ItemPanel } from './ItemWindow';
+import { talkOf } from './talk';
 import { SPOKEN } from './replies.fixtures';
 import type { Source } from './source';
 
@@ -116,7 +117,7 @@ describe("the owner's words to a cell, in the item's window", () => {
           page={{ page }}
           act={() => Promise.resolve(null)}
           loadVersion={source.loadVersion}
-          loadTalk={(number) => Promise.resolve({ item: number, title: '', project: null, messages: [] })}
+          loadTalk={(number) => Promise.resolve(talkOf(number, '', null, []))}
           sayInTalk={() => Promise.resolve(null)}
         />
       </ItemTitlesProvider>,

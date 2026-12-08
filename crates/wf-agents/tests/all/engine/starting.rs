@@ -224,7 +224,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
+            "{held}; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
              answer halt 2: its run reached its limit, 2 returns having been sent back\n",
             home_waits(2)
         )
@@ -281,7 +281,7 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at plan\n",
+            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at plan\n",
             home_waits(2)
         )
     );
@@ -577,22 +577,61 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .find(|r| r["name"] == "deliver")
         .expect("the deliver flow is listed");
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
-    // Every flow named runs: an item is added on each.
+    // Every flow named runs: an item is added as a root of each. A flow whose definition says its items stand at a root
+    // takes it, and every other refuses it for that alone, which only a flow the engine runs is. The background is
+    // written where the flow has one: the architect's root has none. Fails where a flow that says so refuses a root, or
+    // one that does not says so takes it.
+    let roots: Vec<&String> = flows.iter().filter(|name| stands_at_a_root(name)).collect();
+    assert!(
+        !roots.is_empty() && roots.len() < flows.len(),
+        "the flows hold one whose items stand at a root and one whose items do not: {roots:?} of {flows:?}"
+    );
     for name in &flows {
-        let said = engine.add(&[
+        let shown = get_json(engine.port, &format!("/api/v1/flows/{name}"));
+        let blocks = shown["flow"]["blocks"].as_array().expect("the flow's blocks");
+        let background = blocks.iter().any(|block| block["name"] == "background");
+        let mut args = vec![
             "add",
             "--title",
             "Try it",
             "--flow",
-            name,
+            name.as_str(),
             "--project",
             "script",
-            "--write",
-            "background=What it is to try.",
-        ]);
-        assert!(said.starts_with("Added item"), "{name}: {said}");
+            "--root",
+        ];
+        if background {
+            args.extend(["--write", "background=What it is to try."]);
+        }
+        let out = engine.command(&args);
+        let (said, refused) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        match stands_at_a_root(name) {
+            true => assert!(
+                out.status.success() && said.starts_with("Added item"),
+                "{name} says its items stand at a root: {said}{refused}"
+            ),
+            false => assert!(
+                !out.status.success() && refused.contains(&format!("flow {name} says no such thing")),
+                "{name} says nothing of a root: {said}{refused}"
+            ),
+        }
     }
     drop(engine);
+}
+
+/// Whether the repository's flow of this name says its items stand at a root, as its definition writes it: `root` of
+/// its `flow.toml`, which a flow that says nothing of it leaves false.
+fn stands_at_a_root(name: &str) -> bool {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../flow/{name}/flow.toml"));
+    let text = std::fs::read_to_string(&path).expect("the flow's definition is read");
+    let definition: toml::Table = toml::from_str(&text).expect("the flow's definition is TOML");
+    match definition.get("root") {
+        Some(root) => root.as_bool().expect("`root` is true or false"),
+        None => false,
+    }
 }
 
 #[test]

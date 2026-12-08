@@ -48,7 +48,7 @@
 //! pings due are given after a look at every work, which records each new session a line is to begin
 //! ([`crate::Driver::tick`]), so they are given as the work then stands.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use decide::{CellId, Decision, Pauser, RunId, decide};
 use flow::Compiled;
@@ -56,6 +56,8 @@ use store::{Item, WorkNumber};
 use work::{Time, Work};
 
 use crate::accounts::Accounts;
+use crate::history::Tally;
+use crate::prices::Learned;
 use crate::sessions::{self, Policy, Warm};
 
 /// How long after a ping that failed the next is tried, in milliseconds, while the cache still keeps the session: a
@@ -92,16 +94,16 @@ pub fn kept(
     accounts: &Accounts,
     now: Time,
 ) -> Vec<Kept> {
-    let kept = of_records(flow, number, work, item, policy);
-    as_of(
-        &kept,
-        keep_warm,
-        accounts,
-        item.account.as_ref().map(|pin| pin.account.as_str()),
-        now,
-    )
-    .cloned()
-    .collect()
+    // Whoever reads one work beside the driver reads its rounds and their reports whole.
+    let tally = Tally::of_installed(flow, work);
+    let mut learned = Learned::default();
+    if policy.warm_of(item).is_some() {
+        let shape_of = |program: &str| policy.warm.get(program).map(|warm| warm.shape);
+        learned.catch_up(work, &tally, &*policy.model_of, &shape_of);
+    }
+    let kept = of_records(flow, number, (work, &tally, &learned), item, policy, tally.totals().0);
+    let pin = item.account.as_ref().map(|pin| pin.account.as_str());
+    as_of(&kept, keep_warm, accounts, pin, now).cloned().collect()
 }
 
 /// Each line's session the work of this number keeps warm as its records, its item and the policy say, in the order
@@ -111,21 +113,35 @@ pub fn kept(
 /// with a round under way (`line_busy`), whatever the work's other lines run; none of a line that is to begin a new
 /// session at its next round; and none past as many pings as a wait is worth. The driver keeps what this gives for
 /// each work, worked out again as the work grows or its item changes, so that a wake does not go through every work's
-/// sessions again.
-pub fn of_records(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, policy: &Policy) -> Vec<Kept> {
+/// sessions again. `spent` is what the work has spent in all, its pings and forks with its rounds, in millionths of a
+/// dollar ([`crate::history::Tally::totals`]); `tally` is the work's tally, caught up with it, which its sessions are read
+/// through, and `learned` what the reports of its rounds and pings tell of its models' prices, caught up with both.
+pub fn of_records(
+    flow: &Compiled,
+    number: WorkNumber,
+    (work, tally, learned): (&Work, &Tally, &Learned),
+    item: &Item,
+    policy: &Policy,
+    spent: f64,
+) -> Vec<Kept> {
     let Some(warm) = policy.warm_of(item) else {
         return Vec::new();
     };
     let decision = decide(&flow.flow, &work.records);
     let stopped = work.records.stopped().is_some();
-    if stopped || matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm) {
+    // A work whose flow never ends is held to no budget (decision a-work-that-never-ends-is-held-to-no-budget).
+    let budgeted = !flow.flow.never_ends();
+    if stopped
+        || matches!(decision, Decision::Ended(_) | Decision::Fault(_))
+        || (budgeted && over_budget(work, warm, spent))
+    {
         return Vec::new();
     }
     let back = coming_back(flow, work, &decision);
     (lines(flow))
         .filter(|line| back.contains(*line))
         .filter(|line| !line_busy(flow, work, line))
-        .filter_map(|line| next(flow, number, work, item, line, policy))
+        .filter_map(|line| next(flow, number, (work, tally, learned), item, line, policy))
         .collect()
 }
 
@@ -171,85 +187,58 @@ pub fn due(
 
 /// Whether a round of a run of a cell of the line has begun and not ended: the line's program is running, or, where
 /// the run was abandoned as its round was stopped, has not yet ended. Its session is then in use, and is not pinged.
+/// Read of the runs whose rounds are under way, as the index kept of the records finds them.
 fn line_busy(flow: &Compiled, work: &Work, line: &str) -> bool {
-    let r = &work.records;
-    let on_line: BTreeSet<RunId> = (r.started.iter())
-        .filter(|s| line_of_run(flow, work, s.run) == Some(line))
-        .map(|s| s.run)
-        .collect();
-    let mut open: BTreeMap<RunId, isize> = BTreeMap::new();
-    for round in r.rounds.iter().filter(|x| on_line.contains(&x.run)) {
-        *open.entry(round.run).or_default() += 1;
-    }
-    for ended in r.returned.iter().filter(|x| on_line.contains(&x.run)) {
-        *open.entry(ended.run).or_default() -= 1;
-    }
-    open.values().any(|n| *n > 0)
+    (work.records.unended_runs().into_iter()).any(|run| line_of_run(flow, work, run) == Some(line))
 }
 
 /// Whether the engine paused the work because it spent more than it may: the pause that holds the work is the
-/// engine's, and what the work has spent in all, its pings with its rounds, is past the bar its budget sets
+/// engine's, and what the work has spent in all, its pings with its rounds, `spent`, is past the bar its budget sets
 /// ([`Warm::budget`]). A ping counts in that spend, and the bar its budget sets is the refusal to let the work spend
 /// more; let on by the owner, who alone lets a work on, the work is kept warm as any other, to the bar that
 /// letting-on raised ([`crate::budget`]). A round judges its spend by the pings as the work stood when it began, so
 /// that the pings of other lines that end while it runs count at the next judgment, and not before.
-fn over_budget(work: &Work, warm: &Warm) -> bool {
+fn over_budget(work: &Work, warm: &Warm, spent: f64) -> bool {
     let Some(budget) = warm.budget else {
         return false;
     };
     let engine =
         (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine && pause.batch.is_none());
-    engine && crate::history::totals(work).0 > budget.bar(work) as f64
+    engine && spent > budget.bar(work) as f64
 }
 
 /// How a line's session stands for keeping it warm: the session, when its next ping is due, whether or not that time
 /// has come, when the cache lets the session go, and the account its last call ran under; none where it is not to be
 /// kept warm.
-fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &str, policy: &Policy) -> Option<Kept> {
+fn next(
+    flow: &Compiled,
+    number: WorkNumber,
+    (work, tally, learned): (&Work, &Tally, &Learned),
+    item: &Item,
+    line: &str,
+    policy: &Policy,
+) -> Option<Kept> {
     let warm = policy.warm_of(item)?;
-    let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
-    let session = work::sessions::number_at(work, line, work.tick());
-    // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
-    // have called it, and its session is kept warm.
-    let r = &work.records;
-    let mut counted: Vec<RunId> = Vec::new();
-    let mut last_round: Option<(decide::Seq, RunId, usize)> = None;
-    for round in &r.rounds {
-        counted.push(round.run);
-        let k = counted.iter().filter(|x| **x == round.run).count();
-        if !on_line(round.run) {
-            continue;
-        }
-        let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(k - 1);
-        let called = work
-            .spent
-            .get(&(round.run, k))
-            .is_some_and(|s| s.took.unpriced || s.took.cached_tokens + s.took.uncached_tokens > 0);
-        let began = work::sessions::start(work, round.run, k);
-        if let Some(ended) = ended
-            && called
-            && work::sessions::number_at(work, line, began) == session
-            && last_round.is_none_or(|(at, ..)| at < ended.at)
-        {
-            last_round = Some((ended.at, round.run, k));
-        }
-    }
-    let (last_round, run, k) = last_round?;
+    let session = tally.number_at(line, work.tick());
+    // The session's latest round that called the model, by the place it ended, as the tally keeps them. A round whose
+    // cost is not known may have called it, and its session is kept warm.
+    let (last_round, run, k) = tally.last_called(line, session)?;
     // As many pings as the session's model makes worth it, as the work's own reports tell its prices.
-    let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
+    let model = tally.last_try(work, run, k)?;
     let id = (policy.model_of)(&model.on.program, &model.on.model);
-    let most = (crate::prices::learned(flow, work, &model.on.program, &id, &*policy.model_of, &warm.shape))
+    let most = (learned.prices(&model.on.program, &id))
         // default: a model with no learned price asks for the number of pings the warm shape names for an unmeasured
         // one.
         .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
-    let pings: Vec<&work::Pinged> = (work.pinged.iter())
+    // The session's pings since its last round, read of the pings since then.
+    let pings: Vec<&work::Pinged> = (work.pinged.since(last_round, |p| p.at).iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
         .collect();
     if pings.len() >= most as usize {
         return None;
     }
     // The line is not to begin a new session at its next round, which holds nothing of this one.
-    if sessions::due(flow, number, work, item, line, policy).is_some() {
+    if sessions::due(flow, number, work, tally, item, line, policy).is_some() {
         return None;
     }
     let read = pings.iter().filter(|p| p.failed.is_none()).map(|p| p.at).max();
@@ -276,9 +265,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
 /// reach.
 fn coming_back(flow: &Compiled, work: &Work, decision: &Decision) -> BTreeSet<String> {
     let r = &work.records;
-    let open = (r.started.iter())
-        .filter(|s| !r.finished.iter().any(|f| f.run == s.run) && !r.abandoned.iter().any(|a| a.run == s.run))
-        .map(|s| s.cell.clone());
+    // The cells of the runs open, as the index kept of the records finds them.
+    let open = (r.open_runs().into_iter()).filter_map(|run| r.started_of(run).map(|s| s.cell.clone()));
     let mut at: Vec<CellId> = open.collect();
     match decision {
         Decision::Run { cell, .. }
@@ -329,7 +317,7 @@ fn lines(flow: &Compiled) -> impl Iterator<Item = &str> {
 
 /// The line of the run's cell.
 pub(crate) fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a str> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
+    let started = work.records.started_of(run)?;
     (flow.cells.iter())
         .find(|c| c.id == started.cell)
         .and_then(|c| c.line.as_deref())
@@ -338,6 +326,8 @@ pub(crate) fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Op
 #[cfg(test)]
 mod tests {
     //! Which line a round that has not ended keeps from being pinged.
+
+    use std::collections::BTreeMap;
 
     use decide::{Abandoned, Returned, Round, Seq, Started};
     use flow::{Has, Source, compile};
@@ -374,6 +364,10 @@ mod tests {
             .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("lines/second.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
@@ -399,24 +393,29 @@ mod tests {
         let mut work = Work::default();
         let run = RunId(1);
         assert!(!line_busy(&flow, &work, "main"), "no round has begun");
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run,
             cell: CellId::from("write"),
             at: Seq(1),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.records.rounds.push(Round { run, at: Seq(2) });
+        work.records.push_rounds(Round { run, at: Seq(2) });
         assert!(line_busy(&flow, &work, "main"), "its round is under way");
         assert!(
             !line_busy(&flow, &work, "second"),
             "another line's session is not in use"
         );
-        work.records.abandoned.push(Abandoned { run, at: Seq(3) });
+        work.records.push_abandoned(Abandoned {
+            run,
+            at: Seq(3),
+            guarded: false,
+        });
         assert!(line_busy(&flow, &work, "main"), "its round is being stopped");
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run,
             at: Seq(4),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         assert!(!line_busy(&flow, &work, "main"), "its round has ended");

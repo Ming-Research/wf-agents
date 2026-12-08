@@ -42,7 +42,7 @@ async fn the_start_and_a_round_that_commits_to_the_design_tree_each_make_a_versi
     let mut real = Real::open(On::Acts, fake, None, "true");
     let main = git_in(&real.repo, &["rev-parse", "main"]);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let versions = versions(&real, work);
     assert_eq!(versions.len(), 2, "{versions:?}");
@@ -70,7 +70,7 @@ async fn a_change_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_unti
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -104,7 +104,7 @@ async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_held_to_
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
@@ -139,7 +139,7 @@ async fn a_review_that_leaves_the_design_tree_out_of_its_forms_is_not_sent_back(
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let reviewed = |real: &Real| {
         let kept = real.work(work);
         let Some(started) = (kept.records.started.iter().rev()).find(|started| started.cell.as_str() == "review")
@@ -190,7 +190,7 @@ async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_na
     git_in(&real.repo, &["add", GREETING_FILE]);
     git_in(&real.repo, &["commit", "-q", "-m", "Decide the greeting"]);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let plan = real.run_of(work, "plan");
@@ -203,7 +203,7 @@ async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_na
     let block = decide::BlockId::from("entries");
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
     let names: Vec<&str> = (versions.iter())
-        .map(|v| kept.contents[&(block.clone(), v.at)].as_str())
+        .map(|v| &*kept.contents[&(block.clone(), v.at)])
         .collect();
     assert_eq!(
         names,

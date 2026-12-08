@@ -662,7 +662,7 @@ fn beside_claude(before: &mut Before) -> String {
 async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_prices_of_a_program_that_reports_none() {
     let mut real = priced();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == "plan"))
         .await;
     assert!(
@@ -717,7 +717,7 @@ async fn each_round_is_given_the_context_to_compact_at_of_the_level_it_runs_at()
     for level in ["1", "2"] {
         real.level = level.to_string();
         let work = real.add().await;
-        real.act(work, Act::Resume);
+        real.act(work, Act::Resume { why: None });
         real.until(|real| real.finished(work).iter().any(|c| c == "plan")).await;
         plans.push(work);
     }
@@ -738,11 +738,11 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
     let mut real = priced();
     std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.paused(work)).await;
     let kept = real.work(work);
     let plan_run = real.run_of(work, "plan");
-    let Some(work::Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)) else {
+    let Some(work::Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::PromptTooLong);
@@ -768,7 +768,7 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
 async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_not_end_is_stopped() {
     let mut real = priced();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let_on_until_finished(&mut real, work, "build").await;
     let carriers = handing(&real);
     let build = real.run_of(work, "build");
@@ -922,7 +922,7 @@ async fn let_on_until_finished(real: &mut Real, work: WorkNumber, cell: &str) {
         real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == cell))
             .await;
         if real.paused(work) {
-            real.act(work, Act::Resume);
+            real.act(work, Act::Resume { why: None });
         }
     }
 }
@@ -937,7 +937,7 @@ async fn let_on_until_finished(real: &mut Real, work: WorkNumber, cell: &str) {
 async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_return_is_read_back_unwrapped() {
     let mut real = stand_in();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let_on_until_finished(&mut real, work, "plan").await;
     let n = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
     let given = Given::of(&real, n);
@@ -955,7 +955,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
         .map(|f| f.at)
         .max()
         .expect("the plan was written");
-    assert_eq!(kept.contents[&(plan, at)], "Greet by name.");
+    assert_eq!(&*kept.contents[&(plan, at)], "Greet by name.");
     // What its agents may do, in its flags, and none of Claude's.
     assert!(given.all("--allow").contains(&"shell"), "{:?}", given.args);
     assert!(given.all("--deny").contains(&"git push"), "{:?}", given.args);
@@ -1001,7 +1001,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
 async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named() {
     let mut real = stand_in();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let_on_until_finished(&mut real, work, "build").await;
     let plan = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
     let build = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Build"));
@@ -1188,7 +1188,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     let mut real = Real::open_as(On::Trial, fake, None, "true", |before| stand_in = beside_claude(before));
     let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     // The plan, and the build's first run, which asks the owner, run under Claude's command line.
     real.until(|real| real.waited_question(work).is_some()).await;
     let plan_call = (real.calls().into_iter())
@@ -1219,7 +1219,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     while !again(&real) {
         real.until(|real| real.paused(work) || again(real)).await;
         if real.paused(work) {
-            real.act(work, Act::Resume);
+            real.act(work, Act::Resume { why: None });
         }
     }
     let kept = real.work(work);
@@ -1354,7 +1354,7 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_ho
     let (mut real, logins) = signed_in_as_plan(Fake::default());
     std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
     // the program has begun (taking only the messages the loop is sent would wait for one that never comes).
     let held = calls(&real).join("1.held");
@@ -1418,11 +1418,11 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
     let (mut real, logins) = signed_in_as_plan(Fake::default());
     logins.remove("plan").expect("no round runs in it");
     let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| (real.work(work).back.values()).any(|back| matches!(back, Back::Failed { .. })))
+    real.act(work, Act::Resume { why: None });
+    real.until(|real| (real.work(work).back.values()).any(|back| matches!(&**back, Back::Failed { .. })))
         .await;
     let kept = real.work(work);
-    let failed = (kept.back.values()).find_map(|back| match back {
+    let failed = (kept.back.values()).find_map(|back| match &**back {
         Back::Failed { why, failure, .. } => Some((why.clone(), *failure)),
         _ => None,
     });

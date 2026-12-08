@@ -9,7 +9,7 @@ use crate::real::{Fake, NAMED, On, Real, ended, git_in};
 async fn a_work_goes_to_its_merge_with_the_command_line() {
     let mut real = Real::trial(Fake::default());
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["plan", "build", "review", "merge"]);
 
@@ -109,7 +109,7 @@ async fn a_work_merges_by_the_name_its_build_wrote_and_its_items_title_reaches_n
     // The item's title is in the owner's language, the repository in its own.
     real.title = "向用户问好".to_string();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["start", "build", "check", "merge"]);
     assert_eq!(git_in(&real.repo, &["log", "-1", "--format=%s", "main"]), NAMED);
@@ -121,7 +121,7 @@ async fn a_work_merges_by_the_name_its_build_wrote_and_its_items_title_reaches_n
 async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
     let mut real = Real::open(On::Acts, Fake::default(), None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["start", "build", "check", "merge"]);
     let place = real.place(work);
@@ -160,7 +160,7 @@ async fn what_a_trys_program_leaves_running_is_stopped_and_counted_with_the_try_
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     real.until(|real| real.ended_rounds(work, plan)).await;
@@ -204,7 +204,7 @@ async fn leaves(
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     real.until(|real| real.ended_rounds(work, plan)).await;
@@ -271,7 +271,7 @@ async fn a_round_whose_result_does_not_say_what_it_spent_has_a_cost_not_known_wh
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.work(work).spent.keys().any(|(_, round)| *round == 1))
         .await;
     let kept = real.work(work);

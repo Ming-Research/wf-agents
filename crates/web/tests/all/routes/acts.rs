@@ -31,9 +31,7 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
         .collect();
     assert_eq!(
         kinds,
-        [
-            "paused", "wrote", "wrote", "resumed", "run", "paused", "resumed", "wrote"
-        ]
+        ["paused", "wrote", "resumed", "run", "paused", "resumed", "wrote"]
     );
     let opinions = &page["blocks"]
         .as_array()
@@ -327,23 +325,30 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 /// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
 /// a reply, and the item's card shows the plan.
 pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
+    trial_with_words_and_card("[\"plan\"]")
+}
+
+/// The trial flow with a cell of words of its own, as [`trial_with_words`] gives it, its item's card as `card`
+/// writes it.
+fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
-    let questions = "from = \"answer\"\nshown = true\n\n[writes]\n\
+    let questions = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
         asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
         asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
         option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
         goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n\
         why = \" Why: {why}\"\n";
-    let words = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
+    let words = "from = \"words\"\nrecords_entries = true\ninterrupts = true\n\n\
+                 [writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
     let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
     let source = set(source, "blocks/plan_words.toml", words);
-    // The item's card shows the plan.
+    // The item's card shows what `card` names.
     let source = edit(
         source,
         "flow.toml",
         "order = [\"plan\", \"build\", \"review\", \"merge\"]",
-        "order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = [\"plan\"]",
+        &format!("order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = {card}"),
     );
     let source = edit(
         source,
@@ -430,6 +435,47 @@ async fn added_followed(router: &axum::Router) {
     pass(1000).await;
 }
 
+// The work's page gives the card of the version its work runs on whole, in the order it names it: each part the page
+// shows of every work in its place among the data, by its name as the flow writes it, which marks it as a part, so that
+// the page draws each where the card puts it and no part as a section of a datum. Each cell of the outline names its own
+// questions and words, by which the page tells a cell's questions or words on the card from a text, never by the
+// datum's name. Fails where a part is left out, moved, or given by another name, or where a cell's questions are not
+// given.
+#[tokio::test(start_paused = true)]
+async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (flow, script) = trial_with_words_and_card("[\"@did\", \"plan\", \"@talk\"]");
+    let (running, _, _) = running_compiled(
+        Box::new(store),
+        dir,
+        Scripted::new(script).carriers(&crate::routes::projects()),
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    added_followed(router).await;
+    let work = first_work(router).await;
+    let number = work["number"].as_u64().expect("the work has a number");
+    let page = get_json(router, &format!("/api/v1/works/{number}")).await;
+    assert_eq!(page["outline"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
+    // The flow's own definition writes its card the same way.
+    assert_eq!(page["flow"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
+    // The plan asks the owner and is spoken to; the build does neither.
+    let cell = |id: &str| {
+        let cells = page["outline"]["cells"].as_array().expect("the outline's cells");
+        cells
+            .iter()
+            .find(|c| c["id"] == id)
+            .expect("the cell is outlined")
+            .clone()
+    };
+    assert_eq!(cell("plan")["questions"], json!("plan_questions"), "{page}");
+    assert_eq!(cell("plan")["words"]["block"], json!("plan_words"), "{page}");
+    assert_eq!(cell("build")["questions"], Value::Null, "{page}");
+}
+
 // What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the
 // plan the card shows is a new section and the reply to the owner's words an unread message, its opening is neither,
 // and the item is given again, on the cursor of the page, once a clear of the sections or a mark of the message is kept;
@@ -443,7 +489,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(),
+        Scripted::new(script).carriers(&crate::routes::projects()),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,
@@ -480,6 +526,35 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!(unread_kinds(&work), ["reply"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));
     assert_eq!(work["unreadMessages"][0]["block"], json!("plan_words"));
+    // The plan's words are read a page at a time, as the owner's page reads them: the owner's words and the plan's
+    // reply, each with what it holds, and a page of one the reply alone, the words before it counted.
+    let words = get_json(router, "/api/v1/works/2/words/plan_words").await;
+    assert_eq!(
+        (words["messages"].clone(), words["earlier"].clone()),
+        (json!(2), json!(0)),
+        "{words}"
+    );
+    let said: Vec<(Value, Value)> = (words["versions"].as_array().unwrap().iter())
+        .map(|v| (v["version"]["by"]["kind"].clone(), v["version"]["reply"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [(json!("owner"), json!(false)), (json!("run"), json!(true))],
+        "{words}"
+    );
+    assert!(
+        words["versions"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Keep it short."),
+        "{words}"
+    );
+    let one = get_json(router, "/api/v1/works/2/words/plan_words?count=1").await;
+    assert_eq!(
+        (one["versions"][0]["version"]["reply"].clone(), one["earlier"].clone()),
+        (json!(true), json!(1)),
+        "{one}"
+    );
     // Held where it stands, so that nothing but a clear changes what the items say.
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
@@ -618,7 +693,7 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(),
+        Scripted::new(script).carriers(&crate::routes::projects()),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,

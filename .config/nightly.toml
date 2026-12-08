@@ -153,3 +153,57 @@ paths = [
   "flow/agents/",
 ]
 rust = ["binary_id(=engine::all) & test(=engine_loop::merge_landed_orders::no_order_of_what_happens_to_a_work_whose_merge_is_being_made_ends_it_wrongly_or_lets_it_go_twice)"]
+
+[group.engine-turns]
+why = "Two of the engine's tests that take a turn of one kind of a work that never ends, once after a history of one turn of every kind and once after a turn of every other kind besides, and hold the entries the engine reads for each thing of the turn to be as many both times: a turn of questions (two questions asked anew, the owner's two answers, one of which runs the writer, and its return), and a turn of the talk (the owner's message and the architect's answer, the owner's marks of them, and the owner's clear). They catch the engine reading the questions, the talk or the marks in a way that grows with the work's history, at any step of such a turn: no test run before every merge takes these steps through the engine's loop after a long history. Each takes 13 turns of the engine's loop, and with the debug assertions the tests are built with, each reading that brings the index kept of the records up also builds the index anew to hold it to, so they took 138 ms and 155 ms in a fast run of 8 December 2026, 69% and 78% of the limit for one test. A shorter history would leave a list of the records or of the work that does not grow between the two turns. `paths` holds the crates the loop and the walk are made of, the words of the flows the tests include, and the workspace's manifest and lock, so a merge that changes them still runs them."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "flow/agents/",
+]
+rust = [
+  "binary_id(=engine::all) & test(=engine_loop::bounded::a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one)",
+  "binary_id(=engine::all) & test(=engine_loop::bounded::the_talk_and_its_marks_read_as_many_entries_of_a_long_history_as_of_a_short_one)",
+]
+
+[group.decide-every-place]
+why = "The decide test that reads a work that went round twice (121 entries) through the index kept with its records after each of its entries, and holds each reading (the decision, the view, the rows of runs, and of each run what it was told, its rounds and whether it is open) to the same reading through an index built anew. It catches a catch-up of the kept index that is wrong at a place of a long history: the tests run before every merge hold every catch-up of every crate's works to an index built anew, but no other test reads a history of two rounds at every place, and a shorter history loses the cases only a second round has. Each place is read six ways against an index built anew, so the test took 0.81 s and 0.80 s in two full runs of 8 December 2026. The records with an entry of every kind, read the same way, stay a test run before every merge. `paths` holds what the test's program is built from: the crate and the crates its tests use, the workspace's manifest and lock, the configuration of cargo and the toolchain. A merge that changes none of them cannot change what the test finds."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/reading/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "rust-toolchain.toml",
+]
+rust = ["binary_id(=decide::all) & test(=walk::kept::the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work_that_went_round_twice)"]
+
+[group.store-every-table]
+why = "The store's two tests that save a work refused once for each of the store's tables, changed at the entry the table ends with or lacking it, and hold each refusal to name that table and entry and to leave the database as it was. They catch a table whose refusal is wired to another table's name or list: the tests run before every merge refuse saves at some tables, but no other test goes through every table. Most of each test's time is its setup, the same for both: a database made with the whole schema, a history of every kind of entry driven through the engine, and the work saved once. After the database was dumped once for each test rather than once for each save, they took 0.223 s and 0.213 s in a full run of 8 December 2026; split into four, by the records' tables and the work's, each part still took 0.14 to 0.21 s across three runs, as each made the setup again, and the parts summed more time than the two. `paths` holds what the tests' program is built from: the crates of its tree of path dependencies (by `cargo metadata`), the schema and migrations the store builds in, the flows' files the engine builds in, the workspace's manifest and lock, the configuration of cargo and the toolchain. A merge that changes none of them cannot change what the tests find."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/agents/",
+  "rust-toolchain.toml",
+]
+rust = [
+  "binary_id(=store::all) & test(=store::diverged::a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved)",
+  "binary_id(=store::all) & test(=store::diverged::a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table)",
+]

@@ -12,19 +12,23 @@
 //! to want it at one time. A work that its own pause holds is passed over, and keeps the place it has wanted the turn
 //! from, a pause of its own not breaking the stretch it has wanted it. Nor does the engine's look at whether the work
 //! merges, which it makes again as main moves while the work waits: the stretch of wanting is broken only where the
-//! work's walk leaves the cells that take the turn and the engine's own acts ([`keeps_wanting`]).
+//! work's walk leaves the cells that take the turn and the engine's own acts ([`decide::keeps_wanting`]).
 //!
 //! Nothing here is kept beside the records: how a work stands is worked out again each time the work grows, and each
 //! stretch it held or wanted the turn, from the moments at which something happened to it, so that a driver opened on
 //! the store gives the same turn as the driver that ran. The one reading of whose turn it is and since when a work has
 //! wanted it ([`standing_of`]) is what the walk, what holds a run back, the page and the bars of the project's works
-//! take ([`crate::time`]), kept as the work ends.
+//! take ([`crate::time`]), kept as the work ends. What the driver keeps of the stretches of every work is only an index
+//! of them by project and end ([`Turns`]), taken in as each work's stretches change, which finds the works whose
+//! stretches reach a time.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn, keeps_wanting};
+use decide::{Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, keeps_wanting_before, pause_before};
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
+
+use crate::held_all::{self, HeldChanged};
 
 /// How a work stands as to the turn of its project, from the stretches of its records.
 #[derive(Clone, Debug, Default)]
@@ -38,6 +42,9 @@ pub(crate) struct Turned {
     pub spans: Vec<TurnSpan>,
     /// How many of the work's moments `spans` are worked out for.
     seen: usize,
+    /// The first of `spans` changed since this was last asked ([`Turned::take_changed`]), as what holds every work keeps
+    /// them by project; none where none changed.
+    changed: Option<usize>,
 }
 
 /// How a work stood as to the turn at a time.
@@ -56,26 +63,31 @@ impl Turned {
         let r = &work.records;
         let moments = &work.moments;
         if self.seen > moments.len() {
-            *self = Turned::default();
+            self.clear();
         }
-        let turn_runs: BTreeSet<RunId> = (r.started.iter())
-            .filter(|s| flow.place(&s.cell).is_some_and(|i| flow.cells()[i].turn))
-            .map(|s| s.run)
-            .collect();
-        let rounds: Vec<_> = r.rounds.iter().filter(|round| turn_runs.contains(&round.run)).collect();
+        // The rounds of cells that take the turn that began in the moments to decide: those from the first such
+        // moment's place on, or every one where the first moment of all is among them; each run's cell as the index
+        // kept of the records finds it.
+        let from = moments.get(self.seen).filter(|_| self.seen > 0).map(|m| m.from);
+        let new_rounds = match from {
+            Some(from) => r.rounds.since(from, |round| round.at),
+            None if self.seen < moments.len() => r.rounds.as_slice(),
+            None => &[],
+        };
+        let takes_turn =
+            |run: RunId| (r.started_of(run)).is_some_and(|s| flow.place(&s.cell).is_some_and(|i| flow.cells()[i].turn));
+        let rounds: Vec<_> = new_rounds.iter().filter(|round| takes_turn(round.run)).collect();
         for k in self.seen..moments.len() {
+            // The records as they stood before the next moment, read through the index kept of them with no copy; the
+            // last moment has no next, so the records as they are decide it.
             let after = moments.get(k + 1).map(|next| next.from);
-            let then = after.map(|after| r.before(after));
-            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
-            // and wants nothing (documented).
-            let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.
             let began = (rounds.iter())
                 .any(|round| (k == 0 || round.at >= moments[k].from) && after.is_none_or(|after| round.at < after));
             let open = self.spans.last().filter(|span| span.until.is_none());
             let holding = open.is_some_and(|span| span.stand == Stand::Holds);
-            let held = (holding || began) && keeps_turn(flow, then);
+            let held = (holding || began) && keeps_turn_before(flow, r, after);
             // Not before the time the work last came to stand otherwise: the clock may be set back between two moments, and
             // the stretches stay in order and do not touch, which [`stood`] finds one by halving them by.
             // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
@@ -89,30 +101,36 @@ impl Turned {
             });
             let stand = if held {
                 Some(Stand::Holds)
-            } else if comes_to_turn(flow, then) {
+            } else if comes_to_turn_before(flow, r, after) {
                 Some(Stand::Wants {
                     // default: a work that did not want the turn at the moment before comes to want it now.
                     since: wanted.unwrap_or(at),
-                    passed_over: decide::paused(then),
+                    passed_over: pause_before(r, after).is_some(),
                 })
             } else {
                 // The wait goes on where the walk stands at an act of the engine's own, such as the look at whether the
                 // work merges that main's move calls for: it is no giving up, and the work keeps its place in the queue.
-                wanted.filter(|_| keeps_wanting(flow, then)).map(|since| Stand::Wants {
-                    since,
-                    passed_over: decide::paused(then),
-                })
+                wanted
+                    .filter(|_| keeps_wanting_before(flow, r, after))
+                    .map(|since| Stand::Wants {
+                        since,
+                        passed_over: pause_before(r, after).is_some(),
+                    })
             };
             if open.map(|span| span.stand) != stand {
                 // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
                 // (the engine pauses the works going on as it opens and lets them on at the same time); the stretch
                 // before it, where it ended now and stood as the work does now, goes on.
+                // Each stretch from the last on may change, and one may be added after it; where the last is taken back,
+                // the one before it may go on.
+                self.changed_from(self.spans.len().saturating_sub(1));
                 if self
                     .spans
                     .last()
                     .is_some_and(|span| span.until.is_none() && span.from == at)
                 {
                     self.spans.pop();
+                    self.changed_from(self.spans.len().saturating_sub(1));
                 } else if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
                     last.until = Some(at);
                 }
@@ -132,9 +150,24 @@ impl Turned {
         self.going = going;
     }
 
-    /// Says the work holds and wants nothing, as a work that no flow decides now does.
+    /// Says the work holds and wants nothing, as a work that no flow decides now does: every stretch it had changed.
     pub fn clear(&mut self) {
+        let had = !self.spans.is_empty();
         *self = Turned::default();
+        if had {
+            self.changed = Some(0);
+        }
+    }
+
+    /// Says the stretches from this one on changed.
+    fn changed_from(&mut self, from: usize) {
+        // default: where none changed before, the first changed is this one.
+        self.changed = Some(self.changed.map_or(from, |was| was.min(from)));
+    }
+
+    /// The first stretch changed since this was last asked, none where none did; asked, none is changed.
+    pub fn take_changed(&mut self) -> Option<usize> {
+        self.changed.take()
     }
 
     /// How the work stands now: none where it is not going on, or stands neither holding nor wanting the turn.
@@ -257,6 +290,110 @@ pub(crate) fn standing_at<'a>(
     standing_of(whose(stands), work, mine, None)
 }
 
+/// Each stretch of each work of each project that held or wanted the turn, kept by its project in the order of the
+/// stretches' ends, an open one last, as the works change ([`Turns::take`]): what finds the works of a project with a
+/// stretch that reaches a time by halving ([`Turns::reaching`]), not by visiting every work the project ever had. A work
+/// none of whose stretches reaches a time stands as to the turn at no time from then on, and is no part of whose turn
+/// it is then.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Turns {
+    /// Of each project, by its name, each stretch by its end, the latest time where it is open, its work and its place
+    /// among the work's own.
+    ends: BTreeMap<Option<String>, BTreeSet<(Time, WorkNumber, usize)>>,
+    /// Of each work, its project and its stretches, as they were taken in: what a change of them is compared with.
+    of_work: BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>,
+}
+
+/// The end a stretch is kept by: its end, the latest time of all where it is open.
+fn end_of(span: &TurnSpan) -> Time {
+    // default: a stretch still open reaches every time from its start on, and is kept as ending last.
+    span.until.unwrap_or(Time(u64::MAX))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many stretches keeping and finding the works' turns looked at on this thread ([`Turns`]): what a test of what
+    /// one more step costs counts.
+    pub(crate) static TURNS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts stretches keeping and finding the works' turns looked at ([`TURNS_READ`]).
+#[cfg(test)]
+fn count_turns(n: usize) {
+    TURNS_READ.with(|read| read.set(read.get() + n));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_turns(_: usize) {}
+
+impl Turns {
+    /// Takes in the stretches of the work of this number, of this project, as they are now, those from `changed` on
+    /// changed since they were last taken; all of them where the work is new to this or its project is another. The
+    /// earliest time the project's stretches then differ goes into `held_changed`, of each project the work's stretches left
+    /// or came to.
+    pub(crate) fn take(
+        &mut self,
+        number: WorkNumber,
+        project: Option<&str>,
+        spans: &[TurnSpan],
+        changed: Option<usize>,
+        held_changed: &mut HeldChanged,
+    ) {
+        let same = (self.of_work.get(&number)).is_some_and(|(of, _)| of.as_deref() == project);
+        let from = match (same, changed) {
+            (true, None) => return,
+            (true, Some(from)) => from,
+            (false, _) => {
+                self.drop_work(number, held_changed);
+                0
+            }
+        };
+        let (of, kept) = (self.of_work)
+            .entry(number)
+            .or_insert_with(|| (project.map(str::to_string), Vec::new()));
+        let ends = self.ends.entry(of.clone()).or_default();
+        let was = kept.split_off(from.min(kept.len()));
+        for (i, span) in was.iter().enumerate() {
+            ends.remove(&(end_of(span), number, from + i));
+        }
+        // default: where the stretches changed from one past the last, the work has none from there on.
+        let now = spans.get(from..).unwrap_or_default();
+        held_changed.project_at(project, held_all::turns_differ(&was, now));
+        for (i, span) in now.iter().enumerate() {
+            ends.insert((end_of(span), number, from + i));
+            kept.push(*span);
+        }
+        count_turns(was.len() + now.len() + 1);
+    }
+
+    /// Takes out every stretch of the work of this number, as of a work the driver no longer holds or that is now of
+    /// another project: the project's stretches then differ from the first of them, which goes into `held_changed`.
+    pub(crate) fn drop_work(&mut self, number: WorkNumber, held_changed: &mut HeldChanged) {
+        let Some((of, spans)) = self.of_work.remove(&number) else {
+            return;
+        };
+        if let Some(ends) = self.ends.get_mut(&of) {
+            for (i, span) in spans.iter().enumerate() {
+                ends.remove(&(end_of(span), number, i));
+            }
+        }
+        held_changed.project_at(of.as_deref(), spans.iter().map(|span| span.from).min());
+    }
+
+    /// The works of the project with a stretch that ends at or after `since`, or is still open, in the order of their
+    /// numbers: found by halving the project's stretches by their ends, and reading only those that reach `since`.
+    pub(crate) fn reaching(&self, project: Option<&str>, since: Time) -> BTreeSet<WorkNumber> {
+        let Some(kept) = self.ends.get(&project.map(str::to_string)) else {
+            return BTreeSet::new();
+        };
+        (kept.range((since, WorkNumber(0), 0)..))
+            .map(|(_, work, _)| *work)
+            .inspect(|_| count_turns(1))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Whose turn it is as the works stand, and that a work held at fault by the driver has none.
@@ -293,6 +430,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/text.toml", ""),
@@ -358,6 +499,7 @@ mod tests {
                 },
             }],
             seen: 0,
+            changed: None,
         };
         fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>); 2] {
             [(WorkNumber(1), held.now()), (WorkNumber(2), waiting.now())]
@@ -368,6 +510,36 @@ mod tests {
         assert_eq!(held.standing, Standing::AtFault);
         assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));
+    }
+
+    // A driver opened on the store works the turn out at every moment of a work, each moment but the last read before
+    // the next moment's place through the index kept of the work's records, with no copy of them: the index is built
+    // once for all of them, not once a moment. Fails where a moment is read on a copy of the records, each copy built an
+    // index of its own.
+    #[test]
+    fn every_moment_of_a_work_is_read_through_one_index_of_its_records() {
+        let flow = flow();
+        let mut work = Work::default();
+        for k in 0..20u64 {
+            let wrote = Event::Wrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                content: format!("Greet {k}."),
+                matters: true,
+                value: None,
+            };
+            engine::handle(&flow, &mut work, Time(1000 + 100 * k).into(), wrote).expect("the request is taken");
+        }
+        assert!(work.moments.len() >= 20, "{} moments", work.moments.len());
+        let built = decide::indexes_built();
+        let mut turned = Turned::default();
+        turned.update(&flow.flow, &work, true);
+        assert!(
+            decide::indexes_built() - built <= 1,
+            "{} indexes built for {} moments",
+            decide::indexes_built() - built,
+            work.moments.len()
+        );
     }
 
     /// A stretch of wanting, from this time, which the work's own pause holds where `passed_over` says so.
@@ -486,5 +658,145 @@ mod tests {
         // Stretches in order are left as they are.
         let kept = [holds(1000, Some(2000)), holds(2000, None)];
         assert_eq!(in_order(kept.to_vec()), kept);
+    }
+
+    /// A stretch of holding the turn from `from` to `until`, open where none.
+    fn held(from: u64, until: Option<u64>) -> TurnSpan {
+        TurnSpan {
+            from: Time(from),
+            until: until.map(Time),
+            stand: Stand::Holds,
+        }
+    }
+
+    /// Of each work, its project and its stretches of the turn.
+    type Stretches = BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>;
+
+    /// A change of a work's stretches: what it is, the work, its project, its stretches, and the first of them changed.
+    type Step<'a> = (&'a str, u64, Option<&'a str>, Vec<TurnSpan>, Option<usize>);
+
+    /// The works of the project with a stretch that reaches `since`, by a scan of every work's stretches.
+    fn scanned(works: &Stretches, project: Option<&str>, since: u64) -> BTreeSet<WorkNumber> {
+        (works.iter())
+            .filter(|(_, (of, spans))| {
+                of.as_deref() == project && spans.iter().any(|span| span.until.is_none_or(|until| until.0 >= since))
+            })
+            .map(|(number, _)| *number)
+            .collect()
+    }
+
+    // Microseconds, nothing run: the works of a project whose stretches of the turn reach a time, kept as each work's
+    // stretches change, a stretch added, the last one ended or opened again, every one worked out anew, as each moves to
+    // another project and as one is no longer held, are those a scan of every work's stretches finds, at every time of
+    // the history; and the earliest time each project's stretches changed, taken as they change, is where a copy of
+    // them before and after first differs. Fails where a changed stretch is kept as it was, a work is kept under a
+    // project it left, or a change is said later or earlier than it is.
+    #[test]
+    fn the_works_whose_turns_reach_a_time_kept_as_they_change_are_those_a_scan_finds() {
+        let mut turns = Turns::default();
+        let mut works = Stretches::new();
+        let check = |turns: &Turns, works: &Stretches, step: &str| {
+            for project in [None, Some("p")] {
+                for since in (0..200).step_by(5) {
+                    assert_eq!(
+                        turns.reaching(project, Time(since)),
+                        scanned(works, project, since),
+                        "{step}, {project:?} from {since}"
+                    );
+                }
+            }
+        };
+        let steps: Vec<Step<'_>> = vec![
+            ("a first stretch", 1, Some("p"), vec![held(10, None)], Some(0)),
+            ("another work's", 2, Some("p"), vec![held(20, Some(30))], Some(0)),
+            ("the first ended", 1, Some("p"), vec![held(10, Some(40))], Some(0)),
+            (
+                "one added",
+                1,
+                Some("p"),
+                vec![held(10, Some(40)), held(60, None)],
+                Some(1),
+            ),
+            (
+                "the last ended",
+                1,
+                Some("p"),
+                vec![held(10, Some(40)), held(60, Some(90))],
+                Some(1),
+            ),
+            (
+                "the last open again",
+                1,
+                Some("p"),
+                vec![held(10, Some(40)), held(60, None)],
+                Some(1),
+            ),
+            ("nothing changed", 2, Some("p"), vec![held(20, Some(30))], None),
+            (
+                "worked out anew",
+                2,
+                Some("p"),
+                vec![held(25, Some(35)), held(100, Some(120))],
+                Some(0),
+            ),
+            ("a work of no project", 3, None, vec![held(50, Some(150))], Some(0)),
+            ("moved to the project", 3, Some("p"), vec![held(50, Some(150))], None),
+        ];
+        // What holds every work as far as its turns go, whose comparing says when each project's turns changed.
+        let all = |works: &Stretches| crate::HeldAll {
+            turns: (works.iter())
+                .map(|(number, (project, spans))| (project.clone(), *number, spans.clone()))
+                .collect(),
+            ..crate::HeldAll::default()
+        };
+        for (step, number, project, spans, changed) in steps {
+            let before = all(&works);
+            let mut taken = HeldChanged::default();
+            turns.take(WorkNumber(number), project, &spans, changed, &mut taken);
+            works.insert(WorkNumber(number), (project.map(str::to_string), spans));
+            check(&turns, &works, step);
+            assert_eq!(
+                taken,
+                all(&works).changed_from(&before),
+                "{step}: when the turns changed"
+            );
+        }
+        let before = all(&works);
+        let mut taken = HeldChanged::default();
+        turns.drop_work(WorkNumber(1), &mut taken);
+        works.remove(&WorkNumber(1));
+        check(&turns, &works, "no longer held");
+        assert_eq!(
+            taken,
+            all(&works).changed_from(&before),
+            "no longer held: when the turns changed"
+        );
+    }
+
+    // Microseconds, nothing run: the works of a project whose stretches reach the latest days are found visiting the
+    // stretches that reach them alone, as many after a thousand works that held the turn long before as after ten.
+    // Fails where finding them visits every stretch the project ever had.
+    #[test]
+    fn the_works_whose_turns_reach_a_time_are_found_visiting_as_much_of_a_long_history_as_of_a_short_one() {
+        let visited = |works: u64| {
+            let mut turns = Turns::default();
+            for n in 0..works {
+                let spans = [held(n * 10, Some(n * 10 + 5))];
+                turns.take(WorkNumber(n), Some("p"), &spans, Some(0), &mut HeldChanged::default());
+            }
+            let open = [held(works * 10, None)];
+            turns.take(
+                WorkNumber(works),
+                Some("p"),
+                &open,
+                Some(0),
+                &mut HeldChanged::default(),
+            );
+            let before = TURNS_READ.with(std::cell::Cell::get);
+            let reaching = turns.reaching(Some("p"), Time(works * 10));
+            assert_eq!(reaching, BTreeSet::from([WorkNumber(works)]));
+            TURNS_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(visited(10), visited(1_000));
     }
 }

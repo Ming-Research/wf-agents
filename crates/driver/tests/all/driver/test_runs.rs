@@ -27,9 +27,14 @@ pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
         calls = 8
     "#;
     let waits = flow::waits_file();
+    let merge_act = flow::act_file("merge");
     let calls = format!("from = \"{from}\"\n\n[writes]\n{writes}");
     let parts = [
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        (
+            merge_act.as_str(),
+            include_str!("../../../../../flow/agents/acts/merge.toml"),
+        ),
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
@@ -80,7 +85,7 @@ pub(super) fn versions(h: &H, work: WorkNumber) -> Vec<String> {
     let block = BlockId::from("calls");
     (kept.records.written.iter())
         .filter(|w| w.block == block)
-        .map(|w| kept.contents[&(block.clone(), w.at)].clone())
+        .map(|w| kept.contents[&(block.clone(), w.at)].to_string())
         .collect()
 }
 
@@ -215,7 +220,7 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     );
     let kept = h.d().work(work).expect("the work").work;
     assert!(
-        kept.results.values().any(|r| r == &long),
+        kept.results.values().any(|r| **r == *long),
         "the whole result is kept in the work's records"
     );
 }
@@ -280,7 +285,7 @@ fn what_each_test_said_is_cut_in_the_version_as_in_a_round_and_the_records_keep_
     );
     let kept = h.d().work(work).expect("the work").work;
     assert!(
-        kept.results.values().any(|r| r == &one) && kept.results.values().any(|r| r == &many),
+        kept.results.values().any(|r| **r == *one) && kept.results.values().any(|r| **r == *many),
         "the whole results are kept in the work's records"
     );
 }

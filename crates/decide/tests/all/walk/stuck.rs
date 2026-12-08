@@ -21,6 +21,7 @@ fn research_to_merge_by(research: Cell, by_cells: bool) -> World {
         kind: TestKind::All,
         reads: vec!["checked".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let cells = vec![
         research,
@@ -138,7 +139,7 @@ fn one_copy_for_each_block(
             value: value.map(str::to_string),
             empty: false,
         }));
-        with.finished.push(decide::Finished {
+        with.push_finished(decide::Finished {
             run,
             at,
             writes,
@@ -295,14 +296,14 @@ fn a_call_held_as_the_last_entry_of_the_records_does_not_hide_a_work_stuck_for_t
     w.returns("research");
     let wait = HaltId(w.id());
     let at = w.tick();
-    w.records.halted.push(decide::Halted {
+    w.records.push_halted(decide::Halted {
         halt: wait,
         run: asking,
         on: None,
         at,
     });
     let held = w.tick();
-    w.records.held.push(decide::Held {
+    w.records.push_held(decide::Held {
         halt: asked,
         wait,
         at: held,
@@ -363,6 +364,7 @@ fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
         kind: TestKind::AllContent,
         reads: vec!["plan".into(), "extra".into()],
         is: None,
+        answer: None,
     };
     let cells = vec![
         cell("research", &["background"], &["deep", "plan", "extra"]),
@@ -378,6 +380,7 @@ fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
         kind: TestKind::All,
         reads: vec!["checked".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let tests = BTreeMap::from([("both".into(), both), ("checked".into(), checked)]);
     let mut w = World::with_tests(cells, tests);

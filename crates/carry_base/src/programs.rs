@@ -84,11 +84,11 @@ pub enum Purpose<'a> {
     /// `sh`, running a command a project's declaration names, such as the local host's checks or a lock command: the
     /// command is the project's own text for a shell, which only a shell runs.
     Declared,
-    /// `sh`, the overseer that stops a program's process group as the engine's process ends, however it ends
+    /// `sh`, the group stopper, which stops a program's process group as the engine's process ends, however it ends
     /// (decision an-agent-ends-with-the-engine): no handler of the engine's sees a crash or a `kill -9`, so only a
     /// process outside the engine can stop the group then. One is started for each program the engine runs in a
     /// process group of its own.
-    Overseer,
+    GroupStopper,
     /// The pace's lister, `ps` but in tests: the whole process table, listed once each pace while a program of that
     /// pace runs, and once as a running program is stopped, so that the process groups its descendants lead are noted
     /// and stopped with it. The system's own calls could list the table in the engine's process (`proc_listpids` and
@@ -142,8 +142,8 @@ pub enum Git {
     /// A read of the repository or of a worktree: references, objects, the commits' graph, diffs, what a worktree
     /// holds, the configuration, and a merge worked out by `git merge-tree`, whose objects nothing refers to.
     Read,
-    /// A change of the repository or of a worktree: a worktree made or taken away, a reference moved, a merge, a
-    /// commit, the index.
+    /// A change of the repository or of a worktree: a worktree made or taken away, a worktree on no branch moved to
+    /// another commit, a reference moved, a merge, a commit, the index.
     Change,
     /// A fetch from or a push to the project's remote, or a look at what it holds, with the token the host gives.
     Remote,
@@ -253,7 +253,7 @@ impl<'a> Purpose<'a> {
             | Purpose::ProcessLook(name)
             | Purpose::WorkingDirectory(name) => Program::Named(name),
             Purpose::AppSigning => Program::Named("openssl"),
-            Purpose::Declared | Purpose::Overseer => Program::Named("sh"),
+            Purpose::Declared | Purpose::GroupStopper => Program::Named("sh"),
             Purpose::Keychain(at) | Purpose::Installed(at) => Program::At(at),
             Purpose::ZoneOffset => Program::Named("date"),
             Purpose::Unpack => Program::Named("tar"),

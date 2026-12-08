@@ -95,21 +95,27 @@ fn text<'a>(beside: &'a Agents, name: &str) -> &'a str {
     (beside.tools.get(VERSION)).map_or("", |tool| tool.texts.get(name).map_or("", String::as_str))
 }
 
-/// What a round is given of each call of the tool the work holds a result of, and the whole of each, written to the
-/// file in `dir` the sentence in its place names (`left_out`, the words of `results.toml`): a version as a message
-/// gives a datum given `latest`, whole as far as a message gives a version whole and past that cut, with the tool's
-/// `cut` words; what the tool said, as it said it. The files are written each time, so that those of a work going on
-/// are as young as its last round, as the other tools' are ([`super::keep_wholes`]).
+/// What a round is given of each of the calls named of the tool the work holds a result of, and the whole of each it
+/// is given cut, written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as
+/// far as a message gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said
+/// it; each with the sentence a round is given in its place where the round's results together pass the bytes the
+/// words allow, that it may be asked for again, the tool keeping no result ([`super::left_out_of`]). The calls are
+/// those the round is given (`context::needs`), and the files are written for that round alone, as the other tools'
+/// are ([`super::keep_wholes`]).
 pub async fn given(
     flow: &Compiled,
     beside: &Agents,
     work: &work::Work,
     dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
 ) -> Result<BTreeMap<HaltId, context::GivenResult>, String> {
     let content_bytes = beside.given.bound.content_bytes;
     let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
-    for (call, asked) in &work.halts {
+    for call in calls {
+        let Some((call, asked)) = work.halts.get_key_value(&call) else {
+            continue;
+        };
         let Halt::Asked(Ask::Tool { name, .. }) = asked else {
             continue;
         };
@@ -125,7 +131,7 @@ pub async fn given(
             }
             Some(Gave::Said(said)) => (said, None),
             // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
-            None => (result.clone(), None),
+            None => (result.to_string(), None),
         };
         // A version is measured as a message measures it, by its content alone: one no longer than the bound is given
         // whole, and one longer is cut after the bound's bytes of its content, its heading and its fence's opening line
@@ -145,15 +151,18 @@ pub async fn given(
             cut_each: String::new(),
         };
         let file = super::file_of(dir, *call);
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        tokio::fs::write(&file, &whole)
-            .await
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+        if whole.len() > bound.bound {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            tokio::fs::write(&file, &whole)
+                .await
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        }
         let file = file.display().to_string();
         let full = super::cut(&whole, whole.len(), false, Some(&bound), &file);
-        let left_out = super::left_out_of(&beside.results.left_out, whole.len(), &file);
+        let filed = super::filed(work, *call, beside.tools.get(VERSION));
+        let left_out = super::left_out_of(&beside.results, filed, whole.len(), &file);
         out.insert(*call, context::GivenResult { full, left_out });
     }
     Ok(out)

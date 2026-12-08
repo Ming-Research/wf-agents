@@ -20,12 +20,10 @@
 
 use decide::questions::{self, Standing};
 use decide::run::Limit;
-use decide::{
-    BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Pauser, Records, Seq, TestKind, Waited,
-};
+use decide::{BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Records, Seq, TestKind, Waited};
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
-use work::Halt;
+use work::{Actor, Halt};
 
 use crate::Kept;
 
@@ -122,6 +120,7 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
 pub fn waits(
     kept: &Kept<'_>,
     records: &Records,
+    before: Option<Seq>,
     decision: &Decision,
     held: Option<Holder>,
     shared: Shared<'_>,
@@ -136,11 +135,15 @@ pub fn waits(
     let pause_holds = !matches!(decision, Decision::Run { .. });
     // A work that ended is paused by the engine only where letting go of what it held failed after it ended.
     let ended = match decision {
-        Decision::Ended(end) => Some(ended_at(records, *end)),
+        Decision::Ended(end) => Some(decide::ended_at_before(*end, records, before)),
         _ => None,
     };
+    // The engine's pause holds the work for the owner under a pause an architect made after it, which does not hide it,
+    // as only the owner lets on a work the engine paused ([`by_architects_alone`]). A pause the owner made after it is
+    // the owner's own word on the work, which then waits on that pause.
     if pause_holds
-        && let Some(pause) = decide::pause(records).filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none())
+        && let Some(pause) = decide::engine_hold_before(records, before).filter(|pause| pause.batch.is_none())
+        && by_architects_alone(kept.work, records, pause.at, before)
         && ended.is_none_or(|at| at.is_some_and(|at| pause.at > at))
     {
         let why = match &pause.why {
@@ -162,7 +165,7 @@ pub fn waits(
     });
     if let Decision::Wait { at, on } = decision {
         for waited in on {
-            at_cell(kept, records, words, at, waited, &mut waits);
+            at_cell(kept, (records, before), words, at, waited, &mut waits);
         }
     }
     if let (Some(cell), Some(why)) = (shared_holds, shared.cannot_run)
@@ -181,15 +184,25 @@ pub fn waits(
     waits
 }
 
+/// Whether every pause made after this place, and before the place `before` where one is given, as these records hold
+/// them, was made by the architect of a project, as the work keeps who made it ([`work::Work::acted_for`]); so where
+/// none was made. A pause whose maker is not kept is the owner's, as one kept before makers were kept.
+fn by_architects_alone(work: &work::Work, records: &Records, after: Seq, before: Option<Seq>) -> bool {
+    (records.pauses.iter())
+        .filter(|pause| pause.paused && pause.at > after && before.is_none_or(|before| pause.at < before))
+        .all(|pause| matches!(work.acted_for(pause.at), Some(acted) if matches!(acted.by, Actor::Architect { .. })))
+}
+
 /// The place at which the work ended, as the walk says it ([`decide::ended_at`]); none where the records do not say.
 pub(crate) fn ended_at(records: &Records, end: End) -> Option<Seq> {
     decide::ended_at(end, records)
 }
 
-/// What the work waits on the owner for of this, which it waits for at this cell.
+/// What the work waits on the owner for of this, which it waits for at this cell, its records as they stood before the
+/// place given, or as they stand where none is.
 fn at_cell(
     kept: &Kept<'_>,
-    records: &Records,
+    (records, before): (&Records, Option<Seq>),
     words: &OwnerWords,
     at: &CellId,
     waited: &Waited,
@@ -213,7 +226,7 @@ fn at_cell(
             }
         }
         Waited::Precondition { on: key, by } if by.contains(&Maker::Owner) => {
-            for block in decide::keeping(&kept.flow.flow, records, at, key) {
+            for block in decide::keeping_before(&kept.flow.flow, records, at, key, before) {
                 let Some(outsiders) = kept.flow.flow.outsiders(&block) else {
                     continue;
                 };
@@ -226,7 +239,7 @@ fn at_cell(
                     };
                     push(waits, format!("write-{block}"), fill(&words.ruling, &places), ends);
                 } else if outsiders.by_owner {
-                    unanswered(kept, records, waits);
+                    unanswered(kept, (records, before), waits);
                 }
             }
         }
@@ -244,7 +257,7 @@ fn at_cell(
                 };
                 push(waits, format!("write-{block}"), fill(&words.new_version, &places), ends);
             } else if outsiders.by_owner {
-                unanswered(kept, records, waits);
+                unanswered(kept, (records, before), waits);
             }
         }
         Waited::Limit { runs, by } => {
@@ -257,7 +270,7 @@ fn at_cell(
         }
         Waited::Calls { runs } => {
             let runs = runs.to_string();
-            let (text, samples, allowed) = match decide::calls_line(records, at) {
+            let (text, samples, allowed) = match decide::calls_line_before(records, at, before) {
                 Some(line) if line.whole_flow => (&words.calls_flow, line.samples, line.allowed),
                 Some(line) => (&words.calls_own, line.samples, line.allowed),
                 None => (&words.calls, 0, 0),
@@ -275,8 +288,8 @@ fn at_cell(
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
         Waited::Answer { question: name } => {
-            if let Some(standing) = questions::questions(records).get(name.as_str()) {
-                question(kept, name, standing, waits);
+            if let Some(standing) = questions::question(records, name, before) {
+                question(kept, name, &standing, waits);
             }
         }
         Waited::Precondition { .. } | Waited::New { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
@@ -284,12 +297,11 @@ fn at_cell(
 }
 
 /// What its source writes changes as the owner answers the work's questions: each that stands without the owner's
-/// answer to its latest version, which the cell waits for, is a wait on them.
-fn unanswered(kept: &Kept<'_>, records: &Records, waits: &mut Vec<Waiting>) {
-    for (name, standing) in questions::questions(records) {
-        if standing.unanswered() {
-            question(kept, name, &standing, waits);
-        }
+/// answer to its latest version, which the cell waits for, is a wait on them. Read of the questions not answered
+/// alone, as they stood before the place given or stand where none is ([`questions::unanswered`]).
+fn unanswered(kept: &Kept<'_>, (records, before): (&Records, Option<Seq>), waits: &mut Vec<Waiting>) {
+    for (name, standing) in questions::unanswered(records, before) {
+        question(kept, name, &standing, waits);
     }
 }
 
@@ -328,7 +340,7 @@ fn key_words(key: &Condition) -> String {
 
 /// The value of the block that makes the key hold, where the block's values make it plain: the key's own value, or the
 /// named test's where it holds when a block has it; where it holds when none has it, the block's only other value.
-/// None where that is not plain, as of a test of content, which looks for no value.
+/// None where that is not plain, as of a test of content or of an answer, which look for no value.
 fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> {
     let values: &[String] = (kept.flow.blocks.get(block))
         .and_then(|b| b.values.as_deref())
@@ -350,7 +362,7 @@ fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> 
                         _ => None,
                     }
                 }
-                TestKind::AnyContent | TestKind::AllContent => None,
+                TestKind::AnyContent | TestKind::AllContent | TestKind::Answered => None,
             }
         }
     }
@@ -364,7 +376,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use decide::{Outsider, Pause, Questioned, Returned, RunId, Who, Written};
+    use decide::{Outsider, Pause, Pauser, Questioned, Returned, RunId, Who, Written};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
     use work::{Back, Question, Said, Time, Work};
@@ -411,6 +423,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/text.toml", ""),
@@ -468,7 +484,7 @@ mod tests {
             passed: &[],
             work,
         };
-        waits(&kept, &work.records, decision, held, shared)
+        waits(&kept, &work.records, None, decision, held, shared)
     }
 
     fn at(cell: &str, on: Vec<Waited>) -> Decision {
@@ -486,9 +502,10 @@ mod tests {
     /// `Which way for NAME?`; the owner answered those named.
     fn asking(asked: &[(&str, bool)], answered: &[&str]) -> Work {
         let mut work = Work::default();
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RunId(1),
             at: Seq(2),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         let questions = (asked.iter())
@@ -520,10 +537,11 @@ mod tests {
                 seen: Vec::new(),
                 protected: Default::default(),
                 expected: Default::default(),
-            },
+            }
+            .into(),
         );
         for (i, (name, waits)) in asked.iter().enumerate() {
-            work.records.questions.push(Questioned {
+            work.records.push_questions(Questioned {
                 name: name.to_string(),
                 cell: "write".into(),
                 run: RunId(1),
@@ -535,7 +553,7 @@ mod tests {
         }
         for name in answered {
             let version = (work.records.questions.iter()).find(|q| q.name == *name).map(|q| q.at);
-            work.records.answers.push(decide::Answered {
+            work.records.push_answers(decide::Answered {
                 question: name.to_string(),
                 version: version.expect("asked"),
                 option: 1,
@@ -548,7 +566,7 @@ mod tests {
 
     /// A version of the block, written from outside the cells with this value.
     fn written(work: &mut Work, block: &str, by: Outsider, value: &str, at: u64) {
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: block.into(),
             by,
             matters: true,
@@ -560,7 +578,7 @@ mod tests {
     }
 
     fn paused(work: &mut Work, by: Pauser, why: Option<&str>) {
-        work.records.pauses.push(Pause {
+        work.records.push_pauses(Pause {
             paused: true,
             at: Seq(30),
             by,
@@ -571,7 +589,7 @@ mod tests {
     }
 
     fn batch_paused(work: &mut Work, by: Pauser, why: &str) {
-        work.records.pauses.push(Pause {
+        work.records.push_pauses(Pause {
             paused: true,
             at: Seq(30),
             by,
@@ -762,23 +780,24 @@ mod tests {
     fn a_limit_of_calls_says_whose_history_gave_the_line_it_stands_at() {
         let kept_with = |whole_flow| {
             let mut work = Work::default();
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(1),
                 cell: "write".into(),
                 at: Seq(1),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run: RunId(1),
                 at: Seq(2),
+                ended: decide::Ending::CameBack,
                 calls_line: Some(decide::CallsLine {
                     allowed: 5,
                     samples: 30,
                     whole_flow,
                 }),
             });
-            work.records.finished.push(decide::Finished {
+            work.records.push_finished(decide::Finished {
                 run: RunId(1),
                 at: Seq(3),
                 writes: Vec::new(),
@@ -818,6 +837,52 @@ mod tests {
         let mut work = Work::default();
         paused(&mut work, Pauser::Person, None);
         assert_eq!(of(&work, &held), Vec::<Waiting>::new());
+    }
+
+    // A pause an architect made over the engine's does not hide the engine's hold: the work still waits on the owner
+    // for it, with its reason. A pause the owner made over it is the owner's own word on the work, which then waits on
+    // that pause, as the time bar draws it. Fails where only the latest pause is read, which made the engine's hold
+    // vanish from what waits on the owner under the architect's pause, or where the owner's own pause is taken for no
+    // word.
+    #[test]
+    fn the_engines_pause_beneath_an_architects_later_pause_is_still_the_owners_and_beneath_the_owners_is_not() {
+        let held = Decision::Paused { cell: "write".into() };
+        let over = |by: Option<Actor>| {
+            let mut work = Work::default();
+            paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
+            work.records.push_pauses(Pause {
+                paused: true,
+                at: Seq(31),
+                by: Pauser::Person,
+                why: Some("Wait for the greeting.".to_string()),
+                waits_for: Vec::new(),
+                batch: None,
+            });
+            if let Some(by) = by {
+                work.moments.push(work::Moment {
+                    from: Seq(31),
+                    at: work::Time(31),
+                    launch: None,
+                });
+                work.acted.insert(Seq(31), work::Acted::by(by));
+            }
+            work
+        };
+        let architect = Actor::Architect {
+            project: "trial".to_string(),
+            work: 1,
+            run: RunId(1),
+            call: HaltId(1),
+        };
+        let waits = of(&over(Some(architect)), &held);
+        assert_eq!(keys(&waits), [PAUSE]);
+        assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
+        assert_eq!(of(&over(Some(Actor::Owner)), &held), Vec::<Waiting>::new());
+        assert_eq!(
+            of(&over(None), &held),
+            Vec::<Waiting>::new(),
+            "a pause whose maker is not kept is the owner's"
+        );
     }
 
     // The reason is a whole sentence of the engine's words, the cause after a colon, so that the card reads whole

@@ -1,14 +1,22 @@
 # The questions a cell asks the owner and the owner's answers: a datum of each cell that may ask, which it writes and
 # watches (design document `data-and-context`, 30). Its versions are the engine's: a question as the run that asks it,
-# asks it anew or withdraws it finishes, or as the engine asks it (in the questions of the cell its flow names), each
-# new to no cell; an answer as the owner answers a version of a question, new to the cells that watch the datum only
-# where it changes the option the work goes by. A cell that writes it in `outputs` asks the owner: `words` is told to
+# asks it anew or withdraws it finishes, or as the engine asks it, what it finds of a work in the questions of the cell
+# its flow names, and the question a test of an answer names, in the words the test gives, in the questions of the cell
+# the test names as a run that wrote a block the test reads finishes (34), each new to no cell; an answer as the owner
+# answers a version of a question, new to the cells that watch the datum only where it changes the option the work
+# goes by. A cell that writes it in `outputs` asks the owner: `words` is told to
 # it, after the list of what it returns, with `words_if_marked` after them where it has a block it hands in every time,
 # and `[shape]` is what the form of its line holds it to.
 name = "{cell}_questions"
 what = "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen."
 from = "answer"
 shown = true
+# Each version is an entry beside those before it, and replaces none: a question asked, asked anew or withdrawn, and
+# an answer.
+records_entries = true
+# The owner's answer turns to the cell at once: it stops a round under way of a later cell, enters the cell where it
+# waits for its calls or for the answer, and is answered while the work is paused.
+interrupts = true
 words = '''
 `{cell}_questions`: what you ask the owner. Ask what your task tells you to, and otherwise only for what the owner alone
 can give: a fact or act, a defect no tool shows, or a choice whose option you take would go against a principle or

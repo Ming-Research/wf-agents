@@ -55,7 +55,7 @@ impl W {
             let declared = &self.flow.blocks[&BlockId::from(*block)];
             if declared.writers.outside.as_deref() == Some(flow::WORDS) {
                 let at = self.work.tick();
-                self.work.records.written.push(Written {
+                self.work.records.push_written(Written {
                     block: (*block).into(),
                     by: Outsider::Outside,
                     matters: true,

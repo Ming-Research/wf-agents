@@ -5,6 +5,7 @@
 
 import {
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent as Press,
   type ReactNode,
   type RefObject,
@@ -237,12 +238,21 @@ export function StateButtons<T extends string>({ label, states, hidden, onTurn }
 
 /// The spans of time a view counts over, side by side as links: each opens the view over its span and can be copied as
 /// an address, the one in use is marked and keeps the address it stands at. Which span a view is over is in its address,
-/// so that a span is a place the owner can send someone to.
-export function SpanLinks<T extends string>({ label, choices, value }: {
+/// so that a span is a place the owner can send someone to. A view whose span is not read again by itself gives
+/// `again`, which a plain click of the link in use calls, as its address is already the one the page stands at; its
+/// title says so.
+export function SpanLinks<T extends string>({ label, choices, value, again }: {
   label: string;
   choices: { value: T; name: ReactNode; href: string; title?: string }[];
   value: T;
+  again?: (value: T) => void;
 }) {
+  const onAgain = (e: MouseEvent<HTMLAnchorElement>) => {
+    // A click that opens the address elsewhere, in a new tab or window, is the browser's.
+    if (again === undefined || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    again(value);
+  };
   return (
     <nav className="span-links" aria-label={label}>
       {choices.map((c) => (
@@ -252,6 +262,7 @@ export function SpanLinks<T extends string>({ label, choices, value }: {
           href={c.href}
           title={c.title}
           aria-current={c.value === value ? 'true' : undefined}
+          onClick={c.value === value ? onAgain : undefined}
         >
           {c.name}
         </a>

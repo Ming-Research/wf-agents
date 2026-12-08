@@ -59,7 +59,10 @@ struct Looks {
 impl Looks {
     /// Looks at the branch, and gives the content of the new version it makes, where it makes one.
     async fn next(&mut self, place: &Place) -> Option<String> {
-        let names = [format!("{}^{{commit}}", place.reference()), at_head(place, "design/")];
+        let names = [
+            format!("{}^{{commit}}", place.reference()),
+            at_head(&place.reference(), "design/"),
+        ];
         let found = crate::git::objects(&place.dir, &names).await.unwrap();
         let head = found[0].clone().expect("the branch has a head");
         let new = read(&head, found[1].as_deref(), self.last.as_deref());

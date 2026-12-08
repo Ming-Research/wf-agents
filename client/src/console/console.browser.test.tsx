@@ -741,6 +741,91 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
+  it("writes on a project's root card what its architect spent over the last 24 hours in place of how long it has gone on, in the warning colour only where far above what it usually spends", () => {
+    const line = { value: 2_000_000, samples: 20, scope: 'days' as const };
+    // A root's work carries no age, as the console's tree gives it none: its card writes its spend in its place.
+    const root = (id: number, usdMicros: number, past: boolean, judged: boolean, unpriced = false): Shown => ({
+      ...worked(id, {
+        ...running(id),
+        lately: { usdMicros, unpriced, line: judged ? line : null, past, days: 28, least: 19 },
+      }),
+      went: null,
+    });
+    const other = (id: number): Shown => ({ ...worked(id, running(id)), went: { ms: 60_000, since: null } });
+    scene.show([root(1, 1_500_000, false, true), root(2, 9_000_000, true, true), root(3, 9_000_000, false, false), other(4)]);
+    settle(scene);
+    expect([1, 2, 3, 4].map((id) => scene.drawnLately(id))).toEqual([
+      { text: '$1.50', past: false, guarded: null },
+      { text: '$9.00', past: true, guarded: null },
+      { text: '$9.00', past: false, guarded: null },
+      null,
+    ]);
+    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([null, null, null, { text: '1m', muted: false }]);
+    // The amount alone changes: the card is drawn again with it, and a cost not known is marked on the card itself.
+    scene.show([root(1, 2_750_000, false, true), root(2, 9_000_000, true, true, true), root(3, 9_000_000, false, false), other(4)]);
+    settle(scene);
+    expect([1, 2].map((id) => scene.drawnLately(id))).toEqual([
+      { text: '$2.75', past: false, guarded: null },
+      { text: '$9.00 and more', past: true, guarded: null },
+    ]);
+  });
+
+  it("marks on a project's root card its architect's runs abandoned for the run guard, says them on pointing with what a click does, and opens the latest one's round on a click", () => {
+    const why = 'The run guard stopped the round twice.';
+    const guarded = {
+      count: 4,
+      why,
+      runs: [
+        { time: Date.now() - 60_000, run: 340, round: 2, cell: 'write' },
+        { time: Date.now() - 600_000, run: 338, round: 2, cell: 'write' },
+        { time: Date.now() - 900_000, run: 331, round: 3, cell: 'write' },
+      ],
+    };
+    const root = (id: number, marked: boolean): Shown => ({
+      ...worked(id, {
+        ...running(id),
+        lately: {
+          usdMicros: 1_500_000,
+          unpriced: false,
+          line: null,
+          past: false,
+          days: 28,
+          least: 19,
+          guarded: marked ? guarded : null,
+        },
+      }),
+      went: null,
+    });
+    const opened = vi.fn();
+    scene.onOpenRound = opened;
+    scene.show([root(1, true)]);
+    settle(scene);
+    const drawn = scene.drawnLately(1)?.guarded;
+    expect(drawn?.count).toBe('4');
+    expect(drawn?.said).toContain('4 runs abandoned for the run guard over the last 24 hours.');
+    expect(drawn?.said.split(why)).toHaveLength(2);
+    expect(drawn?.said).toContain('and 1 more. A click opens W1 run 340 round 2.');
+    // Pointed at where the scene draws it, and again where it stands as the card grows round the pointer, the mark says
+    // what a click opens, with the hand.
+    let at = scene.guardedAt(1);
+    for (let k = 0; k < 4 && at !== null && !canvas().title.startsWith('4 runs abandoned'); k += 1) {
+      move(at.x, at.y);
+      scene.step();
+      at = scene.guardedAt(1);
+    }
+    expect(at, 'the mark is drawn').not.toBeNull();
+    expect(canvas().title).toContain('A click opens W1 run 340 round 2.');
+    expect(canvas().style.cursor).toBe('pointer');
+    if (at !== null) click(at.x, at.y);
+    expect(opened).toHaveBeenCalledWith(1, 340, 2);
+    expect(scene.selectedId()).toBe(1);
+    // With no run abandoned for the guard, no mark.
+    scene.show([root(1, false)]);
+    settle(scene);
+    expect(scene.drawnLately(1)?.guarded).toBeNull();
+    expect(scene.guardedAt(1)).toBeNull();
+  });
+
   it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {
     const hour = 60 * 60 * 1000;
     const ended = (id: number, standing: 'done' | 'cancelled', ms: number): Shown => ({

@@ -33,6 +33,10 @@ An item stands whole under its main dependent, the item whose dependency on it t
 - rejected: an agent proposed linking the item to the others that depend on it only while the pointer is on it; the owner rejected it, because the link could not be found without pointing at the item.
 - replaced: An item standing under the lowest-numbered item of its own project that depends on it was on main; the owner changed it, because every item depended on has exactly one main dependency at all times, which the rebuild had lost, and the lowest number put open work under a cancelled item.
 
+### decision which-dependent-is-main
+Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.
+- replaced: A main dependent not cancelled first, then of the item's own project, for a cancelled item as for any other, was on main; the owner changed it, because a cancelled item stood at its project's root, apart from the cancelled items of its own project that depended on it.
+
 ### decision a-blue-number-counts-the-messages-not-read
 The console tab, each project and each card show one blue number, the messages of the conversation not read; what is new in an item's card is lit in its window and marked nowhere on the tree.
 - replaced: One blue number counting what is new in an item, its card's changed sections and its conversation together, with a mark on the card where something was new, was on main; the owner changed it, because the two were mixed and the number counted what is new, not what the owner has not read.

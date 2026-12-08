@@ -10,6 +10,7 @@ mod fixtures;
 mod forks;
 mod items;
 mod observations;
+mod overseer;
 mod plan;
 mod present;
 mod said;
@@ -32,7 +33,7 @@ use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use web::observations::{NewObservation, ObservationChangeAsked};
-use web::works::{Act, ChangeAsked, Engine, NewItem, Refusal};
+use web::works::{Act, ChangeAsked, Engine, NewItem, ProjectSlots, Refusal};
 
 use said::utc;
 
@@ -41,12 +42,15 @@ pub enum Asked {
     Add(NewItem),
     /// The items a listing gives.
     List(Listing),
-    /// A work; or one part of it alone, from the entry at this place, the first being one. Each free text of a work
-    /// is given up to [`said::SHOWN_TEXT`] characters, unless `whole`.
+    /// A work; or one part of it alone: its history or its questions from the entry at this place, the first being one;
+    /// its runs or its sessions back from before this place of its history, or its latest. Each free text of a work is
+    /// given up to [`said::SHOWN_TEXT`] characters, unless `whole`.
     Show {
         work: u64,
         part: Option<Part>,
         from: Option<usize>,
+        before: Option<u64>,
+        before_time: Option<u64>,
         whole: bool,
     },
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
@@ -144,6 +148,21 @@ pub enum Asked {
         after: u64,
         text: String,
     },
+    /// A project's messages between the overseer and its architect, from this message on where one is named, else the
+    /// latest, at most this many.
+    OverseerMessages {
+        project: String,
+        from: Option<u64>,
+        limit: usize,
+        /// Each message whole, however long.
+        whole: bool,
+    },
+    /// The overseer tells the project's architect this, as having read the project's messages up to this one.
+    Tell {
+        project: String,
+        after: u64,
+        text: String,
+    },
     /// An observation an architect adds.
     AddObservation(NewObservation),
     /// Changes of observations made together, for this reason.
@@ -192,6 +211,13 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 whole,
             } => talks::ask_talk(address, item, from, limit, whole).await,
             Asked::TalkSay { item, after, text } => talks::ask_talk_say(address, item, after, text).await,
+            Asked::OverseerMessages {
+                project,
+                from,
+                limit,
+                whole,
+            } => overseer::ask_messages(address, project, from, limit, whole).await,
+            Asked::Tell { project, after, text } => overseer::ask_tell(address, project, after, text).await,
             Asked::AddObservation(observation) => observations::ask_add_observation(address, observation).await,
             Asked::ChangeObservations { why, changes } => {
                 observations::ask_change_observations(address, why, changes).await
@@ -203,8 +229,10 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 work,
                 part,
                 from,
+                before,
+                before_time,
                 whole,
-            } => works::ask_show(address, work, part, from, whole).await,
+            } => works::ask_show(address, work, part, from, before, before_time, whole).await,
             Asked::System { days, limit } => system::ask_system(address, days, limit).await,
             Asked::Fork {
                 work,
@@ -342,8 +370,20 @@ fn running(engine: &Engine) -> String {
     }
 }
 
-/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its
-/// slots.
+/// The slots of each project, how many are taken of how many, in the order of the projects' names:
+/// `slots taken: firn 1 of 2, wf 0 of 3`.
+fn slots_said(slots: &[ProjectSlots]) -> String {
+    if slots.is_empty() {
+        return "no project has slots".to_string();
+    }
+    let each: Vec<String> = (slots.iter())
+        .map(|slots| format!("{} {} of {}", slots.project, slots.taken, slots.slots))
+        .collect();
+    format!("slots taken: {}", each.join(", "))
+}
+
+/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and the
+/// slots of each project.
 fn standing(engine: &Engine) -> String {
     if let Some(stop) = engine.stopping {
         let how = if stop.at_once {
@@ -352,8 +392,8 @@ fn standing(engine: &Engine) -> String {
             "once what is under way has ended"
         };
         return format!(
-            "The engine is stopping {how}: no round begins; {} of {} slots taken.",
-            engine.taken, engine.slots
+            "The engine is stopping {how}: no round begins; {}.",
+            slots_said(&engine.slots)
         );
     }
     let held = &engine.paused_together;
@@ -372,12 +412,12 @@ fn standing(engine: &Engine) -> String {
             }
         ),
     };
-    format!("{paused}; {} of {} slots taken.", engine.taken, engine.slots)
+    format!("{paused}; {}.", slots_said(&engine.slots))
 }
 
-/// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, and the most entries of a part
-/// of a work `show` gives alone.
-const LISTED: usize = 100;
+/// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, the most entries of a part
+/// of a work `show` gives alone, and the most items `talks` gives.
+pub(crate) const LISTED: usize = 100;
 
 /// What a message says, from the words given or from a file, one of them; what it is called where it is neither.
 pub fn words_of(text: Option<String>, file: Option<&std::path::Path>, what: &str) -> Result<String, String> {
@@ -410,7 +450,7 @@ mod tests {
     use web::works::{ItemChanged, Now, Pauser};
 
     use super::attention::heed;
-    use super::fixtures::{item, items, listed_doing, paused_for, work};
+    use super::fixtures::{item, items, listed_doing, paused_for, record, work};
     use super::items::list;
     use super::plan::{candidates_said, graph_said, hits_said, plan_changes};
     use super::said::item_ref;
@@ -435,7 +475,7 @@ mod tests {
     // not read as none, or the line then names a program or says nothing.
     #[test]
     fn the_program_the_engine_runs_is_said_and_an_engine_that_does_not_say_it_is_said_not_to() {
-        let answer = r#"{"slots":3,"taken":1,"going":0,"pausedTogether":{"byOwner":0,"byEngine":0,"since":null},"keepWarm":true}"#;
+        let answer = r#"{"slots":[{"project":"wf","slots":3,"taken":1}],"going":0,"pausedTogether":{"byOwner":0,"byEngine":0,"since":null},"keepWarm":true}"#;
         let old: Engine = serde_json::from_str(answer).expect("an old engine's answer is read");
         assert_eq!(old.running, None);
         assert_eq!(running(&old), "The engine does not say which program it runs.");
@@ -473,15 +513,18 @@ mod tests {
              2h 00m ago: it is paused still, and only `wf-agents resume 5` lets it on."
         );
         let none = Candidates {
-            slots: 3,
-            taken: 1,
+            slots: vec![ProjectSlots {
+                project: "wf".to_string(),
+                slots: 3,
+                taken: 1,
+            }],
             total: 0,
             waiting: 2,
             rows: Vec::new(),
         };
         assert_eq!(
             candidates_said(&none),
-            "1 of 3 slots taken; 0 items could be let on now.\n2 paused items are not among them: their pauses wait \
+            "slots taken: wf 1 of 3; 0 items could be let on now.\n2 paused items are not among them: their pauses wait \
              for items that have neither merged nor been cancelled (`wf-agents list` says which)."
         );
     }
@@ -509,8 +552,7 @@ mod tests {
         said.push(("list", list(&items(listed), &Listing::default(), 0)));
 
         let candidates = Candidates {
-            slots: 3,
-            taken: 1,
+            slots: Vec::new(),
             total: 2,
             waiting: 0,
             rows: (1..=2)
@@ -627,7 +669,7 @@ mod tests {
             number: 7,
             url: "https://example.test/pull/7".to_string(),
         });
-        let shown = show(&page, 3 * hour);
+        let shown = show(&page, &record(0, &[], 10), 3 * hour);
         let lines: Vec<&str> = shown.lines().collect();
         assert!(
             lines.contains(&"Last happened: 1970-01-01 01:00 UTC, 2h 00m ago."),
@@ -637,7 +679,7 @@ mod tests {
             lines.contains(&"Pull request: 7, https://example.test/pull/7."),
             "{shown}"
         );
-        let bare = show(&work(0, 0, 0, 0, 0), 3 * hour);
+        let bare = show(&work(0, 0, 0, 0, 0), &record(0, &[], 10), 3 * hour);
         assert!(bare.lines().any(|l| l == "Last happened: nothing yet."), "{bare}");
         assert!(bare.lines().any(|l| l == "Pull request: none."), "{bare}");
     }
@@ -693,9 +735,9 @@ mod tests {
             assert!(!listed_doing(after.clone()).contains("not started"));
             let mut page = work(0, 0, 0, 0, 0);
             page.summary.now = before.clone();
-            assert!(show(&page, 0).contains("\nNow: not started, "));
+            assert!(show(&page, &record(0, &[], 10), 0).contains("\nNow: not started, "));
             page.summary.now = after.clone();
-            assert!(!show(&page, 0).contains("not started"));
+            assert!(!show(&page, &record(0, &[], 10), 0).contains("not started"));
             let line = |now: Now| Line::Unexplained {
                 of: web::attention::Of {
                     work: 5,

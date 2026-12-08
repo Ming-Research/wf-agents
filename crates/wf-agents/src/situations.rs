@@ -170,7 +170,8 @@ fn system(
     named: &flow::system::Settings,
 ) -> Result<String, String> {
     let read = |path: &str| flow::system::project_file(project, path);
-    let parts = flow::system::parts(beside, declaration, flow, cell, read).map_err(|wrong| wrong.join("; "))?;
+    let under = |dir: &str| flow::system::project_files_under(project, dir);
+    let parts = flow::system::parts(beside, declaration, flow, cell, read, under).map_err(|wrong| wrong.join("; "))?;
     let open = |name: &str| Some(format!("{{{name}}}"));
     flow::system::prompt(&parts, named, open).map_err(|wrong| wrong.join("; "))
 }

@@ -44,7 +44,7 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
 
 /// Why the work's first round that failed failed, and of what kind; none where none has.
 fn failed(real: &Real, work: store::WorkNumber) -> Option<(String, Failure)> {
-    (real.work(work).back.values()).find_map(|back| match back {
+    (real.work(work).back.values()).find_map(|back| match &**back {
         Back::Failed { why, failure, .. } => Some((why.clone(), *failure)),
         _ => None,
     })
@@ -87,7 +87,7 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
     real.tokens.keep("work", &Token::new(SECRET.to_string())).unwrap();
     added_and_taken(&mut real, "work");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -173,7 +173,7 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
     real.tokens.keep("second", &Token::new(OTHER.to_string())).unwrap();
     done(&mut real, "second", AccountAct::Added);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.waited_question(work).is_some()).await;
     assert_eq!(real.service.driver().accounts().in_use(), Some(ACCOUNT));
     done(&mut real, "second", AccountAct::Taken);
@@ -221,7 +221,7 @@ async fn with_accounts_added_and_none_in_use_nothing_runs_until_the_owner_takes_
     real.tokens.keep("work", &Token::new(SECRET.to_string())).unwrap();
     done(&mut real, "work", AccountAct::Added);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| failed(real, work).is_some()).await;
     assert_eq!(failed(&real, work), Some((NO_ACCOUNT.to_string(), Failure::CannotRun)));
     assert!(real.calls().is_empty(), "nothing is run");
@@ -249,7 +249,7 @@ async fn a_token_that_cannot_be_given_fails_the_round_as_a_command_line_that_can
     // The account is added and taken, and no token is kept under its name, as where the keychain lost it.
     added_and_taken(&mut real, "work");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| failed(real, work).is_some()).await;
     let (why, failure) = failed(&real, work).expect("the round failed");
     assert_eq!(failure, Failure::CannotRun);
@@ -267,7 +267,7 @@ async fn a_token_that_cannot_be_given_fails_the_round_as_a_command_line_that_can
 async fn with_no_account_in_use_a_round_that_takes_main_in_changes_nothing() {
     let mut real = Real::with_no_account(On::Acts, Fake::default(), None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| failed(real, work).is_some()).await;
     assert_eq!(failed(&real, work), Some((NO_ACCOUNT.to_string(), Failure::CannotRun)));
     let build = real.run_of(work, "build");

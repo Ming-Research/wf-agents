@@ -286,6 +286,16 @@ impl Host for Local {
         Ok(None)
     }
 
+    /// The local repository is the host: it keeps no branches apart from itself.
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        Ok(None)
+    }
+
+    /// The local repository has no pull requests: a work merges in its checkout.
+    async fn close_pull(&self, _: u64, _: &str) -> service::PullClosedSaid {
+        Ok(service::PullClosed::NoPulls)
+    }
+
     /// The local repository has no pull requests: none of any number is merged.
     async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
         Ok(service::PullMerged::NotMerged(format!(

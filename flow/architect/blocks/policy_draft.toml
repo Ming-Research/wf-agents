@@ -1,0 +1,21 @@
+# The engine asks the owner whether the work is to follow each version of it, in the words of the test that P2's
+# condition names (`tests/followed.toml`).
+what = "The whole new policy, waiting for the owner's answer to whether the work is to follow it: what goes first and what can wait for now, each with its reason, in at most 50 lines."
+shown = true
+# Taken as the policy, which every round of the architect's line is given, so it may not grow with the project
+# (principle what-grows-is-read-in-bounded-parts): a return that writes more lines is sent back, saying how many over.
+most_lines = 50
+
+# What the owner's page says of the draft in the card's section Policy, in the words of the drawing the owner approved
+# for the architect's Item tab: the draft stands there only while it waits for the owner, and the box beside it is
+# where the owner tells P1 what to change in it.
+[page]
+version = "A new draft waits for you · {age}"
+box = "What to change in the draft"
+
+# What the owner's page says of a run that wrote a draft, among what the architect did: a new policy waits for the
+# owner's answer, one of the big things the architect does, in the words and the weight the owner approved for the
+# architect's Item tab (document `the-architect-in-the-flow`, part 2).
+[page.written]
+words = "Proposed a new policy"
+big = true

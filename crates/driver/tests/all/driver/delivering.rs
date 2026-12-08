@@ -206,7 +206,7 @@ fn a_deliverable_added_with_its_background_keeps_it_and_is_delivered_as_one_with
     let kept = h.d().work(wd).expect("the work is there");
     let background: Vec<&str> = (kept.work.records.written.iter())
         .filter(|w| w.block == block("background"))
-        .map(|w| kept.work.contents[&(w.block.clone(), w.at)].as_str())
+        .map(|w| &*kept.work.contents[&(w.block.clone(), w.at)])
         .collect();
     assert_eq!(
         background,

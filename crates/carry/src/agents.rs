@@ -114,12 +114,12 @@
 //! program at a time and a stopped round's program does not run on. What a program that ends by itself leaves running
 //! in its group is stopped as it ends, and counted with its try.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CellId, Pauser, RunId, Seq};
+use decide::{BlockId, CellId, HaltId, Pauser, RunId, Seq};
 use driver::prices::{Priced, Prices};
 use driver::{Going, Instead, Policy};
 use engine::Came;
@@ -147,7 +147,8 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, git, head, kept, protected, returns, session, system, tests_only, tools,
+    account, acts, branch, expected, failure, follows, git, head, kept, protected, returns, session, system,
+    tests_only, tools,
 };
 use program::{Begin, Program, Registry, RoundStart};
 
@@ -179,6 +180,9 @@ struct Inner {
     programs: Programs,
     data: PathBuf,
     installation: Uuid,
+    /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
+    /// given ([`tools::files_dir`]): the machine's, or a test's own.
+    temp: PathBuf,
     /// Each project's, by its name, for the rounds of the works of its items.
     projects: BTreeMap<String, Result<Of, String>>,
     /// What is said of a result of the agents' program that cannot be read, in the words beside the flows: the same for
@@ -243,10 +247,10 @@ async fn entries_given(
     // default: a round the records do not hold yet begins at the next place, which `work::sessions::start` documents,
     // so every version is before it.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let versions = decide::versions(&work.records.before(began));
+    // The latest version of the block written before the round began, read through the index kept of the records.
     let latest = |block: &BlockId| {
-        let at = versions.get(block).and_then(|all| all.last()).map(|v| v.at)?;
-        Some((at, work.contents.get(&(block.clone(), at))?.as_str()))
+        let at = decide::latest_version(&work.records, block, Some(began))?;
+        Some((at, &**work.contents.get(&(block.clone(), at))?))
     };
     let tree = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(crate::tree::TREE));
     let commit = tree
@@ -271,32 +275,51 @@ async fn entries_given(
     Ok(given)
 }
 
-/// What the round of this cell is given in place of each version of each block it is given whose text is what the
-/// project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the words of
-/// `run_tests` say, and where in it each cut put what it added to what the test said, by the block and the version's
-/// place. A version that says nothing past those words is not in it, and the records keep every version whole.
+/// What a round is given of the results of the calls its run's rounds are given (`context::needs`), as a message gives
+/// each, with the sentence that stands in its place where the round's results together pass the bound, and the whole of
+/// each that `tools::wholes` names written to its file in `files` for this round alone (decision
+/// a-cut-results-file-is-for-the-round-it-is-given-to): the file of no other call is written.
+async fn calls_given(
+    flow: &flow::Compiled,
+    beside: &Beside,
+    work: &Work,
+    needs: &context::Needs,
+    files: &Path,
+) -> Result<BTreeMap<HaltId, context::GivenResult>, String> {
+    let given_calls = || needs.calls.iter().copied();
+    tools::keep_wholes(work, &beside.tools, files, given_calls()).await?;
+    let mut results = tools::given(work, &beside.tools, &beside.results, files, given_calls());
+    results.extend(tools::given_versions(flow, beside, work, files, given_calls()).await?);
+    Ok(results)
+}
+
+/// What the round of this cell is given in place of each of these versions of each block it is given whose text is
+/// what the project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the
+/// words of `run_tests` say, and where in it each cut put what it added to what the test said, by the block and the
+/// version's place. The versions are those the round may be given (`context::needs`), so that no version is cut that no
+/// round is sent. A version that says nothing past those words is not in it, and the records keep every version whole.
 fn results_given(
     flow: &flow::Compiled,
     work: &Work,
     cell: &flow::CellSpec,
     tools: &BTreeMap<String, flow::agents::Tool>,
+    versions: &BTreeSet<(BlockId, Seq)>,
 ) -> (context::Changes, context::Added) {
     let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
         return Default::default();
     };
+    let tests = |block: &BlockId| {
+        cell.given.iter().any(|g| &g.block == block) && flow.blocks.get(block).is_some_and(|b| b.holds_test_results)
+    };
     let (mut given, mut marked) = (BTreeMap::new(), BTreeMap::new());
-    for block in
-        (cell.given.iter().map(|g| &g.block)).filter(|b| flow.blocks.get(*b).is_some_and(|b| b.holds_test_results))
-    {
-        let versions = work
-            .contents
-            .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)));
-        for ((_, at), content) in versions {
-            let (shorter, added) = words.given_marked(content);
-            if shorter != *content {
-                given.insert((block.clone(), *at), shorter);
-                marked.insert((block.clone(), *at), added);
-            }
+    for version in versions.iter().filter(|(block, _)| tests(block)) {
+        let Some(content) = work.contents.get(version) else {
+            continue;
+        };
+        let (shorter, added) = words.given_marked(content);
+        if *shorter != **content {
+            given.insert(version.clone(), shorter);
+            marked.insert(version.clone(), added);
         }
     }
     (given, marked)
@@ -405,10 +428,12 @@ impl Of {
         match what {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
+                let under = |path: &str| system::files_within(dir, path);
                 let declared = self.declared();
                 let tests = cell.tests_only.then(|| tests_only::paths(&declared.declaration));
                 let your_line = permissions.told(
                     &self.beside.your_line,
+                    cell.follows_main,
                     &declared.declaration.protected,
                     tests,
                     declared.declaration.expected(),
@@ -421,6 +446,7 @@ impl Of {
                     cell,
                     &your_line,
                     read,
+                    under,
                 )
             }
             system::Begun::Form => flow::form::form(flow, &self.beside, line),
@@ -485,6 +511,7 @@ impl Agents {
                 programs,
                 data,
                 installation,
+                temp: std::env::temp_dir(),
                 // default: the program's words are taken from any project that is carried, and where none is carried no
                 // round runs, so the empty words are never used.
                 program: program.unwrap_or_default(),
@@ -749,13 +776,7 @@ impl Inner {
     /// What the program is let run for a round of the cell, of the project.
     fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path) -> Permissions {
         let refused = permissions::refused_commands(&of.beside, &of.declared().declaration, &self.commands());
-        Permissions::of(
-            cell.reads_only,
-            &of.beside.allowed.may,
-            worktree,
-            &std::env::temp_dir(),
-            &refused,
-        )
+        Permissions::of(cell.reads_only, &of.beside.allowed.may, worktree, &self.temp, &refused)
     }
 
     /// Whether the line of the cell, in the work, for the item, would begin a new session of it with another system
@@ -803,6 +824,7 @@ impl Inner {
         // program running unseen.
         process::stop_left(&group, &place.dir).await?;
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         // The agents' program of the account the round runs under, which every try of it runs with.
         let using = self.using(program_of(round.account.as_ref()))?;
         // A round given again after the process of the engine that gave it ended while a try of it ran goes on from
@@ -870,23 +892,45 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
-        let (main, refused_now) = match round.cell.takes_main && matches!(begun, Begun::Anew(..)) {
+        // A round begun anew of a cell that takes main in takes it into the work's branch, at the run's first round;
+        // one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
+        // see instead, with no merge, the work having no branch ([`follows`]). A try an engine that ended left goes on
+        // as it stood.
+        let with_main = WithMain::of(&round.cell);
+        let anew = matches!(begun, Begun::Anew(..));
+        let (main, refused_now) = match with_main == WithMain::TakesIn && anew {
             true => match self.caught_up(round, &place, of).await? {
                 Some((caught, refused_now)) => (Some(caught), refused_now),
                 None => (None, false),
             },
             false => (None, false),
         };
+        let moved = match with_main == WithMain::Follows && anew {
+            true => match follows::follow(&of.project, &place, (flow, work, round.run)).await {
+                Ok(moved) => moved,
+                Err(why) => {
+                    // No program has run: the round took nothing.
+                    return Ok(Carried::Failed(
+                        format!("the work's directory could not be moved to the head of main: {why}"),
+                        Failure::Other,
+                        program::Fields::default(),
+                        Spent::NOTHING,
+                    ));
+                }
+            },
+            false => false,
+        };
         // The branch may have new data where the round took main in, which only the run's first round does: a later
-        // round of the run would find what an earlier one committed, which is that run's.
+        // round of the run would find what an earlier one committed, which is that run's. The directory of a work that
+        // follows main has them where it was moved, the configuration refused just before the move.
         let read_with = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
-        if main.is_some()
-            && round.number == 1
-            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now, teller).await
+        let read_now = (main.is_some() && round.number == 1) || moved;
+        if read_now
+            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now || moved, teller).await
         {
             // No program has run: the round took nothing.
             return Ok(Carried::Failed(
@@ -975,28 +1019,32 @@ impl Inner {
                 // What changed in the branch's data, which git compares, from each earlier version to the latest: the
                 // files of the design tree, and the command that shows what the work itself changed.
                 let at = (&of.project, &place);
-                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
-                // The task as the message sends it, each setting it names with its value beside it; and each result of a
-                // tool as a message gives it, cut as the tool cuts it, and as the sentence that says where its whole is
-                // where the round's results together pass what its words allow, the records holding it whole and a file
-                // in the temporary directory, which the program is let read, holding it whole for the agent; and the
-                // version each call of `version` gave, as a message gives a version.
-                let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
+                // What the round may be given, so that nothing is worked out below that neither entry reads.
+                let compared = branch::compared(flow);
+                let needs = context::needs(flow, work, round.run, round.number, &compared);
+                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with, &needs.since);
+                let changes = changes.await?;
+                // The task as the message sends it, each setting it names with its value beside it; and a result of the
+                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
+                // it whole and a file in the temporary directory, which the program is let read, holding it whole for
+                // the agent of this round alone; and the version each call of `version` gave, as a message gives a
+                // version.
+                let files = tools::files_dir(&self.temp, &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
-                tools::keep_wholes(work, &files).await?;
-                let mut results = tools::given(work, &of.beside.tools, &of.beside.results.left_out, &files);
-                results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
+                let results = calls_given(flow, &of.beside, work, &needs, &files).await?;
                 let told = main.as_ref().and_then(CaughtUp::told);
-                let compared = branch::compared(flow);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
                 let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
                 // And in place of each version of what the CI found of the tests, that with what each test said cut,
                 // and where each cut put what it added.
-                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
+                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools, &needs.versions);
                 given_as.extend(cut);
+                // And after each version new to the cell that names an item, the item whole, as the loop worked it out
+                // as it handed the round out.
+                context::with_items(work, &mut given_as, &round.named_items);
                 let declared = of.declared();
                 let carried = context::Carried {
                     about,
@@ -1049,7 +1097,7 @@ impl Inner {
                         permissions: &permissions,
                         hooks: &cli::hooks(&compacted, &words, &calls),
                         dir: &own_files(&base, &n.to_string()),
-                        compact_at: self.settings.compact_at(&on.program, &on.level)?,
+                        compact_at: self.compact_at(using.program.as_ref(), anew_at_limit, &on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
@@ -1403,6 +1451,20 @@ impl Inner {
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
+    }
+
+    /// The context at which this program, which the call runs with, is told to compact a session of a line, for a
+    /// round, a keep-warm ping or a fork of it at this level: the installation's number of the level for the program;
+    /// or, of a line whose file says `anew_at_limit`, the most the program takes, so that the program compacts the
+    /// session no sooner than its model's window makes it, and the engine begins a new session of the line at the
+    /// installation's number instead (decision `a-session-is-compacted-at-the-installations-number`). A round, a ping
+    /// and a fork of one session are given the same, so that none of them compacts what another goes on in.
+    fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<u64, String> {
+        if anew_at_limit {
+            let (_, most) = program.compact_range();
+            return Ok(most);
+        }
+        self.settings.compact_at(program.name(), level)
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -1801,21 +1863,31 @@ impl Inner {
 
     /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
     /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
-    /// flow's other works explain; each that holds.
+    /// flow's other works explain; each that holds. A work whose flow never ends waits for none of them (decision
+    /// a-work-that-never-ends-is-held-to-no-budget): each counts over a life that has no end, and the work's project's
+    /// root card shows what it spent over the last 24 hours instead.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
-        let reasons: Vec<String> = [self.over_budget(round, spent), self.unpriced(round, spent)]
-            .into_iter()
-            .chain(self.past_history(round, spent))
-            .flatten()
-            .collect();
+        if round.flow.flow.never_ends() {
+            return None;
+        }
+        let (spent_past, time_past) = self.past_history(round, spent);
+        let reasons: Vec<String> = [
+            self.over_budget(round, spent),
+            self.unpriced(round, spent),
+            spent_past,
+            time_past,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         // Two reasons are joined in the words beside the flows.
         (!reasons.is_empty()).then(|| reasons.join(&round.flow.waits.paused.between))
     }
 
     /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
     /// started or was last let on after the engine paused it, this round with them, is past the line the flow's other
-    /// works give (principle `judged-by-own-history`): each where it is.
-    fn past_history(&self, round: &Round, spent: &Spent) -> Vec<Option<String>> {
+    /// works give (principle `judged-by-own-history`): what it spent, then the time, each where it is.
+    fn past_history(&self, round: &Round, spent: &Spent) -> (Option<String>, Option<String>) {
         let work = &round.kept;
         let since = stretch(work);
         let ended = |at: decide::Seq| at > since;
@@ -1853,7 +1925,7 @@ impl Inner {
         // default: the words are the project's; a work whose project the settings no longer have says nothing of its
         // history.
         let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
-            return Vec::new();
+            return (None, None);
         };
         let words = &of.beside.cost.work;
         let since_words = match since {
@@ -1883,7 +1955,7 @@ impl Inner {
                 .filter(|line| ms as f64 > line.value)
                 .map(|line| told(&words.time, ms as f64, line, Unit::Minutes)),
         };
-        vec![spent_past, time_past]
+        (spent_past, time_past)
     }
 
     /// Why the work is to wait for the owner, where what some of what it spent since it started, or was last let on
@@ -2009,8 +2081,18 @@ impl Inner {
         // A work that waits is on the version installed, whose flow places its cells.
         let line_of = |cell: &CellId| (flow.cells.iter().find(|c| c.id == *cell)).and_then(|c| c.line.clone());
         let reads_only = flow.lines.get(line).is_some_and(|l| l.reads_only);
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         let made = self
-            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                ping.work,
+                line,
+                ping.session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => failed(fill(&said.no_round, &[("line", line)])),
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
@@ -2056,7 +2138,9 @@ impl Inner {
             permissions: &permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &own_files(&base, "ping"),
-            compact_at: self.settings.compact_at(&on.program, &on.level).map_err(failed)?,
+            compact_at: self
+                .compact_at(using.program.as_ref(), anew_at_limit, &on.level)
+                .map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
@@ -2173,6 +2257,9 @@ struct SessionLine {
     system: String,
     form: String,
     permissions: Permissions,
+    /// The line's session is not compacted, as the version of the flow the work is on says (`anew_at_limit`): the
+    /// program is given the most it takes as where it compacts it ([`Inner::compact_at`]).
+    anew_at_limit: bool,
 }
 
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
@@ -2183,12 +2270,14 @@ enum NoLine {
 
 impl Inner {
     /// The command line of the session of this number of the line in the work, as [`SessionLine`] says: the line of
-    /// each run's cell as `line_of` tells it, of the version the work is on, and whether the line's agents only read.
+    /// each run's cell as `line_of` tells it, of the version the work is on, whether the line's agents only read, and
+    /// whether its session is not compacted.
     #[allow(clippy::too_many_arguments)]
     fn session_line(
         &self,
         line_of: &dyn Fn(&CellId) -> Option<String>,
         reads_only: bool,
+        anew_at_limit: bool,
         work: &Work,
         number: WorkNumber,
         line: &str,
@@ -2230,13 +2319,8 @@ impl Inner {
             on: last.on.clone(),
             system: began(system::Begun::System)?,
             form: began(system::Begun::Form)?,
-            permissions: Permissions::of(
-                reads_only,
-                &of.beside.allowed.may,
-                &worktree,
-                &std::env::temp_dir(),
-                &refused,
-            ),
+            permissions: Permissions::of(reads_only, &of.beside.allowed.may, &worktree, &self.temp, &refused),
+            anew_at_limit,
         })
     }
 
@@ -2267,9 +2351,19 @@ impl Inner {
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
             .ok_or("The version of the flow the work is on does not say whether the line's agents only read.")?;
+        let anew_at_limit = (outline.lines.iter()).any(|l| l.name == line && l.anew_at_limit);
         let of_session = work::sessions::number_at(work, &line, work::sessions::start(work, fork.run, fork.round));
         let made = self
-            .session_line(&line_of, reads_only, work, fork.work, &line, of_session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                fork.work,
+                &line,
+                of_session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
@@ -2288,6 +2382,13 @@ impl Inner {
             )
             .into());
         }
+        // The round's message named the files that hold its results whole, which the fork may read again: each is
+        // written again, from what the work holds, as a result's file is kept for the round it is given to alone.
+        // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
+        // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
+        let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
+        let given_calls = context::given_results(work, fork.run, fork.round);
+        tools::keep_wholes(work, &of.beside.tools, &files, given_calls).await?;
         let using = self.using(Some(&made.on.program))?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
@@ -2585,7 +2686,7 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &at("files"),
-            compact_at: self.settings.compact_at(&made.on.program, &made.on.level)?,
+            compact_at: self.compact_at(using.program.as_ref(), made.anew_at_limit, &made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -3036,7 +3137,10 @@ pub(crate) async fn looks_at_the_end(
         .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
         .map(|h| (h.block.clone(), h.content.clone()))
         .collect();
-    let (tree, head) = (declared.declaration.tree.as_str(), place.reference());
+    let (tree, head) = (
+        declared.declaration.tree.as_str(),
+        branch::read_at(place, branch::follows_main(flow)),
+    );
     for (block, names) in &naming {
         let lines = crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await?;
         (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
@@ -3110,12 +3214,10 @@ async fn look_at_the_expected(
         return Ok(());
     };
     // A first version says something only where a file is changed: a work that never changes one has none.
-    let latest = decide::versions(&kept.records)
-        .get(block)
-        .and_then(|versions| versions.last())
-        .and_then(|v| kept.contents.get(&(block.clone(), v.at)));
+    let latest =
+        decide::latest_version(&kept.records, block, None).and_then(|at| kept.contents.get(&(block.clone(), at)));
     let says_another = match latest {
-        Some(latest) => *latest != looked.text,
+        Some(latest) => **latest != *looked.text,
         None => !looked.explained.is_empty(),
     };
     if says_another {
@@ -3193,11 +3295,13 @@ impl Unit {
 /// The rounds of the run before the one of this number that ran to an end of their own, newest first: those that
 /// failed for another cause than `kind`, or were cut off, passed over.
 fn ended_before(work: &Work, run: RunId, number: usize, kind: Failure) -> Option<(usize, &Back)> {
-    (1..number).rev().find_map(|k| match work.back.get(&(run, k)) {
-        Some(back @ Back::Failed { failure, .. }) if *failure == kind => Some((k, back)),
-        Some(Back::Failed { .. }) | None => None,
-        Some(back) => Some((k, back)),
-    })
+    (1..number)
+        .rev()
+        .find_map(|k| match work.back.get(&(run, k)).map(|back| &**back) {
+            Some(back @ Back::Failed { failure, .. }) if *failure == kind => Some((k, back)),
+            Some(Back::Failed { .. }) | None => None,
+            Some(back) => Some((k, back)),
+        })
 }
 
 /// Whether the round of the run before this one, passing over those that failed otherwise, failed of this kind.
@@ -3213,7 +3317,7 @@ fn let_run(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
         return false;
     };
     let ended = (work.records.returned.iter()).filter(|e| e.run == run).nth(k - 1);
-    let let_on = |at: decide::Seq| decide::lettings_on(&work.records).iter().any(|p| p.at > at);
+    let let_on = |at: decide::Seq| decide::latest_letting_on(&work.records).is_some_and(|p| p.at > at);
     *failure == kind && ended.is_some_and(|ended| let_on(ended.at))
 }
 
@@ -3609,6 +3713,30 @@ impl Begun {
     }
 }
 
+/// What is done with main as a round of the cell begins anew, before its program starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WithMain {
+    /// The work follows main: its directory is moved to the head of main the run is to see, with no merge
+    /// ([`follows`]).
+    Follows,
+    /// The run's first round takes main into the work's branch by a merge ([`catch_up`]).
+    TakesIn,
+    /// Nothing: the round works on the work as it stands.
+    Nothing,
+}
+
+impl WithMain {
+    /// As the cell says: a cell on a line that follows main follows it and never takes it in by a merge, whatever its
+    /// own key says; any other cell that takes main in takes it in.
+    fn of(cell: &flow::CellSpec) -> WithMain {
+        match (cell.follows_main, cell.takes_main) {
+            (true, _) => WithMain::Follows,
+            (false, true) => WithMain::TakesIn,
+            (false, false) => WithMain::Nothing,
+        }
+    }
+}
+
 /// A try of a round that the process of the engine that gave it left as it ended ([`Inner::left`]).
 struct Left {
     /// Its program's stream, read from what the try kept of it.
@@ -3965,11 +4093,11 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)];
+        work.records
+            .extend_pauses([pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
-            .pauses
-            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
+            .extend_pauses([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(8));
     }
 
@@ -3978,7 +4106,8 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)];
+        work.records
+            .extend_pauses([batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3986,8 +4115,7 @@ mod tests {
         );
         // A pause of the engine's for a failure laid over it and let on does.
         work.records
-            .pauses
-            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
+            .extend_pauses([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
     }
 
@@ -4011,10 +4139,11 @@ mod tests {
         let run = RunId(1);
         for (k, back) in backs.iter().enumerate() {
             let at = 10 * k as u64 + 1;
-            work.records.rounds.push(Began { run, at: Seq(at) });
-            work.records.returned.push(Returned {
+            work.records.push_rounds(Began { run, at: Seq(at) });
+            work.records.push_returned(Returned {
                 run,
                 at: Seq(at + 1),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             let back = match back {
@@ -4026,11 +4155,11 @@ mod tests {
                 },
                 None => Back::HandedIn(Vec::new()),
             };
-            work.back.insert((run, k + 1), back);
+            work.back.insert((run, k + 1), back.into());
         }
         // The round the questions are about, under way.
-        work.records.rounds.push(Began { run, at: Seq(1000) });
-        work.records.pauses = pauses;
+        work.records.push_rounds(Began { run, at: Seq(1000) });
+        work.records.extend_pauses(pauses);
         work
     }
 
@@ -4159,16 +4288,19 @@ mod tests {
         );
         let mut work = Work::default();
         for (at, content) in [(5, &whole_long), (9, &whole_short)] {
-            work.contents.insert(("check".into(), Seq(at)), content.clone());
+            work.contents.insert(("check".into(), Seq(at)), content.as_str().into());
         }
-        work.contents.insert(("plan_agent".into(), Seq(6)), long.clone());
+        work.contents
+            .insert(("plan_agent".into(), Seq(6)), long.as_str().into());
         let cell = |id: &str| {
             flow.cells
                 .iter()
                 .find(|c| c.id == id.into())
                 .expect("the cell is in the flow")
         };
-        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools);
+        // Every version of the work, as a round may be given any of them.
+        let every: BTreeSet<(BlockId, Seq)> = work.contents.keys().cloned().collect();
+        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools, &every);
         assert_eq!(
             given.keys().collect::<Vec<_>>(),
             [&("check".into(), Seq(5))],
@@ -4202,13 +4334,13 @@ mod tests {
             .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"))
         {
             assert!(
-                results_given(&flow, &work, other, &beside.tools).0.is_empty(),
+                results_given(&flow, &work, other, &beside.tools, &every).0.is_empty(),
                 "{:?}",
                 other.id
             );
         }
         // The records hold every version as it was written.
-        assert_eq!(work.contents[&("check".into(), Seq(5))], whole_long);
+        assert_eq!(*work.contents[&("check".into(), Seq(5))], *whole_long);
     }
 
     /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.
@@ -4316,22 +4448,23 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = vec![decide::Round {
+        work.records.extend_rounds([decide::Round {
             run: RunId(7),
             at: Seq(2),
-        }];
+        }]);
         work.began_on = vec![work::BeganOn {
             at: Seq(3),
             run: RunId(7),
             round: 1,
             head: Some("abc".to_string()),
-        }];
+        }]
+        .into();
         let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
         assert_eq!(kept, Ok(Some("abc".to_string())), "the work's own entry");
         assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
         // The round after it of the same run, nothing of another run between: it goes on from the same head, which is
         // said, without a start of git on a place no work was started in.
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(7),
             at: Seq(5),
         });
@@ -4364,12 +4497,10 @@ mod tests {
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
-        work.records.rounds = (1..=2)
-            .map(|n| decide::Round {
-                run: RunId(7),
-                at: Seq(n),
-            })
-            .collect();
+        work.records.extend_rounds((1..=2).map(|n| decide::Round {
+            run: RunId(7),
+            at: Seq(n),
+        }));
         let begins = kept_start(&of, &place, (&work, RunId(7), 3), (true, false), &teller);
         let (kept, said) = tokio::join!(begins, says_began_on(&mut told, true));
         assert_eq!(kept, Ok(on_the_branch.clone()));
@@ -4430,6 +4561,27 @@ mod tests {
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // A round begun anew of a cell on a line that follows main has the work's directory moved to main's head, and never
+    // takes main in by a merge, whatever the cell's own key says, since the work has no branch; a cell that does not
+    // follow main takes main in where it says so, as before, and does nothing with main where it does not.
+    #[test]
+    fn a_cell_that_follows_main_never_takes_main_in_and_one_that_does_not_takes_it_in_as_before() {
+        let (flow, _) = engineer();
+        let taking = (flow.cells.iter())
+            .find(|cell| cell.takes_main)
+            .expect("a cell of the engineer's flow takes main in");
+        assert_eq!(WithMain::of(taking), WithMain::TakesIn);
+        let following = flow::CellSpec {
+            follows_main: true,
+            ..taking.clone()
+        };
+        assert_eq!(WithMain::of(&following), WithMain::Follows);
+        let neither = (flow.cells.iter())
+            .find(|cell| !cell.takes_main && !cell.follows_main)
+            .expect("a cell of the engineer's flow does neither");
+        assert_eq!(WithMain::of(neither), WithMain::Nothing);
     }
 
     // A run's first round reads the work's head as it begins, main taken in, which works out the agent's merge of main
@@ -4712,8 +4864,8 @@ mod tests {
         let block = BlockId::from("expected_files");
         for (n, text) in versions.iter().enumerate() {
             let at = Seq(n as u64 + 1);
-            work.contents.insert((block.clone(), at), text.to_string());
-            work.records.written.push(Written {
+            work.contents.insert((block.clone(), at), (*text).into());
+            work.records.push_written(Written {
                 block: block.clone(),
                 by: Outsider::Outside,
                 matters: true,
@@ -4738,7 +4890,8 @@ mod tests {
                     seen: Vec::new(),
                     protected: Default::default(),
                     expected: came.expected.clone(),
-                },
+                }
+                .into(),
             );
         }
         work
@@ -4820,20 +4973,21 @@ mod tests {
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.
     fn ran_once(on: RanOn) -> Work {
         let mut work = Work::default();
-        work.records.started.push(decide::Started {
+        work.records.push_started(decide::Started {
             run: RunId(7),
             cell: "R2".into(),
             at: Seq(1),
             because: Vec::new(),
             basis: Default::default(),
         });
-        work.records.rounds.push(Began {
+        work.records.push_rounds(Began {
             run: RunId(7),
             at: Seq(2),
         });
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RunId(7),
             at: Seq(4),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         work.ran.push(work::Ran {
@@ -5031,7 +5185,8 @@ mod tests {
                         at: work::Time(6_000_000),
                         launch: None,
                     },
-                ],
+                ]
+                .into(),
                 ..ran_once(sonnet())
             }),
             run: RunId(7),
@@ -5062,6 +5217,84 @@ mod tests {
         r#""properties":{"value":{"type":"string","enum":["yes","no"]},"why":{"type":"string"}}},"#,
         r#""questions":{"type":"array","items":{"type":"string"}}}}}}}}"#
     );
+
+    /// A result of `query` too long for a message, which a message gives cut, its whole in a file.
+    fn long_query_result() -> String {
+        format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(2_000))
+    }
+
+    /// A request of the tool `query`.
+    fn query_asked() -> work::Halt {
+        work::Halt::Asked(work::Ask::Tool {
+            name: tools::QUERY.to_string(),
+            input: "{\"sql\": \"SELECT 1\"}".to_string(),
+        })
+    }
+
+    // A round is given the results of the calls its run's rounds are given, and the file of each it is given cut is
+    // written for it alone: of a work each of whose runs was given a result cut, making the latest run's round ready
+    // writes that round's one file, as many after twenty runs as after ten. Fails where the files of every cut result
+    // the work had are written again for each round, or none is written.
+    #[tokio::test]
+    async fn a_round_made_ready_writes_the_files_of_its_own_cut_results_alone() {
+        let (flow, beside) = engineer();
+        for runs in [10, 20] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let files = dir.path().join("files");
+            let mut work = Work::default();
+            for r in 1..=runs {
+                let call = HaltId(r);
+                work.halts.insert(call, query_asked());
+                work.results.insert(call, long_query_result().into());
+                work.given.insert((RunId(r), 1), work::Given::Results(vec![call]));
+            }
+            let needs = context::needs(&flow, &work, RunId(runs), 1, &BTreeSet::new());
+            let given = calls_given(&flow, &beside, &work, &needs, &files)
+                .await
+                .expect("the results are given");
+            assert_eq!(
+                given.keys().copied().collect::<Vec<_>>(),
+                [HaltId(runs)],
+                "after {runs} runs"
+            );
+            let written: Vec<String> = (std::fs::read_dir(&files).expect("the files"))
+                .map(|entry| entry.expect("an entry").file_name().to_string_lossy().to_string())
+                .collect();
+            assert_eq!(written, [format!("{runs}.txt")], "the files written after {runs} runs");
+        }
+    }
+
+    // A fork of an old round is given that round's results again, so the file of each the round was given cut is
+    // written for the fork, from what the work holds, and the file of a call the round was not given is not. Fails
+    // where a fork names a file the sweep took away, or writes the files of the work's other calls.
+    #[tokio::test]
+    async fn a_fork_writes_the_files_of_its_rounds_cut_results() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (mut agents, _repo, mut fork) = forking(&data);
+        // The fork's files are written in a temporary directory of the test's own, not the machine's.
+        let temp = data.join("temp");
+        Arc::get_mut(&mut agents.inner)
+            .expect("the carrier is not shared yet")
+            .temp = temp.clone();
+        let (given, other) = (HaltId(70_701), HaltId(70_702));
+        let mut kept = (*fork.kept).clone();
+        for call in [given, other] {
+            kept.halts.insert(call, query_asked());
+            kept.results.insert(call, long_query_result().into());
+        }
+        kept.given
+            .insert((fork.run, fork.round), work::Given::Results(vec![given]));
+        fork.kept = Arc::new(kept);
+        let files = tools::files_dir(&temp, &git::tag(&Uuid::nil()), fork.work);
+        let file = |call: HaltId| files.join(format!("{}.txt", call.0));
+        agents.inner.fork(&fork).await.expect("the fork is asked");
+        assert_eq!(
+            std::fs::read_to_string(file(given)).expect("the file of the round's cut result"),
+            long_query_result()
+        );
+        assert!(!file(other).exists(), "the file of a call the round was not given");
+    }
 
     // A fork writes its answer in a block of the form its session had that holds a text: one that is a choice, a list, or
     // no block of the form at all is refused before any program runs, naming the blocks that hold a text; a form that
@@ -5935,14 +6168,14 @@ mod tests {
         // from 11, at four thousand seconds, to 12, at nine thousand.
         let mut work = Work::default();
         for (run, at) in [(7, 1), (8, 9)] {
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "R2".into(),
                 at: Seq(at),
                 because: Vec::new(),
                 basis: Default::default(),
             });
-            work.records.rounds.push(Began {
+            work.records.push_rounds(Began {
                 run: RunId(run),
                 at: Seq(at + 1),
             });
@@ -5964,9 +6197,10 @@ mod tests {
         let ended = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.returned.extend([ended(7, 6), ended(8, 12)]);
+        work.records.extend_returned([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
             took: Took {
                 usd_micros,
@@ -6153,6 +6387,7 @@ mod tests {
             lines,
             known_tests: Default::default(),
             account: None,
+            named_items: Default::default(),
         };
         let key = (round.work, round.run, round.number);
         (agents.inner.said.lock().unwrap()).insert(key, Arc::default());
@@ -6534,6 +6769,85 @@ mod tests {
         assert!(said.contains("7.00"), "{said}");
     }
 
+    // A work whose flow never ends waits for nothing of its spend or its time as its round ends: not over its budget,
+    // not for a cost not known, and not for a spend or a time past the lines of its flow's other works, each of which
+    // makes a work of the engineer's flow wait. Seven checks on a carrier with no program run: a few milliseconds.
+    #[test]
+    fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend_or_its_time() {
+        let line = |value: f64| driver::history::Line {
+            value,
+            samples: 3,
+            scope: driver::history::Scope::Works,
+        };
+        let lines = driver::history::Lines {
+            work_spent: Some(line(500_000.0)),
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), Work::default(), lines);
+        let costly = Spent {
+            took: Took {
+                usd_micros: 9_000_000,
+                ..Took::NOTHING
+            },
+            ..Spent::NOTHING
+        };
+        assert!(
+            agents.inner.to_wait(&round, &costly).is_some(),
+            "over its budget and its flow's line"
+        );
+        assert!(
+            agents.inner.to_wait(&round, &Spent::not_known()).is_some(),
+            "a cost not known"
+        );
+        // The same round on a flow none of whose cells ends a work.
+        let mut endless = (*round.flow).clone();
+        endless.flow = decide::Flow::new(vec![decide::Cell::new("keep")], Default::default(), Default::default())
+            .expect("a flow of one cell");
+        assert!(endless.flow.never_ends(), "no cell of it ends a work");
+        let round = Round {
+            flow: Arc::new(endless),
+            ..round
+        };
+        assert_eq!(agents.inner.to_wait(&round, &costly), None);
+        assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
+        // A round of it under way past the line of time its flow's other works give, of a millisecond.
+        let mut kept = Work::default();
+        kept.records.push_started(decide::Started {
+            run: round.run,
+            cell: decide::CellId::from("keep"),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        kept.records.push_rounds(decide::Round {
+            run: round.run,
+            at: Seq(2),
+        });
+        kept.moments.push(work::Moment {
+            from: Seq(1),
+            at: work::Time(1),
+            launch: None,
+        });
+        let long = Round {
+            kept: Arc::new(kept),
+            lines: driver::history::Lines {
+                work_time: Some(line(1.0)),
+                ..Default::default()
+            },
+            ..round
+        };
+        assert_eq!(agents.inner.to_wait(&long, &Spent::NOTHING), None);
+        let engineer = Round {
+            flow: given_round_of(dir.path(), Work::default(), Default::default()).1.flow,
+            ..long
+        };
+        assert!(
+            agents.inner.to_wait(&engineer, &Spent::NOTHING).is_some(),
+            "a round of the engineer's flow past the line of time waits"
+        );
+    }
+
     // What the work spent on forks since the engine last paused it and the owner let it on counts against the line of
     // what the flow's other works spent, as a keep-warm ping's spend does, and what it spent on forks before that does
     // not. One round of $1 against a line of $2.50: alone it is under it; with $3 of forks after the letting-on it is
@@ -6552,7 +6866,8 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)];
+            kept.records
+                .extend_pauses([pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)]);
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),
@@ -6574,11 +6889,11 @@ mod tests {
             };
             agents.inner.past_history(&round, &spent)
         };
-        assert_eq!(past(&[]), [None, None]);
-        assert_eq!(past(&[3]), [None, None], "a fork before the letting-on is not since it");
+        assert_eq!(past(&[]), (None, None));
+        assert_eq!(past(&[3]), (None, None), "a fork before the letting-on is not since it");
         let over = past(&[8]);
-        assert!(over[0].as_deref().is_some_and(|said| said.contains("4.00")), "{over:?}");
-        assert_eq!(over[1], None);
+        assert!(over.0.as_deref().is_some_and(|said| said.contains("4.00")), "{over:?}");
+        assert_eq!(over.1, None);
     }
 
     /// A line of a stream: the program's first, which says it took its message in.
@@ -6617,8 +6932,8 @@ mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started.extend([started(6, 1), started(7, 4)]);
-        work.records.rounds.extend([
+        work.records.extend_started([started(6, 1), started(7, 4)]);
+        work.records.extend_rounds([
             Began {
                 at: Seq(2),
                 run: RunId(6),
@@ -6628,9 +6943,10 @@ mod tests {
                 run: RunId(7),
             },
         ]);
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             at: Seq(3),
             run: RunId(6),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         let spent = Spent {
@@ -6997,12 +7313,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_where(dir.path(), timed(), judged, Ok(()), Arc::new(Broken));
         let past = agents.inner.past_history(&round, &Spent::NOTHING);
-        let said = past[1].as_deref().expect("the time is not known");
+        let said = past.1.as_deref().expect("the time is not known");
         assert!(said.contains("the clock is set before 1970"), "{said}");
         // No line of time judges the work: no time to tell.
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_where(dir.path(), timed(), Default::default(), Ok(()), Arc::new(Broken));
-        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), [None, None]);
+        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), (None, None));
     }
 
     // A stream kept before the start of each call was kept with it says what the calls cost and not their prompts: no

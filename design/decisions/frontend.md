@@ -15,3 +15,11 @@ The page is drawn with a small set of parts of its own, and uses no component li
 A work's page and item window draw its history, cells, card, talk and each run's inputs from its version's outline, going on or ended; the whole flow is given only for a work going on.
 - replaced: Drawing every work on the flow installed was on main; the owner changed it, because a work was then read by a flow it never ran on, a cell added since read as skipped and runs at a cell since taken out drawn in no column (principle the-past-as-it-ran).
 - rejected: an agent proposed drawing a work from its whole flow while its version is installed and from its outline after; the owner rejected it, because the work would then change on the page when another flow was installed (principle owner-keeps-their-place).
+
+### decision a-work-with-nothing-new-to-run-is-idle
+A work at its last cell with nothing new to run is shown as Idle.
+- replaced: Showing it as waiting for the writers of each block its last cell watches, joined by "and", was on main; the owner changed it, because no one owes such a work anything, and the names, joined by "and", read as if every one were needed.
+
+### decision a-page-left-open-across-an-install-reloads-itself
+The page reloads itself once where the page the engine serves loads another code file than the one running, which it checks each time its stream of changes opens.
+- rejected: an agent proposed that the engine keep the old fields of every changed answer for one release; the owner rejected it, because each change of a form would need temporary code, kept and later deleted.

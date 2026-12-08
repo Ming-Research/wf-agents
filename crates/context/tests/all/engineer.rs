@@ -5,6 +5,7 @@
 use crate::support;
 
 use context::Stands;
+use context::message::Span;
 use decide::{BlockId, CellId, Outsider, Pauser, Seq};
 use engine::spoken::{self, NoOne, To};
 use engine::{Came, Effect, Event, Fill, Handed};
@@ -1436,12 +1437,17 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
         let entered = sim.enter(&round, sim.begins(&round));
         // Told by their numbers among the dialogue's versions: the version the research last worked from, and the one
         // point that changed the meaning, none of the points the owner ruled on, nor the research's own answer.
-        let told_new = entered.run.new.get("plan_review").map(|n| (n.last, n.changed.clone()));
+        let told_new = entered.run.new.get("plan_review").map(|n| (n.last, n.changed));
+        let point = sim.number_at("plan_review", new);
         let expected = (
             Some(sim.number_at("plan_review", since)),
-            vec![sim.number_at("plan_review", new)],
+            Some(Span {
+                first: point,
+                to: point,
+                count: 1,
+            }),
         );
-        if told_new != Some(expected.clone()) {
+        if told_new != Some(expected) {
             failures.push(format!(
                 "the context: the research is told plan_review is new as {told_new:?} (last worked from, changed), \
                  where the points the owner ruled on are new to no cell: expected {expected:?}"
@@ -1582,20 +1588,31 @@ fn of_several_answers_in_at_once_the_line_names_the_one_that_changed_the_meaning
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    assert_eq!(entered.run.new["r1_questions"].changed, vec![4]);
+    let one = Span {
+        first: 4,
+        to: 4,
+        count: 1,
+    };
+    assert_eq!(entered.run.new["r1_questions"].changed, Some(one));
 }
 
-// Each answer that changed the meaning is named, in order, the one between them that did not being left out.
+// The answers that changed the meaning are named by the first, the last and how many, the one between them that did
+// not being left out of the count.
 #[test]
-fn each_answer_that_changed_the_meaning_is_named_in_order() {
+fn the_answers_that_changed_the_meaning_are_named_by_the_first_the_last_and_how_many() {
     let entered = entered_for_answers([2, 1, 2]);
-    let line = "\n- `r1_questions`, versions 4, 6 changed their meaning: ";
+    let line = "\n- `r1_questions`, 2 versions changed their meaning, from version 4 to version 6: ";
     assert!(
         entered.text.contains(line),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    assert_eq!(entered.run.new["r1_questions"].changed, vec![4, 6]);
+    let two = Span {
+        first: 4,
+        to: 6,
+        count: 2,
+    };
+    assert_eq!(entered.run.new["r1_questions"].changed, Some(two));
 }
 
 // A group the cell watches is told by its versions among the group's, each place that wrote any of its blocks being
@@ -1637,7 +1654,12 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
         test_support::cut(&entered.text, 2_000)
     );
     let new = &entered.run.new["plan"];
-    assert_eq!((new.last, new.changed.clone()), (Some(1), vec![2]));
+    let one = Span {
+        first: 2,
+        to: 2,
+        count: 1,
+    };
+    assert_eq!((new.last, new.changed), (Some(1), Some(one)));
 }
 
 // The research hands the work to the deep research with what it found and nothing else: a return of it that writes

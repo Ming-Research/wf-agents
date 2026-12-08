@@ -323,7 +323,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     }
     // The plan has a version before the run, which a return may leave unchanged in meaning; the choice has none.
     let at = work.tick();
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: "plan".into(),
         by: Outsider::Outside,
         matters: true,
@@ -335,7 +335,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     if spoken {
         // The owner's words, as the engine writes them as the owner speaks to the cell: a version of its words.
         let at = work.tick();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "write_words".into(),
             by: Outsider::Outside,
             matters: true,
@@ -411,8 +411,8 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
         assert_eq!(finished.writes, writes, "draw {i}: {}", drawn.r);
         for (block, content, ..) in &drawn.writes {
             assert_eq!(
-                work.contents.get(&(block.clone(), finished.at)),
-                Some(content),
+                work.contents.get(&(block.clone(), finished.at)).map(|c| &**c),
+                Some(content.as_str()),
                 "draw {i}: {}",
                 drawn.r
             );

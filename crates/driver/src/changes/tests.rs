@@ -631,6 +631,20 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     assert_eq!(judge(&items, &[gone, again, main_on_1(2)]), Ok(vec![true, true, true]));
     let cancelled = (ItemNumber(2), Asked::Cancel);
     assert_eq!(judge(&items, &[cancelled, main_on_1(4)]), Ok(vec![true, true]));
+    // So is making it so again after any change that can move the main one: a dependency on the item made, a cancel or
+    // a reopen of the item, and a cancel of another item that depends on it.
+    let depends = (ItemNumber(5), Asked::Item(ItemChange::DependsOn(ItemNumber(1))));
+    assert_eq!(judge(&items, &[depends, main_on_1(2)]), Ok(vec![true, true]));
+    let cancels_it = (ItemNumber(1), Asked::Cancel);
+    assert_eq!(judge(&items, &[cancels_it, main_on_1(2)]), Ok(vec![true, true]));
+    let reopened = with(with_mains(), 1, Gone::Ended(End::Cancelled));
+    let reopens_it = (ItemNumber(1), Asked::Reopen);
+    assert_eq!(judge(&reopened, &[reopens_it, main_on_1(2)]), Ok(vec![true, true]));
+    let cancels_another = (ItemNumber(4), Asked::Cancel);
+    assert_eq!(judge(&items, &[cancels_another, main_on_1(2)]), Ok(vec![true, true]));
+    // A change that cannot move it leaves it known: making it so again is still no change.
+    let titled = (ItemNumber(4), Asked::Item(ItemChange::Title("again".into())));
+    assert_eq!(judge(&items, &[titled, main_on_1(2)]), Ok(vec![true, false]));
 }
 
 #[test]
@@ -935,22 +949,24 @@ fn over(ended: &[(u64, End)]) -> Ends {
 // depends on is taken for one that has a parent.
 #[test]
 fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has_ended_any_parent() {
+    // No item is on a flow whose items stand at a root.
+    let none = BTreeSet::new();
     // 2 depends on 1, 3 on 2: 3 stands at the root.
     let items = stand(&[(1, &[]), (2, &[1]), (3, &[2])]);
-    assert_eq!(orphaned(&items, &Ends::new()), BTreeSet::from([ItemNumber(3)]));
+    assert_eq!(orphaned(&items, &Ends::new(), &none), BTreeSet::from([ItemNumber(3)]));
     // 3 cancelled: it stands at the root all the same, with no parent, and 2 is left with no parent that has not ended.
     assert_eq!(
-        orphaned(&items, &over(&[(3, End::Cancelled)])),
+        orphaned(&items, &over(&[(3, End::Cancelled)]), &none),
         BTreeSet::from([ItemNumber(2), ItemNumber(3)])
     );
     // 2 cancelled: 1 has a parent, but not one that has not ended, which an item that has not ended needs.
     assert_eq!(
-        orphaned(&items, &over(&[(2, End::Cancelled)])),
+        orphaned(&items, &over(&[(2, End::Cancelled)]), &none),
         BTreeSet::from([ItemNumber(1), ItemNumber(3)])
     );
     // 1 merged as well: it has ended, so that a parent that has ended is one.
     assert_eq!(
-        orphaned(&items, &over(&[(1, End::Merged), (2, End::Cancelled)])),
+        orphaned(&items, &over(&[(1, End::Merged), (2, End::Cancelled)]), &none),
         BTreeSet::from([ItemNumber(3)])
     );
 }
@@ -959,7 +975,11 @@ fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has
 // Fails where it depends on the type of the numbers.
 #[test]
 fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one() {
-    let items: [(u8, &str, &[u8], bool); 3] = [(1, "p", &[], false), (2, "p", &[1], false), (3, "p", &[], true)];
+    let items: [Node<'_, u8, &str>; 3] = [
+        (1, "p", &[], false, false),
+        (2, "p", &[1], false, false),
+        (3, "p", &[], true, false),
+    ];
     assert_eq!(parentless(&items), BTreeSet::from([2, 3]));
     assert_eq!(parentless::<u8, &str>(&[]), BTreeSet::new());
 }
@@ -970,24 +990,24 @@ fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one()
 #[test]
 fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
     // 1 and 2 are of project "f" and 3 of "w", which depends on both; 2 depends on 1.
-    let items: [(u8, &str, &[u8], bool); 4] = [
-        (1, "f", &[], false),
-        (2, "f", &[1], false),
-        (3, "w", &[1, 2], false),
-        (4, "w", &[3], false),
+    let items: [Node<'_, u8, &str>; 4] = [
+        (1, "f", &[], false, false),
+        (2, "f", &[1], false, false),
+        (3, "w", &[1, 2], false, false),
+        (4, "w", &[3], false, false),
     ];
     // 2 has only 3, of another project, over it: it stands at a root of "f". 1 has 2, of its own. 3 has 4.
     assert_eq!(parentless(&items), BTreeSet::from([2, 4]));
     // The same where every item has ended: one that has ended needs a parent of its own project all the same.
-    let ended: [(u8, &str, &[u8], bool); 4] = [
-        (1, "f", &[], true),
-        (2, "f", &[1], true),
-        (3, "w", &[1, 2], true),
-        (4, "w", &[3], true),
+    let ended: [Node<'_, u8, &str>; 4] = [
+        (1, "f", &[], true, false),
+        (2, "f", &[1], true, false),
+        (3, "w", &[1, 2], true, false),
+        (4, "w", &[3], true, false),
     ];
     assert_eq!(parentless(&ended), BTreeSet::from([2, 4]));
     // Items kept with no project are of one project, as any other.
-    let unnamed: [(u8, Option<&str>, &[u8], bool); 2] = [(1, None, &[], false), (2, None, &[1], false)];
+    let unnamed: [Node<'_, u8, Option<&str>>; 2] = [(1, None, &[], false, false), (2, None, &[1], false, false)];
     assert_eq!(parentless(&unnamed), BTreeSet::from([2]));
 }
 
@@ -996,6 +1016,8 @@ fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
 // an item with a parent in the end is.
 #[test]
 fn only_an_item_left_at_a_root_by_an_act_and_not_before_it_is_new_to_it() {
+    // No item is on a flow whose items stand at a root.
+    let none = BTreeSet::new();
     let before = stand(&[(1, &[]), (2, &[1]), (3, &[1]), (4, &[])]);
     let nothing = Ends::new();
     let orphan = |item: u64, unfinished: bool| Orphan {
@@ -1004,25 +1026,25 @@ fn only_an_item_left_at_a_root_by_an_act_and_not_before_it_is_new_to_it() {
     };
     // 2 and 3 depend on 1; 2 no longer does, and 3 still does: 1 keeps a parent. 2 and 4 stood at a root before.
     let after = stand(&[(1, &[]), (2, &[]), (3, &[1]), (4, &[])]);
-    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), None, None), []);
+    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), &none, None), []);
     // 3 no longer depends on 1 either: 1 is left with none.
     let after = stand(&[(1, &[]), (2, &[]), (3, &[]), (4, &[])]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&after, &nothing), None, None),
+        new_orphans((&before, &nothing), (&after, &nothing), &none, None),
         [orphan(1, true)]
     );
     // 2 and 3 depend on 4 in its place, in the same act: 1 has no parent but 4 has two, and the act is judged by that.
     let after = stand(&[(1, &[]), (2, &[4]), (3, &[4]), (4, &[1])]);
-    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), None, None), []);
+    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), &none, None), []);
     // 2 and 3 cancelled with 1 left as it was: 1 has a parent that has ended, and has not ended itself.
     let cancelled = over(&[(2, End::Cancelled), (3, End::Cancelled)]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&before, &cancelled), None, None),
+        new_orphans((&before, &nothing), (&before, &cancelled), &none, None),
         [orphan(1, true)]
     );
     // 1 cancelled too: it has ended, and a parent that has ended is one.
     let cancelled = over(&[(1, End::Cancelled), (2, End::Cancelled), (3, End::Cancelled)]);
-    assert_eq!(new_orphans((&before, &nothing), (&before, &cancelled), None, None), []);
+    assert_eq!(new_orphans((&before, &nothing), (&before, &cancelled), &none, None), []);
 }
 
 // An act that leaves an item with only parents of other projects leaves it at a root, as one with none: the three items
@@ -1030,6 +1052,8 @@ fn only_an_item_left_at_a_root_by_an_act_and_not_before_it_is_new_to_it() {
 // of another project is a parent to the act, or where an item that stood so before the act is named.
 #[test]
 fn an_act_that_leaves_an_item_with_only_parents_of_other_projects_leaves_it_at_a_root() {
+    // No item is on a flow whose items stand at a root.
+    let none = BTreeSet::new();
     let nothing = Ends::new();
     let orphan = |item: u64| Orphan {
         item: Some(ItemNumber(item)),
@@ -1038,28 +1062,28 @@ fn an_act_that_leaves_an_item_with_only_parents_of_other_projects_leaves_it_at_a
     // 1 of "f" has 2 of "f" over it, and 3 of "w" depends on both.
     let before = stand_in(&[(1, "f", &[]), (2, "f", &[1]), (3, "w", &[1, 2])]);
     assert_eq!(
-        orphaned(&before, &nothing),
+        orphaned(&before, &nothing, &none),
         BTreeSet::from([ItemNumber(2), ItemNumber(3)])
     );
     // 2 no longer depends on 1: 3 does, but it is of another project, so 1 stands at a root of "f".
     let after = stand_in(&[(1, "f", &[]), (2, "f", &[]), (3, "w", &[1, 2])]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&after, &nothing), None, None),
+        new_orphans((&before, &nothing), (&after, &nothing), &none, None),
         [orphan(1)]
     );
     // 2, which stood at a root of "f" already, is not new to the act.
-    assert!(!new_orphans((&before, &nothing), (&after, &nothing), None, None).contains(&orphan(2)));
+    assert!(!new_orphans((&before, &nothing), (&after, &nothing), &none, None).contains(&orphan(2)));
     // 4 of "f" in its place: 1 has a parent of its project again.
     let after = stand_in(&[(1, "f", &[]), (2, "f", &[4]), (3, "w", &[1, 2]), (4, "f", &[1])]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&after, &nothing), None, Some(ItemNumber(4))),
+        new_orphans((&before, &nothing), (&after, &nothing), &none, Some(ItemNumber(4))),
         []
     );
     // The item an act adds under an item of another project has no parent of its own.
     let before = stand_in(&[(1, "f", &[]), (2, "w", &[])]);
     let added = stand_in(&[(1, "f", &[]), (2, "w", &[3]), (3, "f", &[])]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&added, &nothing), None, Some(ItemNumber(3))),
+        new_orphans((&before, &nothing), (&added, &nothing), &none, Some(ItemNumber(3))),
         [Orphan {
             item: None,
             unfinished: true
@@ -1067,11 +1091,13 @@ fn an_act_that_leaves_an_item_with_only_parents_of_other_projects_leaves_it_at_a
     );
 }
 
-// The item an act adds with no parent is said as none, since it has no number yet, and one it adds as a root of the
-// owner's naming is left alone. Fails where the item is given a number it has not, or is refused as a root it was said
-// to be.
+// The item an act adds with no parent is said as none, since it has no number yet, and one it adds on a flow whose
+// items stand at a root is left alone. Fails where the item is given a number it has not, or is refused as a root it
+// stands at rightly.
 #[test]
 fn the_item_an_act_adds_is_named_as_none_and_one_added_as_a_root_is_left_alone() {
+    // No item is on a flow whose items stand at a root.
+    let none = BTreeSet::new();
     let before = stand(&[(1, &[])]);
     let nothing = Ends::new();
     let after = stand(&[(1, &[]), (2, &[])]);
@@ -1080,14 +1106,14 @@ fn the_item_an_act_adds_is_named_as_none_and_one_added_as_a_root_is_left_alone()
         unfinished: true,
     };
     assert_eq!(
-        new_orphans((&before, &nothing), (&after, &nothing), None, Some(ItemNumber(2))),
+        new_orphans((&before, &nothing), (&after, &nothing), &none, Some(ItemNumber(2))),
         [orphan]
     );
     assert_eq!(
         new_orphans(
             (&before, &nothing),
             (&after, &nothing),
-            Some(ItemNumber(2)),
+            &BTreeSet::from([ItemNumber(2)]),
             Some(ItemNumber(2))
         ),
         []
@@ -1095,7 +1121,42 @@ fn the_item_an_act_adds_is_named_as_none_and_one_added_as_a_root_is_left_alone()
     // Added under 1, which then depends on it, it has a parent; 1 stood at a root before, and does still.
     let under = stand(&[(1, &[2]), (2, &[])]);
     assert_eq!(
-        new_orphans((&before, &nothing), (&under, &nothing), None, Some(ItemNumber(2))),
+        new_orphans((&before, &nothing), (&under, &nothing), &none, Some(ItemNumber(2))),
         []
     );
+}
+
+// An item on a flow whose items stand at a root (`root = true`) stands there rightly: it is none of the items at a root
+// with no parent, whatever depends on it, and an act that leaves it with no parent leaves no item at a root. An item
+// beside it on another flow is held to a parent as before. Fails where the item of such a flow is counted, as the
+// deliverable items at the roots were before a flow said where its items stand, or the other is no longer counted.
+#[test]
+fn an_item_on_a_flow_whose_items_stand_at_a_root_is_none_of_the_items_at_a_root_with_no_parent() {
+    // 1 is on such a flow, and 2 and 3 are not; nothing depends on 1 or 3, and 3 depends on 2.
+    let items: [Node<'_, u8, &str>; 3] = [
+        (1, "p", &[], false, true),
+        (2, "p", &[], false, false),
+        (3, "p", &[2], false, false),
+    ];
+    assert_eq!(parentless(&items), BTreeSet::from([3]));
+    // 1 depended on 2 and no longer does: 2 is left with none over it, and 1, which no item depends on, with none
+    // either.
+    let before = stand(&[(1, &[2]), (2, &[]), (3, &[])]);
+    let after = stand(&[(1, &[]), (2, &[]), (3, &[])]);
+    let nothing = Ends::new();
+    let rooted = BTreeSet::from([ItemNumber(1)]);
+    assert_eq!(
+        orphaned(&after, &nothing, &rooted),
+        BTreeSet::from([ItemNumber(2), ItemNumber(3)])
+    );
+    assert_eq!(
+        new_orphans((&before, &nothing), (&after, &nothing), &rooted, None),
+        [Orphan {
+            item: Some(ItemNumber(2)),
+            unfinished: true
+        }]
+    );
+    // 2 on such a flow as well: the act leaves nothing at a root.
+    let rooted = BTreeSet::from([ItemNumber(1), ItemNumber(2)]);
+    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), &rooted, None), []);
 }

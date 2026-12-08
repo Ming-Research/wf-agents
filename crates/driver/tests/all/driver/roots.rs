@@ -1,8 +1,9 @@
 //! An item left at a root of the tree: one that no item of its own project depends on, or, where it has not ended, none
 //! of its project that has not ended depends on. An act, changes asked together or an item added, is refused where it
-//! leaves one that did not stand so before it, whatever flow the item is on, judged by what the whole act leaves; an
-//! item that stood at a root already is left alone. The three changes the architect made on 2026-12-01 that left items
-//! at a root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
+//! leaves one that did not stand so before it, whatever flow the item is on but a flow whose items stand at a root
+//! (`root = true`), judged by what the whole act leaves; an item that stood at a root already is left alone, and an
+//! item of such a flow stands at one rightly. The three changes the architect made on 2026-12-01 that left items at a
+//! root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
 
 use driver::changes::Refused;
 use driver::{Asked, Detour, NewItem, NotMade, Orphan, Placing, Unchangeable};
@@ -31,11 +32,12 @@ fn orphaned(items: &[(ItemNumber, bool)]) -> Failed {
     )
 }
 
-/// An item that stands at a root, which the items to depend on it come to stand under.
+/// An item that stands at a root, on the flow of the tests' homes, whose items stand at one, which the items to depend
+/// on it come to stand under.
 fn leaf(h: &mut H, title: &str) -> ItemNumber {
     h.add(NewItem {
         root: true,
-        ..new_item(title, &[], "deliver")
+        ..new_item(title, &[], support::HOME)
     })
     .0
 }
@@ -164,14 +166,16 @@ fn an_item_that_delivers_is_left_a_parent_like_any_and_one_at_a_root_already_is_
 }
 
 // What is wrong with an act is said at once: a main dependency that goes round and an item left at a root are both named.
+// The item left at a root is on a flow whose items do not stand at one: an item of such a flow stands there rightly.
 #[test]
 fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_refused_for_both() {
     let mut h = H::new();
     let x = leaf(&mut h, "x");
     let (z, _) = h.add(new_item("z", &[], "short"));
     let (y, _) = h.add(new_item("y", &[x, z], "short"));
-    let v = leaf(&mut h, "v");
+    let (v, _) = h.add(new_item("v", &[], "short"));
     let (w, _) = h.add(new_item("w", &[v], "short"));
+    lose_home(&mut h, v);
     let asked = vec![
         (z, Asked::Item(ItemChange::DependsOn(x))),
         (w, Asked::Item(ItemChange::NoLongerDependsOn(v))),
@@ -189,10 +193,10 @@ fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_
     );
 }
 
-// An item is added where it stands: under an item, which then depends on it and says why, or as a root of the owner's
-// naming.
+// An item is added where it stands: under an item, which then depends on it and says why, or as a root, on a flow whose
+// items stand at one.
 #[test]
-fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_flow_that_only_delivers() {
+fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_flow_whose_items_stand_at_one() {
     let mut h = H::new();
     let top = leaf(&mut h, "top");
     let (item, _) = h.add(NewItem {
@@ -206,18 +210,21 @@ fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_
         .find(|kept| kept.head.item == top)
         .expect("the item is there")
         .item
-        .changes
+        .changes()
         .iter()
         .map(|change| change.why.clone())
         .collect();
     assert_eq!(reasons, [Some(driver::ADDED_UNDER.to_string())]);
-    // The root of the owner's naming, on the flow that only delivers, has no item over it.
+    // The root, on a flow whose items stand at one, has no item over it.
     assert_eq!(h.d().main_dependent(top), None);
 }
 
-// An add that says no place, two, or a root of a flow that does work of its own is refused, and nothing changes.
+// An add that says no place, two, or a root of a flow that does not say its items stand at one is refused, and nothing
+// changes: an agent's flow and the flow of a deliverable item alike, which says no such thing. The engine reads it from
+// the flow's key, and names no flow (principle engine-knows-no-cell). Fails where a flow with no agent's cell is still
+// taken for one whose items stand at a root.
 #[test]
-fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_work_is_refused() {
+fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_not_stand_at_one_is_refused() {
     let mut h = H::new();
     let top = leaf(&mut h, "top");
     let attempt = |h: &mut H, new: NewItem| h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
@@ -250,11 +257,45 @@ fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_work_is_refu
         attempt(
             &mut h,
             NewItem {
+                root: true,
+                ..new_item("delivers", &[], "deliver")
+            }
+        ),
+        Failed::NoPlace(Placing::NotARoot("deliver".into()))
+    );
+    assert_eq!(
+        attempt(
+            &mut h,
+            NewItem {
                 under: vec![ItemNumber(99)],
                 ..new_item("nothing there", &[], "short")
             }
         ),
         Failed::NoSuchItem(ItemNumber(99))
+    );
+}
+
+// An item on a flow whose items stand at a root stands there rightly, however it came to: added under another item and
+// then left with none over it, the act that leaves it so is taken. An item of a flow that does not say so, a
+// deliverable item among them, left so is refused. Fails where the parent check counts an item of such a flow as one
+// left at a root, or stops counting an item of another flow.
+#[test]
+fn an_item_on_a_flow_whose_items_stand_at_a_root_is_no_orphan_there_and_one_on_another_flow_is() {
+    let mut h = H::new();
+    let top = leaf(&mut h, "top");
+    let (rooted, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("rooted", &[], support::HOME)
+    });
+    taken(&mut h, vec![(top, Asked::Item(ItemChange::NoLongerDependsOn(rooted)))]);
+    assert!(depends_on(&h, top).is_empty());
+    let (nested, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("nested", &[], "deliver")
+    });
+    assert_eq!(
+        refused(&mut h, vec![(top, Asked::Item(ItemChange::NoLongerDependsOn(nested)))]),
+        orphaned(&[(nested, true)])
     );
 }
 
@@ -343,7 +384,7 @@ fn an_item_added_under_an_item_of_another_project_is_refused_as_it_would_stand_a
     let (home, _) = h.add(NewItem {
         project: "f".to_string(),
         root: true,
-        ..new_item("home of f", &[], "deliver")
+        ..new_item("home of f", &[], support::HOME)
     });
     let (item, _) = h.add(NewItem {
         under: vec![home],
@@ -372,6 +413,72 @@ fn a_dependency_taken_away_that_was_the_last_parent_in_its_project_is_refused_wh
     assert_eq!(h.d().main_dependent(x), Some(p));
 }
 
+/// Adds items x, p and q of project f, p and q each depending on x, with the harness's checks turned off and left off:
+/// a check after each call took about 20 ms on CI, and what the tests below hold is what the changes made after these
+/// adds keep. Gives x, p, and the home of f, which x stands under.
+fn x_under_p_and_q(h: &mut H) -> (ItemNumber, ItemNumber, ItemNumber) {
+    h.checking = false;
+    let x = in_project(h, "f", "x", &[]);
+    let p = in_project(h, "f", "p", &[x]);
+    in_project(h, "f", "q", &[x]);
+    (x, p, h.homes[&x])
+}
+
+// What the driver keeps of when an item was last stopped being depended on, which says since when an item stands at a
+// root on the owner's page, is the latest such change of each project: a change made at a time before one kept, as a
+// clock set back makes it, leaves the later time. The harness holds it, after each act, to a pass over every change of
+// every item. Fails where the latest is taken as the last made.
+#[test]
+fn the_latest_time_a_project_stopped_depending_on_an_item_is_kept_where_a_later_change_has_an_earlier_time() {
+    let mut h = H::new();
+    let (x, p, home) = x_under_p_and_q(&mut h);
+    h.checking = true;
+    taken(&mut h, vec![(home, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
+    // p lets go of x at a time before the home did, as a clock set back gives it.
+    h.clock = first.0 - 10_000;
+    taken(&mut h, vec![(p, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    assert_eq!(
+        h.d().released_since(x, Some("f")),
+        Some(first),
+        "the later time is kept"
+    );
+    assert_eq!(
+        h.d().released_since(x, Some("w")),
+        None,
+        "no item of w stopped depending on x"
+    );
+}
+
+// The driver opened again reads from the items' changes the latest time each project stopped depending on an item, as
+// it kept it, where a later change has an earlier time. The harness's checks stay off: the test above holds the acts
+// to them, and this one holds the opening alone. Fails where the opening misses a change or takes the last made.
+#[test]
+fn the_latest_time_a_project_stopped_depending_on_an_item_is_read_again_from_the_changes_as_the_driver_opens() {
+    let mut h = H::new();
+    let (x, p, home) = x_under_p_and_q(&mut h);
+    taken(&mut h, vec![(home, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
+    h.clock = first.0 - 10_000;
+    taken(&mut h, vec![(p, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
+    h.reopen();
+    assert_eq!(
+        h.d().released_since(x, Some("f")),
+        Some(first),
+        "read again from the changes as the driver opens"
+    );
+    assert_eq!(
+        h.d().released_since(x, Some("w")),
+        None,
+        "no item of w stopped depending on x"
+    );
+    assert_eq!(
+        h.d().released_since(p, Some("f")),
+        None,
+        "no item stopped depending on p"
+    );
+}
+
 // A root of a project the owner named stays one that an item of another project depends on, and is left alone by an act
 // that leaves it as it stood, as every item at a root is.
 #[test]
@@ -381,7 +488,7 @@ fn a_root_of_a_project_is_depended_on_by_an_item_of_another_and_left_alone() {
         .add(NewItem {
             project: "f".to_string(),
             root: true,
-            ..new_item("root of f", &[], "deliver")
+            ..new_item("root of f", &[], support::HOME)
         })
         .0;
     let (other, _) = h.add(NewItem {
@@ -409,7 +516,7 @@ fn an_item_added_under_items_of_two_projects_has_a_parent_where_one_is_of_its_ow
     let (home, _) = h.add(NewItem {
         project: "f".to_string(),
         root: true,
-        ..new_item("home of f", &[], "deliver")
+        ..new_item("home of f", &[], support::HOME)
     });
     let (item, _) = h.add(NewItem {
         under: vec![over, home],

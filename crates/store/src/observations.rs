@@ -12,14 +12,18 @@
 //! The owner reads them on the page. Nothing the engine decides reads them and their tables are only added to, so they
 //! are read, added to and changed through connections of their own beside the engine's turn, as the records of the
 //! copies are. A connection is opened for each call, on a file the store has opened already, so the schema is at its
-//! version; it waits for a lock another connection holds rather than failing.
+//! version; it waits for a lock another connection holds rather than failing. The engine adds and changes observations
+//! on the store's own connection instead ([`crate::Storage::add_observation`],
+//! [`crate::Storage::change_observations`]), so that what it writes joins a scope of the store's that is open, which a
+//! connection of its own would wait for; and the engine's loop reads them there for a view an agent asks for
+//! ([`crate::Storage::observations`]), so that the view sees what such a scope wrote.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use decide::RunId;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use work::{Back, Time};
 
@@ -320,6 +324,53 @@ const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT 
      OR number IN (SELECT observation FROM reported_machine_faults) \
      OR number IN (SELECT observation FROM reported_runner_layers) \
      OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
+
+/// Adds the observation with its tags, unless `latest`, the latest observation said of the same thing, is not handled yet:
+/// not deleted, and not taken in by an item that is not cancelled. Gives its number, or none where `latest` stands.
+fn insert_unless_standing(
+    db: &Connection,
+    new: &NewObservation,
+    at: Time,
+    latest: Option<u64>,
+) -> Result<Option<u64>, Fault> {
+    if let Some(latest) = latest {
+        let handled = match standing_of(db, latest)? {
+            // An observation that was deleted stands no more: it is not waiting for anyone.
+            Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+                Some(item) => !cancelled_items(db)?.contains(&item.0),
+                None => false,
+            },
+            _ => true,
+        };
+        if !handled {
+            return Ok(None);
+        }
+    }
+    db.execute(
+        "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            new.text,
+            new.project,
+            new.reported_by,
+            at.0,
+            new.title,
+            new.engine_work.map(|work| work.0)
+        ],
+    )?;
+    let number = u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
+        table: "observations",
+        message: e.to_string(),
+    })?;
+    let tags: BTreeSet<&String> = new.tags.iter().collect();
+    for tag in tags {
+        db.execute(
+            "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
+            params![number, tag],
+        )?;
+    }
+    Ok(Some(number))
+}
 
 impl Observations {
     /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
@@ -647,21 +698,13 @@ impl Observations {
 
     /// Adds an observation, and gives its number: the next, after every one kept so far.
     pub fn add(&self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
-        Observations::insert(&mut self.connect()?, new, at)
+        crate::alone(&mut self.connect()?, |db| Observations::insert(db, new, at))
     }
 
-    /// [`Observations::add`] on a connection of the caller's: the store's own, through which the engine adds the
-    /// observations it makes.
-    pub(crate) fn insert(db: &mut Connection, new: &NewObservation, at: Time) -> Result<u64, Fault> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let number = Self::insert_in(&tx, new, at)?;
-        tx.commit()?;
-        Ok(number)
-    }
-
-    /// Adds an observation and its tags in the transaction given, which the caller commits. Gives its number.
-    pub(crate) fn insert_in(tx: &rusqlite::Transaction<'_>, new: &NewObservation, at: Time) -> Result<u64, Fault> {
-        tx.execute(
+    /// [`Observations::add`] in a transaction of the caller's: on the store's own connection, through which the engine
+    /// adds the observations it makes, in a scope of the store's where one is open.
+    pub(crate) fn insert(db: &Connection, new: &NewObservation, at: Time) -> Result<u64, Fault> {
+        db.execute(
             "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -673,13 +716,13 @@ impl Observations {
                 new.engine_work.map(|work| work.0)
             ],
         )?;
-        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
+        let number = u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
             table: "observations",
             message: e.to_string(),
         })?;
         let tags: BTreeSet<&String> = new.tags.iter().collect();
         for tag in tags {
-            tx.execute(
+            db.execute(
                 "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
                 params![number, tag],
             )?;
@@ -687,16 +730,15 @@ impl Observations {
         Ok(number)
     }
 
-    /// Adds an observation that says a step became slower, and, in the same transaction, that it was said: the step
-    /// is kept as said once. Gives the observation's number.
+    /// Adds an observation that says a step became slower, and, in the same transaction of the caller's, that it was
+    /// said: the step is kept as said once. Gives the observation's number.
     pub(crate) fn insert_saying(
-        db: &mut Connection,
+        db: &Connection,
         new: &NewObservation,
         at: Time,
         said: &SlowStep,
     ) -> Result<u64, Fault> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
+        db.execute(
             "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -708,39 +750,37 @@ impl Observations {
                 new.engine_work.map(|work| work.0)
             ],
         )?;
-        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
+        let number = u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
             table: "observations",
             message: e.to_string(),
         })?;
         let tags: BTreeSet<&String> = new.tags.iter().collect();
         for tag in tags {
-            tx.execute(
+            db.execute(
                 "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
                 params![number, tag],
             )?;
         }
-        tx.execute(
+        db.execute(
             "INSERT INTO reported_slow_steps (base, command, step, unit, machine, observation)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![said.base, said.command, said.step, said.unit, said.machine, number],
         )?;
-        tx.commit()?;
         Ok(number)
     }
 
     /// Adds an observation that says a machine's load went past the line of its own history, and, in the same
-    /// transaction, that it was said, unless the latest observation kept for this machine and kind is not handled yet: the
-    /// engine says it once while whoever plans the work has not taken it in. Gives the observation's number, or none where
-    /// that one stands.
+    /// transaction of the caller's, that it was said, unless the latest observation kept for this machine and kind is not
+    /// handled yet: the engine says it once while whoever plans the work has not taken it in. Gives the observation's
+    /// number, or none where that one stands.
     pub(crate) fn insert_loading(
-        db: &mut Connection,
+        db: &Connection,
         new: &NewObservation,
         at: Time,
         machine: &str,
         kind: &str,
     ) -> Result<Option<u64>, Fault> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let latest: Option<u64> = tx
+        let latest: Option<u64> = db
             .query_row(
                 "SELECT observation FROM reported_loads WHERE machine = ?1 AND kind = ?2
                  ORDER BY observation DESC LIMIT 1",
@@ -748,58 +788,70 @@ impl Observations {
                 |row| row.get(0),
             )
             .optional()?;
-        if let Some(latest) = latest
-            && !is_handled(&tx, latest)?
-        {
+        let Some(number) = insert_unless_standing(db, new, at, latest)? else {
             return Ok(None);
-        }
-        tx.execute(
-            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                new.text,
-                new.project,
-                new.reported_by,
-                at.0,
-                new.title,
-                new.engine_work.map(|work| work.0)
-            ],
-        )?;
-        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
-            table: "observations",
-            message: e.to_string(),
-        })?;
-        let tags: BTreeSet<&String> = new.tags.iter().collect();
-        for tag in tags {
-            tx.execute(
-                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
-                params![number, tag],
-            )?;
-        }
-        tx.execute(
+        };
+        db.execute(
             "INSERT INTO reported_loads (machine, kind, observation) VALUES (?1, ?2, ?3)",
             params![machine, kind, number],
         )?;
-        tx.commit()?;
         Ok(Some(number))
     }
 
-    /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same transaction,
-    /// that it was said, unless the latest observation kept for this machine, workflow, job and step is not handled
-    /// yet, or is handled and no failure of the step was created after it was handled: `failed_at` is when the newest
-    /// failed job was created, in milliseconds since 1970. The engine says it once while whoever plans the work has not
-    /// taken it in, and again only for a failure after it was: a job that failed while the observation stood, placed
-    /// before it kept the measurement from the machine, is no probe of the fault once it is handled. Gives the
-    /// observation's number, or none where nothing was added.
+    /// Adds an observation that says the work's line looped in its session of this number, and, in the same transaction
+    /// of the caller's, that it was said, unless that session was said already, or the latest observation kept for this
+    /// work and line is not handled yet: the engine says each looped session once, and none while whoever plans the work
+    /// has not taken the last in. Gives the observation's number, or none where it says nothing.
+    pub(crate) fn insert_looping(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        work: WorkNumber,
+        (line, session): (&str, u32),
+    ) -> Result<Option<u64>, Fault> {
+        let said = db
+            .query_row(
+                "SELECT 1 FROM reported_loops WHERE work = ?1 AND line = ?2 AND session = ?3",
+                params![work.0, line, session],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if said.is_some() {
+            return Ok(None);
+        }
+        let latest: Option<u64> = db
+            .query_row(
+                "SELECT observation FROM reported_loops WHERE work = ?1 AND line = ?2
+                 ORDER BY observation DESC LIMIT 1",
+                params![work.0, line],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(number) = insert_unless_standing(db, new, at, latest)? else {
+            return Ok(None);
+        };
+        db.execute(
+            "INSERT INTO reported_loops (work, line, session, observation) VALUES (?1, ?2, ?3, ?4)",
+            params![work.0, line, session, number],
+        )?;
+        Ok(Some(number))
+    }
+
+    /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same
+    /// transaction of the caller's, that it was said, unless the latest observation kept for this machine, workflow,
+    /// job and step is not handled yet, or is handled and no failure of the step was created after it was handled:
+    /// `failed_at` is when the newest failed job was created, in milliseconds since 1970. The engine says it once while
+    /// whoever plans the work has not taken it in, and again only for a failure after it was: a job that failed while
+    /// the observation stood, placed before it kept the measurement from the machine, is no probe of the fault once it
+    /// is handled. Gives the observation's number, or none where nothing was added.
     pub(crate) fn insert_machine_fault(
-        db: &mut Connection,
+        db: &Connection,
         new: &NewObservation,
         at: Time,
         key: &MachineFaultKey,
         failed_at: u64,
     ) -> Result<Option<u64>, Fault> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let latest: Option<(u64, i64)> = tx
+        let latest: Option<(u64, i64)> = db
             .query_row(
                 "SELECT r.observation, o.added_at FROM reported_machine_faults r
                  JOIN observations o ON o.number = r.observation
@@ -810,63 +862,39 @@ impl Observations {
             )
             .optional()?;
         if let Some((latest, added)) = latest {
-            if !is_handled(&tx, latest)? {
+            if !is_handled(db, latest)? {
                 return Ok(None);
             }
             // default: a handled observation was taken in or deleted by a change that has its time; the time it was
             // added stands where it has none.
-            let handled = handled_at(&tx, latest)?.unwrap_or(added);
+            let handled = handled_at(db, latest)?.unwrap_or(added);
             if i64::try_from(failed_at).is_ok_and(|failed| failed <= handled) {
                 return Ok(None);
             }
         }
-        tx.execute(
-            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                new.text,
-                new.project,
-                new.reported_by,
-                at.0,
-                new.title,
-                new.engine_work.map(|work| work.0)
-            ],
-        )?;
-        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
-            table: "observations",
-            message: e.to_string(),
-        })?;
-        let tags: BTreeSet<&String> = new.tags.iter().collect();
-        for tag in tags {
-            tx.execute(
-                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
-                params![number, tag],
-            )?;
-        }
-        tx.execute(
+        let number = Self::insert(db, new, at)?;
+        db.execute(
             "INSERT INTO reported_machine_faults (machine, workflow, job, step, observation)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![key.machine, key.workflow, key.job, key.step, number],
         )?;
-        tx.commit()?;
         Ok(Some(number))
     }
 
-    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction, which
-    /// lists, unless the latest observation kept for this machine is not handled yet, or is handled and every list in
-    /// `layers` is among those it named: the engine says it once while whoever plans the work has not taken it in, and
-    /// again only for a list that observation did not name, so that a list that is never to be read, which is a choice
-    /// of the installation's, is not said again once it was taken in. A list is told by its kind and name, never by the
-    /// words of the observation. Gives the observation's number, or none where nothing was added.
+    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction of
+    /// the caller's, which lists, unless the latest observation kept for this machine is not handled yet, or is handled
+    /// and every list in `layers` is among those it named: the engine says it once while whoever plans the work has not
+    /// taken it in, and again only for a list that observation did not name, so that a list that is never to be read,
+    /// which is a choice of the installation's, is not said again once it was taken in. A list is told by its kind and
+    /// name, never by the words of the observation. Gives the observation's number, or none where nothing was added.
     pub(crate) fn insert_unread_runners(
-        db: &mut Connection,
+        db: &Connection,
         new: &NewObservation,
         at: Time,
         machine: &str,
         layers: &[RunnerLayer],
     ) -> Result<Option<u64>, Fault> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let latest: Option<u64> = tx
+        let latest: Option<u64> = db
             .query_row(
                 "SELECT MAX(observation) FROM reported_runner_layers WHERE machine = ?1",
                 params![machine],
@@ -875,10 +903,10 @@ impl Observations {
             .optional()?
             .flatten();
         if let Some(latest) = latest {
-            if !is_handled(&tx, latest)? {
+            if !is_handled(db, latest)? {
                 return Ok(None);
             }
-            let mut named = tx.prepare("SELECT layer, name FROM reported_runner_layers WHERE observation = ?1")?;
+            let mut named = db.prepare("SELECT layer, name FROM reported_runner_layers WHERE observation = ?1")?;
             let named: BTreeSet<(String, String)> = named
                 .query_map(params![latest], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
@@ -889,37 +917,14 @@ impl Observations {
                 return Ok(None);
             }
         }
-        tx.execute(
-            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                new.text,
-                new.project,
-                new.reported_by,
-                at.0,
-                new.title,
-                new.engine_work.map(|work| work.0)
-            ],
-        )?;
-        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
-            table: "observations",
-            message: e.to_string(),
-        })?;
-        let tags: BTreeSet<&String> = new.tags.iter().collect();
-        for tag in tags {
-            tx.execute(
-                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
-                params![number, tag],
-            )?;
-        }
+        let number = Self::insert(db, new, at)?;
         let layers: BTreeSet<(&str, &String)> = layers.iter().map(|layer| (layer.kind.name(), &layer.name)).collect();
         for (kind, name) in layers {
-            tx.execute(
+            db.execute(
                 "INSERT INTO reported_runner_layers (machine, layer, name, observation) VALUES (?1, ?2, ?3, ?4)",
                 params![machine, kind, name, number],
             )?;
         }
-        tx.commit()?;
         Ok(Some(number))
     }
 
@@ -981,8 +986,17 @@ impl Observations {
         changes: &[(u64, ObservationChange)],
         at: Time,
     ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::alone(&mut self.connect()?, |db| Observations::alter(db, why, changes, at))
+    }
+
+    /// [`Observations::change`] in a transaction of the caller's: on the store's own connection, through which the
+    /// engine changes observations, in a scope of the store's where one is open.
+    pub(crate) fn alter(
+        db: &Connection,
+        why: &str,
+        changes: &[(u64, ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
         let mut standing: BTreeMap<u64, Option<(Standing, Option<String>)>> = BTreeMap::new();
         let mut flags = Vec::new();
         let mut refused = Vec::new();
@@ -990,11 +1004,11 @@ impl Observations {
         for (place, (number, change)) in changes.iter().enumerate() {
             let state = match standing.entry(*number) {
                 Entry::Occupied(state) => state.into_mut(),
-                Entry::Vacant(state) => state.insert(standing_of(&tx, *number)?),
+                Entry::Vacant(state) => state.insert(standing_of(db, *number)?),
             };
             let judged = match state.as_ref() {
                 None => Err(Refusal::NoSuchObservation),
-                Some((standing, project)) => judge(&tx, standing, project.as_deref(), change)?,
+                Some((standing, project)) => judge(db, standing, project.as_deref(), change)?,
             };
             match judged {
                 Ok(alters) => {
@@ -1019,17 +1033,16 @@ impl Observations {
                 table: "observation_changes",
                 message: e.to_string(),
             })?;
-            let n: u64 = tx.query_row(
+            let n: u64 = db.query_row(
                 "SELECT count(*) FROM observation_changes WHERE observation = ?1",
                 [number],
                 |row| row.get(0),
             )?;
-            tx.execute(
+            db.execute(
                 "INSERT INTO observation_changes (observation, n, at, change, why) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![number, n + 1, at.0, what, why],
             )?;
         }
-        tx.commit()?;
         Ok(Ok(flags))
     }
 

@@ -22,6 +22,11 @@ unreadable = "Nothing was run: the request is not `{\"tests\": [...], \"checks\"
 # What it is told where the check could not be run at all, whatever the host: `{why}` what stopped it.
 could_not_check = "The check could not be run: {why}"
 
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. Above the 36 the most of any return asked
+# (`research/requests-per-return-measured.md`).
+requests = 40
+
 [request]
 type = "object"
 properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } }, resolution = { type = "object", additionalProperties = { type = "number" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }

@@ -140,8 +140,8 @@ async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
         input: String::new(),
     };
     work.halts.insert(HaltId(900), Halt::Asked(ask));
-    work.results.insert(HaltId(900), result.to_string());
-    let given = super::given(&sim.flow, &beside(), &work, dir)
+    work.results.insert(HaltId(900), result.to_string().into());
+    let given = super::given(&sim.flow, &beside(), &work, dir, [HaltId(900)])
         .await
         .expect("the results are given");
     given[&HaltId(900)].full.clone()
@@ -264,7 +264,7 @@ async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cu
 }
 
 // A version exactly as long as a message gives a version whole (`given.toml [bound] content_bytes`) is given whole by the
-// tool too, with no cut words: the tool's file says it gives a version "whole as far as a message gives a
+// tool too, with no cut words and no file: the tool's file says it gives a version "whole as far as a message gives a
 // version whole", and the message gives one of these bytes whole (the context test
 // `message::a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_said_to_be_given_whole_by_version`).
 // Fails where the tool counts its heading and fence against the bound, and so cuts a version a message gives whole.
@@ -286,12 +286,9 @@ async fn a_version_as_long_as_a_message_gives_whole_is_given_whole_by_the_tool()
         "{}",
         &given[given.len().saturating_sub(300)..]
     );
-    // The file holds it whole all the same, and the sentence a round is given in its place says its bytes and that file.
-    let held = std::fs::read_to_string(&file).expect("the file is read");
-    assert!(
-        held.ends_with(&format!("{at}\n```")),
-        "the file holds the version whole"
-    );
+    assert!(!file.exists(), "no file holds a version given whole");
+    // The tool keeps no result, so the sentence a round is given in its place where the round's results leave it out
+    // tells it to be asked for again, and names no file.
     let mut work = sim.work.clone();
     work.halts.insert(
         HaltId(900),
@@ -300,15 +297,13 @@ async fn a_version_as_long_as_a_message_gives_whole_is_given_whole_by_the_tool()
             input: String::new(),
         }),
     );
-    work.results.insert(HaltId(900), kept);
-    let given = super::given(&sim.flow, &beside(), &work, dir.path())
+    work.results.insert(HaltId(900), kept.into());
+    let given = super::given(&sim.flow, &beside(), &work, dir.path(), [HaltId(900)])
         .await
         .expect("the results are given");
+    let words = &beside().results;
     assert_eq!(
         given[&HaltId(900)].left_out,
-        flow::agents::fill(
-            &beside().results.left_out,
-            &[("size", &held.len().to_string()), ("file", &file.display().to_string())]
-        )
+        flow::agents::fill(&words.not_given, &[("most", &words.bytes.to_string())])
     );
 }

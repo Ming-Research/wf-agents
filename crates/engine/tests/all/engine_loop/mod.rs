@@ -4,10 +4,13 @@
 //! the module of what it tests.
 
 mod abandoning;
+mod architect;
+mod bounded;
 mod calls;
 mod cancelling;
 mod changing_nothing;
 mod ending;
+mod engine_asks;
 mod events;
 mod failing;
 mod failing_kinds;
@@ -16,6 +19,7 @@ mod given;
 mod held;
 mod held_two;
 mod limits;
+mod made_again;
 mod marking;
 mod merge_landed;
 mod merge_landed_orders;
@@ -65,7 +69,9 @@ fn judged_source() -> Source {
         calls = 3
     "#;
     let waits = flow::waits_file();
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
         ("lines/main.toml", ""),
         ("lines/other.toml", ""),

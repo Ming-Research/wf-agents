@@ -311,7 +311,7 @@ async fn a_follow_a_word_in_the_talk_a_mark_a_clear_and_an_unfollow_are_kept_wit
     let sessions: Vec<String> = (kept_makers(&path).into_iter())
         .filter_map(|by| match by {
             Actor::Session(name) => Some(name),
-            Actor::Owner => None,
+            Actor::Owner | Actor::Architect { .. } => None,
         })
         .collect();
     assert_eq!(sessions, ["s_follow", "s_talk", "s_mark", "s_clear", "s_unfollow"]);

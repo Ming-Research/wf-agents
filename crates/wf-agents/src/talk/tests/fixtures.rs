@@ -1,12 +1,25 @@
 //! What the tests of several commands build alike: items, works and the texts a line holds.
 
+use web::record::{RecordChange, RecordEarlier, RecordPart};
 use web::talks::Side;
 use web::works::{
-    FirstItem, Halt, Item, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
+    FirstItem, Halt, Item, ItemChange, ItemChanged, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
     Spent, State, Step, Summary, Waited, WorkPage,
 };
 
 use super::items::{Listing, list};
+
+/// The item of the trial flow of this number as it was added, at level 1, depending on these, by someone not kept.
+pub(super) fn first_of(number: u64, depends_on: &[u64]) -> FirstItem {
+    FirstItem {
+        title: format!("item {number}"),
+        level: Some("1".to_string()),
+        depends_on: depends_on.to_vec(),
+        tags: Vec::new(),
+        continues: None,
+        by: None,
+    }
+}
 
 /// An item of the trial flow, merged where `merged`, depending on these, carrying these tags.
 pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str]) -> Item {
@@ -22,22 +35,12 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
         continues: None,
         account: None,
         holds_before_merge: false,
-        history: ItemHistory {
-            first: FirstItem {
-                title: format!("item {number}"),
-                level: Some("1".to_string()),
-                depends_on: depends_on.to_vec(),
-                tags: Vec::new(),
-                continues: None,
-                by: None,
-            },
-            changes: Vec::new(),
-        },
         work: Summary {
             number,
             item: number,
             flow: "trial".to_string(),
             delivers: false,
+            root: false,
             added: 0,
             paused: None,
             paused_by: None,
@@ -60,6 +63,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             last: None,
             from: None,
             bar: String::new(),
+            bar_span: None,
             sent_back: 0,
             waits: Vec::new(),
             ahead: 0,
@@ -70,11 +74,14 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             pull: None,
             changed: None,
             look_failed: None,
+            lately: None,
             unreadable: false,
             followed: false,
             news: Vec::new(),
             unread_messages: Vec::new(),
             seen: 0,
+            talked: 0,
+            did_changed: None,
         },
     }
 }
@@ -103,15 +110,6 @@ pub(super) fn paused_for(why: Option<&str>) -> Now {
 /// first `open` of them not answered.
 pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open: u64) -> WorkPage {
     let item = item(1, false, &[], &[]);
-    let mut history = item.history;
-    history.changes = (1..=changes)
-        .map(|n| web::works::ItemChange {
-            time: n * 10,
-            why: None,
-            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
-            what: ItemChanged::Tagged { tag: format!("t{n}") },
-        })
-        .collect();
     let mut steps: Vec<Step> = (1..=runs)
         .map(|n| {
             Step::Run(Run {
@@ -150,6 +148,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 at: n,
                 why: None,
                 actor: None,
+                wrote: None,
             }),
             remark: None,
             skipped: None,
@@ -161,7 +160,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         level: item.level,
         project: item.project,
         tags: Vec::new(),
-        history,
+        record: 1 + changes,
         dependencies: web::works::Dependencies {
             on: Vec::new(),
             by: Vec::new(),
@@ -172,6 +171,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
             lines: Vec::new(),
             groups: Vec::new(),
             card: Vec::new(),
+            page: Default::default(),
         },
         flow: Some(web::view::Flow {
             name: "trial".to_string(),
@@ -192,6 +192,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         cells: Vec::new(),
         blocks: Vec::new(),
         steps,
+        earlier: None,
         questions,
         speaking: Vec::new(),
     }
@@ -303,4 +304,52 @@ pub(super) fn listed_doing(now: Now) -> String {
     let mut one = item(1, false, &[], &[]);
     one.work.now = now;
     list(&items(vec![one]), &Listing::default(), 0)
+}
+
+/// The changes made to the item of a work [`work`] makes: `changes` of them, the n-th tagging it `tn` at the time
+/// n * 10, every second by the session architect, the others by someone not kept.
+fn changes_made(changes: u64) -> Vec<ItemChange> {
+    (1..=changes)
+        .map(|n| ItemChange {
+            time: n * 10,
+            why: None,
+            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
+            what: ItemChanged::Tagged { tag: format!("t{n}") },
+        })
+        .collect()
+}
+
+/// A page of the record of the item of a work [`work`] makes with `changes` changes, with these steps a person did to
+/// the work, as the engine gives it: its latest `most` entries, its adding at the time 0 among them, and how many come
+/// before them.
+pub(super) fn record(changes: u64, steps: &[Step], most: usize) -> RecordPart {
+    let changes = changes_made(changes);
+    // Each entry by its time, then by what it is: the adding, a change or a step, by its place among those.
+    let mut entries: Vec<(u64, u8, usize)> = vec![(0, 0, 0)];
+    entries.extend((changes.iter().enumerate()).map(|(i, change)| (change.time, 1, i)));
+    entries.extend((steps.iter().enumerate()).map(|(i, step)| (step.time(), 2, i)));
+    entries.sort_unstable();
+    let from = entries.len().saturating_sub(most);
+    let mut part = RecordPart {
+        first: first_of(1, &[]),
+        added: None,
+        changes: Vec::new(),
+        steps: Vec::new(),
+        entries: entries.len() as u64,
+        earlier: (from > 0).then(|| RecordEarlier {
+            before: entries[from].0,
+            entries: from as u64,
+        }),
+    };
+    for (time, kind, i) in &entries[from..] {
+        match kind {
+            0 => part.added = Some(*time),
+            1 => part.changes.push(RecordChange {
+                number: *i as u64 + 1,
+                change: changes[*i].clone(),
+            }),
+            _ => part.steps.push(steps[*i].clone()),
+        }
+    }
+    part
 }

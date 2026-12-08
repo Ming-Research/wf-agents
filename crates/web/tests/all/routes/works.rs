@@ -2,8 +2,9 @@
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use store::Store;
 
-use crate::routes::{START, get_json, greeted, pass, post, refused, running};
+use crate::routes::{START, get_json, greeted, pass, post, refused, running, running_scripted, trial_script};
 
 const WHY: &str = "The cell's run had 2 returns sent back, its limit.";
 
@@ -30,7 +31,7 @@ fn outlined(id: &str, title: &str, line: &str, watches: &[&str]) -> Value {
         .collect();
     json!({
         "id": id, "title": title, "line": line, "agent": true, "given": given, "watches": watched, "reads": [],
-        "words": null,
+        "words": null, "questions": null,
     })
 }
 
@@ -86,6 +87,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "item": 2,
                 "flow": "trial",
                 "delivers": false,
+                "root": false,
                 "added": START,
                 "paused": null,
                 "pausedBy": null,
@@ -125,6 +127,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "news": [],
                 "unreadMessages": [],
                 "seen": seen,
+                // No one has said anything in the item's talk.
+                "talked": 0,
                 // Its rounds run at its item's level, and the plan's line raises it no higher.
                 "level": "2",
                 "cellLevel": "2",
@@ -138,10 +142,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "title": "Greet the user",
             "level": "2",
             "tags": [],
-            "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
-                "changes": [],
-            },
+            // Its item's record: its adding, and the add's pause and request, then its letting on.
+            "record": 4,
             // It depends on no item, and its home, #1, which is the only item that depends on it, has it for its main one.
             "dependencies": { "on": [], "by": [{ "item": 1, "main": true }] },
             "project": "trial",
@@ -156,6 +158,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     {
                         "id": "merge", "title": "Merge", "line": null, "agent": false, "given": [],
                         "watches": [{ "name": "code", "blocks": ["code"], "do": null }], "reads": [], "words": null,
+                        "questions": null,
                     },
                 ],
                 "lines": [{ "name": "engineer", "cells": ["plan", "build"] }, { "name": "reviewer", "cells": ["review"] }],
@@ -185,6 +188,10 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "blocks": [
                 {
                     "name": "dependencies",
+                    "count": 1,
+                    // Its one version holds something, and the outside wrote it, no cell.
+                    "held": 1,
+                    "writer": null,
                     "versions": [{
                         "at": 2,
                         "number": 1,
@@ -204,6 +211,10 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
                 {
                     "name": "request",
+                    "count": 1,
+                    // Its one version holds something, and the owner wrote it, no cell.
+                    "held": 1,
+                    "writer": null,
                     "versions": [{
                         "at": 3,
                         "number": 1,
@@ -223,20 +234,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
             ],
             "steps": [
-                // What the add wrote for the owner is kept as the owner's, and what the outside's block holds is no person's.
+                // What the add wrote for the owner is a step, kept as the owner's; what it wrote of the outside's block,
+                // the dependencies at place 2, is a version of that block and no step.
                 { "kind": "paused", "at": 1, "time": START, "by": "owner", "why": null, "actor": "Owner" },
-                {
-                    "kind": "wrote",
-                    "at": 2,
-                    "time": START,
-                    "block": "dependencies",
-                    "by": { "kind": "outside" },
-                    "changed": true,
-                    "value": "merged",
-                    "chars": 42,
-                    "actor": null,
-                    "why": null,
-                },
                 {
                     "kind": "wrote",
                     "at": 3,
@@ -249,7 +249,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "actor": "Owner",
                     "why": null,
                 },
-                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner" },
+                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner", "why": null },
                 {
                     "kind": "run",
                     "run": 1,
@@ -269,6 +269,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "spent": spent(3),
                 },
             ],
+            // The whole history is given: nothing comes before it.
+            "earlier": null,
             // No question of the work's own is asked.
             "questions": [],
             // No cell of the trial flow has words of its own.
@@ -285,6 +287,180 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
             ],
         })
+    );
+}
+
+// A part of a work's history is read by its own route: the latest, or the steps before a place, with what comes
+// before them, and the same steps as the work's page gives where the work is short, with the versions they name as the
+// page gives them; a request it cannot read, or of a work there is none of, is refused. Fails where the route gives
+// other steps or versions than the page, or a step after the place.
+#[tokio::test(start_paused = true)]
+async fn a_part_of_a_works_history_is_read_by_its_own_route() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let latest = get_json(router, "/api/v1/works/2/steps").await;
+    assert_eq!(latest["steps"], page["steps"]);
+    assert_eq!(latest["earlier"], Value::Null);
+    // The part holds the versions its steps name, each as the page gives it, its blocks counted as the page counts them.
+    let blocks = latest["blocks"].as_array().expect("the part's blocks");
+    assert!(!blocks.is_empty(), "the run started from a request");
+    for block in blocks {
+        let whole = (page["blocks"].as_array().unwrap().iter())
+            .find(|whole| whole["name"] == block["name"])
+            .expect("the page gives the block");
+        for key in ["count", "held", "writer"] {
+            assert_eq!(block[key], whole[key], "{key} of {}", block["name"]);
+        }
+        for version in block["versions"].as_array().unwrap() {
+            assert!(whole["versions"].as_array().unwrap().contains(version), "{version}");
+        }
+    }
+    let places = |part: &Value| -> Vec<u64> {
+        (part["steps"].as_array().unwrap().iter())
+            .map(|step| step["at"].as_u64().unwrap())
+            .collect()
+    };
+    let before = get_json(router, "/api/v1/works/2/steps?before=4").await;
+    assert_eq!(places(&before), [1, 3]);
+    assert_eq!(before["earlier"], Value::Null);
+    assert_eq!(
+        refused(router, "/api/v1/works/2/steps?after=4").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(refused(router, "/api/v1/works/9/steps").await.0, StatusCode::NOT_FOUND);
+}
+
+// One run is read whole by its own route, whatever its age: the run as the work's page gives it, with the sessions it
+// began and the versions it wrote. The greeted plan's first round is flagged by the service's safety check, and the
+// round is tried again in a new session of its line, which the run began; its next three rounds hand in nothing, and
+// at its limit of returns it has written nothing. Let go on, it hands in the plan and finishes, and its version of the
+// plan is among what it wrote. A run the work has not, or a work there is none of, is refused. Fails where the route
+// gives the run otherwise than the page does, or leaves out a session it began or what it wrote.
+#[tokio::test(start_paused = true)]
+async fn a_run_is_read_whole_by_its_own_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
+    let first = rounds.iter_mut().find(|r| r.cell == "plan" && r.round == 1).unwrap();
+    first.fails = Some("The service's safety check flagged the round.".to_string());
+    first.failure = Some(decide::run::Failure::Flagged);
+    // The round after the flagged one hands in nothing, as the three before the limit do.
+    let mut fourth = rounds
+        .iter()
+        .find(|r| r.cell == "plan" && r.round == 3)
+        .unwrap()
+        .clone();
+    fourth.round = 4;
+    rounds.push(fourth);
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    greeted(router).await;
+    // The flagged round, and the three that hand in nothing, a second and a half each.
+    pass(3000).await;
+    let run_of = |page: &Value| {
+        let mut run = (page["steps"].as_array().unwrap().iter())
+            .find(|step| step["kind"] == json!("run") && step["run"] == json!(1))
+            .unwrap()
+            .clone();
+        run.as_object_mut().unwrap().remove("kind");
+        run
+    };
+    let page = get_json(router, "/api/v1/works/2").await;
+    let sessions: Vec<Value> = (page["steps"].as_array().unwrap().iter())
+        .filter(|step| step["kind"] == json!("session"))
+        .cloned()
+        .collect();
+    assert_eq!(sessions.len(), 1, "{page}");
+    assert_eq!(sessions[0]["line"], json!("engineer"));
+    assert_eq!(sessions[0]["why"], json!({ "kind": "flagged" }));
+    let read = get_json(router, "/api/v1/works/2/runs/1").await;
+    assert_eq!(
+        read,
+        json!({ "run": run_of(&page), "sessions": sessions, "blocks": [] })
+    );
+    // The owner lets the plan go on past its limit, and its next round hands in the plan.
+    let halt = page["summary"]["now"]["on"][0]["halt"].clone();
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "goOn", "halt": halt }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(2000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let read = get_json(router, "/api/v1/works/2/runs/1").await;
+    assert_eq!(read["run"], run_of(&page));
+    assert_eq!(read["run"]["end"]["kind"], json!("finished"), "{read}");
+    let written: Vec<(&Value, Vec<&Value>)> = (read["blocks"].as_array().unwrap().iter())
+        .map(|block| {
+            let numbers = block["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| &v["number"])
+                .collect();
+            (&block["name"], numbers)
+        })
+        .collect();
+    assert_eq!(written, [(&json!("plan"), vec![&json!(1)])]);
+    assert_eq!(refused(router, "/api/v1/works/2/runs/9").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(refused(router, "/api/v1/works/9/runs/1").await.0, StatusCode::NOT_FOUND);
+}
+
+// A block's versions are read a page at a time by a route of their own: the versions that hold something, as the work's
+// page gives them where the block is short, none before the first, and a page of one; a request that cannot be read, a
+// page larger than a page holds, a block the work does not have, or a work there is none of, is refused, and so is a page
+// of a cell's words of a block that is no cell's words (the acts' test reads a cell's words). Fails where the route
+// gives other versions than the page, takes a page past its bound, or reads a block the work does not have as empty.
+#[tokio::test(start_paused = true)]
+async fn a_blocks_versions_are_read_a_page_at_a_time_by_their_own_route() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let request = (page["blocks"].as_array().unwrap().iter())
+        .find(|block| block["name"] == json!("request"))
+        .expect("the request is a block of the page");
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions").await,
+        json!({ "versions": request["versions"], "earlier": 0 })
+    );
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions?before=2&count=1").await,
+        json!({ "versions": request["versions"], "earlier": 0 })
+    );
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions?before=1").await,
+        json!({ "versions": [], "earlier": 0 })
+    );
+    for (path, status) in [
+        (
+            "/api/v1/works/2/blocks/request/versions?count=11",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/v1/works/2/blocks/request/versions?after=1",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("/api/v1/works/2/words/request?count=101", StatusCode::BAD_REQUEST),
+        ("/api/v1/works/2/words/request?after=1", StatusCode::BAD_REQUEST),
+        ("/api/v1/works/2/blocks/nothing/versions", StatusCode::NOT_FOUND),
+        ("/api/v1/works/2/words/request", StatusCode::NOT_FOUND),
+        ("/api/v1/works/9/words/request", StatusCode::NOT_FOUND),
+        ("/api/v1/works/9/blocks/request/versions", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(refused(router, path).await.0, status, "{path}");
+    }
+    assert_eq!(
+        refused(router, "/api/v1/works/2/blocks/nothing/versions").await.1,
+        "W2 has no block nothing."
+    );
+    assert_eq!(
+        refused(router, "/api/v1/works/2/words/request").await.1,
+        "No cell of W2 has words named request."
     );
 }
 

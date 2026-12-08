@@ -4,11 +4,15 @@
 //! cell the engine asks in (34); and what the item's card shows. A cell's file names nothing of the forms written before
 //! this one.
 
+use std::num::NonZeroU32;
+
 use decide::{BlockId, CellId};
 use flow::FaultKind::*;
-use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
+use flow::{
+    CardEntry, CardPart, CardSection, CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched,
+};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
 /// What the planning cell of the small flow watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
@@ -51,7 +55,7 @@ fn plan_takes(takes: &str) -> Source {
 }
 
 /// What the engine has for the small flow, and besides the sources of the owner's answers and words.
-fn has_all() -> Has {
+pub(super) fn has_all() -> Has {
     let mut has = has();
     for source in ["answer", "words"] {
         has.sources.insert(source.to_string());
@@ -60,23 +64,25 @@ fn has_all() -> Has {
 }
 
 /// The definition compiled against [`has_all`].
-fn compiled_all(source: &Source) -> Compiled {
+pub(super) fn compiled_all(source: &Source) -> Compiled {
     flow::compile(source, &has_all())
         .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
-/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
-/// its answering cell watching its own of both, which it writes.
-fn answer_asks() -> Source {
+/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it,
+/// each a record of entries that turns to the cells it runs as the repository's are, and its answering cell watching
+/// its own of both, which it writes.
+pub(super) fn answer_asks() -> Source {
     let source = set(
         valid(),
         "../data/of_a_cell/questions.toml",
-        "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\nwhat = \"What {cell} asks the owner.\"\n",
+        "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\
+         what = \"What {cell} asks the owner.\"\n",
     );
     let source = set(
         source,
         "../data/of_a_cell/words.toml",
-        "name = \"{cell}_words\"\nfrom = \"words\"\nshown = true\n",
+        "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n",
     );
     let takes = "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]";
     let source = edit(source, "cells/answer.toml", ANSWER_TAKES, takes);
@@ -677,7 +683,10 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
     );
     assert_eq!(
         compiled(&source).card,
-        [BlockId::from("request"), BlockId::from("plan")]
+        [
+            CardEntry::Datum(BlockId::from("request")),
+            CardEntry::Datum(BlockId::from("plan"))
+        ]
     );
     let unknown = edit(
         valid(),
@@ -700,6 +709,119 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
         name: "request".to_string(),
     };
     assert_eq!(faults(&twice), [at(FLOW_FILE, "card[2]", what)]);
+}
+
+// Beside data, the card names the parts the page shows of every work, each by its mark and a word, in the order it
+// names them; a marked name that is none of those parts is refused with a fault of its own, as are the parts the page
+// shows no more, and a part's word without its mark is read as a datum. Fails where a part is refused, its place in
+// the order is lost, an unknown or retired part compiles or is refused as no datum, or an unmarked word is taken for a
+// part.
+#[test]
+fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
+    let card = |names: &str| {
+        let to = format!("data = [\"request\", \"main\"]\ncard = [{names}]");
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", &to)
+    };
+    assert_eq!(
+        compiled(&card("\"@did\", \"request\", \"@talk\"")).card,
+        [
+            CardEntry::Part(CardPart::Did),
+            CardEntry::Datum(BlockId::from("request")),
+            CardEntry::Part(CardPart::Talk)
+        ]
+    );
+    for retired in CardPart::RETIRED {
+        let what = NoSuchCardPart {
+            name: retired.to_string(),
+        };
+        assert_eq!(
+            faults(&card(&format!("\"request\", \"{retired}\""))),
+            [at(FLOW_FILE, "card[1]", what)]
+        );
+    }
+    let what = NoSuchCardPart {
+        name: "@later".to_string(),
+    };
+    assert_eq!(
+        faults(&card("\"request\", \"@later\"")),
+        [at(FLOW_FILE, "card[1]", what)]
+    );
+    let what = NoSuchBlock {
+        block: "talk".to_string(),
+    };
+    assert_eq!(faults(&card("\"talk\"")), [at(FLOW_FILE, "card[0]", what)]);
+}
+
+// The card may name a section: a table of a title, as the page shows it, the data drawn under it, the first the one it
+// shows and each later one inside it, and whether it starts folded. It compiles in its place among the names, its data
+// in order. A section with no title, or no data, is refused; so is a part in a section, which is no datum; a datum not
+// of the flow; and a datum the card names twice, in a section or beside it. Fails where a section loses its place,
+// title, data or fold, or one the page could not draw compiles.
+#[test]
+fn the_item_s_card_names_sections_each_a_title_and_the_data_drawn_under_it() {
+    let card = |entries: &str| {
+        let to = format!("data = [\"request\", \"main\"]\ncard = [{entries}]");
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", &to)
+    };
+    let section = |title: &str, data: &[&str], folded: bool| {
+        CardEntry::Section(CardSection {
+            title: title.to_string(),
+            data: data.iter().map(|d| BlockId::from(*d)).collect(),
+            folded,
+        })
+    };
+    assert_eq!(
+        compiled(&card(
+            "\"@talk\", { title = \"The plan\", data = [\"plan\", \"request\"] }, { title = \"Notes\", data = [\"design\"], folded = true }"
+        ))
+        .card,
+        [
+            CardEntry::Part(CardPart::Talk),
+            section("The plan", &["plan", "request"], false),
+            section("Notes", &["design"], true),
+        ]
+    );
+    let refused = |entries: &str| faults(&card(entries));
+    assert_eq!(
+        refused("{ title = \" \", data = [\"plan\"] }"),
+        [at(FLOW_FILE, "card[0].title", SectionUntitled)]
+    );
+    let what = EmptySection {
+        title: "The plan".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [] }"),
+        [at(FLOW_FILE, "card[0].data", what)]
+    );
+    let what = PartInSection {
+        name: "@talk".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"plan\", \"@talk\"] }"),
+        [at(FLOW_FILE, "card[0].data[1]", what)]
+    );
+    let what = NoSuchBlock {
+        block: "nowhere".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"nowhere\"] }"),
+        [at(FLOW_FILE, "card[0].data[0]", what)]
+    );
+    let what = Twice {
+        name: "plan".to_string(),
+    };
+    assert_eq!(
+        refused("\"plan\", { title = \"The plan\", data = [\"request\", \"plan\"] }"),
+        [at(FLOW_FILE, "card[1].data[1]", what)]
+    );
+    // Two sections of one title could not be told apart on the page.
+    let what = Twice {
+        name: "The plan".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"plan\"] }, { title = \"The plan\", data = [\"request\"] }"),
+        [at(FLOW_FILE, "card[1].title", what)]
+    );
 }
 
 // A datum each cell has its own of is named by what its file writes, which holds `{cell}`: a file that writes no name,
@@ -781,5 +903,103 @@ fn the_engine_asks_in_no_cell_of_the_engine_and_none_of_a_line_that_only_reads()
     assert_eq!(
         faults_with(&reading, &has_all()),
         [at(FLOW_FILE, "engine_asks_in", what)]
+    );
+}
+
+/// The answering cell of [`answer_asks`] given its questions and its words, and the comments and the plan it watches,
+/// in these kinds as written, in place of those it is given them in.
+fn answer_given(questions: &str, words: &str, comments: &str, plan: &str) -> Source {
+    let kinds = "comments = \"last_and_latest\"\nplan = \"last_and_latest\"\n\
+                 answer_questions = \"all\"\nanswer_words = \"all\"";
+    let given = format!("comments = {comments}\nplan = {plan}\nanswer_questions = {questions}\nanswer_words = {words}");
+    edit(answer_asks(), "cells/answer.toml", kinds, &given)
+}
+
+// A record of entries, as a cell's words and its questions, may be given as its latest entries, so many as its cell's
+// file says, and a cell's questions as those that stand open and those answered since the cell last worked from them
+// (design document `data-and-context`, 17).
+#[test]
+fn a_record_of_entries_is_taken_as_its_latest_entries_and_a_cells_questions_as_those_open_and_newly_answered() {
+    let latest = "\"last_and_latest\"";
+    let source = answer_given("\"open_and_newly_answered\"", "{ latest_entries = 20 }", latest, latest);
+    let taken = given(cell(&compiled_all(&source), "answer"));
+    let twenty = InputKind::LatestEntries(NonZeroU32::new(20).expect("twenty is not zero"));
+    assert!(taken.contains(&("answer_words".to_string(), twenty)), "{taken:?}");
+    let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
+    assert!(taken.contains(&open), "{taken:?}");
+    // A cell's questions are a record of entries as well.
+    let questions = answer_given("{ latest_entries = 5 }", "\"all\"", latest, latest);
+    let taken = given(cell(&compiled_all(&questions), "answer"));
+    let five = InputKind::LatestEntries(NonZeroU32::new(5).expect("five is not zero"));
+    assert!(taken.contains(&("answer_questions".to_string(), five)), "{taken:?}");
+}
+
+// The latest entries of what is no record of entries, and the open and newly answered questions of what is no cell's
+// questions, its words among them, are refused, each where its kind is written; a count of none cannot be read.
+#[test]
+fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no_questions_are_refused() {
+    let open = "\"open_and_newly_answered\"";
+    let source = answer_given("\"all\"", open, "{ latest_entries = 3 }", open);
+    let file = "cells/answer.toml";
+    let no_questions = |block: &str| NotQuestions {
+        block: block.to_string(),
+    };
+    let no_record = |block: &str| NotARecord {
+        block: block.to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [
+            at(file, "kinds.answer_words", no_questions("answer_words")),
+            at(file, "kinds.comments", no_record("comments")),
+            at(file, "kinds.plan", no_questions("plan")),
+        ]
+    );
+    let none = edit(
+        valid(),
+        file,
+        "comments = \"last_and_latest\"",
+        "comments = { latest_entries = 0 }",
+    );
+    let message = unreadable(&none, file);
+    assert!(message.contains("nonzero"), "{message}");
+}
+
+// What every agent cell reads takes the two kinds on the data they fit, and is refused them on another, where
+// `[every_agent.kinds]` writes the kind.
+#[test]
+fn what_every_agent_cell_reads_takes_the_latest_entries_and_the_open_questions_only_of_the_data_they_fit() {
+    let every = |kinds: &str| {
+        let mut source = answer_asks();
+        source
+            .flow
+            .push_str("\n[every_agent]\nreads = [\"{each}_questions\", \"{each}_words\", \"request\"]\n");
+        source.flow.push_str("\n[every_agent.kinds]\n");
+        source.flow.push_str(kinds);
+        source
+    };
+    let fits = every(
+        "\"{each}_questions\" = \"open_and_newly_answered\"\n\"{each}_words\" = { latest_entries = 20 }\n\
+         request = \"latest\"\n",
+    );
+    let taken = given(cell(&compiled_all(&fits), "plan"));
+    let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
+    assert!(taken.contains(&open), "{taken:?}");
+    let unfit = every(
+        "\"{each}_questions\" = \"all\"\n\"{each}_words\" = \"open_and_newly_answered\"\n\
+         request = { latest_entries = 2 }\n",
+    );
+    let request = NotARecord {
+        block: "request".to_string(),
+    };
+    let words = NotQuestions {
+        block: "answer_words".to_string(),
+    };
+    assert_eq!(
+        faults_with(&unfit, &has_all()),
+        [
+            at(FLOW_FILE, "every_agent.kinds.request", request),
+            at(FLOW_FILE, "every_agent.kinds.{each}_words", words),
+        ]
     );
 }

@@ -43,48 +43,52 @@ impl Reading {
     /// Reads every entry of the records at a place before `at` as this reading names its cells and data; an entry at
     /// `at` or after was recorded as it reads.
     pub fn read(&self, records: &mut Records, at: Seq) {
-        if self.is_empty() {
-            return;
-        }
-        let cell = |c: &mut CellId| *c = self.cell(c);
-        let block = |b: &mut BlockId| *b = self.block(b);
-        for s in records.started.iter_mut().filter(|e| e.at < at) {
-            cell(&mut s.cell);
-            s.basis = (s.basis.iter()).map(|(b, v)| (self.block(b), *v)).collect();
-            for cause in &mut s.because {
-                if let Cause::Changed { block: b, .. } = cause {
+        // The entries are renamed in place, through the one way to change an entry once added, which empties the index
+        // kept of them, so that it reads them anew.
+        records.change_in_place(|lists| {
+            if self.is_empty() {
+                return;
+            }
+            let cell = |c: &mut CellId| *c = self.cell(c);
+            let block = |b: &mut BlockId| *b = self.block(b);
+            for s in lists.started.iter_mut().filter(|e| e.at < at) {
+                cell(&mut s.cell);
+                s.basis = (s.basis.iter()).map(|(b, v)| (self.block(b), *v)).collect();
+                for cause in &mut s.because {
+                    if let Cause::Changed { block: b, .. } = cause {
+                        block(b);
+                    }
+                }
+            }
+            for f in lists.finished.iter_mut().filter(|e| e.at < at) {
+                for w in &mut f.writes {
+                    block(&mut w.block);
+                }
+                for b in f.dealt_with.iter_mut().flatten() {
+                    block(b);
+                }
+                if let Some(b) = &mut f.waits_for {
                     block(b);
                 }
             }
-        }
-        for f in records.finished.iter_mut().filter(|e| e.at < at) {
-            for w in &mut f.writes {
+            for p in lists.put_in.iter_mut().filter(|e| e.at < at) {
+                block(&mut p.block);
+            }
+            for h in lists.hurried.iter_mut().filter(|e| e.at < at) {
+                block(&mut h.block);
+            }
+            for w in lists.written.iter_mut().filter(|e| e.at < at) {
                 block(&mut w.block);
+                if let Some(c) = &mut w.said_to {
+                    cell(c);
+                }
             }
-            for b in f.dealt_with.iter_mut().flatten() {
-                block(b);
+            for q in lists.questions.iter_mut().filter(|e| e.at < at) {
+                cell(&mut q.cell);
             }
-            if let Some(b) = &mut f.waits_for {
-                block(b);
+            for l in lists.let_go.iter_mut().filter(|e| e.at < at) {
+                cell(&mut l.cell);
             }
-        }
-        for p in records.put_in.iter_mut().filter(|e| e.at < at) {
-            block(&mut p.block);
-        }
-        for h in records.hurried.iter_mut().filter(|e| e.at < at) {
-            block(&mut h.block);
-        }
-        for w in records.written.iter_mut().filter(|e| e.at < at) {
-            block(&mut w.block);
-            if let Some(c) = &mut w.said_to {
-                cell(c);
-            }
-        }
-        for q in records.questions.iter_mut().filter(|e| e.at < at) {
-            cell(&mut q.cell);
-        }
-        for l in records.let_go.iter_mut().filter(|e| e.at < at) {
-            cell(&mut l.cell);
-        }
+        });
     }
 }

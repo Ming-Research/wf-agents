@@ -6,7 +6,10 @@
 // A work's history where its item was ended as merged outside the engine draws the end as the line between runs that a
 // cancel is drawn as, a row half as high as a run's, with the dashed line across it, which only a browser's layout
 // shows. Where the work holds no result of a call and no content of what a sent-back return handed in, the Step says so
-// where the owner reads it, not an empty text.
+// where the owner reads it, not an empty text. A work's history read a part at a time: the row of the runs before those
+// drawn says on pointing at it what a press reads, is reached by the keys with its focus shown in the accent's outline,
+// and reads the part before at a press, the rows in view left where they stood; and the chart still follows new rows at
+// its end. Where rows stand on the screen and which control shows its focus only a browser's layout and focus tell.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -17,9 +20,10 @@ import '../styles/works.css';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { page as browserPage } from 'vitest/browser';
+import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { CHOICE_KEYS } from '../kept';
+import type { Changed } from '../works-api';
 import {
   fixtureHalt,
   fixtureCopies,
@@ -32,9 +36,12 @@ import {
   fixtureTold,
   fixtureVersion,
   fixtureWork,
+  manyRuns,
 } from './fixtures';
+import { latestPartOf, partOf, runPageOf } from './pages';
 import { type Source, SourceContext } from './source';
-import { WorkScreen } from './WorkView';
+import { EARLIER_RUNS_WORDS } from './words';
+import { WorkScreen, WorkView } from './WorkView';
 
 const source: Source = {
   loadCopies: async () => fixtureCopies(),
@@ -42,6 +49,7 @@ const source: Source = {
   loadProjects: async () => fixtureProjects(),
   loadWork: async (n) => fixtureWork(n),
   loadVersion: async (n, block, number) => fixtureVersion(n, block, number),
+  loadRun: async (n, run) => runPageOf(fixtureWork(n), run),
   loadRound: async (n, run, round) => fixtureRound(n, run, round),
   loadTold: async (n, run, round) => fixtureTold(n, run, round),
   loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
@@ -218,5 +226,127 @@ describe("the Step of a work's item window, where the work holds nothing of what
     // The openers under Back are those of what the round handed in, which was sent back.
     await press(host, 'Show content', 'aside dd ul button');
     await expect.poll(() => said(host, 'The work shows no content of what the round handed in')).toBe(true);
+  });
+});
+
+/// The colour the browser draws a token in, as it gives a colour.
+function drawnIn(token: string): string {
+  const probe = document.createElement('span');
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}
+
+/// Lets the browser lay out and paint what was asked, and tell of the scrolling it did.
+const frames = async (n = 2) => {
+  for (let i = 0; i < n; i += 1) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+};
+
+describe("a work's history read a part at a time", () => {
+  /// How often a poll of these tests looks again: what it waits for is read from the stand-in in a few milliseconds, and
+  /// a poll's own interval of 50 would add most of a test's time.
+  const SOON = { interval: 5 };
+
+  /// Draws the work's page of a work of a few runs more than a part holds, as the view reads it a part at a time, the
+  /// stream of changes telling every part that listens; gives the page drawn, its chart's frame, its row of earlier
+  /// runs, its runs' rows, how many runs the work has, and how to have the work go on a run and say so.
+  async function drawn() {
+    await browserPage.viewport(1280, 600);
+    const start = Date.now();
+    const whole = { page: manyRuns(52, start) };
+    const listening = new Set<(c: Changed) => void>();
+    const read = { latest: 0 };
+    const parts: Source = {
+      ...source,
+      loadWork: async () => {
+        read.latest += 1;
+        return latestPartOf(whole.page);
+      },
+      loadSteps: async (_work, before) => partOf(whole.page, before),
+      loadRun: async (_work, run) => runPageOf(whole.page, run),
+      changes: (onChanged) => {
+        listening.add(onChanged);
+        return () => listening.delete(onChanged);
+      },
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <div className="page">
+          <div className="view">
+            <SourceContext.Provider value={parts}>
+              <WorkView work={900} />
+            </SourceContext.Provider>
+          </div>
+        </div>,
+      ),
+    );
+    unmount = () => flushSync(() => root.unmount());
+    const row = () => host.querySelector<HTMLButtonElement>('tr.earlier-row button');
+    await expect.poll(row, SOON).not.toBeNull();
+    // The same work one run on, its runs before alike, and the stream saying it changed.
+    const goOn = () => {
+      whole.page = manyRuns(53, start + 30 * 60_000);
+      const c: Changed = { works: [900], items: false, copies: false, accounts: false, observations: false };
+      listening.forEach((l) => l(c));
+    };
+    return {
+      host,
+      frame: host.querySelector('.frame') as HTMLElement,
+      row,
+      steps: () => [...host.querySelectorAll<HTMLElement>('tbody tr.step-row')],
+      all: whole.page.steps.filter((s) => s.kind === 'run').length,
+      read,
+      goOn,
+    };
+  }
+
+  it('reads the runs before those drawn at a press of their row by the keys, leaving the rows in view where they stood', async () => {
+    const { host, frame, row, steps, all } = await drawn();
+    // The chart opens at its end; the owner goes to its top, where the row is.
+    expect(frame.scrollHeight).toBeGreaterThan(frame.clientHeight);
+    frame.scrollTop = 0;
+    await frames(1);
+    const button = row() as HTMLButtonElement;
+    // Pointed at, it says what a press reads, in the catalogue's words.
+    expect(button.title).toBe(EARLIER_RUNS_WORDS.press(all - 50));
+    // Reached by the keys, from what takes the keys before it, it shows its focus in the accent's outline.
+    const keyed = [...host.querySelectorAll<HTMLElement>('button, a[href], input, [tabindex]')].filter(
+      (e) => e.tabIndex >= 0 && !(e as HTMLButtonElement).disabled,
+    );
+    keyed[keyed.indexOf(button) - 1].focus();
+    await userEvent.keyboard('{Tab}');
+    expect(document.activeElement).toBe(button);
+    expect(button.matches(':focus-visible')).toBe(true);
+    const outline = getComputedStyle(button);
+    expect([outline.outlineStyle, outline.outlineColor]).toEqual(['solid', drawnIn('--accent')]);
+    expect(parseFloat(outline.outlineWidth)).toBeGreaterThan(0);
+    // The oldest run drawn, where it stands on the screen.
+    const oldest = steps()[0];
+    const stood = oldest.getBoundingClientRect().top;
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => steps().length, SOON).toBe(all);
+    expect(oldest.isConnected).toBe(true);
+    expect(Math.abs(oldest.getBoundingClientRect().top - stood), 'the oldest run read before stays where it stood').toBeLessThanOrEqual(1);
+    expect(frame.scrollTop).toBeGreaterThan(0);
+  });
+
+  it('follows a run that comes while the chart stands at its end', async () => {
+    const { frame, steps, read, goOn } = await drawn();
+    await expect.poll(() => steps().length, SOON).toBe(50);
+    expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
+    const reads = read.latest;
+    const last = () => steps().at(-1)?.querySelector('th')?.dataset.key;
+    const was = last();
+    goOn();
+    // The latest part is read again, and its new run drawn last and followed.
+    await expect.poll(() => read.latest, SOON).toBe(reads + 1);
+    await expect.poll(last, SOON).not.toBe(was);
+    await frames(1);
+    expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
   });
 });

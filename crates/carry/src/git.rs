@@ -1,7 +1,7 @@
-//! The work's place in the project's local repository, with plain `git`: a branch and a worktree for each work, what
-//! the check before the merge finds in them, and the merge into the repository's own main branch. Each is idempotent,
-//! since a round may be given again after the process started again: what was done already is found and said again,
-//! not done a second time.
+//! The work's place in the project's local repository, with plain `git`: a branch and a worktree for each work, or, of
+//! a work that follows main, a worktree on no branch that is moved to main's head; what the check before the merge
+//! finds in them, and the merge into the repository's own main branch. Each is idempotent, since a round may be given
+//! again after the process started again: what was done already is found and said again, not done a second time.
 
 use std::path::{Path, PathBuf};
 
@@ -69,6 +69,17 @@ pub fn place(data: &Path, tag: &str, work: WorkNumber) -> Place {
         branch: format!("{BRANCH_PREFIX}{name}"),
         dir: data.join(WORKTREES).join(name),
     }
+}
+
+/// The work whose branch this is, as the installation of this tag names its works' branches ([`place`]); none for a
+/// branch of any other name, another installation's works' included.
+pub(crate) fn work_of(name: &str, tag: &str) -> Option<WorkNumber> {
+    let number = name.strip_prefix(BRANCH_PREFIX)?.strip_suffix(tag)?.strip_suffix('-')?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    // default: a number too large for a work's is no work's, as no work is numbered so.
+    number.parse().ok().map(WorkNumber)
 }
 
 /// Whether the name is one the engine gives a work's branch, `work-<the work's number>-<an installation's tag>`, of any
@@ -577,8 +588,83 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
 }
 
 /// Whether the name is a whole object id, of SHA-1 or of SHA-256, and no name of a reference.
-fn is_an_id(name: &str) -> bool {
+pub(crate) fn is_an_id(name: &str) -> bool {
     matches!(name.len(), 40 | 64) && name.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Where a work that follows main is done, and the commit of main its directory was made at: made there now, or found
+/// there already ([`place_on_main`]). Such a work has no branch, and its place's branch is never made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnMain {
+    pub place: Place,
+    pub at: String,
+}
+
+/// Makes the directory of a work that follows main at `at`, the head of main as the host gives it: a worktree of the
+/// repository on no branch, so that no branch is made and none ever takes main in by a merge (decision
+/// a-work-that-follows-main-has-no-branch). A directory there already, as one a `place` that stopped before it said so
+/// leaves, is taken as it is, at the commit it holds, and no second is made; one that is on a branch is no directory of
+/// a work that follows main, and is refused.
+pub async fn place_on_main(project: &Project, place: &Place, at: &str) -> Result<OnMain, String> {
+    configuration(project, place).await?;
+    if place.dir.exists() {
+        // The commit it holds, and the name of what it is on, `HEAD` where it is on no branch: one start of git.
+        let said = git(
+            Git::Read,
+            &place.dir,
+            &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+        )
+        .await?;
+        let lines: Vec<&str> = said.lines().collect();
+        let [commit, on] = lines.as_slice() else {
+            return Err(format!(
+                "git rev-parse said {said:?} of the HEAD of {}, which is not a commit and the name of what it is on",
+                place.dir.display()
+            ));
+        };
+        if *on != "HEAD" {
+            return Err(format!(
+                "{} is there already, and is not the directory of a work that follows main: it is on {on}",
+                place.dir.display()
+            ));
+        }
+        return Ok(OnMain {
+            place: place.clone(),
+            at: commit.to_string(),
+        });
+    }
+    if let Some(parent) = place.dir.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    // A worktree whose directory was taken away is still named by the repository until it is pruned.
+    git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
+    let dir = text(&place.dir);
+    git(Git::Change, &project.repo, &["worktree", "add", "--detach", &dir, at]).await?;
+    Ok(OnMain {
+        place: place.clone(),
+        at: at.to_string(),
+    })
+}
+
+/// Puts the directory of a work that follows main, which is on no branch, at `commit`, a commit of main named by its
+/// whole id, what the directory holds taken back to it: no merge, no commit and no branch is made, and nothing piles
+/// up however often main moves. One start of git, which must make the change: the files and the index of a worktree
+/// are git's to write.
+pub(crate) async fn move_to(place: &Place, commit: &str) -> Result<(), String> {
+    if !is_an_id(commit) {
+        return Err(format!(
+            "{commit:?} is no whole id of a commit, which the directory is put at"
+        ));
+    }
+    git(
+        Git::Change,
+        &place.dir,
+        &["checkout", "--quiet", "--detach", "--force", commit],
+    )
+    .await?;
+    Ok(())
 }
 
 /// Whether there is a symbolic link at the path itself, read by the link's own metadata and not its target's.
@@ -586,13 +672,14 @@ pub(crate) fn a_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-/// Takes the work's worktree away, uncommitted changes and all, what the engine set aside from it (`aside`), and the
-/// checkouts the local check and the calls of `run_tests` ran on if a stopped engine left any ([`checking`],
-/// [`checking_of`]), and keeps its branch, whose commits are the work's: a worktree is a place to work in, and the work
-/// has ended. One taken away already is nothing to do; what is at its place and is no worktree of the repository, or is a
-/// symbolic link, which git would follow to whatever it leads to, another work's worktree among them, was not made by
-/// the engine, and is left as it is. Refused, as every act is, while the repository's configuration names a program git
-/// could run ([`configuration`]).
+/// Takes the work's worktree away, uncommitted changes and all, what the engine set aside from it (`aside`), the commit
+/// the engine kept of a directory that follows main (`crate::follows::kept_at`), and the checkouts the local check and
+/// the calls of `run_tests` ran on if a stopped engine left any ([`checking`], [`checking_of`]), and keeps its branch,
+/// whose commits are the work's: a worktree is a place to work in, and the work has ended. One taken away already is
+/// nothing to do; what is at its place and is no worktree of the repository, or is a symbolic link, which git would
+/// follow to whatever it leads to, another work's worktree among them, was not made by the engine, and is left as it
+/// is. Refused, as every act is, while the repository's configuration names a program git could run
+/// ([`configuration`]).
 pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     configuration(project, place).await?;
     take_away(project, &place.dir).await?;
@@ -600,12 +687,19 @@ pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     for left in checkouts_of_calls(place).await? {
         take_away(project, &left).await?;
     }
-    // What the engine set aside from the worktree goes with it.
+    // What the engine set aside from the worktree goes with it, and so does the commit it kept of a directory that
+    // follows main.
     let aside = aside::aside_of(&place.dir);
     if aside.exists() && !a_link(&aside) {
         tokio::fs::remove_dir_all(&aside)
             .await
             .map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
+    let at = crate::follows::kept_at(place);
+    match tokio::fs::remove_file(&at).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", at.display())),
     }
     // A worktree whose directory was taken away by hand is named by the repository until it is pruned.
     git(Git::Change, &project.repo, &["worktree", "prune"]).await?;

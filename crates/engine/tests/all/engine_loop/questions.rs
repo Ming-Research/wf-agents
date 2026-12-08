@@ -14,6 +14,8 @@ use super::*;
 /// The questions block a cell has its own of, written by the engine's source of answers, in these words for each entry.
 const QUESTIONS: &str = r#"
 from = "answer"
+records_entries = true
+interrupts = true
 shown = true
 
 [writes]
@@ -31,6 +33,8 @@ why = " Why: {why}"
 /// The words block a cell has its own of, written by the engine's source of the owner's words.
 const WORDS: &str = r#"
 from = "words"
+records_entries = true
+interrupts = true
 
 [writes]
 owner = "The owner: {words}"
@@ -47,7 +51,7 @@ pub(super) fn own(cell: &str) -> [(String, String); 2] {
 }
 
 /// The block that says whether every question that stands has the owner's answer, written by the engine.
-const ASKED: (&str, &str) = (
+pub(super) const ASKED: (&str, &str) = (
     "blocks/asked.toml",
     "values = [\"waiting\", \"answered\"]\ndefault = \"answered\"\nfrom = \"asked\"\nshown = true\n\n\
      [writes]\nanswered = \"Every question has the owner's answer.\"\n\
@@ -56,7 +60,7 @@ const ASKED: (&str, &str) = (
 
 /// A cell of an agent on the line `main` that watches what it is given besides its own questions and words, and writes
 /// what it writes besides them.
-fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[&str], id: &str) -> String {
+pub(super) fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[&str], id: &str) -> String {
     let list = |names: &[&str]| names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
     let kinds: String = watches.iter().map(|n| format!("{n} = \"latest\"\n")).collect();
     format!(
@@ -128,6 +132,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         watches = ["code"]
         outputs = ["merged"]
     "#;
+    files.insert(flow::act_file("merge"), "ends_work = true\n".to_string());
     let source = Source {
         flow,
         cells: [
@@ -232,14 +237,14 @@ impl W {
     fn entries(&self, block: &str) -> Vec<String> {
         (self.work.records.written.iter())
             .filter(|e| e.block.as_str() == block && e.by == Outsider::Outside)
-            .map(|e| self.work.contents[&(BlockId::from(block), e.at)].clone())
+            .map(|e| self.work.contents[&(BlockId::from(block), e.at)].to_string())
             .collect()
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
     pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
-        let content = self.work.contents[&(BlockId::from("asked"), latest.at)].clone();
+        let content = self.work.contents[&(BlockId::from("asked"), latest.at)].to_string();
         Some((latest.value.clone().expect("a choice"), content))
     }
 }
@@ -409,6 +414,30 @@ fn any_answer_to_a_question_that_waits_runs_the_asking_cell_again_by_a_version_o
         Some("which, 1: 1, the short way.")
     );
     assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
+}
+
+// The answer to a question its cell waits for that takes the very option the question recommends: the work goes by no
+// option while the cell waits, so the answer is kept, as a version of the cell's questions that changes their meaning,
+// and not refused as adding nothing. The cell is entered for it, and once it hands in, the work goes on past it. A cell
+// after it that is to run only on that answer can read it from the records, whatever enters the asking cell.
+#[test]
+fn an_answer_taking_the_option_a_question_that_waits_recommends_is_kept_and_the_work_goes_on_past_its_cell() {
+    let (mut w, effects) = researched(vec![asked("which", true)]);
+    assert_eq!(effects, [], "the work waits for the answer at the research");
+    let version = w.version("which");
+    let effects = w.answers("which", version, 1);
+    let answer = w.work.records.answers.last().expect("the answer is kept");
+    assert_eq!(answer.option, 1, "the option the question recommends");
+    assert_eq!(
+        w.turned("research_questions"),
+        1,
+        "it changes the meaning of the research's questions"
+    );
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "research", "the research is entered for the answer");
+    let effects = w.returns(run, Came::works(vec!["research_questions".into()], Vec::new()));
+    let (_, cell, ..) = round(&effects);
+    assert_eq!(cell, "implement", "the work goes on past the research");
 }
 
 // A paused work takes an answer as it does any other: kept, and `asked` says answered at once, which the merge reads.
@@ -957,7 +986,7 @@ fn ask_from_files() -> Compiled {
         ("../data/request.toml", "from = \"owner\"\n"),
         (
             "../data/of_a_cell/questions.toml",
-            "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\
+            "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\
              [writes]\ntext = \"{question}, {version}: {option}, {does}.\"\n\
              why = \" Why: {why}\"\nasked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
              asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
@@ -966,12 +995,14 @@ fn ask_from_files() -> Compiled {
         ),
         (
             "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
+             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
         ),
         (
             "../agents/waits.toml",
             include_str!("../../../../../flow/agents/waits.toml"),
         ),
+        ("../agents/acts/merge.toml", "ends_work = true\n"),
     ];
     let source = Source {
         flow: flow.to_string(),
@@ -1122,6 +1153,7 @@ fn asking_then_checked() -> Compiled {
         watches = ["passed"]
         outputs = ["merged"]
     "#;
+    files.insert(flow::act_file("merge"), "ends_work = true\n".to_string());
     let source = Source {
         flow: flow.to_string(),
         cells: [

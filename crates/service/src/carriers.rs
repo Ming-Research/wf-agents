@@ -23,12 +23,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::run::Failure;
-use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId};
+use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId, Seq};
 use driver::history::Lines;
 use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under};
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountKind, Item, WorkNumber};
+use store::{AccountKind, Item, ItemNumber, WorkNumber};
 use tokio::sync::{mpsc, oneshot, watch};
 use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Took, Why, Work};
 
@@ -111,6 +111,27 @@ pub trait Rounds: Send + Sync {
     /// could not say. It is called off the loop.
     fn open_pulls(&self, _project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The branches on the host of this project's repository but main and those the engine pushes a call's commit to
+    /// for a while, each with the work it is the branch of, as the carrier that keeps the repository asks the host;
+    /// none, as by default, where the host keeps no branches apart from the local repository; or why the host could not
+    /// say. It is called off the loop.
+    fn branches(&self, _project: &str) -> Pin<Box<dyn Future<Output = BranchesSaid> + Send + '_>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Closes the pull request of this number on the host of this project's repository, saying `said` on it first,
+    /// as the carrier that keeps the repository asks the host; or why the host could not. A pull request found closed
+    /// already is left as it is and said closed, so that a close asked again after a stop is made once. By default no
+    /// repository is kept, and none is closed. It is called off the loop.
+    fn close_pull(
+        &self,
+        _project: &str,
+        _number: u64,
+        _said: String,
+    ) -> Pin<Box<dyn Future<Output = PullClosedSaid> + Send + '_>> {
+        Box::pin(async { Err("these rounds keep no project's repository, so no pull request is closed".to_string()) })
     }
 
     /// Whether the pull request of this number is merged into the main of this project's repository, as the carrier that
@@ -617,6 +638,8 @@ pub struct OpenPull {
     pub number: u64,
     pub title: String,
     pub url: String,
+    /// The branch its head is on.
+    pub branch: String,
     /// Whether it is a draft, which is not yet for anyone to review or merge.
     pub draft: bool,
     /// When the host last updated it, in milliseconds since 1970.
@@ -626,6 +649,46 @@ pub struct OpenPull {
 /// What the host of a project's repository says of its open pull requests: them, none where the host has no pull
 /// requests, as the local repository, or why it could not say.
 pub type PullsSaid = Result<Option<Vec<OpenPull>>, String>;
+
+/// A branch on the host of a project's repository: its name, the commit it is at, and the work it is the branch of,
+/// where its name is one the installation gives a work's branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostBranch {
+    pub name: String,
+    /// The whole name of the commit.
+    pub commit: String,
+    pub work: Option<WorkNumber>,
+}
+
+/// What came of closing a pull request of a project's repository, as its host says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullClosed {
+    /// It is closed: now, with the words said on it, or before, as by the same close cut off by a stop.
+    Closed,
+    /// It merged, and is not closed.
+    Merged,
+    /// The host has no pull request of that number.
+    NoSuch,
+    /// The host keeps no pull requests, as the local repository does not.
+    NoPulls,
+}
+
+/// What the host of a project's repository says of closing a pull request: what came of it, or why it could not say.
+pub type PullClosedSaid = Result<PullClosed, String>;
+
+/// What the host of a project's repository says of its branches but main and those the engine pushes a call's commit
+/// to for a while: them, in the order of their names; none where the host keeps no branches apart from the local
+/// repository, as the local repository; or why it could not say.
+pub type BranchesSaid = Result<Option<Vec<HostBranch>>, String>;
+
+/// What the host of a project's repository said for the views of one call of [`LOOK`], read once off the loop before
+/// they are worked out: its open pull requests and its branches. It is given to the views of that call alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRead {
+    pub project: String,
+    pub pulls: PullsSaid,
+    pub branches: BranchesSaid,
+}
 
 /// What the host of a project's repository says of one pull request that an item's end as merged outside the engine names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -690,6 +753,45 @@ pub trait Tools: Send + Sync {
     /// call has one result: where the reply it was made with is still held, that one is used and this one dropped,
     /// and where the call's result was sent already this one is dropped and nothing more is sent.
     fn withdraw(&self, call: ToolCall, reply: CallReply);
+}
+
+/// The name of the tool by which a cell reads views of the items as the engine works them out at that moment
+/// (`agents/tools/look.toml`). The loop answers a call of it itself, through [`Views`], since only the loop holds the
+/// driver the views are worked out from.
+pub const LOOK: &str = "look";
+
+/// What works out the views a call of the tool [`LOOK`] asks for: the items, their works, questions and talks as the
+/// owner's page works them out, from the driver as the loop holds it; and, by the same view, each item a round is given
+/// after a version that names it ([`Round::named_items`]). It is given to the loop by the program that wires the
+/// carriers, which has the page's code, so that `service` depends on none of it (principle `dependencies-one-way`).
+///
+/// It is called inside the loop, between two things it takes, and returns at once: it reads the driver, the
+/// observations among it, which the driver reads on its store's own connection, and what the loop gives it, and changes
+/// nothing. A view that reads the host of the project, as its open pull requests do, is worked out once the loop has
+/// read the host off the loop ([`HostRead`]).
+pub trait Views: Send + Sync {
+    /// Whether the views `input` asks for read the host of the asking work's project: the loop then reads the host
+    /// once, off the loop, and works the views out once it has.
+    fn reads_host(&self, input: &str) -> bool;
+
+    /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
+    /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none, with
+    /// what the host of that project said where the loop read it for the call. What the request asks that cannot be
+    /// read is said in the result, which is all the call is given.
+    fn look(
+        &self,
+        driver: &driver::Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String;
+
+    /// The item of this number whole, as a call of [`LOOK`] that asks its view `item` alone gives it to the work
+    /// `asking`, whose item is of the project it names, worked out from `driver` at `now`: what a round is given after
+    /// a version new to its cell that names the item ([`Round::named_items`]). An item there is none of is said so, as
+    /// the view says it.
+    fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String;
 }
 
 /// What looks at the network while the rounds of a service wait for it to be reached: whether the service, the agents'
@@ -1005,9 +1107,10 @@ pub struct Carriers {
     /// The rounds of the cells that are the engine's own acts.
     pub acts: Arc<dyn Rounds>,
     pub tools: Arc<dyn Tools>,
-    /// How many rounds of agents may go on at once as the engine starts: it gives the agents no more than this, until the
-    /// owner sets other slots, and the others wait for a slot in the engine's order. The engine's own acts take none.
-    pub slots: usize,
+    /// How many rounds of agents of each project's works may go on at once as the engine starts, by the project's name:
+    /// it gives the agents of a project's works no more than this, until the owner sets the project other slots, and the
+    /// project's others wait for a slot of it in the engine's order. The engine's own acts take none.
+    pub slots: BTreeMap<String, usize>,
     /// The project the observations the engine adds of its own are of, which the installation names
     /// (decision the-engines-own-project-is-a-required-setting).
     pub engine_project: String,
@@ -1030,6 +1133,13 @@ pub struct Carriers {
     /// The tool `fork` as the words beside the flows say it: the texts of its results. With none, a call of it is given
     /// to the tools like any other.
     pub fork_tool: Option<flow::agents::Tool>,
+    /// What works out the views of the tool [`LOOK`], which the loop answers a call of with. With none, a call of it is
+    /// given to the tools like any other, which have no such tool.
+    pub views: Option<Arc<dyn Views>>,
+    /// The tool `act` ([`driver::batch::ACT`]) as the words beside the flows say it, with the levels the items it adds
+    /// and changes are checked against: the loop makes a call's batch with the driver it holds. With none, a call of it
+    /// is given to the tools like any other, which have no such tool.
+    pub acting: Option<Arc<crate::Acting>>,
 }
 
 impl Carriers {
@@ -1143,6 +1253,12 @@ pub struct Round {
     /// The account the round runs under: the one in use as it was handed out, every try of it running under it. Where
     /// none was, the round fails as its credential cannot be given (decision no-default-credential).
     pub account: Option<Account>,
+    /// Of each version the round is given that is new to its cell and names an item (`names_item`), by the block and
+    /// the version's place, the item whole, as the view `item` of [`LOOK`] gave it to the round's work as the loop
+    /// handed the round out, which the round is given after the version (`context::with_items`); an item several such
+    /// versions name stands at the latest of them alone (`context::named_items`). Empty for a round handed out to be
+    /// stopped or told, and for one of a cell given no such datum.
+    pub named_items: BTreeMap<(BlockId, Seq), String>,
 }
 
 /// A call of a run that a tool answers, to make or to withdraw.
@@ -1703,7 +1819,7 @@ mod tests {
             agents: Arc::new(Keeps(agents)),
             acts: Arc::new(Keeps(acts)),
             tools: Arc::new(NoTools),
-            slots: 1,
+            slots: BTreeMap::new(),
             engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(Well),
@@ -1712,6 +1828,8 @@ mod tests {
             halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            views: None,
+            acting: None,
         }
     }
 

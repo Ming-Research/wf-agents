@@ -28,8 +28,20 @@ export interface Line {
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
-export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent';
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does; or `answered`, when the owner
+/// answered the question it names, asked about the latest version of each, with the option it names.
+export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent' | 'answered';
+
+/// The question a test of an answer reads, as its file writes it: its name, the cell in whose questions it is asked,
+/// the option the owner's answer takes, counted from one, and the words the engine asks it in: what it asks, and its
+/// options.
+export interface TestQuestion {
+  name: string;
+  askedIn: string;
+  option: number;
+  ask: string;
+  options: { does: string; follows: string }[];
+}
 
 /// A named test: the words shown for it, and what it holds on.
 export interface Test {
@@ -41,8 +53,10 @@ export interface Test {
   kind: TestKind;
   /// The blocks it reads, as the definition lists them.
   reads: string[];
-  /// The value it looks for in each block it reads; none of a test of content.
+  /// The value it looks for in each block it reads; none of a test of content or of an answer.
   is: string | null;
+  /// Of a test of an answer, the question whose answer it looks for; absent of every other kind.
+  question?: TestQuestion;
 }
 
 export type Kind = 'agent' | 'engine';
@@ -88,8 +102,16 @@ export interface Group {
 }
 
 /// What the context of a cell's session must hold of a block the cell is given when the cell runs: its latest
-/// version, the version the cell last worked from and the latest, or every version.
-export type InputKind = 'latest' | 'lastAndLatest' | 'all';
+/// version, the version the cell last worked from and the latest, every version, the latest so many entries of a
+/// record of entries, the entries of a record new to the cell up to so many, or a cell's questions that stand open and
+/// those answered since the cell last worked from them.
+export type InputKind =
+  | 'latest'
+  | 'lastAndLatest'
+  | 'all'
+  | { latestEntries: number }
+  | { newEntries: number }
+  | 'openAndNewlyAnswered';
 
 /// One key of a cell's `when` or `requires`: a block or a datum with the value it must have (`deep_needed = "yes"`),
 /// or a named test that holds (`test = "settled"`).
@@ -163,6 +185,11 @@ export interface Block {
   };
 }
 
+/// An entry of the item's card: a name, of a datum or of a part the page shows of every work by its mark and word; or a
+/// section, with its title as the flow writes it, its data in order, the first the one it shows and each later one
+/// drawn inside it, and whether it is drawn folded at first.
+export type CardShown = string | { title: string; data: string[]; folded: boolean };
+
 export interface Flow {
   name: string;
   limits: Limits;
@@ -173,7 +200,7 @@ export interface Flow {
   /// The groups of the flow's blocks, by name, each with its blocks as `flow.toml` names them.
   groups: Group[];
   /// What the item's card shows the owner of the work, in the order `flow.toml` names them; none where it names none.
-  card: string[];
+  card: CardShown[];
   /// What every agent's cell reads beside what its own file names.
   everyAgent: EveryAgent;
   /// In the order of the walk.
@@ -215,6 +242,8 @@ export type What =
   | { kind: 'noSuchRules'; name: string }
   /// A line names among its sets of rules a part the engine places in every system prompt itself.
   | { kind: 'enginePart'; name: string }
+  /// A line names among the kinds of the design tree's entries its system prompt holds whole one there is none of.
+  | { kind: 'noSuchEntryKind'; name: string }
   /// A line says its agents change only the project's tests, and that they only read.
   | { kind: 'readsOnlyAndTestsOnly' }
   | { kind: 'valuesEmpty' }
@@ -236,6 +265,8 @@ export type What =
   | { kind: 'emptyCondition' }
   | { kind: 'noteNotByPeople'; block: string }
   | { kind: 'changedByWithoutSource'; block: string }
+  /// The block says by this key how what a source outside the work writes of it is read, and no such source writes it.
+  | { kind: 'keyWithoutSource'; block: string; key: string }
   | { kind: 'noteIsAChoice'; block: string }
   | { kind: 'noSuchBlock'; block: string }
   /// The cell must write the block each time, and it is not among its outputs.
@@ -262,8 +293,38 @@ export type What =
   | { kind: 'entriesWithoutTree'; block: string }
   /// The cell is given a block that names entries of the design tree in another kind than its latest.
   | { kind: 'entriesNotLatest'; block: string }
+  /// A cell is given a block as its latest entries or its new entries, and the block is no record of entries.
+  | { kind: 'notARecord'; block: string }
+  /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
+  /// under way.
+  | { kind: 'cannotQueue'; block: string }
+  /// A block's file says the most lines a version holds, and no return is held to it: the block is a choice, has a
+  /// shape of its own, or no agent's cell writes it.
+  | { kind: 'linesNotChecked'; block: string }
+  /// A block's file gives words the owner's page says of it in place of the words it says of every block, and they are
+  /// empty.
+  | { kind: 'pageWordsEmpty'; block: string }
+  /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
+  | { kind: 'writtenByNoCell'; block: string }
+  /// A block's file gives words the owner's page says of it that hold a place their key does not fill.
+  | { kind: 'pageWordsPlace'; block: string; place: string }
+  /// A block's file gives words for a section of the item's card, and no section of the card draws it.
+  | { kind: 'pageWordsUnshown'; block: string }
+  /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+  | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
   | { kind: 'cannotBeAskedIn'; cell: string }
+  /// The cell names the question in which it asks how its work is to be split, and is an engine's cell or writes no
+  /// questions of its own.
+  | { kind: 'cannotAskHowToSplit'; question: string }
+  /// The item's card names a part of every work that the page does not know.
+  | { kind: 'noSuchCardPart'; name: string }
+  /// A section of the item's card has no title.
+  | { kind: 'sectionUntitled' }
+  /// A section of the item's card names no datum.
+  | { kind: 'emptySection'; title: string }
+  /// A section of the item's card names a part the page shows of every work.
+  | { kind: 'partInSection'; name: string }
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }
@@ -285,11 +346,23 @@ export type What =
   | { kind: 'notAValue'; block: string; is: string }
   | { kind: 'conditionOnOwnOutput'; block: string }
   | { kind: 'conditionNotWrittenBefore'; block: string }
-  | { kind: 'lastHasCondition' }
+  | { kind: 'endHasCondition' }
   | { kind: 'undeclaredTest'; test: string }
   | { kind: 'readsEmpty'; test: string }
   | { kind: 'testNamesNoValue'; test: string }
   | { kind: 'contentTestNamesValue'; test: string }
+  | { kind: 'answerNamesValue'; test: string }
+  | { kind: 'answerNamesNoQuestion'; test: string }
+  | { kind: 'questionOfAnotherKind'; test: string }
+  | { kind: 'noCellToAskIn'; test: string; cell: string }
+  | { kind: 'noSuchOption'; test: string; option: number }
+  | { kind: 'questionUnworded'; test: string }
+  | { kind: 'tooFewOptions'; test: string; options: number }
+  | { kind: 'notWrittenByCellAskedIn'; test: string; block: string; cell: string }
+  | { kind: 'answerReadsOutside'; test: string; block: string }
+  | { kind: 'questionNamedTwice'; test: string; question: string; also: string }
+  | { kind: 'protectedQuestion'; test: string; question: string }
+  | { kind: 'answerRequired'; test: string }
   | { kind: 'unusedTest'; test: string }
   | { kind: 'testOnOwnOutput'; test: string; block: string }
   | { kind: 'testNotWrittenBefore'; test: string; block: string }
@@ -302,7 +375,7 @@ export type What =
   | { kind: 'idStillHeld'; id: string }
   | {
       kind: 'flowRefused';
-      reason: 'empty' | 'twice' | 'conditionOnOwnOutput' | 'lastHasCondition' | 'noLimit' | 'noSuchTest' | 'unwritten';
+      reason: 'empty' | 'twice' | 'conditionOnOwnOutput' | 'endHasCondition' | 'noLimit' | 'noSuchTest' | 'unwritten';
       cell: string | null;
     };
 

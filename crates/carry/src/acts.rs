@@ -1,21 +1,24 @@
 //! The engine's own acts, as the rounds of the cells they carry out (`CellSpec.act`): `start` makes the work's branch
-//! and worktree, `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves, at
-//! what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
+//! and worktree, `place` makes the directory of a work that follows main, at main's head on no branch
+//! (`crate::follows`), `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves,
+//! at what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
 //! merges the commit the check passed, `deliver` says that a deliverable item, made of the items it depends on, is
-//! delivered, and `conclude` says that a study is concluded. An act hands in the cell's outputs with what it did, and
-//! only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch of main
-//! needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act cannot be
-//! done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A stopped act
-//! ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's requests that the
-//! host answers without an error tells its round that the host answered it ([`Answering`]).
+//! delivered, `conclude` says that a study is concluded, and `adopt` writes the version of the block its cell watches
+//! that the owner answered the work is to follow as its cell's output. An act hands in the cell's outputs with what it
+//! did, and only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch
+//! of main needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act
+//! cannot be done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A
+//! stopped act ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's
+//! requests that the host answers without an error tells its round that the host answered it ([`Answering`]).
 //!
 //! What is done in the project's local repository is done the same whatever the host; the host gives the head of
 //! main, the verdict on the work's commit and the merge ([`Host`]).
 //!
 //! One act at a time works in the project's repository: two at once would race over its worktrees and its main branch.
 //! The host's verdict is waited for beside what other acts do. `deliver` does nothing outside the engine: the items it
-//! is made of were each merged by their own works, and what it writes is said from its item; `conclude` does nothing
-//! outside the engine either.
+//! is made of were each merged by their own works, and what it writes is said from its item; `conclude` and `adopt` do
+//! nothing outside the engine either. `place` makes no branch: a work that follows main has none, and lets go of
+//! nothing it holds on the host.
 //!
 //! Once a work has ended and nothing of it is under way, the acts let go of what they made for it: its worktree is
 //! taken away, and the host closes what it holds open for a work that did not merge, its pull request; the branch
@@ -38,6 +41,7 @@ use store::{ItemNumber, WorkNumber};
 use tokio::sync::{Mutex, Notify};
 use work::{Handed, Question, Said, Spent, Work};
 
+mod adopt;
 mod answering;
 #[cfg(test)]
 #[path = "acts/tests/ends.rs"]
@@ -425,6 +429,36 @@ impl<H: Host> Rounds for Acts<H> {
         Box::pin(self.inner.host.open_pulls())
     }
 
+    // The acts keep one project's repository, whatever name the loop asks by.
+    fn close_pull(
+        &self,
+        _: &str,
+        number: u64,
+        said: String,
+    ) -> Pin<Box<dyn Future<Output = service::PullClosedSaid> + Send + '_>> {
+        Box::pin(async move { self.inner.host.close_pull(number, &said).await })
+    }
+
+    // The acts keep one project's repository, whatever name the loop asks by; a branch named as this installation names
+    // a work's is that work's.
+    fn branches(&self, _: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {
+        Box::pin(async move {
+            let tag = &self.inner.tag;
+            let listed = self.inner.host.branches().await;
+            listed.map(|listed| {
+                listed.map(|listed| {
+                    (listed.into_iter())
+                        .map(|(name, commit)| service::HostBranch {
+                            work: git::work_of(&name, tag),
+                            name,
+                            commit,
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+        })
+    }
+
     // What the host says is as the acts keep one project's repository: a failure it only gave for now says so, as the acts
     // wait it out, and the words of a command that gave no answer are read for the network's.
     fn pull_merged(&self, _: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
@@ -510,6 +544,13 @@ impl<H: Host> Inner<H> {
                     None => &words.start.text,
                 };
                 let content = fill(text, &parts);
+                Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
+            }
+            "place" => {
+                let placed = make_place(project, &host, &place, &self.repository).await?;
+                // The design tree is read from the directory as the work's branch is read after `start`.
+                looking().tell(&placed.place, teller, false).await?;
+                let content = placed_in(&placed, &project.main, &words.place);
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
             "check" => {
@@ -659,6 +700,10 @@ impl<H: Host> Inner<H> {
             "conclude" => {
                 let content = words.conclude.text.clone();
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
+            }
+            "adopt" => {
+                let handed = adopt::adopted(&round.flow, &round.kept, round.run, &words.adopt)?;
+                Ok(Done::HandsIn(Box::new(Came::hands_in(handed))))
             }
             other => Err(format!("the engine has no act named {other}").into()),
         }
@@ -819,6 +864,38 @@ pub(crate) async fn start(
         host.reopen(branch).await?;
     }
     Ok(started)
+}
+
+/// Makes the directory of a work that follows main, holding the repository: at the head of main the host gives, on no
+/// branch ([`git::place_on_main`]); a directory there already, as one a `place` that stopped before it said so leaves,
+/// is taken as it is, at the commit it holds, and no second is made. The configuration is refused before the host's
+/// read, a fetch on GitHub, and again just before the directory is made, as for [`start`]. The commit the directory
+/// holds is kept beside it ([`crate::follows::keep`]), so that the first run of the work starts no program to move it
+/// where main has not moved since.
+pub(crate) async fn make_place(
+    project: &Project,
+    host: &impl Host,
+    place: &git::Place,
+    repository: &Mutex<()>,
+) -> Result<git::OnMain, Failed> {
+    let _held = repository.lock().await;
+    git::configuration(project, place).await?;
+    let main = host.main().await?;
+    let placed = git::place_on_main(project, place, &main).await?;
+    crate::follows::keep(&placed.place, &placed.at).await?;
+    Ok(placed)
+}
+
+/// What `place` writes, in the words of `agents/acts/place.toml`: where the work's directory is, and the commit of main
+/// it was made at, `main` being the main branch's name.
+fn placed_in(placed: &git::OnMain, main: &str, words: &flow::agents::Place) -> String {
+    let worktree = placed.place.dir.display().to_string();
+    let slots = [
+        ("worktree", worktree.as_str()),
+        ("commit", placed.at.as_str()),
+        ("main", main),
+    ];
+    fill(&words.text, &slots)
 }
 
 /// What the check tells the head of main it is checked against, as it reads it.
@@ -1146,9 +1223,12 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 }
 
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
-/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver` and
-/// `conclude` have no choice among their outputs, since they have no outcome to choose. A flow with any of these is not
-/// run with the real carriers.
+/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
+/// `conclude` and `adopt` have no choice among their outputs, since they have no outcome to choose; and the cell of
+/// `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
+/// watches (module `adopt`); and a flow whose work follows main has what the directory that follows main needs, and
+/// nothing that needs a branch (`crate::follows::faults`). A flow with any of these is not run with the real
+/// carriers.
 pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
     let (passed, failed) = (&values.passed, &values.failed);
     let mut faults = Vec::new();
@@ -1187,7 +1267,17 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
             }
             _ => {}
         }
+        if act == "adopt"
+            && let Some(walked) = flow.flow.place(&cell.id).map(|p| &flow.flow.cells()[p])
+        {
+            faults.extend(
+                adopt::faults(flow, walked)
+                    .into_iter()
+                    .map(|fault| format!("{at}: {fault}")),
+            );
+        }
     }
+    faults.extend(crate::follows::faults(flow));
     faults
 }
 
@@ -1369,10 +1459,9 @@ pub(crate) fn name(flow: &Compiled, work: &Work, number: WorkNumber, commits: &f
 /// What the work wrote of itself in these blocks, which a cell names to describe it, each at its current version, in
 /// the order named; the blocks not written yet are left out.
 fn described(describes: &[BlockId], work: &Work) -> String {
-    let versions = decide::versions(&work.records);
     let written: Vec<&str> = (describes.iter())
         .filter_map(|block| {
-            let at = versions.get(block)?.last()?.at;
+            let at = decide::latest_version(&work.records, block, None)?;
             work.contents.get(&(block.clone(), at))
         })
         .map(|content| content.trim())
@@ -2257,6 +2346,14 @@ pub(crate) mod tests {
             self.fake.open_pulls().await
         }
 
+        async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+            self.fake.branches().await
+        }
+
+        async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+            self.fake.close_pull(number, said).await
+        }
+
         async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
             self.fake.pull_merged(number).await
         }
@@ -2317,6 +2414,73 @@ pub(crate) mod tests {
             .expect_err("the check is refused");
         assert!(refused.why.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // `place` makes the directory of a work that follows main at the head of main its host gives, on no branch, makes
+    // no branch, keeps beside the directory the commit it holds, and says where the directory is and at which commit of
+    // main it was made. Fails before the act: no act makes such a directory.
+    #[tokio::test]
+    async fn place_makes_a_directory_at_mains_head_on_no_branch_and_says_where_and_at_which_commit() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let place = repo.place(WORK);
+        let host = Fake::new(&main);
+        let placed = make_place(&repo.project, &host, &place, &Mutex::new(()))
+            .await
+            .expect("the directory is made");
+        let made_at = git::OnMain {
+            place: place.clone(),
+            at: main.clone(),
+        };
+        assert_eq!(placed, made_at);
+        assert_eq!(host.asked(), [Asked::Main]);
+        assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), main);
+        let on = run(&place.dir, &["rev-parse", "--symbolic-full-name", "HEAD"]);
+        assert_eq!(on, "HEAD", "the directory is on no branch");
+        assert!(
+            !git::branch_made(&repo.project, &place).await.unwrap(),
+            "no branch is made"
+        );
+        let kept = std::fs::read_to_string(crate::follows::kept_at(&place)).expect("the commit is kept");
+        assert_eq!(kept, main);
+        let said = placed_in(&placed, "main", &words().place);
+        let dir = place.dir.display().to_string();
+        assert!(
+            said.contains(&dir) && said.contains(&main) && said.contains("main"),
+            "{said}"
+        );
+    }
+
+    // A `place` given again after a stop that left its directory made, and nothing said or kept, takes the directory
+    // there, at the commit it was made at, whatever main did since: it makes no second directory, and it is no error. A
+    // directory there that is on a branch is no directory of a work that follows main, and is refused.
+    #[tokio::test]
+    async fn a_place_given_again_takes_the_directory_there_and_makes_no_second() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let place = repo.place(WORK);
+        make_place(&repo.project, &Fake::new(&main), &place, &Mutex::new(()))
+            .await
+            .expect("the directory is made");
+        std::fs::remove_file(crate::follows::kept_at(&place)).expect("what was kept is taken away");
+        let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        let again = make_place(&repo.project, &Fake::new(&moved), &place, &Mutex::new(()))
+            .await
+            .expect("the directory there is taken");
+        assert_eq!(again.at, main, "the directory is taken at the commit it holds");
+        let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+        let worktrees = listed.lines().filter(|line| line.starts_with("worktree ")).count();
+        assert_eq!(worktrees, 2, "the repository's checkout and one directory: {listed}");
+        let kept = std::fs::read_to_string(crate::follows::kept_at(&place)).expect("the commit is kept");
+        assert_eq!(kept, main);
+        let other = repo.place(WorkNumber(2));
+        git::start(&repo.project, &other, "main", "main")
+            .await
+            .expect("a work with a branch starts");
+        let refused = make_place(&repo.project, &Fake::new(&moved), &other, &Mutex::new(()))
+            .await
+            .expect_err("a directory on a branch is refused");
+        assert!(refused.why.contains("is on refs/heads/"), "{}", refused.why);
     }
 
     #[tokio::test]
@@ -3596,6 +3760,85 @@ pub(crate) mod tests {
         // Main is at that very commit: it is found landed.
         let again = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
         assert_eq!(again, Ok(merged));
+    }
+
+    // The acts say the branches the host keeps apart from the local repository, each with the work it is the branch of
+    // where its name is the one this installation gives that work's branch; and none where the host keeps none, as the
+    // local repository. Fails where another installation's work's branch is taken for this one's work.
+    #[tokio::test]
+    async fn the_acts_say_the_hosts_branches_each_with_the_work_this_installation_names_it_for() {
+        let repo = Repo::new("true");
+        let host = Arc::new(Fake::new("main"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        assert_eq!(acts.branches("any").await, Ok(None), "the host keeps none");
+        host.branches_are(&[
+            ("a-feature", "c1"),
+            ("work-12-0a1b2c3d", "c2"),
+            ("work-12-ffffffff", "c3"),
+        ]);
+        let said = (acts.branches("any").await)
+            .expect("the host says")
+            .expect("it keeps branches");
+        let works: Vec<(&str, &str, Option<WorkNumber>)> = (said.iter())
+            .map(|branch| (branch.name.as_str(), branch.commit.as_str(), branch.work))
+            .collect();
+        assert_eq!(
+            works,
+            [
+                ("a-feature", "c1", None),
+                ("work-12-0a1b2c3d", "c2", Some(WorkNumber(12))),
+                ("work-12-ffffffff", "c3", None),
+            ]
+        );
+    }
+
+    // The acts close a pull request of their project's repository through its host, with the words the loop gives, and
+    // give what the host said of it: closed, or why it could not say. Fails where the acts say something the host did
+    // not, or close what the loop did not ask.
+    #[tokio::test]
+    async fn the_acts_close_a_pull_request_through_the_host_and_give_what_it_said() {
+        let repo = Repo::new("true");
+        let host = Arc::new(Fake::new("main"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let said = "Closed by the architect: replaced.".to_string();
+        assert_eq!(
+            acts.close_pull("any", 12, said.clone()).await,
+            Ok(service::PullClosed::NoPulls),
+            "a host that keeps no pull requests says so"
+        );
+        host.closes_saying(Ok(service::PullClosed::Closed));
+        assert_eq!(
+            acts.close_pull("any", 12, said.clone()).await,
+            Ok(service::PullClosed::Closed)
+        );
+        host.closes_saying(Err("GitHub cannot be reached".to_string()));
+        assert_eq!(
+            acts.close_pull("any", 13, said.clone()).await,
+            Err("GitHub cannot be reached".to_string())
+        );
+        let asked: Vec<Asked> = (host.asked().into_iter())
+            .filter(|asked| matches!(asked, Asked::ClosePull(..)))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                Asked::ClosePull(12, said.clone()),
+                Asked::ClosePull(12, said.clone()),
+                Asked::ClosePull(13, said)
+            ]
+        );
     }
 
     #[tokio::test]

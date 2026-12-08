@@ -251,6 +251,7 @@ pub(super) fn given_by(line: &web::works::Line) -> String {
         web::works::Scope::Tool => "calls of its tool",
         web::works::Scope::Works => "other works of its flow",
         web::works::Scope::Line => "rounds of its line",
+        web::works::Scope::Days => "past days of its own",
     };
     format!("{} {of} give", line.samples)
 }
@@ -279,12 +280,13 @@ pub(super) fn spent(spent: &Spent) -> String {
     format!("${dollars}.{micros:06} in {rounds}, under way for {seconds}.{tenths} s{unknown}")
 }
 
-/// Who did something, in words: the owner, a session by its name, or, where it was kept before who did it was kept,
-/// that it is not known, which is never said as the owner.
+/// Who did something, in words: the owner, a session by its name, the architect of a project by the project's name,
+/// or, where it was kept before who did it was kept, that it is not known, which is never said as the owner.
 pub(super) fn who(by: Option<&service::Actor>) -> String {
     match by {
         Some(service::Actor::Owner) => "the owner".to_string(),
         Some(service::Actor::Session(name)) => format!("the session {name}"),
+        Some(service::Actor::Architect { project, .. }) => format!("the architect of {project}"),
         None => "someone who was not kept".to_string(),
     }
 }

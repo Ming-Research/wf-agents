@@ -1,7 +1,7 @@
 //! The readings the engine makes of each project's declaration (`wf-agents.toml` on its main): which the launch ran on,
 //! and which it said it could not use. They are the installation's and no work's.
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use work::{LaunchId, Time};
 
 use crate::observations::{NewObservation, Observations};
@@ -36,21 +36,21 @@ pub struct DeclarationRow {
 }
 
 /// Keeps the reading for the launch, where the launch has no reading of the project yet, or where it is not the start's
-/// and its text or its being usable differs from the launch's last reading of the project; in the same transaction, the
-/// observation `new`, where the reading is unusable and is not the start's, which is refused, with nothing kept, where
-/// it is given none. So an unusable declaration is said once where it is read again by the same launch (it differs
-/// from the last reading in neither text nor being usable) and where another launch reads it as it starts (the start's
-/// own reading says nothing, the project being held). Gives the number of the observation added, if any.
+/// and its text or its being usable differs from the launch's last reading of the project; in the same transaction of
+/// the caller's, the observation `new`, where the reading is unusable and is not the start's, which is refused, with
+/// nothing kept, where it is given none. So an unusable declaration is said once where it is read again by the same
+/// launch (it differs from the last reading in neither text nor being usable) and where another launch reads it as it
+/// starts (the start's own reading says nothing, the project being held). Gives the number of the observation added, if
+/// any.
 pub(crate) fn keep(
-    db: &mut Connection,
+    db: &Connection,
     read: &DeclarationReading,
     launch: LaunchId,
     at: Time,
     new: Option<&NewObservation>,
 ) -> Result<Option<u64>, Fault> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let digest = read.text.as_deref().map(work::digest);
-    let last: Option<(Option<String>, Option<String>)> = tx
+    let last: Option<(Option<String>, Option<String>)> = db
         .query_row(
             "SELECT digest, unusable FROM declaration_readings WHERE project = ?1 AND launch = ?2 \
              ORDER BY n DESC LIMIT 1",
@@ -66,13 +66,13 @@ pub(crate) fn keep(
         return Ok(None);
     }
     if let (Some(digest), Some(text)) = (&digest, &read.text) {
-        tx.execute(
+        db.execute(
             "INSERT OR IGNORE INTO declaration_texts (digest, text) VALUES (?1, ?2)",
             params![digest, text],
         )?;
     }
     let said = match (&read.unusable, new) {
-        (Some(_), Some(new)) if !read.start => Some(Observations::insert_in(&tx, new, at)?),
+        (Some(_), Some(new)) if !read.start => Some(Observations::insert(db, new, at)?),
         (Some(_), None) if !read.start => {
             return Err(Fault::Value {
                 table: "declaration_readings",
@@ -84,12 +84,11 @@ pub(crate) fn keep(
         }
         _ => None,
     };
-    tx.execute(
+    db.execute(
         "INSERT INTO declaration_readings (project, at, launch, commit_id, digest, unusable, observation) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![read.project, at.0, launch.0, read.commit, digest, read.unusable, said],
     )?;
-    tx.commit()?;
     Ok(said)
 }
 

@@ -116,7 +116,7 @@ fn letting_on_an_ended_work_whose_letting_go_failed_tries_again_even_with_the_ow
         w.on(Event::NotReleased { why });
         // A work paused by the owner after that, as old records hold: the pause on top does not stop the retry.
         let at = w.work.tick();
-        w.work.records.pauses.push(Pause {
+        w.work.records.push_pauses(Pause {
             paused: true,
             at,
             by: Pauser::Person,

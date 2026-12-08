@@ -53,6 +53,9 @@ export type Message = {
   /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
   /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.
   reply?: { block: string; version: number; at: number };
+  /// The version of a cell's words that holds it, by which the window keys it, so that a page read above it moves no
+  /// key; none of what the owner said from the window that no read holds yet, and of made-up messages.
+  of?: ReadVersion;
 };
 
 /// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
@@ -74,6 +77,11 @@ export type Body = {
 /// areas new in the item say.
 export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
   news.some((r) => r.kind === 'section' && r.block === title);
+
+/// Whether a part the page shows of every work, by the word the card names it by (`did`), is new to the owner, as the
+/// engine's areas new in the item say.
+export const partIsNew = (news: readonly Region[], part: string): boolean =>
+  news.some((r) => r.kind === 'part' && r.part === part);
 
 /// Whether a reply of a cell is unread by the owner, as the engine's unread messages of the item say: by its block and
 /// the place of the entry that wrote it.
@@ -113,9 +121,16 @@ export function afterWords(
 }
 
 /// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
-/// section of the card by its title, the talk with the architect, and the owner's words to the cells with their
-/// answers.
-export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean };
+/// section of the card by its title, a part the page shows of every work by its word, the talk with the architect, and
+/// the owner's words to the cells with their answers; and whether any section that holds nothing new starts folded
+/// (`anyFolded`), which a section of the card that draws several data reads of all of them.
+export type Shut = {
+  section: (title: string) => boolean;
+  part: (part: string) => boolean;
+  talk: boolean;
+  agents: boolean;
+  anyFolded: boolean;
+};
 
 /// Where something in the item is new in its card or a message of it is unread, and nothing in it waits on the owner,
 /// each section that holds nothing of that, so that it stands near the top; else none, so that no question to answer is
@@ -124,8 +139,10 @@ export function shutAtFirst(news: readonly Region[], unread: readonly Region[], 
   const folds = news.length + unread.length > 0 && !waiting;
   return {
     section: (title) => folds && !sectionIsNew(news, title),
+    part: (part) => folds && !partIsNew(news, part),
     talk: folds && !unread.some((r) => r.kind === 'talk'),
     agents: folds && !unread.some((r) => r.kind === 'reply'),
+    anyFolded: folds,
   };
 }
 
@@ -139,10 +156,20 @@ export const messagesAbout = (messages: Message[], c: Choice): number[] =>
 /// A text of the window that may hold a question it points to: by a key of where it stands, and what it says.
 export type Pointing = { key: string; text: string };
 
-/// Where each question that a text points to is drawn: at the first pointer to it, the texts read in the order given;
-/// by the question's name, the key of the text that holds it. A pointer to none of `names` holds nothing.
-export function heldAt(texts: Pointing[], names: ReadonlySet<string>): Map<string, string> {
+/// Where each question that a text points to is drawn: where it was drawn before (`was`), while that text is still
+/// drawn and still points to it, so that a page of messages read above it, or a text that comes to point to it, does
+/// not move it (principle owner-keeps-their-place); else at the first pointer to it, the texts read in the order given.
+/// By the question's name, the key of the text that holds it. A pointer to none of `names` holds nothing.
+export function heldAt(
+  texts: Pointing[],
+  names: ReadonlySet<string>,
+  was: ReadonlyMap<string, string> = new Map(),
+): Map<string, string> {
   const at = new Map<string, string>();
+  for (const [name, key] of was) {
+    const still = texts.find((t) => t.key === key);
+    if (names.has(name) && still !== undefined && pointersIn(still.text).includes(name)) at.set(name, key);
+  }
   for (const t of texts) {
     for (const name of pointersIn(t.text)) if (names.has(name) && !at.has(name)) at.set(name, t.key);
   }

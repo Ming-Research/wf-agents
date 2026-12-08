@@ -69,6 +69,10 @@ impl Storage for Unreadable {
         self.store.works()
     }
 
+    fn part(&self, work: WorkNumber, from: decide::Seq, to: decide::Seq) -> Result<Work, Fault> {
+        self.store.part(work, from, to)
+    }
+
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         let mut loaded = self.store.load(work)?;
         if work == WorkNumber(2) {
@@ -79,6 +83,10 @@ impl Storage for Unreadable {
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault> {
         self.store.save(work, given)
+    }
+
+    fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
+        self.store.results_not_kept()
     }
 
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
@@ -133,8 +141,33 @@ impl Storage for Unreadable {
         self.store.add_observation(new, at)
     }
 
+    fn open_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.open_scope()
+    }
+
+    fn commit_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.commit_scope()
+    }
+
+    fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.roll_back_scope()
+    }
+
+    fn change_observations(
+        &mut self,
+        why: &str,
+        changes: &[(u64, store::ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<store::NotMade>>, store::Fault> {
+        self.store.change_observations(why, changes, at)
+    }
+
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
         self.store.engine_observations()
+    }
+
+    fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
+        self.store.observations(selection)
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, Fault> {
@@ -164,6 +197,17 @@ impl Storage for Unreadable {
         said: &store::SlowStep,
     ) -> Result<u64, store::Fault> {
         self.store.add_slow_step_observation(new, at, said)
+    }
+
+    fn add_loop_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        work: store::WorkNumber,
+        line: &str,
+        session: u32,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_loop_observation(new, at, work, line, session)
     }
 
     fn add_load_observation(
@@ -241,6 +285,44 @@ impl Storage for Unreadable {
     fn main_readings(&self, commits: usize) -> Result<Vec<store::OfProject>, Fault> {
         self.store.main_readings(commits)
     }
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), Fault> {
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, Fault> {
+        self.store.pull_closings()
+    }
+
+    fn keep_batch_outcome(
+        &mut self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        outcome: &store::BatchOutcome,
+    ) -> Result<(), Fault> {
+        self.store.keep_batch_outcome(work, call, outcome)
+    }
+
+    fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[decide::HaltId],
+    ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, Fault> {
+        self.store.batch_outcomes(work, calls)
+    }
+
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), Fault> {
+        self.store.keep_overseer_request(by, words, at)
+    }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, Fault> {
+        self.store.keep_overseer_words(said, after, words, at)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its
@@ -252,8 +334,8 @@ fn kept(path: &Path) {
     let store = Store::open(path).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
-        2,
+        vec![flow, crate::routes::home_flow()],
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         at(0),
@@ -399,6 +481,7 @@ impl Rounds for Hosting {
                 number: 12,
                 title: "Greet the user".to_string(),
                 url: "https://github.com/o/r/pull/12".to_string(),
+                branch: "greet".to_string(),
                 draft: false,
                 updated: START - 3_600_000,
             }])),
@@ -411,7 +494,7 @@ impl Rounds for Hosting {
 /// What `GET /api/v1/pulls` says, with no read of the items before it, through the store as it is or the other.
 async fn pulls_of(unreadable: bool) -> Value {
     let (store, dir) = store_of(unreadable);
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Hosting {
         acts: carriers.acts.clone(),
     });
@@ -456,7 +539,7 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     let store = Unreadable {
         store: Store::open(&path).unwrap(),
     };
-    let carriers = Scripted::new(trial_script()).carriers();
+    let carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let (running, cache, _) = running_kept(
         Box::new(store),
         dir,

@@ -3,7 +3,7 @@
 //! checks are judged by what earlier ones took (principle `judged-by-own-history`), so the times are kept as the host
 //! read them, never as the words an agent was told.
 
-use decide::{HaltId, Seq};
+use decide::{HaltId, RunId, Seq};
 use serde::{Deserialize, Serialize};
 
 /// Which kind of run of the project's CI a record is of.
@@ -205,6 +205,41 @@ pub struct Step {
     pub machine: Option<String>,
     /// The seconds the step took, in milliseconds.
     pub millis: u64,
+}
+
+/// What a run of the project's CI was read for, as the reading's asking names it ([`Reading::asking`]): a call, by its
+/// name, or a round, by its run and its number in the run. The driver reads by it how long a run waited, and the engine
+/// where to look for a reading of the same run kept before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Asked {
+    Call(HaltId),
+    Round(RunId, usize),
+}
+
+impl Asked {
+    /// What the asking names: `call/<call>` a call, `run/<run>/round/<round>` a round; none where it names
+    /// neither, as a run of the CI read for nothing the work keeps.
+    pub fn of(asking: &str) -> Option<Asked> {
+        let asked = match asking.strip_prefix("call/") {
+            // default: an asking whose call is no number names nothing the work keeps.
+            Some(call) => Asked::Call(HaltId(call.parse().ok()?)),
+            None => {
+                let (run, round) = asking.strip_prefix("run/")?.split_once("/round/")?;
+                // default: an asking whose run or round is no number names nothing the work keeps.
+                Asked::Round(RunId(run.parse().ok()?), round.parse().ok()?)
+            }
+        };
+        // The one way each is written: another spelling of the same numbers names nothing.
+        (asked.asking() == asking).then_some(asked)
+    }
+
+    /// The asking that names it.
+    fn asking(self) -> String {
+        match self {
+            Asked::Call(call) => format!("call/{}", call.0),
+            Asked::Round(run, round) => format!("run/{}/round/{round}", run.0),
+        }
+    }
 }
 
 /// What one run of the project's CI said of time, before it has a place among the work's records. A reading of a nightly

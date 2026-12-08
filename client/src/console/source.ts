@@ -9,6 +9,7 @@ import {
   type Act,
   type NewTalkMessage,
   type TalkAdded,
+  type TalkAsked,
   type TalkPage,
   type VersionPage,
   type WorkPage,
@@ -32,9 +33,9 @@ export interface Source {
   /// The content of a version of a block of a work, by its number among the block's versions.
   loadVersion: (work: number, block: string, number: number) => Promise<VersionPage>;
   act: (work: number, what: Act) => Promise<unknown>;
-  /// The item's talk between the owner and the architect, whole; and what is said in it, which answers with the number
-  /// it was given there.
-  loadTalk: (item: number) => Promise<TalkPage>;
+  /// A page of the item's talk between the owner and the architect; and what is said in it, which answers with the
+  /// number it was given there.
+  loadTalk: (item: number, asked?: TalkAsked) => Promise<TalkPage>;
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Calls `on` each time something happened; gives what stops it.
   changes: (on: (heard: Heard) => void) => () => void;

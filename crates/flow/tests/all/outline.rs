@@ -8,7 +8,7 @@ use std::path::Path;
 
 use decide::{BlockId, CellId};
 use flow::outline::{Outline, OutlinedCell, OutlinedLine, taken_out};
-use flow::{Compiled, Has, Renumbering, reading};
+use flow::{CardEntry, CardPart, Compiled, Has, Renumbering, reading};
 
 /// The engineer's flow as the repository defines it, compiled against what the engine has for it.
 fn engineer() -> Compiled {
@@ -51,6 +51,8 @@ fn tabled(earlier_ids: Vec<Renumbering>) -> Outline {
         earlier_ids,
         own: vec!["{cell}_questions".into(), "{cell}_words".into()],
         from: BTreeMap::new(),
+        root: false,
+        page: BTreeMap::new(),
     }
 }
 
@@ -226,10 +228,22 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     );
     let groups: Vec<&str> = outline.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(groups, ["change", "plan"]);
-    assert_eq!(outline.card, [BlockId::from("background"), BlockId::from("plan_owner")]);
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Datum(BlockId::from("plan_owner"))
+        ]
+    );
     assert_eq!(outline.earlier_ids, [renumbering(&[("M2", "M3")], &[])]);
     assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions", "{cell}_words"]);
-    assert_eq!(outline.last(), Some(&CellId::from("M3")));
+    // The merge alone ends a work, as its act's file says, and every other cell says that it does not; the engineer's
+    // items stand under others, at no root.
+    assert_eq!(outline.ending(), [CellId::from("M3")]);
+    assert_eq!(cell("M3").ends, Some(true));
+    assert_eq!(cell("M2").ends, Some(false));
+    assert_eq!(cell("M1").ends, Some(false));
+    assert!(!outline.root);
     // Kept as JSON, it reads back as it was.
     let kept = serde_json::to_string(&outline).expect("the outline is written");
     assert_eq!(serde_json::from_str::<Outline>(&kept).expect("and read"), outline);
@@ -269,7 +283,16 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     // fails here.
     let kept = include_str!("../outline/kept.json");
     let outline: Outline = serde_json::from_str(kept).expect("the outline kept reads with today's reader");
-    assert_eq!(outline.last(), Some(&CellId::from("M1")));
+    assert_eq!(outline.ending(), [CellId::from("M1")]);
+    assert!(!outline.root);
+    // Its card, kept as names before a card could name a part, reads as data.
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Datum(BlockId::from("plan_owner"))
+        ]
+    );
     let cell = outline.cell(&CellId::from("R1")).expect("R1");
     assert_eq!(cell.title, "Initial research");
     assert_eq!(cell.words.as_ref().map(|w| w.block.as_str()), Some("r1_words"));
@@ -277,13 +300,117 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     let bare: OutlinedCell =
         serde_json::from_str(r#"{"id": "M1", "title": "Merge", "line": null, "agent": false}"#).expect("it reads");
     assert!(bare.given.is_empty() && bare.watches.is_empty() && bare.reads.is_empty() && bare.words.is_none());
-    assert!(bare.questions.is_none());
+    assert!(bare.questions.is_none() && bare.ends.is_none());
     let bare: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": []}"#).expect("it reads");
     assert!(bare.lines.is_empty() && bare.earlier_ids.is_empty() && bare.own.is_empty() && bare.card.is_empty());
-    assert!(bare.from.is_empty());
-    // A line kept with its name alone reads with whether its agents only read not known.
+    assert!(bare.from.is_empty() && !bare.root && bare.page.is_empty());
+    // A line kept with its name alone reads with whether its agents only read not known, and as compacted: no line
+    // said otherwise before lines could.
     let line: OutlinedLine = serde_json::from_str(r#"{"name": "engineer"}"#).expect("it reads");
     assert_eq!(line.reads_only, None);
+    assert!(!line.anew_at_limit);
+}
+
+// The card is kept as the names the flow writes, a datum by its name and a part by its mark and word, so that the card
+// of an outline is kept alike before and after a card could name a part. Read back, a marked name is the part again,
+// and a marked name that is no part is refused rather than read as a datum. Fails where a part is kept in another form
+// than its name, reads back as a datum, or an unknown part reads at all.
+#[test]
+fn an_outline_keeps_its_card_as_the_names_the_flow_writes() {
+    let mut outline = tabled(Vec::new());
+    outline.card = vec![
+        CardEntry::Datum(BlockId::from("background")),
+        CardEntry::Part(CardPart::Talk),
+    ];
+    let kept = serde_json::to_value(&outline).expect("the outline is written");
+    assert_eq!(kept["card"], serde_json::json!(["background", "@talk"]));
+    let read: Outline = serde_json::from_value(kept).expect("and read");
+    assert_eq!(read.card, outline.card);
+    let unknown = serde_json::from_str::<Outline>(r#"{"name": "engineer", "cells": [], "card": ["@later"]}"#);
+    assert!(unknown.is_err(), "a marked name that is no part reads");
+}
+
+// A section of the card is kept as its table, beside the names, and read back the same; a card kept as names alone, as
+// every outline was before cards named sections, reads as it did. Fails where a section is kept as a name, loses its
+// data or its fold, or a card of names reads otherwise.
+#[test]
+fn an_outline_keeps_a_section_of_its_card_as_its_table() {
+    let mut outline = tabled(Vec::new());
+    outline.card = vec![
+        CardEntry::Part(CardPart::Talk),
+        CardEntry::Section(flow::CardSection {
+            title: "Policy".to_string(),
+            data: vec![BlockId::from("policy"), BlockId::from("policy_draft")],
+            folded: true,
+        }),
+        CardEntry::Datum(BlockId::from("notes")),
+    ];
+    let kept = serde_json::to_value(&outline).expect("the outline is written");
+    assert_eq!(
+        kept["card"],
+        serde_json::json!(["@talk", {"title": "Policy", "data": ["policy", "policy_draft"], "folded": true}, "notes"])
+    );
+    let read: Outline = serde_json::from_value(kept).expect("and read");
+    assert_eq!(read.card, outline.card);
+    let names: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": [], "card": ["background", "@talk"]}"#)
+        .expect("a card of names reads");
+    assert_eq!(
+        names.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Part(CardPart::Talk)
+        ]
+    );
+}
+
+// A card kept while it could name what the work does now and every round it ran, parts the page shows no more, reads
+// each of those names as naming nothing, and the rest as it was kept, so that the work it was kept for still reads;
+// what the work did is a part. Fails where a kept outline that names a part shown no more is refused, or the name is
+// read as a datum.
+#[test]
+fn an_outline_kept_while_its_card_named_parts_shown_no_more_reads_them_as_naming_nothing() {
+    let kept = r#"{"name": "architect", "cells": [], "card": ["@now", "@rounds", "policy", "@did", "@talk"]}"#;
+    let outline: Outline = serde_json::from_str(kept).expect("an outline that names a part shown no more reads");
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("policy")),
+            CardEntry::Part(CardPart::Did),
+            CardEntry::Part(CardPart::Talk)
+        ]
+    );
+    assert_eq!(CardPart::named("@now"), None);
+    assert_eq!(CardPart::named("@rounds"), None);
+}
+
+// A version kept before its cells said whether a finished run of them ends a work ran as the engine then read every
+// flow: its last cell ended the work. It is read so still, whatever its last cell is (principle the-past-as-it-ran). A
+// version kept since says it of each cell, and is read by what it says: by the cell it marks, wherever that stands, and
+// by none where it marks none, so that its work never ends by a run. Fails where an outline with no mark is read as
+// ending nowhere, or one with marks is read by its last cell.
+#[test]
+fn an_outline_kept_before_cells_said_whether_they_end_a_work_reads_its_last_cell_as_ending_and_a_later_one_its_marks() {
+    let bare = |id: &str, ends: Option<bool>| OutlinedCell {
+        ends,
+        ..serde_json::from_str(&format!(
+            r#"{{"id": "{id}", "title": "{id}", "line": null, "agent": true}}"#
+        ))
+        .expect("a cell reads")
+    };
+    let outline = |cells: Vec<OutlinedCell>| Outline {
+        cells,
+        ..serde_json::from_str(r#"{"name": "kept", "cells": []}"#).expect("an outline reads")
+    };
+    let unmarked = outline(vec![bare("A1", None), bare("K1", None)]);
+    assert_eq!(unmarked.ending(), [CellId::from("K1")]);
+    let marked = outline(vec![bare("A1", Some(true)), bare("K1", Some(false))]);
+    assert_eq!(marked.ending(), [CellId::from("A1")]);
+    let never = outline(vec![bare("A1", Some(false)), bare("K1", Some(false))]);
+    assert_eq!(never.ending(), Vec::<CellId>::new());
+    // Kept as JSON and read back, a mark of no end stays one: it is not taken for an outline kept before marks.
+    let kept = serde_json::to_string(&never).expect("the outline is written");
+    let read: Outline = serde_json::from_str(&kept).expect("and read");
+    assert_eq!(read.ending(), Vec::<CellId>::new());
 }
 
 // The two reviews of the plan think at the effort high, the owner having chosen it over xhigh for them, as the

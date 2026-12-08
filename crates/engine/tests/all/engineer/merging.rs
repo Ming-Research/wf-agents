@@ -26,7 +26,7 @@ fn seen(w: &W) -> Vec<(String, Option<String>)> {
         .map(|judge| {
             let said = judge
                 .consumed
-                .and_then(|at| w.work.contents.get(&(head.clone(), at)).cloned());
+                .and_then(|at| w.work.contents.get(&(head.clone(), at)).map(|c| c.to_string()));
             (judge.cell.0, said)
         })
         .collect()
@@ -119,7 +119,7 @@ fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_t
     // The record of the return keeps the commit that let it pass, in the shape of what a round reads.
     let seen: Vec<Vec<(&str, &str)>> = (w.work.back.iter())
         .filter(|((of, _), _)| *of == run)
-        .filter_map(|(_, back)| match back {
+        .filter_map(|(_, back)| match &**back {
             engine::Back::Returned { seen, .. } => {
                 Some(seen.iter().map(|h| (h.block.as_str(), h.content.as_str())).collect())
             }

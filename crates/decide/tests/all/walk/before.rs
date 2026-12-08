@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, MergeSent, MergeSettled,
-    Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
+    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
+    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
 };
 
 use super::*;
@@ -16,9 +16,9 @@ use super::*;
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
 /// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; the end of the
 /// work's item as merged outside the engine; and a merge request and its answer.
-fn every_kind() -> Records {
+pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
-    Records {
+    Records::from(Lists {
         started: vec![
             Started {
                 run: a,
@@ -34,20 +34,24 @@ fn every_kind() -> Records {
                 because: vec![Cause::NoRecord],
                 basis: BTreeMap::new(),
             },
-        ],
-        rounds: vec![Round { run: a, at: Seq(3) }, Round { run: a, at: Seq(7) }],
+        ]
+        .into(),
+        rounds: vec![Round { run: a, at: Seq(3) }, Round { run: a, at: Seq(7) }].into(),
         returned: vec![
             Returned {
                 run: a,
                 at: Seq(4),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
             Returned {
                 run: a,
                 at: Seq(10),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
-        ],
+        ]
+        .into(),
         halted: vec![
             Halted {
                 halt: HaltId(3),
@@ -61,17 +65,20 @@ fn every_kind() -> Records {
                 on: None,
                 at: Seq(23),
             },
-        ],
+        ]
+        .into(),
         held: vec![Held {
             halt: HaltId(3),
             wait: HaltId(4),
             at: Seq(24),
             obstacle: Obstacle::Limit,
-        }],
+        }]
+        .into(),
         done: vec![Done {
             halt: HaltId(3),
             at: Seq(6),
-        }],
+        }]
+        .into(),
         finished: vec![Finished {
             run: a,
             at: Seq(11),
@@ -83,14 +90,21 @@ fn every_kind() -> Records {
             }],
             dealt_with: Some(vec!["p".into(), "words".into()]),
             waits_for: None,
-        }],
-        abandoned: vec![Abandoned { run: b, at: Seq(14) }],
+        }]
+        .into(),
+        abandoned: vec![Abandoned {
+            run: b,
+            at: Seq(14),
+            guarded: false,
+        }]
+        .into(),
         put_in: vec![PutIn {
             run: a,
             block: "words".into(),
             version: Seq(8),
             at: Seq(9),
-        }],
+        }]
+        .into(),
         written: vec![
             Written {
                 block: "p".into(),
@@ -119,11 +133,13 @@ fn every_kind() -> Records {
                 empty: false,
                 at: Seq(12),
             },
-        ],
+        ]
+        .into(),
         let_go: vec![LetGo {
             cell: "b".into(),
             at: Seq(15),
-        }],
+        }]
+        .into(),
         pauses: vec![
             Pause {
                 paused: true,
@@ -141,8 +157,9 @@ fn every_kind() -> Records {
                 waits_for: Vec::new(),
                 batch: None,
             },
-        ],
-        cancels: vec![Seq(18)],
+        ]
+        .into(),
+        cancels: vec![Seq(18)].into(),
         questions: vec![Questioned {
             name: "way".to_string(),
             cell: "a".into(),
@@ -151,54 +168,63 @@ fn every_kind() -> Records {
             waits: false,
             withdrawn: false,
             at: Seq(19),
-        }],
+        }]
+        .into(),
         answers: vec![Answered {
             question: "way".to_string(),
             version: Seq(19),
             option: 2,
             why: Some("The other way.".to_string()),
             at: Seq(20),
-        }],
-        releases: vec![Seq(21)],
+        }]
+        .into(),
+        releases: vec![Seq(21)].into(),
         hurried: vec![Hurried {
             run: a,
             block: "words".into(),
             version: Seq(8),
             at: Seq(22),
-        }],
+        }]
+        .into(),
         follows: vec![Follow {
             at: Seq(LAST - 6),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
-        }],
+        }]
+        .into(),
         clears: vec![Cleared {
             at: Seq(LAST - 5),
             upto: Seq(1),
             reach: Reach::Sections,
-        }],
+        }]
+        .into(),
         read_marks: vec![ReadMark {
             at: Seq(LAST - 4),
             of: Heard::Talk { n: 1 },
             read: false,
-        }],
+        }]
+        .into(),
         merge_sent: vec![MergeSent {
             at: Seq(LAST - 3),
             pull: 616,
             checked: "c0ffee".to_string(),
-        }],
+        }]
+        .into(),
         merge_settled: vec![MergeSettled {
             at: Seq(LAST - 2),
             sent: Seq(LAST - 3),
             landed: false,
-        }],
-        reopens: vec![Seq(LAST - 1)],
+        }]
+        .into(),
+        reopens: vec![Seq(LAST - 1)].into(),
         outside_merges: vec![OutsideMerge {
             at: Seq(LAST),
             pull: 559,
             why: Some("done in a session".to_string()),
-        }],
-    }
+        }]
+        .into(),
+    })
 }
 
 /// The place of the last entry of [`every_kind`].
@@ -239,61 +265,65 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
 /// The same records with every list, and the writes of every finished run, in the other order: the same entries at
 /// the same places, as a store may give them back. Every field is named, so that a list added to the records is
 /// reversed here too.
-fn reversed(r: &Records) -> Records {
+pub(super) fn reversed(r: &Records) -> Records {
     let mut r = r.clone();
-    let Records {
-        started,
-        rounds,
-        returned,
-        halted,
-        done,
-        held,
-        finished,
-        abandoned,
-        put_in,
-        hurried,
-        written,
-        questions,
-        answers,
-        let_go,
-        pauses,
-        cancels,
-        reopens,
-        outside_merges,
-        releases,
-        follows,
-        clears,
-        read_marks,
-        merge_sent,
-        merge_settled,
-    } = &mut r;
-    started.reverse();
-    rounds.reverse();
-    returned.reverse();
-    halted.reverse();
-    done.reverse();
-    held.reverse();
-    finished.reverse();
-    for f in finished.iter_mut() {
-        f.writes.reverse();
-    }
-    abandoned.reverse();
-    put_in.reverse();
-    hurried.reverse();
-    written.reverse();
-    questions.reverse();
-    answers.reverse();
-    let_go.reverse();
-    pauses.reverse();
-    cancels.reverse();
-    reopens.reverse();
-    outside_merges.reverse();
-    releases.reverse();
-    follows.reverse();
-    clears.reverse();
-    read_marks.reverse();
-    merge_sent.reverse();
-    merge_settled.reverse();
+    // Every entry is moved in place, through the one way to change an entry once added, which empties the index kept
+    // of the records read before: they are read anew.
+    r.change_in_place(|lists| {
+        let Lists {
+            started,
+            rounds,
+            returned,
+            halted,
+            done,
+            held,
+            finished,
+            abandoned,
+            put_in,
+            hurried,
+            written,
+            questions,
+            answers,
+            let_go,
+            pauses,
+            cancels,
+            reopens,
+            outside_merges,
+            releases,
+            follows,
+            clears,
+            read_marks,
+            merge_sent,
+            merge_settled,
+        } = lists;
+        started.reverse();
+        rounds.reverse();
+        returned.reverse();
+        halted.reverse();
+        done.reverse();
+        held.reverse();
+        finished.reverse();
+        for f in finished.iter_mut() {
+            f.writes.reverse();
+        }
+        abandoned.reverse();
+        put_in.reverse();
+        hurried.reverse();
+        written.reverse();
+        questions.reverse();
+        answers.reverse();
+        let_go.reverse();
+        pauses.reverse();
+        cancels.reverse();
+        reopens.reverse();
+        outside_merges.reverse();
+        releases.reverse();
+        follows.reverse();
+        clears.reverse();
+        read_marks.reverse();
+        merge_sent.reverse();
+        merge_settled.reverse();
+    });
     r
 }
 

@@ -1,0 +1,15 @@
+# The architect's line: one session that learns the project, drafts the policy and keeps the items. Its work follows
+# main and has no branch: the engine moves its directory to main's head before each new run, and it only reads, since
+# it changes items through `act` and no file (decision a-work-that-follows-main-has-no-branch).
+follows_main = true
+reads_only = true
+# Its session is not compacted: once its context reaches the installation's number, the engine begins a new session and
+# writes `session`, so that the line learns the project again in L1 before K1 goes on (decision
+# a-session-is-compacted-at-the-installations-number).
+anew_at_limit = true
+rules = ["general", "architect"]
+# The project's principles, whole, in its system prompt: the architect weighs every item and every change of the
+# policy against them, and a session that had to find them by itself might not read them all.
+entry_kinds = ["principle"]
+# No level above its item's: the root is added for the architect alone, so the level the owner gives the root is the
+# level the architect's rounds run at, and the model with it.

@@ -14,13 +14,16 @@ import type {
   RoundSession,
   Run,
   Step,
+  StepsPart,
   Summary,
   Wait,
   Writer,
 } from '../works-api';
 import { keyed, outlineOf } from '../testing';
-import { FLOW, fixtureWork } from './fixtures';
-import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, sessionsBegun, standingRun } from './placing';
+import { FLOW, fixtureWork, manyRuns } from './fixtures';
+import { joinParts } from './history-parts';
+import { latestPartOf, partOf } from './pages';
+import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, standingRun } from './placing';
 import { partsText } from './words';
 
 /// The outline of the fixtures' flow, as a work on its version is given it.
@@ -275,7 +278,7 @@ describe('the rows of a history', () => {
       ask: 'Which scope?',
       options: [{ does: 'All', follows: '' }],
       recommends: 1,
-      answer: { option: 1, at: 18, why: null },
+      answer: { option: 1, at: 18, why: null, wrote: 19 },
     };
     const steps: Step[] = [
       wrote('request', 1, OWNER),
@@ -362,6 +365,38 @@ describe('the rows of a history', () => {
   });
 });
 
+describe("the rows of a history read a part at a time", () => {
+  // The rows of the parts read, joined, are the rows the whole history gives of the same steps, for every number of
+  // parts read: what a part's rows read from before it comes with it, when each cell ran before and the calls made
+  // before it whose results started a run of it. A work of 150 runs of the plan and of the implementation, every third
+  // run of the implementation started for the results of the call before it, the review two parts apart, and a pause
+  // and a letting on after every tenth run. Fails where a row of a part's first run of a cell, of a run started for the
+  // results of a call made before its part, or a line at a part's start, is drawn otherwise than the whole history
+  // draws it.
+  it('draws the rows of the parts read as the whole history draws them, however many parts are read', () => {
+    const whole = manyRuns(150);
+    const all = placeSteps(whole);
+    const latest = latestPartOf(whole);
+    expect(latest.earlier?.halts.length ?? 0, 'a call before the latest part started a run of it').toBeGreaterThan(0);
+    const reviews = whole.steps.filter((s) => s.kind === 'run' && s.cell === 'review');
+    expect(latest.earlier?.began.review, 'the review ran two parts before').toBe(reviews[0].time);
+    const read: StepsPart[] = [];
+    let page = latest;
+    for (;;) {
+      const from = page.steps[0].at;
+      const rows = placeSteps(page);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows, `${read.length} parts before the latest read`).toEqual(all.filter((row) => row.at >= from));
+      const before = page.earlier?.before;
+      if (before === undefined) break;
+      read.push(partOf(whole, before));
+      page = joinParts(latest, read);
+    }
+    expect(read.length, '152 runs, 50 a part').toBe(3);
+    expect(page.steps).toEqual(whole.steps);
+  });
+});
+
 describe('how a run ended or stands', () => {
   const failed: Back = { kind: 'failed', why: 'The agent could not start.', failure: 'other', resets: null };
   const handedIn: Back = { kind: 'handedIn', blocks: [] };
@@ -412,22 +447,6 @@ describe('how a run ended or stands', () => {
     expect(standingRun({ steps: [], summary: summary(waiting) })).toBeNull();
   });
 
-  it('gives each new session to the run that began it: by its number on its line, or, lost or compacted, to the round then under way', () => {
-    const builder = (number: number): RoundSession => ({ line: 'builder', number });
-    const steps: Step[] = [
-      run(1, 'plan', 1, [], [], { rounds: [round(1, handedIn, null, 1000)] }),
-      { kind: 'session', at: 2, time: 2000, line: 'builder', why: { kind: 'owner' } },
-      run(2, 'implement', 3, [], [], {
-        rounds: [round(1, handedIn, builder(1), 3000), round(2, handedIn, builder(1), 4000)],
-      }),
-      { kind: 'session', at: 5, time: 4500, line: 'builder', why: { kind: 'compacted' } },
-      // A session whose first round has not begun is with no run yet.
-      { kind: 'session', at: 6, time: 6000, line: 'builder', why: { kind: 'limit', context: 600_000, limit: 500_000 } },
-    ];
-    const begun = sessionsBegun(steps);
-    expect([...begun.keys()]).toEqual([2]);
-    expect(begun.get(2)?.map((s) => s.why.kind)).toEqual(['owner', 'compacted']);
-  });
 });
 
 /// An item whose work runs, last changed then, at this level and cell level, having cost this much.
@@ -461,7 +480,6 @@ function listed(
     added: 0,
     dependsOn: [],
     mainDependent: null,
-    history: { first: { title: `${number}`, level: '2', dependsOn: [] }, changes: [] },
     work,
   };
 }

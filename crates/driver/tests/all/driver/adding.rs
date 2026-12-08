@@ -32,11 +32,11 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     assert_eq!(
         shown,
         [
-            (WorkNumber(1), ItemNumber(1), "deliver", "home", vec![a]),
+            (WorkNumber(1), ItemNumber(1), support::HOME, "home", vec![a]),
             (wa, a, "judged", "a", vec![]),
-            (WorkNumber(3), ItemNumber(3), "deliver", "home", vec![b]),
+            (WorkNumber(3), ItemNumber(3), support::HOME, "home", vec![b]),
             (wb, b, "short", "b", vec![a]),
-            (WorkNumber(5), ItemNumber(5), "deliver", "home", vec![c]),
+            (WorkNumber(5), ItemNumber(5), support::HOME, "home", vec![c]),
             (wc, c, "plain", "c", vec![a, b]),
         ]
     );
@@ -259,7 +259,7 @@ fn the_work_is_paused_from_its_first_entry_and_holds_its_dependencies_block_and_
         .expect("written")
         .at;
     let content = kept.work.contents.get(&(block("request"), request));
-    assert_eq!(content.map(String::as_str), Some("request, as first written"));
+    assert_eq!(content.map(|c| &**c), Some("request, as first written"));
 }
 
 #[test]

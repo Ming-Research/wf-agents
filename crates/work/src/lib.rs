@@ -9,9 +9,10 @@
 extern crate test_support;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CellId, HaltId, Hindrance, List, Map, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
@@ -19,6 +20,8 @@ pub mod conversation;
 pub mod filled;
 pub mod flows;
 pub mod gave;
+pub mod keyed;
+pub mod made_again;
 pub mod measured;
 pub mod observations;
 pub mod remark;
@@ -31,6 +34,8 @@ pub use began_on::BeganOn;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
+pub use keyed::Keyed;
+pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use remark::Remark;
@@ -40,97 +45,144 @@ pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
 /// Everything kept of one work.
+///
+/// Each round, call, ping, release and fork the engine hands out is given a copy of the work, which it reads for as
+/// long as it runs. The texts of the versions, the returns and the call results, most of a work's bytes, are held once
+/// behind an `Arc` and shared by the copies, so that a copy asks for about a fifth of the bytes it did. The whole work
+/// behind one `Arc` would save nothing: the driver changes the work while a round holds its copy, and the next change
+/// would copy it whole. A round given only what it reads would cost about as much and change every reader of a round's
+/// work (research/work-copies-measured.md).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Work {
     /// What the deciding code reads.
     pub records: Records,
-    /// The content of each version of each block; the version is named by the place of the entry that wrote it.
-    pub contents: BTreeMap<(BlockId, Seq), String>,
-    /// What each round that began was given, by its run and its number in the run, the first being one.
-    pub given: BTreeMap<(RunId, usize), Given>,
+    /// The content of each version of each block; the version is named by the place of the entry that wrote it. Each
+    /// text is held once, and a copy of the work shares it (research/work-copies-measured.md).
+    pub contents: Map<(BlockId, Seq), Arc<str>>,
+    /// What each round that began was given, by its run and its number in the run, the first being one, in the order
+    /// the rounds began ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
+    /// within each save that kept them.
+    pub given: Keyed<(RunId, usize), Given>,
     /// Each time something was filled into the session of a try of a round, in order: what a session holds is read
     /// from here, and from what the rounds that ran in it handed in, never worked out again (design document
     /// `data-and-context`, 13). A try may be filled more than once, as when its session is begun anew under it.
-    pub filled: Vec<Filled>,
+    pub filled: List<Filled>,
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
-    /// run, the first being one. A round that ended after its run was abandoned has none: what came back was dropped.
-    pub back: BTreeMap<(RunId, usize), Back>,
-    /// What each halt is.
-    pub halts: BTreeMap<HaltId, Halt>,
-    /// The result of each halt that has one.
-    pub results: BTreeMap<HaltId, String>,
-    /// What each round that ended took, by its run and its number in the run, the first being one.
-    pub spent: BTreeMap<(RunId, usize), Spent>,
+    /// run, the first being one, in the order the rounds ended ([`Keyed`]); rows a store kept before it kept that order
+    /// come back in the order of their keys within each save that kept them. A round that ended after its run was
+    /// abandoned has none: what came back was dropped. Each is held once, and a copy of the work shares it.
+    pub back: Keyed<(RunId, usize), Arc<Back>>,
+    /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
+    /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
+    /// asks as a round ends is kept with what came back from the round.
+    pub asked_at_finish: Map<Seq, Question>,
+    /// What each halt is, in the order the halts were made ([`Keyed`]). Rows a store kept before it kept that order
+    /// come back in the order of their keys within each save that kept them.
+    pub halts: Keyed<HaltId, Halt>,
+    /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
+    /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
+    /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]). Rows a store
+    /// kept before it kept that order come back in the order of their keys within each save that kept them. Each text
+    /// is held once, and a copy of the work shares it.
+    pub results: Keyed<HaltId, Arc<str>>,
+    /// Each call that had its result and was made again, because the work did not hold its result, in order (module
+    /// [`made_again`]).
+    pub made_again: List<MadeAgain>,
+    /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
+    /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
+    /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
+    pub brought: Map<HaltId, ()>,
+    /// What each round that ended took, by its run and its number in the run, the first being one, in the order the
+    /// rounds ended ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
+    /// within each save that kept them.
+    pub spent: Keyed<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
-    pub moments: Vec<Moment>,
+    pub moments: List<Moment>,
     /// Each new session of a line that began, in order.
-    pub sessions: Vec<Session>,
+    pub sessions: List<Session>,
     /// Each try of an agent's round that began, with what it ran on, in order.
-    pub ran: Vec<Ran>,
+    pub ran: List<Ran>,
     /// The observations its runs kept as each finished, in the order they were kept (module [`observations`]).
-    pub observed: Vec<Observed>,
+    pub observed: List<Observed>,
     /// What the calls of each try of an agent's round to the model came to, where its carrier said, in order.
-    pub measured: Vec<Measured>,
+    pub measured: List<Measured>,
     /// Each try of an agent's round whose program left processes running as it ended, which were stopped, in order.
-    pub left_behind: Vec<LeftBehind>,
+    pub left_behind: List<LeftBehind>,
     /// Each try of an agent's round whose program said the session it ran in by its own id, in order.
-    pub said_sessions: Vec<SaidSession>,
+    pub said_sessions: List<SaidSession>,
     /// Each keep-warm ping of a line's session, in order.
-    pub pinged: Vec<Pinged>,
+    pub pinged: List<Pinged>,
     /// Each fork of a round's session asked a question, in order.
-    pub forked: Vec<Forked>,
+    pub forked: List<Forked>,
     /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
-    pub fork_began: Vec<ForkBegan>,
+    pub fork_began: List<ForkBegan>,
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
-    pub began_on: Vec<BeganOn>,
+    pub began_on: List<BeganOn>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
-    pub timed: Vec<Timed>,
+    pub timed: List<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
     /// [`timed`]).
-    pub short_of_time: Vec<ShortOfTime>,
+    pub short_of_time: List<ShortOfTime>,
     /// Each pull request the host of the work's repository found the work checked through, in order, where it is
     /// another than the one before: the latest is the work's.
-    pub pulls: Vec<Pulled>,
+    pub pulls: List<Pulled>,
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
-    pub merges: Vec<Merged>,
+    pub merges: List<Merged>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
-    pub why_cancelled: BTreeMap<Seq, String>,
+    pub why_cancelled: Map<Seq, String>,
     /// Why the work's item was reopened, by the place of each reopen, as whoever reopened it said.
-    pub why_reopened: BTreeMap<Seq, String>,
+    pub why_reopened: Map<Seq, String>,
     /// Each version of its flow the work was put on, in order (module [`flows`]).
-    pub flows: Vec<OnFlow>,
+    pub flows: List<OnFlow>,
     /// How whoever holds the work read what it recorded before each of its entries in `flows`, in order: no record, and
     /// none of a work as the store gives it.
-    pub readings: Vec<Read>,
+    pub readings: List<Read>,
     /// What its time went to, kept each time it ended, in order (module [`time`]).
-    pub kept_time: Vec<KeptTime>,
+    pub kept_time: List<KeptTime>,
     /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
-    pub talked: Vec<Talked>,
+    pub talked: List<Talked>,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
-    pub remarks: Vec<Remark>,
+    pub remarks: List<Remark>,
     /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
     /// its moment begins at ([`Moment::from`]): a thing the engine did has none, and so has one a person did before who
     /// did it was kept. Read an entry's by [`Work::acted_for`].
-    pub acted: BTreeMap<Seq, Acted>,
+    pub acted: Map<Seq, Acted>,
 }
 
-/// Who does a thing to a work that a person does: the owner, on the owner's page, or a session, such as the architect's
-/// or the assistant's, by the name it gave itself to the command line.
+/// Who does a thing to a work that a person does: the owner, on the owner's page; a session, such as the assistant's, by
+/// the name it gave itself to the command line; or the architect of a project, an agent the engine runs. It is kept as
+/// JSON: the owner as `"Owner"`, a session as `{"Session":"NAME"}`, the architect as `{"Architect":{..}}`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     Owner,
     Session(String),
+    /// The architect of a project, which is the work of the project's root item, with the run of that work and the call
+    /// of its round that asked for the thing. The engine names it from the call it carries out; no request can
+    /// ([`Actor::named`]).
+    Architect {
+        /// The project, by the name the installation's settings give it.
+        project: String,
+        /// The number of the work of the project's root item.
+        work: u64,
+        run: RunId,
+        call: HaltId,
+    },
 }
 
 /// The names a session may not give itself: `owner`, which says the owner's page, and the engine's own.
 const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
 
+/// The name a project's architect tells the overseer something by, with the act `tell`, in place of the name of the
+/// project whose architect it tells: the overseer is the session outside the engine that does for the projects'
+/// architects what they cannot. The installation's settings name no project so, so that the name has one meaning.
+pub const OVERSEER: &str = "overseer";
+
 impl Actor {
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
-    /// or that holds a space or a control character, is refused, with why.
+    /// or that holds a space or a control character, is refused, with why. No request names the architect of a project.
     pub fn named(text: &str) -> Result<Actor, String> {
         if text == "owner" {
             return Ok(Actor::Owner);
@@ -150,18 +202,11 @@ impl Actor {
         }
         Ok(Actor::Session(name.to_string()))
     }
-
-    /// The way a request names the actor ([`Actor::named`]).
-    pub fn header(&self) -> String {
-        match self {
-            Actor::Owner => "owner".to_string(),
-            Actor::Session(name) => format!("session:{name}"),
-        }
-    }
 }
 
 /// Who did a thing to a work that a person did, and why where the thing has no reason of its own among the work's
-/// records: a text written to a block carries the reason given for it here, and every other thing keeps its own.
+/// records: a text written to a block and a letting on carry the reason given for them here, and every other thing
+/// keeps its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Acted {
     pub by: Actor,
@@ -175,6 +220,78 @@ impl Acted {
     }
 }
 
+/// How much of each of a work's lists a reading of all of them reads: the whole list, or its last entry alone.
+#[derive(Clone, Copy)]
+enum Extent {
+    Whole,
+    Last,
+}
+
+impl Extent {
+    /// The entries of the list this reading reads, each counted as read.
+    fn of<T>(self, list: &List<T>) -> &[T] {
+        match self {
+            Extent::Whole => list.after(0),
+            Extent::Last => list.after(list.len().saturating_sub(1)),
+        }
+    }
+}
+
+/// The work's own lists, those beside its records, in the order they are read: `$then!` is given `$args`, then a
+/// semicolon, then each of them, so that every reading of all of them is written from this one list.
+macro_rules! own_lists {
+    ($w:expr, $then:ident, $($args:tt)*) => {
+        $then!(
+            $($args)*;
+            $w.sessions,
+            $w.filled,
+            $w.ran,
+            $w.measured,
+            $w.left_behind,
+            $w.said_sessions,
+            $w.pinged,
+            $w.forked,
+            $w.fork_began,
+            $w.began_on,
+            $w.timed,
+            $w.short_of_time,
+            $w.pulls,
+            $w.merges,
+            $w.flows,
+            $w.kept_time,
+            $w.talked,
+            $w.remarks,
+            $w.made_again
+        )
+    };
+}
+
+/// The place of each entry of the lists, each list read as far as `$read` says, one list after another.
+macro_rules! chained_places {
+    ($read:expr; $first:expr $(, $rest:expr)*) => {
+        ($read.of(&$first).iter().map(|e| e.at)) $(.chain($read.of(&$rest).iter().map(|e| e.at)))*
+    };
+}
+
+/// The latest place of every entry of the lists, each list read whole in turn: the latest over all of a list's entries,
+/// not its last entry alone, an empty list passed by its length. A loop for each list, with no iterator chained over
+/// them, as a chain passes each entry up through every list after it, which a build with debug assertions pays for at
+/// every step.
+#[cfg(debug_assertions)]
+macro_rules! latest_of_every_entry {
+    (; $($list:expr),*) => {{
+        let mut latest: Option<Seq> = None;
+        $(
+            if !$list.is_empty() {
+                for entry in $list.after(0) {
+                    latest = latest.max(Some(entry.at));
+                }
+            }
+        )*
+        latest
+    }};
+}
+
 impl Work {
     /// What is kept of this work, with these records in the place of its own: for reading the work as its records
     /// stood at an earlier place. Each field is named, so that a field added to [`Work`] is a compile error here until
@@ -186,8 +303,11 @@ impl Work {
             given,
             filled,
             back,
+            asked_at_finish,
             halts,
             results,
+            made_again,
+            brought,
             spent,
             moments,
             sessions,
@@ -219,8 +339,11 @@ impl Work {
             given: given.clone(),
             filled: filled.clone(),
             back: back.clone(),
+            asked_at_finish: asked_at_finish.clone(),
             halts: halts.clone(),
             results: results.clone(),
+            made_again: made_again.clone(),
+            brought: brought.clone(),
             spent: spent.clone(),
             moments: moments.clone(),
             sessions: sessions.clone(),
@@ -248,6 +371,92 @@ impl Work {
         }
     }
 
+    /// Holds the work's records, and each of its lists and maps kept by the place of their entries, from the place on
+    /// ([`decide::List::hold_from`], [`decide::Map::hold_from`]): what lies before is not held, but each list's last
+    /// entry, and the moment that covers the place, so that the time of every entry held is read. A map kept by the
+    /// places of a list's entries is held from the first entry its list holds where that comes before the place, so
+    /// that what is kept of every entry held is read. What the work keeps by a run, a call or a block, and the
+    /// observations, kept by none, are held whole. Whether the work was held: it is kept whole where its records are
+    /// ([`decide::Records::hold_from`]).
+    #[must_use]
+    pub fn hold_from(&mut self, place: Seq) -> bool {
+        /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
+        /// counting.
+        fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {
+            let position = list.partition_point_held(|entry| at(entry) < place);
+            list.hold_from(position);
+        }
+        if !self.records.hold_from(place) {
+            return false;
+        }
+        // The key a map kept by the places of a list's entries is held from: the first entry the list holds where that
+        // comes before the place, as a list holds its last entry whatever it drops, and else the place.
+        // default: a list that holds no entry has no key of its own to keep, so its map is held from the place.
+        let key = |first: Option<Seq>| first.map_or(place, |at| at.min(place));
+        // The moment that covers the place is the latest that began at it or before.
+        let covering = self.moments.partition_point_held(|m| m.from <= place).saturating_sub(1);
+        self.moments.hold_from(covering);
+        hold(&mut self.filled, place, |e| e.at);
+        hold(&mut self.made_again, place, |e| e.at);
+        hold(&mut self.sessions, place, |e| e.at);
+        hold(&mut self.ran, place, |e| e.at);
+        hold(&mut self.measured, place, |e| e.at);
+        hold(&mut self.left_behind, place, |e| e.at);
+        hold(&mut self.said_sessions, place, |e| e.at);
+        hold(&mut self.pinged, place, |e| e.at);
+        hold(&mut self.forked, place, |e| e.at);
+        hold(&mut self.fork_began, place, |e| e.at);
+        hold(&mut self.began_on, place, |e| e.at);
+        hold(&mut self.timed, place, |e| e.at);
+        hold(&mut self.short_of_time, place, |e| e.at);
+        hold(&mut self.pulls, place, |e| e.at);
+        hold(&mut self.merges, place, |e| e.at);
+        hold(&mut self.flows, place, |e| e.at);
+        hold(&mut self.readings, place, |e| e.at);
+        hold(&mut self.kept_time, place, |e| e.at);
+        hold(&mut self.talked, place, |e| e.at);
+        hold(&mut self.remarks, place, |e| e.at);
+        let r = &self.records;
+        self.asked_at_finish
+            .hold_from(key(r.questions.first_held().map(|q| q.at)));
+        self.why_cancelled.hold_from(key(r.cancels.first_held().copied()));
+        self.why_reopened.hold_from(key(r.reopens.first_held().copied()));
+        self.acted.hold_from(key(self.moments.first_held().map(|m| m.from)));
+        true
+    }
+
+    /// Whether the work holds every entry of its records and of its lists and maps kept by place, none held from a place
+    /// on ([`Work::hold_from`]).
+    pub fn holds_every_entry(&self) -> bool {
+        // Each list and map in turn, with no array gathered first, as an unoptimised build pays for every step of one.
+        self.records.holds_every_entry()
+            && self.moments.held_from() == 0
+            && self.filled.held_from() == 0
+            && self.made_again.held_from() == 0
+            && self.sessions.held_from() == 0
+            && self.ran.held_from() == 0
+            && self.measured.held_from() == 0
+            && self.left_behind.held_from() == 0
+            && self.said_sessions.held_from() == 0
+            && self.pinged.held_from() == 0
+            && self.forked.held_from() == 0
+            && self.fork_began.held_from() == 0
+            && self.began_on.held_from() == 0
+            && self.timed.held_from() == 0
+            && self.short_of_time.held_from() == 0
+            && self.pulls.held_from() == 0
+            && self.merges.held_from() == 0
+            && self.flows.held_from() == 0
+            && self.readings.held_from() == 0
+            && self.kept_time.held_from() == 0
+            && self.talked.held_from() == 0
+            && self.remarks.held_from() == 0
+            && self.asked_at_finish.held_from().is_none()
+            && self.why_cancelled.held_from().is_none()
+            && self.why_reopened.held_from().is_none()
+            && self.acted.held_from().is_none()
+    }
+
     /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
     /// the engine did, and for one a person did before who did it was kept.
     pub fn acted_for(&self, place: Seq) -> Option<&Acted> {
@@ -257,67 +466,83 @@ impl Work {
     }
 
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
-    /// adds an entry to the records asks for it, and gives the entry this place.
+    /// adds an entry to the records asks for it, and gives the entry this place. The engine adds each entry at the
+    /// next place, at the end of its list, so the latest entry is the last of one of the lists: the last entry of each
+    /// list is read alone, and a build with debug assertions holds the place to the one after the latest of every entry,
+    /// read without counting it: of the records' lists, the latest the index kept of them read and the entries added
+    /// since ([`decide::Records::latest_place`]), and of the work's own lists, every entry of each, read whole in turn.
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
-        Seq(self.places().map(|at| at.0).max().unwrap_or(0) + 1)
+        let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
+        // Of records that hold their lists from a place on, the entries before are not there to hold the place to.
+        #[cfg(debug_assertions)]
+        {
+            if self.holds_every_entry() {
+                let latest = decide::uncounted(|| {
+                    let own = own_lists!(self, latest_of_every_entry,);
+                    self.records.latest_place().max(own)
+                });
+                // default: as above, a work with no entry has the first place next.
+                let whole = Seq(latest.map_or(0, |at| at.0) + 1);
+                assert!(
+                    whole == next,
+                    "the latest entry of the work is the last of one of its lists, and the next place is {}",
+                    next.0
+                );
+            }
+        }
+        next
     }
 
     /// The place of the earliest entry of the work that no moment covers, so that [`Work::time_of`] has no time for it:
     /// none where every entry has a time, as every work the engine writes does. The entry at place 0, which puts the
     /// work on its flow as it is added ([`Work::added_on`]), comes before every moment and is no entry that lacks one.
     pub fn untimed(&self) -> Option<Seq> {
-        self.places()
+        self.places(Extent::Whole)
             .filter(|at| at.0 > 0)
             .min()
             .filter(|at| self.time_of(*at).is_none())
     }
 
-    /// The place of each entry of the work, kind by kind.
-    fn places(&self) -> impl Iterator<Item = Seq> + '_ {
+    /// The place of each entry of the work, kind by kind, each list read as far as `read` says: whole, or its last
+    /// entry alone.
+    fn places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
+        self.record_places(read).chain(self.own_places(read))
+    }
+
+    /// The place of each entry of the work's records, kind by kind, each list read as far as `read` says.
+    fn record_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
         let r = &self.records;
-        (r.started.iter().map(|e| e.at))
-            .chain(r.rounds.iter().map(|e| e.at))
-            .chain(r.returned.iter().map(|e| e.at))
-            .chain(r.halted.iter().map(|e| e.at))
-            .chain(r.done.iter().map(|e| e.at))
-            .chain(r.held.iter().map(|e| e.at))
-            .chain(r.finished.iter().map(|e| e.at))
-            .chain(r.abandoned.iter().map(|e| e.at))
-            .chain(r.put_in.iter().map(|e| e.at))
-            .chain(r.hurried.iter().map(|e| e.at))
-            .chain(r.written.iter().map(|e| e.at))
-            .chain(r.questions.iter().map(|e| e.at))
-            .chain(r.answers.iter().map(|e| e.at))
-            .chain(r.let_go.iter().map(|e| e.at))
-            .chain(r.pauses.iter().map(|e| e.at))
-            .chain(r.cancels.iter().copied())
-            .chain(r.reopens.iter().copied())
-            .chain(r.outside_merges.iter().map(|e| e.at))
-            .chain(r.releases.iter().copied())
-            .chain(r.follows.iter().map(|e| e.at))
-            .chain(r.clears.iter().map(|e| e.at))
-            .chain(r.read_marks.iter().map(|e| e.at))
-            .chain(r.merge_sent.iter().map(|e| e.at))
-            .chain(r.merge_settled.iter().map(|e| e.at))
-            .chain(self.sessions.iter().map(|s| s.at))
-            .chain(self.filled.iter().map(|f| f.at))
-            .chain(self.ran.iter().map(|r| r.at))
-            .chain(self.measured.iter().map(|m| m.at))
-            .chain(self.left_behind.iter().map(|l| l.at))
-            .chain(self.said_sessions.iter().map(|s| s.at))
-            .chain(self.pinged.iter().map(|p| p.at))
-            .chain(self.forked.iter().map(|f| f.at))
-            .chain(self.fork_began.iter().map(|f| f.at))
-            .chain(self.began_on.iter().map(|b| b.at))
-            .chain(self.timed.iter().map(|t| t.at))
-            .chain(self.short_of_time.iter().map(|s| s.at))
-            .chain(self.pulls.iter().map(|p| p.at))
-            .chain(self.merges.iter().map(|m| m.at))
-            .chain(self.flows.iter().map(|f| f.at))
-            .chain(self.kept_time.iter().map(|k| k.at))
-            .chain(self.talked.iter().map(|t| t.at))
-            .chain(self.remarks.iter().map(|r| r.at))
+        (read.of(&r.started).iter().map(|e| e.at))
+            .chain(read.of(&r.rounds).iter().map(|e| e.at))
+            .chain(read.of(&r.returned).iter().map(|e| e.at))
+            .chain(read.of(&r.halted).iter().map(|e| e.at))
+            .chain(read.of(&r.done).iter().map(|e| e.at))
+            .chain(read.of(&r.held).iter().map(|e| e.at))
+            .chain(read.of(&r.finished).iter().map(|e| e.at))
+            .chain(read.of(&r.abandoned).iter().map(|e| e.at))
+            .chain(read.of(&r.put_in).iter().map(|e| e.at))
+            .chain(read.of(&r.hurried).iter().map(|e| e.at))
+            .chain(read.of(&r.written).iter().map(|e| e.at))
+            .chain(read.of(&r.questions).iter().map(|e| e.at))
+            .chain(read.of(&r.answers).iter().map(|e| e.at))
+            .chain(read.of(&r.let_go).iter().map(|e| e.at))
+            .chain(read.of(&r.pauses).iter().map(|e| e.at))
+            .chain(read.of(&r.cancels).iter().copied())
+            .chain(read.of(&r.reopens).iter().copied())
+            .chain(read.of(&r.outside_merges).iter().map(|e| e.at))
+            .chain(read.of(&r.releases).iter().copied())
+            .chain(read.of(&r.follows).iter().map(|e| e.at))
+            .chain(read.of(&r.clears).iter().map(|e| e.at))
+            .chain(read.of(&r.read_marks).iter().map(|e| e.at))
+            .chain(read.of(&r.merge_sent).iter().map(|e| e.at))
+            .chain(read.of(&r.merge_settled).iter().map(|e| e.at))
+    }
+
+    /// The place of each entry of the work's own lists, those beside its records, kind by kind, each list read as far as
+    /// `read` says.
+    fn own_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
+        own_lists!(self, chained_places, read)
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -340,12 +565,22 @@ impl Work {
     /// What the work's calls beside its rounds took, in the order of what happened to it: each keep-warm ping and each
     /// fork. What a work spent in all is its rounds' and these.
     pub fn spent_beside_rounds(&self) -> Vec<SpentBeside> {
-        let pings = self.pinged.iter().map(|p| SpentBeside {
+        self.spent_beside_after(0, 0)
+    }
+
+    /// The calls beside the rounds after the first `pings` keep-warm pings and the first `forks` forks, as
+    /// [`Work::spent_beside_rounds`] gives them: what a reading that read those reads of what was added since. A count
+    /// past a list's end reads none of it.
+    pub fn spent_beside_after(&self, pings: usize, forks: usize) -> Vec<SpentBeside> {
+        // A count past a list's end leaves none of it to read, as documented.
+        let pinged = self.pinged.after(pings);
+        let forked = self.forked.after(forks);
+        let pings = pinged.iter().map(|p| SpentBeside {
             at: p.at,
             kind: BesideKind::Ping,
             spent: p.spent,
         });
-        let forks = self.forked.iter().map(|f| SpentBeside {
+        let forks = forked.iter().map(|f| SpentBeside {
             at: f.at,
             kind: BesideKind::Fork,
             spent: Spent {
@@ -359,27 +594,37 @@ impl Work {
     }
 
     /// A name no run and no halt of the work has yet: one after the latest. Whoever starts a run or makes a halt asks
-    /// for it, and names the run or the halt so.
+    /// for it, and names the run or the halt so. The engine names each one after the latest, at the end of its list, so
+    /// the latest name is that of the last start or of the last halt: those two are read alone, and a build with debug
+    /// assertions holds the name to the one after the largest of every start and halt, read without counting them.
     pub fn name(&self) -> u64 {
         let r = &self.records;
-        let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
+        let latest = (r.started.last().map(|s| s.run.0)).max(r.halted.last().map(|c| c.halt.0));
         // default: a work with no run or call has no name taken, so the first name is one.
-        names.max().unwrap_or(0) + 1
+        let next = latest.unwrap_or(0) + 1;
+        // Of records that hold their lists from a place on, the starts and halts before are not there to hold it to.
+        #[cfg(debug_assertions)]
+        {
+            if self.holds_every_entry() {
+                let whole = decide::uncounted(|| {
+                    let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
+                    // default: as above, a work with no run or call has the first name next.
+                    names.max().unwrap_or(0) + 1
+                });
+                assert!(
+                    whole == next,
+                    "the latest name of the work is that of its last start or its last halt, and the next is {next}"
+                );
+            }
+        }
+        next
     }
 
     /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
-    /// and has begun more rounds than have ended.
+    /// and has begun more rounds than have ended, as the index kept of the records finds it among the runs whose rounds
+    /// are under way.
     pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
-        let r = &self.records;
-        (r.started.iter())
-            .filter(|s| s.cell == *cell)
-            .map(|s| s.run)
-            .find(|run| {
-                let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
-                let began = r.rounds.iter().filter(|x| x.run == *run).count();
-                let ended = r.returned.iter().filter(|x| x.run == *run).count();
-                open && began > ended
-            })
+        self.records.run_under_way(cell)
     }
 
     /// Whether a merge request the engine sent for the work may be on main: some request has no answer yet, or the answer
@@ -715,19 +960,22 @@ impl Question {
 }
 
 impl Work {
-    /// What the version of a question asks and its options, or why it was withdrawn: of what the engine asked beside
-    /// the return of the last round of its run to end before the version was written; of what the agent said, as the
-    /// latest return of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one
-    /// sent back before it. None where no return holds a question of the name.
+    /// What the version of a question asks and its options, or why it was withdrawn: of what the engine asked as a
+    /// run finished, as it was kept then ([`Work::asked_at_finish`]); of what it asked otherwise, beside the return of
+    /// the last round of its run to end before the version was written; of what the agent said, as the latest return
+    /// of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one sent back
+    /// before it. None where nothing holds a question of the name.
     pub fn question(&self, version: &decide::Questioned) -> Option<&Question> {
-        let r = &self.records;
-        let round = (r.returned.iter())
-            .filter(|e| e.run == version.run && e.at < version.at)
-            .count();
+        // The rounds of its run that ended before it, read of the run's own returns.
+        let returns = self.records.returns_of_run(version.run);
+        let round = returns.iter().filter(|e| e.at < version.at).count();
         if !version.engine {
             return self.asked_by(version.run, round, &version.name);
         }
-        match self.back.get(&(version.run, round))? {
+        if let Some(asked) = self.asked_at_finish.get(&version.at) {
+            return Some(asked);
+        }
+        match &**self.back.get(&(version.run, round))? {
             Back::Returned { engine, .. } => engine.iter().rev().find(|q| q.name() == version.name),
             _ => None,
         }
@@ -737,7 +985,7 @@ impl Work {
     /// withdrew it wrote it: what a return sent back wrote of it, and the returns completing it did not write again,
     /// stands.
     pub fn asked_by(&self, run: RunId, round: usize, name: &str) -> Option<&Question> {
-        (1..=round).rev().find_map(|n| match self.back.get(&(run, n))? {
+        (1..=round).rev().find_map(|n| match &**self.back.get(&(run, n))? {
             Back::Returned { said, .. } => said.questions.iter().rev().find(|q| q.name() == name),
             _ => None,
         })
@@ -874,8 +1122,8 @@ mod tests {
             round: 1,
             took: took(usd),
         };
-        work.pinged = vec![ping(2, 10), ping(6, 30)];
-        work.forked = vec![fork(4, 20), fork(8, 40)];
+        work.pinged = vec![ping(2, 10), ping(6, 30)].into();
+        work.forked = vec![fork(4, 20), fork(8, 40)].into();
         let beside = work.spent_beside_rounds();
         let seen: Vec<(u64, BesideKind, u64)> = beside
             .iter()
@@ -921,42 +1169,42 @@ mod tests {
         let mut work = Work::default();
         assert!(!work.merge_may_have_landed(), "no request was sent");
         assert!(work.records.merge_landed().is_none());
-        work.records.merge_sent.push(sent(3, 7));
+        work.records.push_merge_sent(sent(3, 7));
         assert!(work.merge_may_have_landed(), "no answer");
         assert!(work.records.merge_landed().is_none(), "no answer is no landing known");
-        work.records.merge_settled.push(settled(4, 3, false));
+        work.records.push_merge_settled(settled(4, 3, false));
         assert!(!work.merge_may_have_landed(), "answered as not landed");
         // A second request is unanswered: the answer to the first does not count for it.
-        work.records.merge_sent.push(sent(5, 7));
+        work.records.push_merge_sent(sent(5, 7));
         assert!(work.merge_may_have_landed());
-        work.records.merge_settled.push(settled(6, 5, true));
+        work.records.push_merge_settled(settled(6, 5, true));
         assert!(work.merge_may_have_landed(), "answered as landed");
         assert!(work.records.merge_landed().is_some());
         // An earlier request with no answer is in doubt where a later one was answered as not landed, and where it was
         // answered as landed too.
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, false));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, false));
         assert!(work.merge_may_have_landed(), "the first has no answer");
         assert!(work.records.merge_landed().is_none());
-        work.records.merge_settled.push(settled(7, 3, true));
+        work.records.push_merge_settled(settled(7, 3, true));
         assert!(
             work.records.merge_landed().is_some(),
             "the first landed, though the later one is the latest"
         );
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_settled.push(settled(4, 3, false));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, false));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_settled(settled(4, 3, false));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, false));
         assert!(!work.merge_may_have_landed(), "every request is answered as not landed");
         assert!(work.records.merge_landed().is_none());
         let mut work = Work::default();
-        work.records.merge_sent.push(sent(3, 7));
-        work.records.merge_sent.push(sent(5, 7));
-        work.records.merge_settled.push(settled(6, 5, true));
-        work.records.merge_settled.push(settled(7, 3, true));
+        work.records.push_merge_sent(sent(3, 7));
+        work.records.push_merge_sent(sent(5, 7));
+        work.records.push_merge_settled(settled(6, 5, true));
+        work.records.push_merge_settled(settled(7, 3, true));
         assert_eq!(
             work.tick(),
             Seq(8),
@@ -993,8 +1241,8 @@ mod tests {
         let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
         assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");
         // Kept before beginnings were kept: it ends nothing, begun after it.
-        work.forked = vec![ended(2, 1, 1)];
-        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)];
+        work.forked = vec![ended(2, 1, 1)].into();
+        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)].into();
         assert_eq!(open(&work), [(1, 1), (1, 2), (2, 1)], "none ended after its beginning");
         // One of the round ends the earliest still open of it, and none of another round.
         work.forked.push(ended(10, 1, 1));
@@ -1013,14 +1261,14 @@ mod tests {
         use decide::{Cleared, Follow, FollowCause, Reach};
         let mut work = Work::default();
         assert_eq!(work.tick(), Seq(1), "a work with no entry");
-        work.records.follows.push(Follow {
+        work.records.push_follows(Follow {
             at: Seq(4),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
         });
         assert_eq!(work.tick(), Seq(5), "a follow's place");
-        work.records.clears.push(Cleared {
+        work.records.push_clears(Cleared {
             at: Seq(9),
             upto: Seq(8),
             reach: Reach::Everything,
@@ -1046,6 +1294,85 @@ mod tests {
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
     }
 
+    // A build with debug assertions holds the next place, read from the last entry of each list, to the one after the
+    // latest of every entry: it refuses a work whose own list holds an entry after its last, every entry of the list
+    // being read and not its last alone. Fails where the check reads a list's last entry only.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the latest entry of the work is the last of one of its lists")]
+    fn the_next_place_is_refused_where_an_own_list_holds_an_entry_after_its_last() {
+        let mut work = Work::default();
+        for at in [9, 4] {
+            work.talked.push(Talked {
+                at: Seq(at),
+                n: 1,
+                who: talk::Who::Architect,
+                after: 0,
+                text: "Which goes first?".into(),
+            });
+        }
+        work.tick();
+    }
+
+    // As above, of the records: an entry added after the index kept of them read them, at a place before the latest
+    // they read, leaves the latest entry where no list ends. Fails where the check of the records reads the entries
+    // added since the index read them and not the latest it read.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the latest entry of the work is the last of one of its lists")]
+    fn the_next_place_is_refused_where_the_records_gained_an_entry_before_the_latest_their_index_read() {
+        use decide::{Follow, FollowCause};
+        let follow = |at| Follow {
+            at: Seq(at),
+            followed: true,
+            cause: FollowCause::Added,
+            baseline: None,
+        };
+        let mut work = Work::default();
+        work.records.push_follows(follow(8));
+        // A reading of the records keeps their index, which has then read the follow at 8.
+        work.records.open_runs();
+        work.records.push_follows(follow(3));
+        work.tick();
+    }
+
+    // Who did a thing is kept as JSON. The owner and a session are written as rows were written before the architect of
+    // a project was kept, and such rows read as they did; the architect is written with its project, its work, and the
+    // run and call that asked, and reads back the same. Fails where an old row no longer reads or reads as another
+    // maker, where the owner or a session is written in a new form, or where the architect loses a part of itself.
+    #[test]
+    fn an_old_row_of_who_did_a_thing_reads_unchanged_and_the_architect_reads_back_whole() {
+        let old = [
+            (r#""Owner""#, Actor::Owner),
+            (r#"{"Session":"assistant"}"#, Actor::Session("assistant".to_string())),
+        ];
+        for (row, actor) in old {
+            assert_eq!(serde_json::from_str::<Actor>(row).expect("an old row reads"), actor);
+            assert_eq!(serde_json::to_string(&actor).expect("the actor is written"), row);
+        }
+        let architect = Actor::Architect {
+            project: "wf-agents".to_string(),
+            work: 7,
+            run: RunId(12),
+            call: HaltId(30),
+        };
+        let row = serde_json::to_string(&architect).expect("the architect is written");
+        assert_eq!(
+            row,
+            r#"{"Architect":{"project":"wf-agents","work":7,"run":12,"call":30}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Actor>(&row).expect("the architect reads"),
+            architect
+        );
+        // A request cannot name the architect: it names the owner or a session alone.
+        assert!(Actor::named("architect").is_err());
+        assert_eq!(
+            Actor::named("session:architect"),
+            Ok(Actor::Session("architect".to_string()))
+        );
+    }
+
     // A remark is a place in the order of what happened as any other entry is; the last on a version stands for it, and
     // the last on the question, of whichever version, is its latest. Fails where an earlier remark on a version stands,
     // where one on another version or another question is taken for it, or where a remark takes no place.
@@ -1063,7 +1390,8 @@ mod tests {
             made(6, "which", 4, "Take 1."),
             made(7, "scope", 5, "Take 3."),
             made(8, "which", 4, "Take 2."),
-        ];
+        ]
+        .into();
         assert_eq!(work.tick(), Seq(9), "a remark's place");
         assert_eq!(remark::on_version(&work, Seq(4)), Some(&work.remarks[2]));
         assert_eq!(remark::on_version(&work, Seq(5)), Some(&work.remarks[1]));
@@ -1087,15 +1415,16 @@ mod tests {
         let returned = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         };
-        work.records.rounds = vec![round(1, 1), round(2, 2)];
-        work.records.returned = vec![returned(2, 3)];
+        work.records.extend_rounds([round(1, 1), round(2, 2)]);
+        work.records.extend_returned([returned(2, 3)]);
         assert!(work.under_way(), "the round of run 1 has not ended");
-        work.records.rounds.push(round(2, 4));
-        work.records.returned.push(returned(1, 5));
+        work.records.push_rounds(round(2, 4));
+        work.records.push_returned(returned(1, 5));
         assert!(work.under_way(), "the second round of run 2 has not ended");
-        work.records.returned.push(returned(2, 6));
+        work.records.push_returned(returned(2, 6));
         assert!(!work.under_way(), "every round ended");
         let call = |call, at| Halted {
             halt: HaltId(call),
@@ -1111,16 +1440,88 @@ mod tests {
             until: Time(10),
             failed: 1,
         };
-        work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]);
-        work.records.halted = vec![call(3, 7)];
+        work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]).into();
+        work.records.extend_halted([call(3, 7)]);
         assert!(!work.under_way(), "a wait for the clock changes nothing");
-        work.records.halted.push(call(4, 8));
+        work.records.push_halted(call(4, 8));
         assert!(work.under_way(), "the tool has no result");
-        work.records.done.push(Done {
+        work.records.push_done(Done {
             halt: HaltId(4),
             at: Seq(9),
         });
         assert!(!work.under_way(), "the tool has its result");
+    }
+
+    // A work whose records hold their lists from a place on gives the same next place and the same next name as it gave
+    // holding every entry: each list holds its last entry, which both are read from. Fails where a list held so drops
+    // its last entry, and a place or a name is given twice.
+    #[test]
+    fn the_next_place_and_name_of_a_work_whose_records_are_held_from_a_place_are_those_it_gave_before() {
+        let mut work = Work::default();
+        for n in 0..4u64 {
+            work.records.push_started(decide::Started {
+                run: RunId(2 * n + 1),
+                cell: CellId::from("write"),
+                at: Seq(3 * n),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            work.records.push_halted(decide::Halted {
+                halt: HaltId(2 * n + 2),
+                run: RunId(2 * n + 1),
+                on: None,
+                at: Seq(3 * n + 1),
+            });
+        }
+        work.records.push_pauses(decide::Pause {
+            paused: true,
+            at: Seq(12),
+            by: decide::Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        });
+        let (place, name) = (work.tick(), work.name());
+        assert!(work.records.hold_from(Seq(100)), "the records are in order and sound");
+        assert!(!work.records.holds_every_entry());
+        assert_eq!((work.tick(), work.name()), (place, name));
+        assert_eq!((place, name), (Seq(13), 9));
+    }
+
+    // A work held from a place reads the time of each entry it holds as before, and what was said of a cancel it holds,
+    // the moment that covers the place being held with what came after; and refuses what was said of a cancel before.
+    // Fails where the moment that covers the place goes, and an entry held has no time, or where a reason before the
+    // place is taken for none.
+    #[test]
+    fn a_work_held_from_a_place_reads_the_time_and_the_reasons_of_what_it_holds() {
+        let mut work = Work::default();
+        for n in 0..4u64 {
+            work.records.push_cancels(Seq(3 * n));
+            work.why_cancelled.insert(Seq(3 * n), format!("reason {n}"));
+            work.records.push_reopens(Seq(3 * n + 1));
+            work.moments.push(Moment {
+                from: Seq(3 * n),
+                at: Time(1_000 * n),
+                launch: None,
+            });
+        }
+        work.acted.insert(Seq(6), Acted::by(Actor::Owner));
+        let before = (work.time_of(Seq(7)), work.time_of(Seq(10)));
+        assert!(work.hold_from(Seq(7)), "the records are in order and sound");
+        assert!(!work.holds_every_entry());
+        assert_eq!((work.time_of(Seq(7)), work.time_of(Seq(10))), before);
+        assert!(
+            work.acted_for(Seq(7)).is_some(),
+            "who acted at the moment that covers the place is held"
+        );
+        assert_eq!(work.why_cancelled.get(&Seq(9)).map(String::as_str), Some("reason 3"));
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            work.why_cancelled.get(&Seq(3)).is_some()
+        }));
+        assert!(refused.is_err(), "a reason before the place is refused");
+        // Held past every cancel, the work keeps the reason of the last, which its list holds.
+        assert!(work.hold_from(Seq(1_000)));
+        assert_eq!(work.why_cancelled.get(&Seq(9)).map(String::as_str), Some("reason 3"));
     }
 
     // The run of a cell whose round is under way is found for a run that is open with a round begun and not ended, and
@@ -1130,7 +1531,7 @@ mod tests {
         let cell = |name: &str| CellId::from(name);
         let mut work = Work::default();
         for (run, name) in [(1, "write"), (2, "merge")] {
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: cell(name),
                 at: Seq(run),
@@ -1139,28 +1540,45 @@ mod tests {
             });
         }
         assert_eq!(work.run_under_way(&cell("merge")), None, "no round has begun");
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(2),
             at: Seq(3),
         });
         assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
         assert_eq!(work.run_under_way(&cell("write")), None, "not this cell's");
-        work.records.returned.push(decide::Returned {
+        work.records.push_returned(decide::Returned {
             run: RunId(2),
             at: Seq(4),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");
         // A second round begun is under way again, until its run is abandoned or finished.
-        work.records.rounds.push(decide::Round {
+        work.records.push_rounds(decide::Round {
             run: RunId(2),
             at: Seq(5),
         });
         assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
-        work.records.abandoned.push(decide::Abandoned {
+        work.records.push_abandoned(decide::Abandoned {
             run: RunId(2),
             at: Seq(6),
+            guarded: false,
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "its run was abandoned");
+    }
+
+    // A copy of a work holds each text of its versions, returns and call results where the work holds it: the copy
+    // shares the texts and copies none (research/work-copies-measured.md). Fails where a copy copies a text.
+    #[test]
+    fn a_copy_of_a_work_shares_each_of_its_texts() {
+        let (version, round, call) = ((BlockId::from("plan"), Seq(1)), (RunId(1), 1), HaltId(1));
+        let mut work = Work::default();
+        work.contents.insert(version.clone(), "The plan.".into());
+        work.back.insert(round, Back::HandedIn(Vec::new()).into());
+        work.results.insert(call, "rows".into());
+        let copy = work.clone();
+        assert!(Arc::ptr_eq(&work.contents[&version], &copy.contents[&version]));
+        assert!(Arc::ptr_eq(&work.back[&round], &copy.back[&round]));
+        assert!(Arc::ptr_eq(&work.results[&call], &copy.results[&call]));
     }
 }

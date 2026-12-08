@@ -6,15 +6,15 @@
 //! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; its
 //! owner's pause waited for items, each of which has merged or been cancelled; or its records cannot be those of a
 //! work. A work going on from one cell to the next is nothing for the planner, and neither is one the owner paused,
-//! which shows only as the reason why a work waiting for it is idle, unless what its pause waited for is over. One
-//! line is about no work: the wait every work shares, while no agent's round begins; a work whose round it holds is
-//! going on. So are the works paused together, by the owner's Pause all or by the engine as it started with works going
-//! on, one line about no work, however many works they are. A wait for a slot is going on. Another line is about no work
-//! either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
+//! which shows only as the reason why an item a work waits for is not going on, unless what its pause waited for is
+//! over. One line is about no work: the wait every work shares, while no agent's round begins; a work whose round it
+//! holds is going on. So are the works paused together, by the owner's Pause all or by the engine as it started with
+//! works going on, one line about no work, however many works they are. A wait for a slot is going on. Another line is
+//! about no work either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
 //! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
 //! it between, is the same red, since the same time. A nightly workflow that has not run as it usually does, or that
-//! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line of
-//! its own kind too, for a work that had ended, or whose round is being stopped, and could not take what happened to
+//! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line
+//! of its own kind too, for a work that had ended, or whose round is being stopped, and could not take what happened to
 //! it: the engine could not pause it, and the observation stands until an item whose work is not cancelled takes it in,
 //! or it is deleted.
 //! A move of the agents from one account to another that the engine made at a usage limit is a line about no work, told
@@ -36,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, decide};
+use decide::{CellId, Decision, End, Maker, RecordFault, Room, Seq, Waited, decide_before};
 
 use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
@@ -108,7 +108,7 @@ pub enum Heed {
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { work: WorkNumber },
     /// The work waits for these items, none of which is going on.
-    Idle { work: WorkNumber, items: Vec<Idle> },
+    ItemsNotGoingOn { work: WorkNumber, items: Vec<NotGoingOn> },
     /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the pause holds
     /// the work still, and only the owner lets it on.
     PauseOver { work: WorkNumber, items: Vec<ItemNumber> },
@@ -118,7 +118,7 @@ pub enum Heed {
 
 /// An item a work waits for that is not going on, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Idle {
+pub struct NotGoingOn {
     pub item: ItemNumber,
     pub why: Stuck,
 }
@@ -133,7 +133,7 @@ pub enum Stuck {
     /// Its work is stalled.
     Stalled,
     /// Its work waits in turn for items none of which is going on.
-    Idle,
+    ItemsNotGoingOn,
     /// Its work's records cannot be those of a work.
     Fault,
 }
@@ -173,14 +173,14 @@ impl Driver {
                 .collect(),
             works,
             stood,
-            idle: BTreeMap::new(),
+            not_going_on: BTreeMap::new(),
             since: BTreeMap::new(),
         };
         let numbers: Vec<WorkNumber> = reader.works.keys().copied().collect();
         // In the order of what each depends on, so that an item a work waits for is read before the work.
         for number in reader.dependencies_first() {
-            let idle = reader.idle_of(number);
-            reader.idle.insert(number, idle);
+            let not_going_on = reader.not_going_on_of(number);
+            reader.not_going_on.insert(number, not_going_on);
         }
         let together = self.paused_together();
         let together = together.since().map(|since| {
@@ -300,7 +300,7 @@ impl Stood {
         Stood {
             revision,
             version: version.map(str::to_string),
-            standing: Standing::of(kept, &kept.work.records),
+            standing: Standing::of(kept, None),
             began: (before.filter(|before| before.version.as_deref() == version)).and_then(|before| before.began),
         }
     }
@@ -310,8 +310,7 @@ impl Stood {
     fn began<'a>(&mut self, kept: &Kept<'a>) -> Option<&'a Moment> {
         let moments = &kept.work.moments;
         let count = moments.len();
-        let stood_otherwise =
-            |place: &usize| Standing::of(kept, &kept.work.records.before(moments[*place].from)) != self.standing;
+        let stood_otherwise = |place: &usize| Standing::of(kept, Some(moments[*place].from)) != self.standing;
         let from = match &self.began {
             Some(began) if began.moments == count && began.standing == self.standing => began.from,
             // How the work stood after the moments it had then is how it stood before the next one.
@@ -370,18 +369,19 @@ enum Standing {
 }
 
 impl Standing {
-    /// How the work stands on these records, which are its own or as they were at a moment. What holds every work at
-    /// once is its own line, and is not read here.
-    fn of(kept: &Kept<'_>, records: &Records) -> Standing {
+    /// How the work stands on its records, as they stand or as they stood before a moment's place, read through the
+    /// index kept of them with no copy. What holds every work at once is its own line, and is not read here.
+    fn of(kept: &Kept<'_>, before: Option<Seq>) -> Standing {
+        let records = &kept.work.records;
         #[cfg(test)]
         DECIDED.with(|decided| decided.set(decided.get() + 1));
         // A work no flow decides now ended on a version that is not installed, and is read so at every moment the
         // installed flow could be asked of.
         let decision = match kept.on.end() {
             Some(end) => Decision::Ended(end),
-            None => decide(&kept.flow.flow, records),
+            None => decide_before(&kept.flow.flow, records, Room::FREE, before),
         };
-        let waits = owner::waits(kept, records, &decision, None, Shared::default());
+        let waits = owner::waits(kept, records, before, &decision, None, Shared::default());
         if !waits.is_empty() {
             return Standing::Owner {
                 keys: waits.into_iter().map(|wait| wait.key).collect(),
@@ -390,7 +390,7 @@ impl Standing {
         // A work paused together with others is one of the line of them all, which says so ([`Heed::Together`]): for the
         // planner it goes on, as it did while one pause held them all. What a pause of the work alone holds is its
         // pauser's to let on.
-        let alone = decide::pause(records).filter(|pause| pause.batch.is_none());
+        let alone = decide::pause_before(records, before).filter(|pause| pause.batch.is_none());
         let paused = || match alone {
             Some(pause) => Standing::PausedByOwner { at: pause.at },
             None => Standing::Going,
@@ -413,6 +413,12 @@ impl Standing {
             | Decision::Abandon { .. } => Standing::Going,
         }
     }
+}
+
+/// Whether the work is stalled as the planner's lines read it ([`Heed::Stalled`]): no cell will write what it waits
+/// for, it waits on no one, and no pause of its own holds it.
+pub(crate) fn still(kept: &Kept<'_>) -> bool {
+    Standing::of(kept, None) == Standing::Still
 }
 
 /// Whether what the work waits for is the items its item depends on, which only they can give by merging.
@@ -443,7 +449,7 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
         Heed::Fault { work }
         | Heed::ForAPerson { work }
         | Heed::Stalled { work }
-        | Heed::Idle { work, .. }
+        | Heed::ItemsNotGoingOn { work, .. }
         | Heed::PauseOver { work, .. }
         | Heed::Ended { work, .. } => Some(*work),
     }
@@ -456,7 +462,7 @@ struct Reader<'a> {
     /// How each work stands, and since when where a read asked.
     stood: &'a mut BTreeMap<WorkNumber, Stood>,
     /// For each work, the items it waits for where none of them is going on.
-    idle: BTreeMap<WorkNumber, Option<Vec<Idle>>>,
+    not_going_on: BTreeMap<WorkNumber, Option<Vec<NotGoingOn>>>,
     /// Since when each work asked of so far has stood as it does ([`Reader::since`]): a work that several others wait
     /// for, each by several ways, is read once.
     since: BTreeMap<WorkNumber, Time>,
@@ -488,8 +494,8 @@ impl Reader<'_> {
             Standing::Still => (1, Heed::Stalled { work: number }),
             Standing::Owner { .. } => (2, Heed::ForAPerson { work: number }),
             Standing::Items { .. } => {
-                let items = self.idle[&number].clone()?;
-                (3, Heed::Idle { work: number, items })
+                let items = self.not_going_on[&number].clone()?;
+                (3, Heed::ItemsNotGoingOn { work: number, items })
             }
             Standing::Ended(end) => (
                 4,
@@ -513,9 +519,9 @@ impl Reader<'_> {
         ))
     }
 
-    /// Since when the work has stood as it does; for an idle work, since the latest of that, of the times the items
-    /// it waits for stopped going on, and of the times those it waited for merged or were cancelled: it was not idle
-    /// before the last of them ended.
+    /// Since when the work has stood as it does; for a work that waits for items none of which is going on, since the
+    /// latest of that, of the times the items it waits for stopped going on, and of the times those it waited for
+    /// merged or were cancelled: it did not stand so before the last of them ended.
     fn since(&mut self, number: WorkNumber) -> Time {
         if let Some(since) = self.since.get(&number) {
             return *since;
@@ -530,12 +536,12 @@ impl Reader<'_> {
         since
     }
 
-    /// The works the work has stood as it does no longer than: for an idle work, those of the items it waits for and
-    /// of those it waited for that merged or were cancelled; for one whose pause waited for items, which was not over
-    /// before the last of them ended, those of them that did.
+    /// The works the work has stood as it does no longer than: for a work that waits for items none of which is going
+    /// on, those of the items it waits for and of those it waited for that merged or were cancelled; for one whose
+    /// pause waited for items, which was not over before the last of them ended, those of them that did.
     fn rests_on(&self, number: WorkNumber) -> Vec<WorkNumber> {
-        match self.idle.get(&number) {
-            Some(Some(items)) => (items.iter().map(|idle| self.of_item[&idle.item]))
+        match self.not_going_on.get(&number) {
+            Some(Some(items)) => (items.iter().map(|item| self.of_item[&item.item]))
                 .chain(self.ended_waited_for(number))
                 .collect(),
             _ => self.ended_paused_for(number).collect(),
@@ -629,7 +635,7 @@ impl Reader<'_> {
 
     /// The items the work waits for, where it waits for items and none of them is going on. An item waited for is read
     /// before the work ([`Reader::dependencies_first`]).
-    fn idle_of(&self, number: WorkNumber) -> Option<Vec<Idle>> {
+    fn not_going_on_of(&self, number: WorkNumber) -> Option<Vec<NotGoingOn>> {
         if !matches!(self.standing(number), Standing::Items { .. }) {
             return None;
         }
@@ -644,12 +650,12 @@ impl Reader<'_> {
                 Standing::Still => Stuck::Stalled,
                 Standing::PausedByOwner { .. } => Stuck::Paused,
                 Standing::Items { .. } => {
-                    self.idle.get(on)?.as_ref()?;
-                    Stuck::Idle
+                    self.not_going_on.get(on)?.as_ref()?;
+                    Stuck::ItemsNotGoingOn
                 }
                 Standing::Going => return None,
             };
-            items.push(Idle { item: *item, why });
+            items.push(NotGoingOn { item: *item, why });
         }
         // Waiting for items that have all merged or were cancelled, the work is about to be told so.
         (!items.is_empty()).then_some(items)
@@ -714,6 +720,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 (
@@ -754,6 +764,10 @@ mod tests {
             cells: [("merge".to_string(), merge.to_string())].into(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/merged.toml", "shown = true\n"),
@@ -818,7 +832,7 @@ mod tests {
     fn a_work_at_its_last_cell_waiting_for_a_block_the_owner_writes_stands_on_the_owner() {
         let flow = flow_of_a_last_cell();
         let work = Work::default();
-        let standing = read(&flow, &work, |of| Standing::of(of, &of.work.records));
+        let standing = read(&flow, &work, |of| Standing::of(of, None));
         assert_eq!(
             standing,
             Standing::Owner {

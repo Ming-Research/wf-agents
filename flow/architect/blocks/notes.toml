@@ -1,0 +1,12 @@
+# What the architect keeps for its own use from one session to the next, which the owner reads with each earlier version
+# (principle what-an-agent-keeps-is-readable). The architect's rules say what goes in and when a line is deleted.
+what = "The architect's notes, in at most 20 lines: what it must remember from one session to the next that no item, talk or the policy can hold, each line saying why it is kept and when it may be deleted."
+shown = true
+# Read at every round of the architect's line, for as long as the project runs, so they may not grow with it
+# (principle what-grows-is-read-in-bounded-parts): a return that writes more lines is sent back, saying how many over.
+most_lines = 20
+
+# What the owner's page says of a run that wrote the notes, among what the architect did: true of the first notes a new
+# architect writes as of each rewrite.
+[page.written]
+words = "Wrote its notes"

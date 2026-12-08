@@ -169,7 +169,12 @@ no_halt = "the work has no halt {halt}"
 # at least that many, with `{why}`, the lists not read, and `load_runners_uncounted` where it could count none, with
 # `{ago}` and `{why}`; each list not read is said by `load_layer_repository` or `load_layer_organisation`, `{name}` the
 # repository or the organisation and `{why}` GitHub's words; `runners_title` (`{machine}`) and `runners_text`
-# (`{machine}`, `{why}` the lists not read, joined by `; `) where a machine's runners could not all be read.
+# (`{machine}`, `{why}` the lists not read, joined by `; `) where a machine's runners could not all be read;
+# `looped_title` and `looped_text` where a session of a line whose file says `anew_at_limit`, begun anew because the
+# session before it reached the line's limit, reached the limit too after at most one turn of work after its load,
+# `{work}` the work, `{line}` the line, `{session}` the looped session's number, `{turns}` its turns of work after its
+# load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the bytes
+# of the system prompt it began with, each of the last two said by `looped_unknown` where it is not known.
 # `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
 # (`{figures}`, each said by `queue_cause_fast` for the fast jobs of a project, with `{project}`, `{took}`,
 # `{requests}`, `{median}` and the three states `{took_state}`, `{requests_state}` and `{median_state}`, or by
@@ -212,6 +217,9 @@ fault_text = "On the machine {machine}, the job {job} of the workflow {workflow}
 fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
+looped_title = "The line {line} goes round: each new session reaches its limit at once"
+looped_text = "The session {session} of the line {line} of the work {work} began anew because the session before it reached the line's limit of {limit} tokens, and reached that limit too with {turns} turn(s) of work done after its load, so that the line begins session after session and does at most one turn of work in each. The session held {loaded} tokens once its load ended. A session's first call holds the system prompt (here {system} bytes: the project's guide and constitution, the rules the line is given and, for a line that takes them, entries of the design tree), the definitions of the tools and of the form of return, and the first message; the load's reading comes on top of it."
+looped_unknown = "a number not known"
 load_runners_unread = "Its runners, as the engine listed them {ago} ago, though not every list could be read: at least {busy} of at least {online} online ones were busy. Not read: {why}."
 load_runners_uncounted = "The engine tried to list its runners {ago} ago and could count none of them, so it cannot say how many are busy. Not read: {why}."
 load_layer_repository = "the runners of the repository {name}, which GitHub's table of permissions says an App lists with the repository permission Administration (read) (GitHub said: {why})"
@@ -291,3 +299,9 @@ name = "`{name}`"
 and = " and "
 or = " or "
 then = ", and "
+
+# Why the walk abandoned a run, where the page says it beside the run's end and the project's root card where it points
+# at the run: `guarded` where the run guard stopped the run's round twice, with no round coming back between, in a work
+# whose flow never ends.
+[abandoned]
+guarded = "The run guard stopped the run's round twice, with no round coming back between, the second time in a new session: the run was abandoned, and what it was given is new to its cell again, for a run in a new session."

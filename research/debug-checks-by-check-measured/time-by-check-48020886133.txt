@@ -1,0 +1,61 @@
+tests with timing lines: 2123
+uncounted                  calls=  366434 incl=  19.941s own=  10.031s
+kept_catch_up              calls=   56654 incl=   9.910s own=   9.910s
+walk_told_and_count        calls=   28921 incl=   4.403s own=   0.027s
+work_tick                  calls=  230885 incl=   3.357s own=   0.410s
+view_latest_version        calls=   18182 incl=   1.393s own=   0.013s
+walk_stuck_stalled         calls=    3598 incl=   0.978s own=   0.003s
+view_version_number        calls=   13654 incl=   0.164s own=   0.015s
+view_version_view          calls=    6296 incl=   0.096s own=   0.002s
+work_name                  calls=    8088 incl=   0.029s own=   0.015s
+view_seen_by               calls=      51 incl=   0.027s own=   0.000s
+view_version_places        calls=      14 incl=   0.003s own=   0.000s
+questions_before           calls=      40 incl=   0.001s own=   0.000s
+view_version_count         calls=      15 incl=   0.000s own=   0.000s
+walk_stuck_finish_fault    calls=       0 incl=   0.000s own=   0.000s
+
+by binary (uncounted, s):
+    5.135 driver::all
+    4.624 engine::all
+    1.907 context::all
+    1.716 service::all
+    1.606 store::all
+    1.224 decide::all
+    1.198 web::all
+    1.189 carry::all
+    0.622 carry_base
+    0.347 driver
+    0.128 wf-agents::bin/wf-agents
+    0.075 web
+    0.072 carry
+    0.065 context
+    0.022 reading::all
+
+top tests by uncounted:
+   0.927/ 2.274 engine engine_loop::merge_landed_orders::no_order_of_what_happens_to_a_work_whose_merge_is_being_  kept_catch_up=0.621 walk_told_and_count=0.175
+   0.542/ 0.826 decide walk::kept::the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work  walk_told_and_count=0.485 kept_catch_up=0.059
+   0.374/ 0.834 carry_base returns::tests::checks::a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_ru  kept_catch_up=0.216 walk_told_and_count=0.074
+   0.242/ 0.512 engine engineer::merging::the_owners_no_on_any_verdict_after_the_check_passed_holds_the_merge_unt  kept_catch_up=0.140 walk_told_and_count=0.064
+   0.240/ 0.592 carry_base returns::tests::checks::a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_  kept_catch_up=0.130 walk_told_and_count=0.072
+   0.181/ 0.294 engine engineer::sent_back::judges_that_each_send_back_once_and_pass_between_never_stop_the_work_  kept_catch_up=0.095 walk_told_and_count=0.051
+   0.177/ 2.848 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.083 work_tick=0.049
+   0.170/ 2.684 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.082 work_tick=0.049
+   0.167/ 2.592 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.084 work_tick=0.045
+   0.167/ 2.217 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.089 work_tick=0.042
+   0.153/ 2.236 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.076 work_tick=0.050
+   0.149/ 2.321 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.071 work_tick=0.047
+   0.146/ 2.834 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.070 work_tick=0.043
+   0.145/ 2.431 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.073 work_tick=0.042
+   0.144/ 2.781 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.070 work_tick=0.044
+   0.138/ 2.605 driver driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop::sh  kept_catch_up=0.065 work_tick=0.043
+   0.128/ 2.134 driver driver::stops::a_store_failing_at_the_second_call_of_steps_is_both_kept_and_not_kept_by_th  kept_catch_up=0.059 work_tick=0.040
+   0.127/ 0.989 driver driver::sessions::a_session_compacted_and_a_tree_changed_at_two_steps_run_no_cell  kept_catch_up=0.054 walk_told_and_count=0.035
+   0.127/ 0.157 decide walk::bounded::what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_sh  kept_catch_up=0.121 walk_told_and_count=0.006
+   0.121/ 0.833 service works::asking_forks::a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks  kept_catch_up=0.063 work_tick=0.029
+   0.120/ 0.148 decide walk::bounded::the_walk_reads_as_many_entries_of_a_long_history_as_of_a_short_one_that_end  kept_catch_up=0.120
+   0.118/ 0.196 engine engineer::asking::a_review_that_fails_the_plan_brought_to_an_option_goes_to_its_writer_and  kept_catch_up=0.067 walk_told_and_count=0.029
+   0.109/ 0.228 context engineer::points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_and_  view_latest_version=0.079 kept_catch_up=0.014
+   0.108/ 0.339 store store::versions::a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_fol  kept_catch_up=0.066 walk_told_and_count=0.027
+   0.107/ 0.199 context engineer::the_test_review_entered_in_a_session_that_holds_nothing_is_given_its_last_needs_  view_latest_version=0.076 kept_catch_up=0.013
+
+tests where uncounted > 50 ms: 71  > 20 ms: 195

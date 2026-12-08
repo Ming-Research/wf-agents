@@ -10,9 +10,7 @@ use service::{Act, Acted, Carriers, Message, Round, RoundReply, Rounds, Script, 
 use store::Store;
 use work::{Back, Halt, Handed, Spent, Time, Work};
 
-use crate::works::{
-    START, Trial, act_on, add_to, as_kept_by_time, deliver_flow, new_item, trial_flow, trial_script_text,
-};
+use crate::works::{START, Trial, act_on, add_to, as_kept_by_time, home_flow, new_item, trial_flow, trial_script_text};
 
 const WHY: &str = "The agent's program could not start.";
 
@@ -38,7 +36,7 @@ fn failing() -> Script {
 async fn answered() -> (Trial, store::WorkNumber) {
     let mut trial = Trial::with(failing());
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     (trial, work)
@@ -52,7 +50,7 @@ async fn a_round_that_fails_pauses_its_work_with_the_reason_and_hands_out_nothin
     let kept = trial.work(work);
     let plan = answering(&kept);
     assert_eq!(
-        kept.back.get(&(plan, 4)),
+        kept.back.get(&(plan, 4)).map(|b| &**b),
         Some(&Back::Failed {
             why: WHY.to_string(),
             failure: decide::run::Failure::Other,
@@ -91,7 +89,7 @@ async fn a_restart_while_the_work_is_paused_hands_out_nothing_and_the_owners_res
     );
     assert_eq!(trial.work(work).records, before.records);
 
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let kept = trial.work(work);
     let plan = answering(&kept);
     // The round after the one that failed is given what that one was: the return sent back once more.
@@ -129,7 +127,7 @@ fn kept_but_times(work: &Work) -> String {
 async fn history_of(script: Script, stopping: bool) -> (String, usize, usize) {
     let mut trial = Trial::with(script);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let mut stops = 0;
     loop {
         if stopping {
@@ -141,7 +139,7 @@ async fn history_of(script: Script, stopping: bool) -> (String, usize, usize) {
         }
         let kept = trial.work(work);
         if decide::pause(&kept.records).is_some_and(|p| p.by == Pauser::Engine) {
-            trial.act(work, Act::Resume).unwrap();
+            trial.act(work, Act::Resume { why: None }).unwrap();
         } else if trial.owners_call(work).is_some() {
             trial.let_go_on(work);
         } else {
@@ -187,7 +185,7 @@ pub(crate) fn failing_as(failure: &str, resets: Option<u64>) -> Script {
 async fn a_round_that_fails_in_passing_is_given_again_once_its_wait_is_over_and_the_work_is_never_paused() {
     let mut trial = Trial::with(failing_as("passing", None));
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     let event = trial.step().await.unwrap();
@@ -228,7 +226,7 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     assert_ne!(halts.waited, Scripted::halts().waited);
     let mut trial = Trial::with_script_and_halts(failing_as("passing", None), halts.clone());
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     let event = trial.step().await.unwrap();
@@ -238,7 +236,7 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     let wait = (kept.halts.iter())
         .find_map(|(id, call)| matches!(call, Halt::Wait { .. }).then_some(*id))
         .expect("the round's failure made a wait");
-    assert_eq!(kept.results[&wait], halts.waited);
+    assert_eq!(*kept.results[&wait], *halts.waited);
 }
 
 // A stop after any step of a work whose round fails in passing, the engine making a wait before it is tried again,
@@ -253,7 +251,7 @@ async fn at_the_usage_limit_no_round_begins_until_it_resets_and_then_the_work_go
     let hour = 3_600_000;
     let mut trial = Trial::with(failing_as("usage_limit", Some(hour)));
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial.step().await.unwrap();
@@ -316,25 +314,30 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         tools: Arc::new(scripted.clone()),
         outside: Arc::new(scripted.clone()),
         host: Some(Arc::new(scripted)),
-        slots: crate::works::SLOTS,
+        slots: crate::works::slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
         halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
+        views: None,
+        acting: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        vec![trial_flow(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert_eq!(act_on(&mut service, work, Act::Resume), (Ok(Acted::default()), Ok(())));
+    assert_eq!(
+        act_on(&mut service, work, Act::Resume { why: None }),
+        (Ok(Acted::default()), Ok(()))
+    );
     let decision = |service: &Service| service.driver().view(work).unwrap().decision;
     let records = |service: &Service| service.driver().work(work).unwrap().work.records.clone();
 

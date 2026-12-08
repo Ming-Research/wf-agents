@@ -2,10 +2,14 @@
 //! looks for, or, of a test of content, any declared block and no value, and a cell uses none that reads what the cell
 //! writes or what nothing before it writes.
 
-use decide::{BlockId, TestName};
-use flow::{FaultKind::*, TestKind};
+use std::collections::BTreeMap;
 
-use crate::support::{at, compiled, edit, faults, set, unreadable, valid};
+use decide::{Answer, BlockId, CellId, TestName};
+use flow::agents::AskOption;
+use flow::{FaultKind::*, QuestionWords, Source, TestKind};
+
+use super::watching::{answer_asks, compiled_all, has_all};
+use crate::support::{at, compiled, edit, faults, faults_with, names, set, unreadable, valid};
 
 const REQUIRES: &str = r#"requires = { test = "may_merge" }"#;
 
@@ -345,5 +349,367 @@ fn a_test_without_a_writer_before_or_after_its_cell_is_not_written_before_it() {
             at("cells/answer.toml", "requires.test", not_before),
             at("blocks/never.toml", "", not_written),
         ]
+    );
+}
+
+/// The question of [`FOLLOWED`], in an inline table: its name, the cell it is asked in, the option looked for and the
+/// words the engine asks it in.
+macro_rules! go {
+    () => {
+        "question = { name = \"go\", asked_in = \"answer\", option = 1, \
+         ask = \"Is the work to go on with the reply?\", \
+         options = [{ does = \"Go on\", follows = \"the work goes on.\" }, \
+         { does = \"Stop\", follows = \"the work stops.\" }] }\n"
+    };
+}
+
+/// A test that the owner answered the answering cell's question `go`, asked about its reply, with the first option.
+const FOLLOWED: &str = concat!(
+    "says = \"The owner said to go on with the reply\"\nkind = \"answered\"\nreads = [\"reply\"]\n",
+    go!()
+);
+
+/// The question of [`FOLLOWED`].
+const GO: &str = go!();
+
+/// The small flow with its answering cell asking the owner, this test of an answer, and the check, which stands after
+/// the answering cell, running only where it holds: its condition.
+fn followed(test: &str) -> Source {
+    let source = set(answer_asks(), "tests/followed.toml", test);
+    edit(
+        source,
+        "cells/check.toml",
+        "outputs = [\"ci\"]",
+        "when = { test = \"followed\" }\noutputs = [\"ci\"]",
+    )
+}
+
+/// The faults of the small flow with this test of an answer, which the check's condition names.
+fn followed_faults(test: &str) -> Vec<flow::Fault> {
+    faults_with(&followed(test), &has_all())
+}
+
+// Fails before the kind `answered`: the file of the test is one the parser refuses. Fails where the words of its
+// question are not compiled for the engine to ask it in.
+#[test]
+fn a_test_of_an_answer_names_the_question_the_cell_it_is_asked_in_the_option_and_the_words_it_is_asked_in() {
+    let flow = compiled_all(&followed(FOLLOWED));
+    let name = TestName::from("followed");
+    let test = &flow.flow.tests()[&name];
+    assert_eq!(test.kind, TestKind::Answered);
+    assert_eq!(test.reads, [BlockId::from("reply")]);
+    assert_eq!(test.is, None);
+    let answer = Answer {
+        question: "go".to_string(),
+        cell: CellId::from("answer"),
+        questions: BlockId::from("answer_questions"),
+        option: 1,
+    };
+    assert_eq!(test.answer, Some(answer));
+    let option = |does: &str, follows: &str| AskOption {
+        does: does.to_string(),
+        follows: follows.to_string(),
+    };
+    let words = QuestionWords {
+        ask: "Is the work to go on with the reply?".to_string(),
+        options: vec![option("Go on", "the work goes on."), option("Stop", "the work stops.")],
+    };
+    assert_eq!(flow.question_words, BTreeMap::from([(name, words)]));
+}
+
+#[test]
+fn a_test_of_an_answer_whose_question_is_asked_in_no_cell_of_the_order_with_questions_of_its_own_is_refused() {
+    for cell in ["nobody", "judge"] {
+        let named = FOLLOWED.replace("asked_in = \"answer\"", &format!("asked_in = \"{cell}\""));
+        let what = NoCellToAskIn {
+            test: "followed".to_string(),
+            cell: cell.to_string(),
+        };
+        assert_eq!(
+            followed_faults(&named),
+            [at("tests/followed.toml", "question.asked_in", what)],
+            "{cell}"
+        );
+    }
+}
+
+#[test]
+fn a_test_of_an_answer_names_a_question_with_a_name_and_an_option_counted_from_one_and_no_value() {
+    let test = || "followed".to_string();
+    let none = FOLLOWED.replace(GO, "");
+    assert_eq!(
+        followed_faults(&none),
+        [at(
+            "tests/followed.toml",
+            "question",
+            AnswerNamesNoQuestion { test: test() }
+        )]
+    );
+    let valued = format!("{FOLLOWED}is = \"yes\"\n");
+    assert_eq!(
+        followed_faults(&valued),
+        [at("tests/followed.toml", "is", AnswerNamesValue { test: test() })]
+    );
+    let nameless = FOLLOWED
+        .replace("name = \"go\"", "name = \" \"")
+        .replace("option = 1", "option = 0");
+    assert_eq!(
+        followed_faults(&nameless),
+        [
+            at(
+                "tests/followed.toml",
+                "question.name",
+                AnswerNamesNoQuestion { test: test() }
+            ),
+            at(
+                "tests/followed.toml",
+                "question.option",
+                NoSuchOption {
+                    test: test(),
+                    option: 0
+                }
+            ),
+        ]
+    );
+}
+
+// The engine asks the question of a test of an answer in the words the test gives, so a test that leaves out what it
+// asks or its options, or writes either or a part of an option empty, is refused, and so is one of fewer than two
+// options, a question being a choice, said once even of none, and one that looks for an option beyond those it gives.
+// Fails where a test of an answer compiles without the words the engine asks its question in.
+#[test]
+fn a_test_of_an_answer_gives_what_its_question_asks_and_two_options_or_more_one_of_which_it_looks_for() {
+    let test = || "followed".to_string();
+    let unworded = QuestionUnworded { test: test() };
+    let no_ask = FOLLOWED.replace("ask = \"Is the work to go on with the reply?\", ", "");
+    assert_eq!(
+        followed_faults(&no_ask),
+        [at("tests/followed.toml", "question.ask", unworded.clone())]
+    );
+    let options = "options = [{ does = \"Go on\", follows = \"the work goes on.\" }, \
+                   { does = \"Stop\", follows = \"the work stops.\" }]";
+    assert!(FOLLOWED.contains(options));
+    let no_options = FOLLOWED.replace(&format!(", {options}"), "");
+    assert_eq!(
+        followed_faults(&no_options),
+        [at("tests/followed.toml", "question.options", unworded.clone())]
+    );
+    // Words written and empty are words left out, of what it asks and of each part of an option alike.
+    let blank_ask = FOLLOWED.replace("ask = \"Is the work to go on with the reply?\"", "ask = \" \"");
+    assert_eq!(
+        followed_faults(&blank_ask),
+        [at("tests/followed.toml", "question.ask", unworded.clone())]
+    );
+    let blank_option = FOLLOWED
+        .replace("does = \"Go on\"", "does = \"\"")
+        .replace("follows = \"the work stops.\"", "follows = \"  \"");
+    assert_eq!(
+        followed_faults(&blank_option),
+        [
+            at("tests/followed.toml", "question.options[0].does", unworded.clone()),
+            at("tests/followed.toml", "question.options[1].follows", unworded),
+        ]
+    );
+    // No option at all is said once: the option looked for is none of them, which that says already.
+    let empty = FOLLOWED.replace(options, "options = []");
+    assert_eq!(
+        followed_faults(&empty),
+        [at(
+            "tests/followed.toml",
+            "question.options",
+            TooFewOptions {
+                test: test(),
+                options: 0
+            }
+        )]
+    );
+    let one = FOLLOWED.replace(", { does = \"Stop\", follows = \"the work stops.\" }", "");
+    assert_eq!(
+        followed_faults(&one),
+        [at(
+            "tests/followed.toml",
+            "question.options",
+            TooFewOptions {
+                test: test(),
+                options: 1
+            }
+        )]
+    );
+    let beyond = FOLLOWED.replace("option = 1", "option = 3");
+    assert_eq!(
+        followed_faults(&beyond),
+        [at(
+            "tests/followed.toml",
+            "question.option",
+            NoSuchOption {
+                test: test(),
+                option: 3
+            }
+        )]
+    );
+}
+
+// The engine asks the question as a run finishes having written a block the test reads, in the questions of the cell
+// the test names: a block that cell does not write could be changed by no run the answer runs, and one a person or a
+// source outside the work writes is written by no run, so that its question would not be asked. Fails where a test of
+// an answer may read such a block.
+#[test]
+fn a_test_of_an_answer_reads_only_blocks_the_cell_it_is_asked_in_writes_and_no_person_or_source_outside() {
+    let test = || "followed".to_string();
+    let read = FOLLOWED.replace("reads = [\"reply\"]", "reads = [\"reply\", \"plan\", \"comments\"]");
+    let not_the_askers = NotWrittenByCellAskedIn {
+        test: test(),
+        block: "plan".to_string(),
+        cell: "answer".to_string(),
+    };
+    let outside = AnswerReadsOutside {
+        test: test(),
+        block: "comments".to_string(),
+    };
+    assert_eq!(
+        followed_faults(&read),
+        [
+            at("tests/followed.toml", "reads[1]", not_the_askers),
+            at("tests/followed.toml", "reads[2]", outside),
+        ]
+    );
+}
+
+// A question has one name in a work, whatever cell it is asked in: two tests of an answer that name one question are
+// refused, at the later of them by name, and so is one that names the question the engine asks of a protected change.
+// Fails where two questions of one name could be asked, each in the words of another test.
+#[test]
+fn a_test_of_an_answer_names_a_question_no_other_test_and_not_the_engine_s_question_of_a_protected_change_names() {
+    // The merge ends no work here, so that it may run only where the second test holds.
+    let mut twice = followed(FOLLOWED);
+    twice.files.remove(&flow::act_file("merge"));
+    let twice = set(twice, "tests/also.toml", FOLLOWED);
+    let twice = edit(
+        twice,
+        "cells/merge.toml",
+        REQUIRES,
+        &format!("when = {{ test = \"also\" }}\n{REQUIRES}"),
+    );
+    let what = QuestionNamedTwice {
+        test: "followed".to_string(),
+        question: "go".to_string(),
+        also: "also".to_string(),
+    };
+    assert_eq!(
+        faults_with(&twice, &has_all()),
+        [at("tests/followed.toml", "question.name", what)]
+    );
+    let asks = include_str!("../../../../../flow/agents/asks.toml");
+    let protected = FOLLOWED.replace("name = \"go\"", "name = \"protected_files\"");
+    let protected = set(followed(&protected), &flow::asks_file(), asks);
+    let what = ProtectedQuestion {
+        test: "followed".to_string(),
+        question: "protected_files".to_string(),
+    };
+    assert_eq!(
+        faults_with(&protected, &has_all()),
+        [at("tests/followed.toml", "question.name", what)]
+    );
+    // Beside the flows, the file of the engine's own questions is read, and refuses no other name.
+    compiled_all(&set(followed(FOLLOWED), &flow::asks_file(), asks));
+}
+
+// The question of a test of an answer does not wait for the answer, so the test is no precondition: it would hold the
+// work while the question says the work goes on. Fails where a cell may require a test of an answer.
+#[test]
+fn a_test_of_an_answer_is_no_precondition() {
+    let source = set(answer_asks(), "tests/followed.toml", FOLLOWED);
+    let source = edit(
+        source,
+        "cells/check.toml",
+        "outputs = [\"ci\"]",
+        "requires = { test = \"followed\" }\noutputs = [\"ci\"]",
+    );
+    let what = AnswerRequired {
+        test: "followed".to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("cells/check.toml", "requires.test", what)]
+    );
+}
+
+// The architect's test `followed` gives the words the engine asks the question `follow` in, in P1's questions: two
+// options, the first of which, "Follow", P2's condition looks for. Fails where the repository's architect flow leaves
+// its question to P1's agent.
+#[test]
+fn the_architects_test_of_an_answer_gives_the_words_the_engine_asks_follow_in() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let source = flow::read(&dir).expect("the architect's flow is read");
+    let has = flow::Has {
+        sources: names(&[
+            "answer",
+            "architects",
+            "happened",
+            "main",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        ..Default::default()
+    };
+    let architect = flow::compile(&source, &has).unwrap_or_else(|faults| {
+        panic!(
+            "the architect's flow does not compile: {}",
+            test_support::short(&faults)
+        )
+    });
+    let name = TestName::from("followed");
+    let answer = (architect.flow.tests()[&name].answer.as_ref()).expect("a test of an answer");
+    assert_eq!(
+        (answer.question.as_str(), answer.cell.as_str(), answer.option),
+        ("follow", "P1", 1)
+    );
+    let words = &architect.question_words[&name];
+    assert!(!words.ask.is_empty());
+    let does: Vec<&str> = words.options.iter().map(|o| o.does.as_str()).collect();
+    assert_eq!(does, ["Follow", "Do not follow"]);
+}
+
+#[test]
+fn only_a_test_of_an_answer_names_a_question() {
+    let source = edit(
+        answer_asks(),
+        "tests/may_merge.toml",
+        "is = \"red\"",
+        "is = \"red\"\nquestion = { name = \"go\", asked_in = \"answer\", option = 1 }",
+    );
+    let what = QuestionOfAnotherKind {
+        test: "may_merge".to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("tests/may_merge.toml", "question", what)]
+    );
+}
+
+#[test]
+fn a_cell_does_not_run_on_the_answer_to_its_own_question() {
+    // The answering cell's condition becomes the owner's answer to its own question, about the reply it writes: the
+    // cell would never run to change the reply once the owner answered otherwise. What the condition read before is
+    // shown, so that it keeps a reader.
+    let source = set(answer_asks(), "tests/has_comment.toml", FOLLOWED);
+    let source = edit(
+        source,
+        "blocks/owner/commented.toml",
+        "from = \"owner\"",
+        "from = \"owner\"\nshown = true",
+    );
+    let own = TestOnOwnOutput {
+        test: "has_comment".to_string(),
+        block: "answer_questions".to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("cells/answer.toml", "when.test", own)]
     );
 }

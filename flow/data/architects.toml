@@ -1,0 +1,14 @@
+# What the architects of other projects and the overseer said to this project's architect: the engine adds one version
+# for each thing one of them says to it, to each work of the project whose flow has this datum, the work of the
+# project's root. Each version is an entry beside those before it, written though it reads as one before it does. It
+# stops no round under way: what is said reaches the architect's next round. The overseer is the session outside the
+# engine that does for the projects' architects what they cannot.
+what = "What the architects of other projects and the overseer said to this project's architect, one entry for each thing said, with who said it."
+from = "architects"
+records_entries = true
+
+# What the engine writes for each thing said: `text` for another project's architect, `{project}` the project whose
+# architect said it, and `{words}` what it said; `overseer` for the overseer, `{words}` what it said.
+[writes]
+text = "The architect of {project}:\n\n{words}"
+overseer = "The overseer:\n\n{words}"

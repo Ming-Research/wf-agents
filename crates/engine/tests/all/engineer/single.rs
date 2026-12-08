@@ -942,7 +942,7 @@ fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_th
     let (testing, cell) = w.round();
     assert_eq!(cell, "T2");
     assert_eq!(w.told(testing, "T2"), ["change"]);
-    let head = started_from(&w, testing, "head").map(|at| w.work.contents[&(BlockId::from("head"), at)].clone());
+    let head = started_from(&w, testing, "head").map(|at| w.work.contents[&(BlockId::from("head"), at)].to_string());
     assert_eq!(
         head.as_deref(),
         Some("c2"),

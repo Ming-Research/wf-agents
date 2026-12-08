@@ -22,11 +22,23 @@ import {
   fixtureTold,
   fixtureVersion,
   fixtureWork,
+  manyRuns,
 } from './fixtures';
 import { pauseDiffers } from './marks';
+import { latestPartOf, partOf, runPageOf } from './pages';
 import { placeSteps } from './placing';
-import { type Source, SourceContext, readerOf } from './source';
-import { CHOSEN_SECTION, NOT_KEPT, clock, dollars, duration, ranLast, runTook } from './words';
+import { type Source, SourceContext, readerOf, useChanges, useWorkParts } from './source';
+import {
+  CHOSEN_SECTION,
+  EARLIER_RUNS_WORDS,
+  NOT_KEPT,
+  RESULT_NOT_KEPT,
+  clock,
+  dollars,
+  duration,
+  ranLast,
+  runTook,
+} from './words';
 import { WorkScreen, WorkView } from './WorkView';
 import { WorksList, WorksTable } from './WorksList';
 
@@ -84,6 +96,8 @@ function fixtureSource(over: Partial<Source> = {}): TestSource {
       return fixtureWork(n);
     },
     loadVersion: async (n, block, number) => fixtureVersion(n, block, number),
+    // One run in full, out of the work this source gives, as the engine would give it.
+    loadRun: async (n, run) => runPageOf(over.loadWork === undefined ? fixtureWork(n) : await over.loadWork(n), run),
     loadRound: async (n, run, round) => {
       s.reads.round += 1;
       return fixtureRound(n, run, round);
@@ -128,7 +142,11 @@ function draw(element: ReactNode, source: Source): HTMLElement {
 }
 
 /// Draws the work as the fixtures give it, its item read, and counts how often what the owner did had it read again.
-async function drawWork(work: number | WorkPage, source = fixtureSource()) {
+async function drawWork(
+  work: number | WorkPage,
+  // A page drawn as it is given has its runs read whole from it, as the engine would give them.
+  source = fixtureSource(typeof work === 'number' ? {} : { loadRun: async (_work, run) => runPageOf(work as WorkPage, run) }),
+) {
   const acted = { times: 0 };
   const page = draw(
     <WorkScreen page={typeof work === 'number' ? fixtureWork(work) : work} onActed={() => (acted.times += 1)} />,
@@ -825,6 +843,45 @@ describe("the Step of the work's item window", () => {
     expect(calls.textContent).toContain('The work shows no result of halt');
   });
 
+  it('shows a call whose result the engine does not hold by the message that gave it, and says so where no round was given it yet', async () => {
+    // Every call that has ended is read as one of a tool whose results are not kept, given in the first try of the
+    // first round of the run it was made in, or, drawn the second time, given to no round yet.
+    const unkept = (sent: boolean): WorkPage => {
+      const page = fixtureWork(41);
+      const steps = page.steps.map((s) =>
+        s.kind !== 'run'
+          ? s
+          : {
+              ...s,
+              halts: s.halts.map((c) =>
+                c.done === null ? c : { ...c, chars: null, sentIn: sent ? { run: s.run, round: 1, attempt: 1 } : null },
+              ),
+            },
+      );
+      return { ...page, steps };
+    };
+    const message = 'The results of what you asked for: no row.';
+    const told = { tries: [{ message, cut: null, back: { kind: 'nothing' as const }, ran: null }], leftOut: 0 };
+    const sourceOf = (sent: boolean) =>
+      fixtureSource({
+        loadWork: async () => unkept(sent),
+        loadTold: async () => told,
+        loadHalt: () => Promise.reject(new Error('a result the engine does not hold is not read')),
+      });
+    const { page } = await drawWork(unkept(true), sourceOf(true));
+    await chooseRun(page, 2);
+    const calls = part(step(page), 'Details');
+    expect(button(calls, 'Show result')).toBeUndefined();
+    expect(calls.textContent).toContain(RESULT_NOT_KEPT.sent);
+    await click(button(calls, `Show ${RESULT_NOT_KEPT.message}`));
+    expect(calls.querySelector('pre.content')?.textContent).toBe(message);
+    const none = await drawWork(unkept(false), sourceOf(false));
+    await chooseRun(none.page, 2);
+    const unsent = part(step(none.page), 'Details');
+    expect(button(unsent, `Show ${RESULT_NOT_KEPT.message}`)).toBeUndefined();
+    expect(unsent.textContent).toContain(RESULT_NOT_KEPT.none);
+  });
+
   it('says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content', async () => {
     const source = fixtureSource({ loadRound: async (n, run, round) => ({ ...fixtureRound(n, run, round), handed: [] }) });
     const { page } = await drawWork(41, source);
@@ -1076,5 +1133,168 @@ describe('what the owner does', () => {
     await click(button(window, 'Pause'));
     expect(source.acts).toEqual([{ work: 42, what: { kind: 'pause' } }]);
     expect(acted.times).toBe(1);
+  });
+});
+
+describe("a work's history read a part at a time", () => {
+  /// A source of the long work `whole` as it stands now, which gives its latest part and each part before a place as
+  /// the engine gives them, and keeps the places the parts before were read before.
+  function partsSource(whole: { page: WorkPage }) {
+    const before: number[] = [];
+    const source = fixtureSource({
+      loadWork: async () => {
+        source.reads.work += 1;
+        return latestPartOf(whole.page);
+      },
+      loadSteps: async (_work, at) => {
+        before.push(at);
+        return partOf(whole.page, at);
+      },
+      loadRun: async (_work, run) => runPageOf(whole.page, run),
+    });
+    return { source, before };
+  }
+  const earlierRow = (page: HTMLElement) => page.querySelector<HTMLButtonElement>('tr.earlier-row button');
+  const runsOf = (page: WorkPage) => page.steps.filter((s) => s.kind === 'run');
+  const chosenKey = (page: HTMLElement) => page.querySelector('tr.step-row.chosen th')?.getAttribute('data-key');
+  const quiet = { works: [900], items: false, copies: false, accounts: false, observations: false };
+
+  // The chart draws the latest 50 runs and, above them, how many came before, which a press reads and puts above,
+  // saying on pointing at it how many it reads; the row chosen stays chosen as rows come above it, and once every run is
+  // read the row is gone. The parts read 50 runs at a time are the placing's test's. Fails where the chart draws every
+  // run at first, where a press reads anything but the part before those read, or where a part read above moves the
+  // choice to another row.
+  it('draws the latest 50 runs and the runs before them as a row that reads them at a press, keeping the row chosen', async () => {
+    const whole = { page: manyRuns(70) };
+    const all = runsOf(whole.page).length;
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    expect(runRows(page)).toHaveLength(50);
+    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(all - 50));
+    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(all - 50));
+    await chooseRun(page, 0);
+    const chosen = chosenKey(page);
+    expect(chosen).toBeTruthy();
+    await click(earlierRow(page));
+    expect(runRows(page)).toHaveLength(all);
+    expect(earlierRow(page)).toBeNull();
+    expect(chosenKey(page), 'the same step stays chosen').toBe(chosen);
+    expect(before).toHaveLength(1);
+  });
+
+  /// What the view draws its history from, read as the view reads it (`useWorkParts`, read again as the work changes)
+  /// and drawn as no more than how many runs the page holds, how many of them are open, how many come before them, and
+  /// the press that reads the part before them: the tests of the parts held as the work goes on read it, and leave the drawing of the rows to the
+  /// tests that draw the view.
+  function PartsHeld({ work }: { work: number }) {
+    const { value, read, more } = useWorkParts(work);
+    useChanges((c) => {
+      if (c.works.includes(work)) read();
+    }, read);
+    return (
+      <p
+        className="parts-held"
+        data-runs={value === null ? 0 : runsOf(value).length}
+        data-open={value === null ? 0 : runsOf(value).filter((s) => s.kind === 'run' && s.end === null).length}
+        // default: nothing comes before the parts held.
+        data-earlier={more?.runs ?? 0}
+      >
+        {more?.read && (
+          <button type="button" onClick={more.read}>
+            earlier
+          </button>
+        )}
+      </p>
+    );
+  }
+  /// How many runs the parts held hold, and how many come before them, as `PartsHeld` draws them.
+  const held = (page: HTMLElement) => {
+    const p = page.querySelector<HTMLElement>('p.parts-held');
+    return { runs: Number(p?.dataset.runs), earlier: Number(p?.dataset.earlier) };
+  };
+  /// How many of the runs the parts held hold are open, as `PartsHeld` draws them.
+  const openRuns = (page: HTMLElement) => Number(page.querySelector<HTMLElement>('p.parts-held')?.dataset.open);
+
+  /// A work of 55 runs read as the view reads it, its part before the latest read at a press: the source, the places
+  /// the parts before were read before, the page drawn, how many runs it has, and when it began.
+  async function readBack() {
+    const now = Date.now();
+    const whole = { page: manyRuns(55, now) };
+    const all = runsOf(whole.page).length;
+    const { source, before } = partsSource(whole);
+    const page = draw(<PartsHeld work={900} />, source);
+    await settle();
+    await click(button(page, 'earlier'));
+    expect(held(page).runs).toBe(all);
+    return { whole, source, before, page, all, now };
+  }
+
+  // As the work goes on a run, its latest part moves on: the part right before it is read, and fills the gap the latest
+  // leaves above the part read. Fails where a run goes missing between the part read and the latest.
+  it('fills the gap the latest part leaves above the parts read as the work goes on', async () => {
+    const { whole, source, before, page, all, now } = await readBack();
+    whole.page = manyRuns(56, now + 30 * 60_000);
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(held(page).runs).toBe(all + 1);
+    expect(before, 'the part right before the latest').toHaveLength(2);
+  });
+
+  // As the work goes on past a part's runs, the part right before the latest reaches none of those read, and they are
+  // dropped, the latest 50 held with the runs before them to be read. Fails where a gap is shut.
+  it('drops the parts read where the work went on past a part', async () => {
+    const { whole, source, page, now } = await readBack();
+    whole.page = manyRuns(110, now + 55 * 30 * 60_000);
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(held(page)).toEqual({ runs: 50, earlier: runsOf(whole.page).length - 50 });
+  });
+
+  // A change of the work reads its latest part again and no part before it, but a part that held a run still open as
+  // it was read: once that run has ended, which the latest part no longer holds, its part is read again and the run is
+  // held as it ended. That a run held as ended is drawn as handed in is the chart's own tests'. Fails where a change
+  // reads every part, or where a run of a part read before is held open after it ended.
+  it('reads the latest part again as the work changes, and a part read before again once a run it held open has ended', async () => {
+    // The fewest runs that put a run before the latest part's 50, and the run open among them.
+    const ended = manyRuns(55);
+    const open = structuredClone(ended);
+    const run = runsOf(open)[2];
+    if (run.kind !== 'run') throw new Error('a run');
+    run.end = null;
+    const whole = { page: open };
+    const { source, before } = partsSource(whole);
+    const page = draw(<PartsHeld work={900} />, source);
+    await settle();
+    // The run still open is held by the latest part, above its 50.
+    expect(held(page).runs).toBe(51);
+    await click(button(page, 'earlier'));
+    expect(before).toHaveLength(1);
+    expect(openRuns(page)).toBe(1);
+    const reads = source.reads.work;
+    act(() => source.changed(quiet));
+    await settle();
+    expect(source.reads.work).toBe(reads + 1);
+    expect(before, 'nothing ended: no part is read again').toHaveLength(1);
+    whole.page = ended;
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(before, 'the part that held the run is read again').toHaveLength(2);
+    expect(before[1]).toBe(before[0]);
+    expect(openRuns(page), 'the run is held as it ended').toBe(0);
+  });
+
+  // A work of fewer than 50 runs is drawn whole, as before: no row of earlier runs, every run's row.
+  it('draws a work of fewer than 50 runs whole, with no row of earlier runs', async () => {
+    const whole = { page: manyRuns(30) };
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    expect(runRows(page)).toHaveLength(runsOf(whole.page).length);
+    expect(earlierRow(page)).toBeNull();
+    expect(before).toHaveLength(0);
   });
 });

@@ -1,19 +1,26 @@
 # The architect
 
-The session that keeps a project's items: where it is started and what it is given, what it is responsible for, when it acts, and what it leaves to the owner.
+The architect that keeps a project's items: where it runs and what it is given, what it is responsible for, when it acts, and what it leaves to the owner.
 
 ### decision one-architect-for-each-project
-Each project has its own architect, put together for the project whose repository it starts in, and when one project needs something of another, the two architects deal with each other.
+Each project has its own architect, the work of the project's root item on the flow `architect`, and when one project needs something of another, the two architects deal with each other.
 - replaced: One architect over every project was on main; the owner changed it, because one architect cannot scale as the projects grow.
+- replaced: The architect as a session beside the engine was on main; the owner changed it, because with an architect for each project the owner would switch between sessions outside the engine, each watching for events by a script, their cost not kept or stoppable by the engine.
 - rejected: an agent proposed sending what one project asks of another in a fixed form through the engine's queues; the owner rejected it, because a fixed form makes talking hard.
 
 ### decision keeping-the-items-is-the-architects-duty
-The architect is responsible only for the items, at all times: their dependencies, their order, their content and whether each starts or waits; all else it does serves that, and it writes no code.
+The architect is responsible only for the items, at all times: their dependencies, order, content and whether each starts or waits; all else it does serves that, its policy too, and it writes no code.
 - rejected: an agent proposed an architect whose duties start with the projects' direction, judging whether engineers are right, and deep technical questions; the owner rejected it, because the engineers now make the technical decisions of their work, so the architect no longer makes the key ones.
 - rejected: the owner proposed a PM beside the architect, to keep the process and the status of the work; the owner rejected it, because the runner took over the PM's dispatching, waiting, merging and finishing.
 - rejected: an agent proposed a standing observation manager, as a role of its own; the owner rejected it, because handling observations needs no role of its own.
 - replaced: An architect that also kept its own understanding of the project, a plan separate from the items, and a policy agreed with the owner was on main; the owner changed it, because the architect is responsible for moving the items forward, and only for that.
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
+
+### decision the-policy-the-owner-follows
+What goes first and what can wait is kept in the project's policy, which its architect drafts; the engine asks the owner whether to follow each draft, and makes it the policy once he answers to.
+- replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs his word, and the assistant had answered 27 of the engineers' 35 questions for him.
+- replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because he is to read and change the architect's policy on the page, where he talks with the architect.
+- rejected: an agent proposed holding the architect's whole work while the owner has not answered whether to follow a draft; the owner rejected it, because only the draft taking effect needs his answer, and a held architect lets on no item and answers no talk until he answers.
 
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
@@ -22,3 +29,9 @@ The architect changes items without the owner's approval and says why with every
 ### decision what-waits-for-a-person-is-the-owners
 What the engine holds for a person belongs to the owner: the architect tells him about it and decides none of it, except a cell's question of how its work is to be split.
 - rejected: an agent proposed letting the architect give, in the owner's place, what the engine holds for a person, such as the resume of every work after a restart; the owner rejected it, because those things are his, not the architect's.
+
+### decision the-architects-item-tab-shows-what-it-did-its-talk-its-policy-and-its-notes
+The architect's Item tab shows what it did, its talk, its policy with a draft not yet adopted inside it, and its notes folded; it has no Now, Rounds or Agents section.
+- replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
+- replaced: A Now section was on main; the owner changed it, because everything it showed is shown elsewhere: the round under way and the state in the window's head, and what waits on the owner in the counts at the top of the page.
+- replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.

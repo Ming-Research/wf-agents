@@ -29,7 +29,7 @@ fn told(call: &Call, text: &str) -> bool {
 async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may_run() {
     let mut real = Real::trial(Fake::default());
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     let (plan, review) = (&calls[0], &calls[2]);
@@ -156,7 +156,7 @@ async fn a_change_of_the_guide_in_the_worktree_reaches_the_lines_next_round_as_a
         ..Fake::default()
     });
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     let (plan, build) = (&calls[0], &calls[1]);
@@ -184,7 +184,7 @@ async fn a_change_of_the_guide_in_the_worktree_reaches_the_lines_next_round_as_a
 async fn every_round_is_given_the_variables_the_projects_declaration_names_with_the_values_it_gives() {
     let mut real = Real::trial(Fake::default());
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(!calls.is_empty());
@@ -203,7 +203,7 @@ async fn every_round_is_given_the_variables_the_projects_declaration_names_with_
 async fn every_round_is_given_the_variables_the_flows_give_every_agents_program() {
     let mut real = Real::trial(Fake::default());
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls.iter().any(|call| call.of("Plan")) && calls.iter().any(|call| call.of("Review")));

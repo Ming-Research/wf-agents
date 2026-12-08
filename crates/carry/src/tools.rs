@@ -9,10 +9,11 @@
 //! running it for now, GitHub's limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is
 //! no result: the call is said to be held, the engine waits, and the same call is given again. Withdrawn, what runs it
 //! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
-//! conflict (the module `conflict`). The result is kept whole in the records, and every result in a file of the
-//! temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words
-//! say ([`given`]), and of `version`, as [`given_versions`] says, and where a round's results together pass what its
-//! words allow, a result is given as the sentence that says where its whole is.
+//! conflict (the module `conflict`). The result is held whole by the work, which keeps it in the records unless the
+//! tool's file says its results are not kept, as those of `query` and `version` (crate `work`, module `made_again`),
+//! and a result too long for a message is kept whole in a file of the temporary directory for the round it is given to
+//! ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say ([`given`]), and
+//! of `version`, as [`given_versions`] says.
 
 mod conflict;
 pub(crate) mod lock;
@@ -276,36 +277,38 @@ impl<H> Tools<H> {
     }
 }
 
-/// Each result of the work a message gives otherwise than the records hold it, the records holding each whole: a
+/// Each result of the work a message gives otherwise than the work holds it, the work holding each whole: a
 /// result of the tool `query` longer than its file says a message gives, cut as the tool cuts it; one of a tool whose
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
 /// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). Each is given with the
-/// sentence a round is given in its place where its results together pass the bytes the words allow (`left_out`, the
-/// words of `results.toml`), saying how many bytes the whole is and which file of `dir` holds it. A result of `version`
-/// is not among them: [`given_versions`] gives it.
+/// sentence a round is given in its place where the round's results together pass the bytes the words allow
+/// ([`left_out_of`]). A result of `version` is not among them: [`given_versions`] gives it. Of the calls named, which
+/// are those a round may be given (`context::needs`), so that no result is worked out that no round is sent.
 pub fn given(
     work: &work::Work,
     tools: &BTreeMap<String, Tool>,
-    left_out: &str,
+    words: &flow::agents::Results,
     dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
 ) -> BTreeMap<HaltId, context::GivenResult> {
-    (work.halts.iter())
-        .filter_map(|(call, asked)| {
+    (calls.into_iter())
+        .filter_map(|call| {
+            let (call, asked) = work.halts.get_key_value(&call)?;
             let work::Halt::Asked(work::Ask::Tool { name, input }) = asked else {
                 return None;
             };
             if name == VERSION {
                 return None;
             }
-            let result = work.results.get(call)?;
+            let result: &str = work.results.get(call)?;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
             let given = match tool.and_then(|t| t.given_bytes) {
                 Some(bytes) if name == QUERY => Querying::cut(result.trim_end(), input, bytes, &file),
                 _ => {
                     let shown = shortened(result, tool);
-                    let each_cut = shown != result.as_str();
+                    let each_cut = shown != result;
                     cut(
                         &shown,
                         result.len(),
@@ -315,16 +318,31 @@ pub fn given(
                     )
                 }
             };
-            let left_out = left_out_of(left_out, result.len(), &file);
+            let left_out = left_out_of(words, filed(work, *call, tool), result.len(), &file);
             Some((*call, context::GivenResult { full: given, left_out }))
         })
         .collect()
 }
 
-/// The sentence a round is given in place of a result it is not given whole: how many bytes the whole is, and the `file`
-/// that holds it.
-fn left_out_of(words: &str, size: usize, file: &str) -> String {
-    fill(words, &[("size", &size.to_string()), ("file", file)])
+/// Whether the whole result of the call is written to its file for the round it is given to, whether a message gives
+/// it whole, cut or not at all: a result of a tool that keeps its results, or of a call that brought in what the
+/// records hold nowhere else, as a view that read the project's host. A result of a tool that keeps none, as `query`,
+/// `version` and `look`, is worked out again when asked again, and has a file only where it is cut (decision
+/// a-tools-result-is-kept-whole-and-given-cut).
+fn filed(work: &work::Work, call: HaltId, tool: Option<&Tool>) -> bool {
+    // default: a call of a tool the words beside the flows do not name is filed as a kept tool's result is, so that
+    // its whole is never lost.
+    work.brought.contains_key(&call) || tool.is_none_or(|tool| tool.kept)
+}
+
+/// The sentence a round is given in place of a result it is not given whole, as `results.toml` words it: of a result
+/// written to its file ([`filed`]), how many bytes, `size`, the whole is and the `file` that holds it; of one worked out
+/// again when asked again, that it may be asked for again.
+fn left_out_of(words: &flow::agents::Results, filed: bool, size: usize, file: &str) -> String {
+    match filed {
+        true => fill(&words.left_out, &[("size", &size.to_string()), ("file", file)]),
+        false => fill(&words.not_given, &[("most", &words.bytes.to_string())]),
+    }
 }
 
 /// How many days a file of a cut result is kept after it was last written ([`sweep`]).
@@ -342,6 +360,20 @@ fn file_of(dir: &Path, call: HaltId) -> PathBuf {
     dir.join(format!("{}.txt", call.0))
 }
 
+/// Whether a message gives this result of the tool cut: at its bound, or, of a tool whose file says what a test said,
+/// with what some test said cut, so that the whole is in a file either way.
+fn is_cut(name: &str, result: &str, tool: Option<&Tool>) -> bool {
+    let Some(tool) = tool else { return false };
+    match (name == QUERY, tool.given_bytes, &tool.given) {
+        (true, Some(bytes), _) => result.trim_end().len() > bytes,
+        (_, _, Some(given)) => {
+            let shown = shortened(result, Some(tool));
+            shown != result || shown.len() > given.bound
+        }
+        _ => false,
+    }
+}
+
 /// A result of a tool whose file says what a test said, with what each test said cut as those words say, which a
 /// message gives in place of the whole the records hold; any other as it is.
 fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, str> {
@@ -351,24 +383,37 @@ fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, s
     }
 }
 
-/// The results of the tools a round may be given, each with the file of `dir` that [`given`] says holds its whole: every
-/// one, whether a message gives it whole, cut, or as the sentence that says where the whole is.
-pub fn wholes<'a>(work: &'a work::Work, dir: &Path) -> Vec<(PathBuf, &'a str)> {
-    (work.halts.iter())
-        .filter_map(|(call, asked)| {
+/// Of the calls named, the results written to their files ([`filed`]) and those a message gives cut, each with the file
+/// of `dir` that [`given`] says holds its whole. A result whose text the work no longer holds has none.
+pub fn wholes<'a>(
+    work: &'a work::Work,
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
+) -> Vec<(PathBuf, &'a str)> {
+    (calls.into_iter())
+        .filter_map(|call| {
+            let (call, asked) = work.halts.get_key_value(&call)?;
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
-            Some((file_of(dir, *call), result.as_str()))
+            let result: &str = (name != VERSION).then(|| work.results.get(call)).flatten()?;
+            let tool = tools.get(name);
+            (filed(work, *call, tool) || is_cut(name, result, tool)).then(|| (file_of(dir, *call), result))
         })
         .collect()
 }
 
-/// Writes each whole result [`wholes`] names, each time a round is made ready, so that the files of a work going on are
-/// as young as its last round.
-pub async fn keep_wholes(work: &work::Work, dir: &Path) -> Result<(), String> {
-    let wholes = wholes(work, dir);
+/// Writes each whole result [`wholes`] names of the calls a round is given, as the round is made ready: a result's file
+/// is for the round it is given to, and is written for no other (decision
+/// a-cut-results-file-is-for-the-round-it-is-given-to). The sweep removes it once it is old ([`sweep`]).
+pub async fn keep_wholes(
+    work: &work::Work,
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
+) -> Result<(), String> {
+    let wholes = wholes(work, tools, dir, calls);
     if wholes.is_empty() {
         return Ok(());
     }
@@ -806,7 +851,7 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked"),
         );
         let work = work_with(&one, "{}");
-        let shown = given(&work, &tools, LEFT_OUT, &dir);
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
         let text = &shown[&HaltId(1)].full;
         let file = dir.join("1.txt");
         let each = format!(
@@ -821,36 +866,45 @@ pub(crate) mod tests {
             text.len()
         );
         assert!(!text.contains("The result is cut here"), "{text}");
-        let held = wholes(&work, &dir);
-        assert_eq!(held.len(), 2, "each result of a tool has a file that holds the whole");
-        assert_eq!(held[0], (file.clone(), one.as_str()));
-        keep_wholes(&work, &dir).await.unwrap();
+        let held = wholes(&work, &tools, &dir, work.halts.keys().copied());
+        assert_eq!(held.len(), 1, "the tool keeps its results, so a file holds the whole");
+        assert_eq!(held[0].1, one);
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             one,
             "the file the words name holds the whole result"
         );
         assert_eq!(
-            work.results[&HaltId(1)],
-            one,
+            *work.results[&HaltId(1)],
+            *one,
             "the records hold what each test said whole"
         );
-        // A result in which no test said more than the words allow is given as it is, and has its file all the same.
+        // A result in which no test said more than the words allow is given as it is, and has its file all the same:
+        // the tool keeps its results, and a round given it as a sentence is told the file.
         let small = format!(
             "{}\n{}",
             failed_saying(&tool, "tests::a", "a panicked"),
             failed_saying(&tool, "tests::c", "c panicked")
         );
         let work = work_with(&small, "{}");
-        assert_eq!(given(&work, &tools, LEFT_OUT, &dir)[&HaltId(1)].full, small.trim_end());
-        assert_eq!(wholes(&work, &dir)[0], (file.clone(), small.as_str()));
+        assert_eq!(
+            given(&work, &tools, &results_words(), &dir, work.halts.keys().copied())[&HaltId(1)].full,
+            small.trim_end()
+        );
+        assert_eq!(
+            wholes(&work, &tools, &dir, work.halts.keys().copied()),
+            [(file.clone(), small.as_str())]
+        );
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
             .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long.trim_end()))
             .collect::<Vec<_>>()
             .join("\n");
         let work = work_with(&many, "{}");
-        let shown = given(&work, &tools, LEFT_OUT, &dir);
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
         let text = &shown[&HaltId(1)].full;
         let size = many.len();
         assert!(
@@ -865,12 +919,10 @@ pub(crate) mod tests {
             "{} bytes",
             text.len()
         );
-        let wholes = wholes(&work, &dir);
+        let wholes = wholes(&work, &tools, &dir, work.halts.keys().copied());
+        assert_eq!(wholes.len(), 1);
         assert_eq!(wholes[0].1, many);
     }
-
-    /// What stands in place of a result a round is not given whole, in words of the shape `results.toml` gives them.
-    const LEFT_OUT: &str = "(Not given: {size} bytes; the whole is in {file}.)";
 
     /// A work that asked `run_tests` and `query` once each, with these results.
     fn work_with(tests: &str, query: &str) -> work::Work {
@@ -883,9 +935,18 @@ pub(crate) mod tests {
         let mut work = work::Work::default();
         work.halts.insert(HaltId(1), ask(RUN_TESTS, "{}"));
         work.halts.insert(HaltId(2), ask(QUERY, "{\"sql\": \"SELECT 1\"}"));
-        work.results.insert(HaltId(1), tests.to_string());
-        work.results.insert(HaltId(2), query.to_string());
+        work.results.insert(HaltId(1), tests.to_string().into());
+        work.results.insert(HaltId(2), query.to_string().into());
         work
+    }
+
+    /// The words of the results as the flow has them.
+    fn results_words() -> flow::agents::Results {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/message/results.toml"
+        ));
+        toml::from_str(text).expect("the words of the results read")
     }
 
     /// The tools' files as the flow has them, `run_tests` given cut at 30 bytes and `query` at 20.
@@ -914,7 +975,9 @@ pub(crate) mod tests {
         let query = format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(8));
         let work = work_with(&whole, &query);
         let tools = bounded();
-        keep_wholes(&work, &dir).await.unwrap();
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
         let file = dir.join("1.txt");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -922,7 +985,7 @@ pub(crate) mod tests {
             "the file holds the whole result"
         );
         assert!(dir.join("2.txt").is_file(), "a cut query result has its file too");
-        let given = given(&work, &tools, LEFT_OUT, &dir);
+        let given = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
         assert!(
             given[&HaltId(1)].full.contains(&file.display().to_string()),
             "{}",
@@ -935,22 +998,71 @@ pub(crate) mod tests {
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
     }
 
-    // A result a message gives whole has its file too, and the sentence a round is given in its place where its results
-    // together pass what the words allow names the bytes of the whole and that file.
+    // A result's file is written for the round it is given to alone: the files of the calls a round is given are
+    // written, and those of the work's other calls are not; and a call whose text the work no longer holds has none.
+    // Fails where every result the work had is written again for each round, or a file is written of a text the work
+    // no longer holds.
     #[tokio::test]
-    async fn a_result_given_whole_has_a_file_and_a_sentence_that_names_its_bytes_and_that_file() {
+    async fn the_files_of_the_cut_results_a_round_is_given_are_written_and_no_other() {
         let temp = tempfile::tempdir().unwrap();
         let dir = files_dir(temp.path(), TAG, WORK);
-        let work = work_with("short", "{\"rows\": []}");
-        keep_wholes(&work, &dir).await.unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), "short");
-        assert_eq!(std::fs::read_to_string(dir.join("2.txt")).unwrap(), "{\"rows\": []}");
-        let given = given(&work, &bounded(), LEFT_OUT, &dir);
-        assert_eq!(given[&HaltId(1)].full, "short");
+        let whole = format!("head\n{}\nthe last line\n", "a line of the result\n".repeat(10));
+        let query = format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(8));
+        let mut work = work_with(&whole, &query);
+        let tools = bounded();
         assert_eq!(
-            given[&HaltId(1)].left_out,
-            format!("(Not given: 5 bytes; the whole is in {}.)", dir.join("1.txt").display())
+            wholes(&work, &tools, &dir, work.halts.keys().copied()).len(),
+            2,
+            "the tests' result is kept, and the query's is cut"
         );
+        keep_wholes(&work, &tools, &dir, [HaltId(2)]).await.unwrap();
+        assert!(
+            dir.join("2.txt").is_file(),
+            "the file of the call the round is given is written"
+        );
+        assert!(
+            !dir.join("1.txt").exists(),
+            "the file of a call the round is not given is not"
+        );
+        work.results.remove(&HaltId(1));
+        keep_wholes(&work, &tools, &dir, [HaltId(1)]).await.unwrap();
+        assert!(
+            !dir.join("1.txt").exists(),
+            "a result the work no longer holds has no file"
+        );
+    }
+
+    // A result of a tool that keeps its results is written to its file whether a message gives it whole or not, and is
+    // given the sentence that names that file where the round's results leave it out; a result of a tool that keeps
+    // none, given whole, has no file, and is told to be asked for again, unless its call read the project's host, which
+    // asking again would read again: that one is written to its file and named by it. Fails where a result that can be
+    // worked out again is written to a file, or where a sentence names a file that is not written.
+    #[tokio::test]
+    async fn a_result_of_a_tool_that_keeps_its_results_has_its_file_and_one_worked_out_again_has_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = files_dir(temp.path(), TAG, WORK);
+        let mut work = work_with("short", "{\"rows\": []}");
+        let words = results_words();
+        keep_wholes(&work, &bounded(), &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), "short");
+        assert!(!dir.join("2.txt").exists(), "the query's result is worked out again");
+        let shown = given(&work, &bounded(), &words, &dir, work.halts.keys().copied());
+        assert_eq!(shown[&HaltId(1)].full, "short");
+        let file = dir.join("1.txt").display().to_string();
+        let left_out = fill(&words.left_out, &[("size", "5"), ("file", &file)]);
+        assert_eq!(shown[&HaltId(1)].left_out, left_out);
+        let not_given = fill(&words.not_given, &[("most", &words.bytes.to_string())]);
+        assert_eq!(shown[&HaltId(2)].left_out, not_given);
+        // The query read what the records hold nowhere else.
+        work.brought.insert(HaltId(2), ());
+        keep_wholes(&work, &bounded(), &dir, [HaltId(2)]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("2.txt")).unwrap(), "{\"rows\": []}");
+        let shown = given(&work, &bounded(), &words, &dir, [HaltId(2)]);
+        let file = dir.join("2.txt").display().to_string();
+        let left_out = fill(&words.left_out, &[("size", "12"), ("file", &file)]);
+        assert_eq!(shown[&HaltId(2)].left_out, left_out);
     }
 
     #[tokio::test]
@@ -1402,7 +1514,7 @@ pub(crate) mod tests {
             on: None,
             at: decide::Seq(at),
         };
-        held.records.halted = vec![called(1, 2), called(2, 6)];
+        held.records.extend_halted([called(1, 2), called(2, 6)]);
         held.moments = vec![
             work::Moment {
                 from: decide::Seq(1),
@@ -1419,7 +1531,8 @@ pub(crate) mod tests {
                 at: work::Time(9_000),
                 launch: None,
             },
-        ];
+        ]
+        .into();
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let mut recorded = run_tests_call();
         recorded.kept = Arc::new(held);
@@ -1479,13 +1592,13 @@ pub(crate) mod tests {
             on: None,
             at: decide::Seq(at),
         };
-        records.records.halted = vec![called(2, 1), called(3, 3)];
-        records.records.held = vec![Held {
+        records.records.extend_halted([called(2, 1), called(3, 3)]);
+        records.records.extend_held([Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: decide::Seq(4),
             obstacle: Obstacle::Limit,
-        }];
+        }]);
         let mut again = run_tests_call();
         again.kept = Arc::new(records);
         tools.call(again, CallReply::new(WORK, HaltId(2), to));
@@ -2034,7 +2147,7 @@ pub(crate) mod tests {
         call.run = decide::RunId(2);
         let id = call.flow.cells[0].id.clone();
         let mut work = work::Work::default();
-        work.records.started.push(decide::records::Started {
+        work.records.push_started(decide::records::Started {
             run: decide::RunId(1),
             cell: id.clone(),
             at: decide::Seq(1),
@@ -2064,7 +2177,7 @@ pub(crate) mod tests {
         flow.cells[0].reads_only = reads_only;
         flow.cells[0].tests_only = tests_only;
         let mut work = work::Work::default();
-        work.records.started.push(decide::records::Started {
+        work.records.push_started(decide::records::Started {
             run: call.run,
             cell: flow.cells[0].id.clone(),
             at: decide::Seq(1),

@@ -57,7 +57,9 @@ describe('the fixtures', () => {
     expect(all.some((r) => r.halts.some((c) => c.what.kind === 'question'))).toBe(true);
     expect(all.some((r) => r.end?.kind === 'abandoned')).toBe(true);
     expect(all.filter((r) => r.cell === 'implement' && isWayRound(r))).toHaveLength(2);
-    expect(page.steps.some((s) => s.kind === 'wrote' && s.by.kind === 'outside')).toBe(true);
+    // The outside's write is a version of its block and, as the engine gives a work's history, no step.
+    expect(page.blocks.some((b) => b.versions.some((v) => v.by.kind === 'outside'))).toBe(true);
+    expect(page.steps.some((s) => s.kind === 'wrote' && s.by.kind === 'outside')).toBe(false);
   });
 
   it('hold a work paused by the engine as its round failed: the round failed with the reason, the pause after it', () => {

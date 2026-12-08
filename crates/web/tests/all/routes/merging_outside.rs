@@ -65,7 +65,7 @@ fn running_asking(hindered: Option<u64>) -> (Running, Arc<AtomicUsize>) {
         number: 9,
         into: None,
     });
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     let asked = Arc::new(AtomicUsize::new(0));
     carriers.acts = Arc::new(Asking {
         acts: carriers.acts.clone(),

@@ -10,8 +10,9 @@ use crate::engine::{Engine, Place, SCRIPT};
 #[test]
 fn pulls_gives_the_pull_requests_the_projects_host_says_are_open_and_that_no_work_keeps() {
     let script = format!(
-        "{SCRIPT}\n[[pulls]]\nproject = \"script\"\nnumber = 12\ntitle = \"Greet the user\"\ndraft = true\nupdated = 0\n\n\
-         [[pulls]]\nproject = \"script\"\nnumber = 14\ntitle = \"Greet them all\"\nupdated = 0\n"
+        "{SCRIPT}\n[[pulls]]\nproject = \"script\"\nnumber = 12\ntitle = \"Greet the user\"\nbranch = \"greet\"\n\
+         draft = true\nupdated = 0\n\n[[pulls]]\nproject = \"script\"\nnumber = 14\ntitle = \"Greet them all\"\n\
+         branch = \"greet-all\"\nupdated = 0\n"
     );
     let place = Place::new(&script);
     let engine = Engine::start(&place);

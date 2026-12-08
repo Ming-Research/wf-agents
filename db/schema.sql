@@ -64,11 +64,11 @@ CREATE TABLE tagged (
 -- made it said: it was given a title, put at a level, came to depend on an item or no longer depends on one, came to
 -- carry a tag or no longer carries one, or came to continue a branch or a pull request or to continue none. Changes
 -- made together have one time, one reason and one maker. `why` is null for a change kept before changes said why. `by`
--- is who made it, as the name of the owner (`"Owner"`) or of a session (`{"Session":"architect"}`), JSON; it is null for a
--- change kept before who made it was kept, which says only that it is not known. What an item is
--- as it stands is what it was added as with each of its changes made in turn: its latest title and level, or those it
--- was added with where it has none, the items it was added depending on with each it came to depend on, but those it no
--- longer depends on, and so its tags and what it continues.
+-- is who made it, JSON, as `acted` names a maker: the owner (`"Owner"`), a session (`{"Session":"overseer"}`) or the
+-- architect of a project (`{"Architect":{..}}`); it is null for a change kept before who made it was kept, which says
+-- only that it is not known. What an item is as it stands is what it was added as with each of its changes made in
+-- turn: its latest title and level, or those it was added with where it has none, the items it was added depending on
+-- with each it came to depend on, but those it no longer depends on, and so its tags and what it continues.
 CREATE TABLE item_changes (
     item INTEGER NOT NULL REFERENCES items (number),
     n INTEGER NOT NULL,
@@ -173,7 +173,9 @@ CREATE TABLE rounds (
 -- round ended, for the most runs in a row of the cell, each asking for calls and dealing with nothing, that are usual,
 -- at least one: the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs
 -- gave it, and `calls_whole_flow` is 1 where they are those of every cell of the flow and 0 where they are the cell's
--- own. All three are null where the history gave no line, and the flow's limit of calls stands.
+-- own. All three are null where the history gave no line, and the flow's limit of calls stands. `ended` is how the
+-- round ended: `came_back` with a return, `failed`, or `guarded`, stopped by the run guard; the walk reads it to abandon
+-- the run of a work that never ends whose round the guard stopped twice in a row of failed rounds.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -182,6 +184,7 @@ CREATE TABLE returned (
     calls_samples INTEGER CHECK ((calls_samples IS NULL) = (calls_allowed IS NULL)),
     calls_whole_flow INTEGER CHECK ((calls_whole_flow IS NULL) = (calls_allowed IS NULL)
         AND (calls_whole_flow IS NULL OR calls_whole_flow IN (0, 1))),
+    ended TEXT NOT NULL DEFAULT 'came_back' CHECK (ended IN ('came_back', 'failed', 'guarded')),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -256,11 +259,13 @@ CREATE TABLE writes (
     FOREIGN KEY (work, run) REFERENCES finished (work, run)
 );
 
--- A run was abandoned.
+-- A run was abandoned. `guarded` is 1 where the walk abandoned it because the run guard stopped its round twice in a
+-- row, which the walk reads to count such runs of its cell in a row.
 CREATE TABLE abandoned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     run INTEGER NOT NULL,
+    guarded INTEGER NOT NULL DEFAULT 0 CHECK (guarded IN (0, 1)),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -307,7 +312,8 @@ CREATE TABLE written (
 
 -- A version of a question put to the owner, named by its place: its name, the cell it belongs to, the run whose return
 -- brought it, whether the engine itself asked it rather than the run's agent, whether its cell waits for the answer, and
--- whether it withdraws the question. What it asks is kept with what came back from the run's round.
+-- whether it withdraws the question. What it asks is kept with what came back from the run's round, or, of a question
+-- the engine asked as the run finished, in `asked_at_finish`.
 CREATE TABLE questions (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -319,6 +325,17 @@ CREATE TABLE questions (
     withdrawn INTEGER NOT NULL CHECK (withdrawn IN (0, 1)),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
+);
+
+-- What a version of a question asks (`at`, its place in `questions`) where the engine asked it as a run finished: the
+-- question a test of an answer of the work's flow names, as JSON, in the words the test gave then, its options and the
+-- option it recommends.
+CREATE TABLE asked_at_finish (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    question TEXT NOT NULL, -- Hidden from agents.
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, at) REFERENCES questions (work, at)
 );
 
 -- The owner answered a version of a question, taking an option counted from one, and said why where `why` is not
@@ -517,14 +534,16 @@ CREATE TABLE accounts (
     CHECK ((what = 'Added') = (program IS NOT NULL))
 );
 
--- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
--- started with them or the owner changed them, `n` counting from one: the latest row says how many there are, and a
--- time before the first has none recorded. It is the installation's, not a work's, and it is the engine's own state
--- and no setting, so that a change takes effect at once.
+-- The slots of `project`, which bound how many rounds of agents of its works go on at once, were set to this number at
+-- `time`, as the engine started with them or the owner changed them, `n` counting from one: the latest row of a project
+-- says how many it has, and a time before its first has none recorded. A row with no `project` (NULL) was kept while
+-- every project shared one number of slots, and says that number, of every project together, until the rows of the
+-- projects that follow it.
 CREATE TABLE slots_set (
     n INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    time INTEGER NOT NULL
+    time INTEGER NOT NULL,
+    project TEXT
 );
 
 -- The text of the installation's settings (`install.toml`) as the engine read it as it started, once for each text, by
@@ -611,6 +630,9 @@ CREATE TABLE contents (
     PRIMARY KEY (work, block, version)
 );
 
+-- The versions of a work's blocks by the place that wrote them, so that the latest is found as one row.
+CREATE INDEX contents_by_version ON contents (work, version);
+
 -- What a round of a run was given (JSON), the first round being one.
 CREATE TABLE given (
     work INTEGER NOT NULL,
@@ -620,6 +642,10 @@ CREATE TABLE given (
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX given_in_order ON given (work);
 
 -- Something was filled into the session of a try of a round of a run, the round's first being one and the try's first
 -- in its round being one: `filled` is what (JSON: a list, in the order it was filled, of which work and item the
@@ -647,6 +673,10 @@ CREATE TABLE back (
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX back_in_order ON back (work);
+
 -- What a halt is (JSON): what an agent asked for, a limit the run reached, or a wait of the engine's.
 CREATE TABLE halts (
     work INTEGER NOT NULL,
@@ -656,13 +686,87 @@ CREATE TABLE halts (
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
--- The result of a halt.
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX halts_in_order ON halts (work);
+
+-- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
+-- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
+-- message. A result kept before such calls kept none is here as it was.
 CREATE TABLE results (
     work INTEGER NOT NULL,
     halt INTEGER NOT NULL,
     result TEXT NOT NULL, -- Hidden from agents.
     PRIMARY KEY (work, halt),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX results_in_order ON results (work);
+
+-- A call of a tool whose results are not kept was made again, and its answer taken at `at`: it had its result, which
+-- the engine lost as it read the work from the store again, as when it starts again, before a round was given it.
+CREATE TABLE made_again (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- A batch of the tool `act` that asked to close pull requests of its project's repository, kept with the batch at
+-- `at`: the work whose call (`call`, a halt of the work) asked for it, which is the project's architect, the project
+-- whose repository holds them, and what the call's result says of the batch (`made`). The call waits for the project's
+-- host to say what came of each close, and is answered with `made` and that; a batch whose call has its result
+-- (`done`) waits for nothing. Each close it asked for is in `pull_closes`.
+CREATE TABLE pull_closings (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    project TEXT NOT NULL,
+    made TEXT NOT NULL, -- Hidden from agents.
+    at INTEGER NOT NULL,
+    PRIMARY KEY (work, call),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
+-- A pull request a batch of `pull_closings` asked to close, its nth counting from one: its number on the project's
+-- host, and the words said on it as it is closed, which hold the architect's reason.
+CREATE TABLE pull_closes (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    pull INTEGER NOT NULL,
+    said TEXT NOT NULL,
+    PRIMARY KEY (work, call, n),
+    UNIQUE (work, call, pull),
+    FOREIGN KEY (work, call) REFERENCES pull_closings (work, call)
+);
+
+-- An item a batch of the tool `act` added, its nth add counting from one: the work whose call (`call`, a halt of the
+-- work) asked for the batch, which is the project's architect, and the number the add gave its item. Kept with the
+-- batch, so that what the batch added is named by its number, an add with no `as` among them; a batch kept before the
+-- store kept these has none. It is kept though the added items' `acted` rows name the call too, since reading them by
+-- the call would scan a column of JSON no index holds, and could not tell an add from another act of the call.
+CREATE TABLE act_adds (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    item INTEGER NOT NULL REFERENCES items (number),
+    PRIMARY KEY (work, call, n),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
+-- Whether a batch of the tool `act` the engine answered was made (1) or refused (0): the work whose call (`call`, a
+-- halt of the work) asked for the batch, which is the project's architect. Kept in the scope of the store the call
+-- opened, so that the owner's page tells a batch made from one refused by it, the call's result being words for the
+-- agent, which change as the tool's file is reworded; a batch answered before the store kept these has none.
+CREATE TABLE act_batches (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    made INTEGER NOT NULL CHECK (made IN (0, 1)),
+    PRIMARY KEY (work, call),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
 );
 
 -- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, whether some of
@@ -686,6 +790,10 @@ CREATE TABLE spent (
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX spent_in_order ON spent (work);
 
 -- A new session of a line of the work began, or begins with the line's next round, and why (JSON).
 CREATE TABLE sessions (
@@ -1051,6 +1159,20 @@ CREATE TABLE reported_loads (
     PRIMARY KEY (observation)
 );
 
+-- What the engine said in an observation of a looped session: a session of a line whose file says `anew_at_limit`,
+-- begun anew because the session before it reached the line's limit, that reached the limit too after at most one
+-- round after its load. By the work, the line and the looped session's number, and the observation that said it. The
+-- engine says a looped session once, and adds no observation of a work and line while the latest of them is not
+-- handled.
+CREATE TABLE reported_loops (
+    work INTEGER NOT NULL REFERENCES works (number),
+    line TEXT NOT NULL,
+    session INTEGER NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation),
+    UNIQUE (work, line, session)
+);
+
 -- What the engine said in an observation of a machine's fault: the machine, the workflow, the job and the step of the job
 -- that failed on that machine for at least two works, with no run of the same measurement passing there between a failure
 -- and the newest of them, and the observation that said it. The engine adds no second observation of the same four while
@@ -1197,13 +1319,16 @@ CREATE TABLE moments (
 );
 
 -- Who did a thing that a person did to the work, the thing being the one the moment that begins at `place` took: the
--- owner on the owner's page (`"Owner"`) or a session, such as the architect's or the assistant's, by the name it gave
--- itself (`{"Session":"architect"}`), JSON. `why` is the reason given with a text written to a block, which has none
--- among the work's records; every other thing keeps its reason in its own table. The entries a person made in the thing
--- are theirs: a pause with `pauser` `Person`, a version written by a `Person`, an answer, a remark, a letting go, a
--- follow, a clear, a cancel, a reopen, an end as merged outside the engine and a message of the talk. A thing the
--- engine did has no row, and neither has one a person did before who did it was kept, which says only that it is not
--- known; a pause with `pauser` `Owner` was kept so, and says only that a person paused it.
+-- owner on the owner's page (`"Owner"`); a session, such as the overseer's or the assistant's, by the name it gave
+-- itself (`{"Session":"overseer"}`); or the architect of a project, an agent the engine runs, with the work of the
+-- project's root item and the run and the call of its round that asked for the thing
+-- (`{"Architect":{"project":"wf-agents","work":3,"run":5,"call":9}}`); JSON. `why` is the reason given with a text
+-- written to a block or with a letting on, which have none among the work's records; every other thing keeps its
+-- reason in its own table. The entries a person made in the thing are theirs: a pause with `pauser` `Person`, a version
+-- written by a `Person`, an answer, a remark, a letting go, a follow, a clear, a cancel, a reopen, an end as merged
+-- outside the engine and a message of the talk. A thing the engine did has no row, and neither has one a person did
+-- before who did it was kept, which says only that it is not known; a pause with `pauser` `Owner` was kept so, and
+-- says only that a person paused it.
 CREATE TABLE acted (
     work INTEGER NOT NULL REFERENCES works (number),
     place INTEGER NOT NULL,
@@ -1248,6 +1373,9 @@ CREATE TABLE observations (
     )
 );
 
+-- The observations of a work's runs in the order of their numbers, so that the one numbered last is found as one row.
+CREATE INDEX observations_of_work ON observations (work);
+
 -- An observation carries a tag, which classifies it, as it is added.
 CREATE TABLE observation_tagged (
     observation INTEGER NOT NULL REFERENCES observations (number),
@@ -1288,6 +1416,32 @@ CREATE TABLE item_talk (
     PRIMARY KEY (item, n),
     UNIQUE (item, place)
 );
+
+-- How far each side of an item's talk had read, the furthest of its messages: what is answered is worked out of it, by
+-- this index, without reading the messages of a talk that grows for as long as its item lives.
+CREATE INDEX item_talk_read ON item_talk (item, who, after);
+
+-- A message between the overseer and the architect of a project, its nth counting from one within the project, said at
+-- `at` by the side `who`: a request of the architect's (`Architect`), kept with the batch of the tool `act` that made
+-- it, or the overseer's words to the architect (`Overseer`). `by` is who made it, JSON, as `acted` names a maker: the
+-- architect of the project with its work, run and call, or the session that said the overseer's words. `after`, of the
+-- overseer's words alone, is the latest message of the project the overseer had read when it said them: the requests
+-- numbered `after` or lower are answered by them, and those numbered higher stay unanswered. The overseer is the
+-- session outside the engine that does for the projects' architects what they cannot. The rows are only added to.
+CREATE TABLE overseer_messages (
+    project TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    who TEXT NOT NULL CHECK (who IN ('Architect', 'Overseer')),
+    by TEXT NOT NULL,
+    after INTEGER CHECK ((who = 'Overseer') = (after IS NOT NULL)),
+    text TEXT NOT NULL,
+    PRIMARY KEY (project, n)
+);
+
+-- How far the overseer had read each project's messages, the furthest of its words: which requests are unanswered is
+-- worked out of it, by this index, without reading the messages, which grow for as long as the projects run.
+CREATE INDEX overseer_messages_read ON overseer_messages (project, who, after);
 
 -- A copy of the database was taken, under this name, at `taken`. `seq` is the order the copies were recorded in, which
 -- a clock that jumped cannot change: the copies kept are the newest by it. The rows are only added, so the number of a

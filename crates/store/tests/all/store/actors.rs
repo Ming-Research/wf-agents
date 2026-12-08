@@ -86,9 +86,9 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         (Some(Pauser::Person), Some(Pauser::Engine))
     );
 
-    // A thing kept with its maker is kept so: another maker for it is not what the store holds.
+    // A thing kept with its maker is kept so: another maker for the latest is not what the store holds.
     let mut other = d.work.clone();
-    other.acted.insert(paused, Acted::by(Actor::Owner));
+    other.acted.insert(wrote, Acted::by(Actor::Owner));
     assert!(matches!(
         store.save(work, &other),
         Err(store::Fault::Diverged { table: "acted", .. })
@@ -157,7 +157,7 @@ fn each_change_of_an_item_is_read_back_with_who_made_it() {
         .expect("the item is added");
     let items = store.items().expect("the items are read");
     let made = |item: usize| -> Vec<(u64, Option<Actor>)> {
-        (items[item].changes.iter())
+        (items[item].changes().iter())
             .map(|change| (change.at.0, change.by.clone()))
             .collect()
     };
@@ -220,8 +220,8 @@ fn a_file_before_who_did_each_thing_was_kept_reads_every_old_act_as_not_known_an
     );
     assert_eq!(after["acted"], Vec::<Vec<String>>::new());
     let items = store.items().expect("the items are read");
-    assert_eq!(items[0].changes.len(), 1);
-    assert_eq!(items[0].changes[0].by, None, "an old change names no maker");
+    assert_eq!(items[0].changes().len(), 1);
+    assert_eq!(items[0].changes()[0].by, None, "an old change names no maker");
     let loaded = store.load(WorkNumber(1)).expect("the work loads");
     assert_eq!(loaded.records.pauses.len(), 1);
     assert_eq!(

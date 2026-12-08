@@ -16,6 +16,7 @@ import type { Act, Block, Failure, Item, Now, Outage, Pauser, Question, Step, Su
 import { FLOW, fixtureItems } from './fixtures';
 import { asksOf, type Shown } from './items';
 import { ItemPanel } from './ItemWindow';
+import { talkOf } from './talk';
 import type { LoadVersion } from './real';
 import { tonesOf } from './snap';
 
@@ -238,7 +239,7 @@ function draw(
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: outlineOf(read.flow),
     flow: read.flow,
@@ -256,7 +257,7 @@ function draw(
         onTitle={() => undefined}
         wait={opens}
         loadVersion={read.load}
-        loadTalk={(n) => Promise.resolve({ item: n, title: item.title, project: item.project, messages: [] })}
+        loadTalk={(n) => Promise.resolve(talkOf(n, item.title, item.project, []))}
         sayInTalk={() => Promise.reject(new Error('not said here'))}
       />,
     ),

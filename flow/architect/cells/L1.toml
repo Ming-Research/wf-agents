@@ -1,0 +1,41 @@
+# Why this cell exists: so that the architect understands where the whole project stands before it keeps the items,
+# and is not pushed only by what happens. A new session holds nothing of the project, and the walk goes from the first
+# cell, so the line's first session and each new one run this cell before K1 goes on. A new policy does not run it: it
+# is given the latest.
+title = "Learn the project"
+kind = "agent"
+line = "project_architect"
+# The architect judges and writes no code, at the effort of the cells that read and judge; the cells that research and
+# build run higher.
+effort = "high"
+# The slots bound the project's works, which the architect lets on: were its rounds to wait for one, it could not keep
+# the items while every slot is taken.
+takes_slot = false
+task = '''
+Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
+changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
+Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
+tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
+what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
+notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
+you changed it.
+'''
+watches = ["start", "session"]
+reads = ["policy", "notes", "place", "main", "tree"]
+outputs = ["notes", "policy_change"]
+
+# What the cell does when each datum it watches is new; a datum with none is the task's alone.
+[do]
+session = """Do the whole task: this session holds nothing of the project yet."""
+
+[kinds]
+start = "latest"
+session = "latest"
+policy = "latest"
+# The notes as they now stand, so that it checks each line and hands them in whole.
+notes = "latest"
+place = "latest"
+# The head of main the work's directory is at.
+main = "latest"
+# Given as the files that changed since the tree this session read.
+tree = "last_and_latest"

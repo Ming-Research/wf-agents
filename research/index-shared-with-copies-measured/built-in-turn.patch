@@ -1,0 +1,1163 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a254fe859..b64086409 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -66,3 +66,27 @@ strip = "symbols"
+ 
+ [profile.ci.package."*"]
+ opt-level = 3
++
++# For a timing on a branch of its own, not to be merged: the crates the tally's catching up runs in, built as the
++# release profile builds them, with no debug assertions.
++[profile.ci.package.decide]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.driver]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.work]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.web]
++debug-assertions = false
++overflow-checks = false
+diff --git a/crates/decide/src/before_index.rs b/crates/decide/src/before_index.rs
+new file mode 100644
+index 000000000..95cb6e07f
+--- /dev/null
++++ b/crates/decide/src/before_index.rs
+@@ -0,0 +1,583 @@
++//! The index of a work's records as it was built before it was kept in shared structures, copied from 6f6ee0740 for
++//! a measurement that builds both in one process, alternately: not to be merged.
++#![allow(dead_code)]
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::time::Instant;
++
++use crate::flow::{BlockId, CellId};
++use crate::questions;
++use crate::records::{self, Cause, Finished, HaltId, Outsider, Records, RunId, Seq, Started};
++
++thread_local! {
++    static PHASES: std::cell::RefCell<Vec<(&'static str, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++fn phase(name: &'static str, began: &mut Instant) {
++    let ms = began.elapsed().as_secs_f64() * 1_000.0;
++    PHASES.with(|phases| {
++        let mut phases = phases.borrow_mut();
++        match phases.iter_mut().find(|(n, _)| *n == name) {
++            Some(phase) => phase.1 += ms,
++            None => phases.push((name, ms)),
++        }
++    });
++    *began = Instant::now();
++}
++
++/// Builds the index of the records as it was built before: the time it took, and the time of each phase of it.
++#[doc(hidden)]
++pub fn measure_build_before(records: &Records) -> (f64, Vec<(&'static str, f64)>) {
++    PHASES.with(|phases| phases.borrow_mut().clear());
++    let began = Instant::now();
++    std::hint::black_box(Index::of(records));
++    let ms = began.elapsed().as_secs_f64() * 1_000.0;
++    (ms, PHASES.with(|phases| std::mem::take(&mut *phases.borrow_mut())))
++}
++
++/// The time of looking up, for each run of each cell that finished, its run and what it did, in the index built as
++/// before, as the cell phase of its build does.
++#[doc(hidden)]
++pub fn measure_lookups_before(records: &Records) -> f64 {
++    let index = Index::of(records);
++    let began = Instant::now();
++    for runs in index.runs.cells.values() {
++        for f in &runs.finished {
++            std::hint::black_box(index.runs.runs.get(&f.run));
++            std::hint::black_box(index.did.get(&f.run));
++        }
++    }
++    began.elapsed().as_secs_f64() * 1_000.0
++}
++
++#[derive(Clone, Debug, Default)]
++pub(crate) struct Index {
++    /// The latest place of the records' entries.
++    latest: Option<Seq>,
++    /// Whether the records can be read as they stood before a place through this index ([`Indexed::before`]): each list
++    /// the index reads, and each list of the steps a work's history is read back through (its cancels, reopens and
++    /// merges from outside), is in the order of its entries' places, each run finished after it started, and none
++    /// returned after it finished. The engine writes records so; records that are not are read before a place by a copy
++    /// of them.
++    orderly: bool,
++    /// Where the runs are, and what became of each.
++    runs: Runs,
++    /// What each run any of the halts, the versions put in and the tellings names was given or asked, by its name.
++    did: BTreeMap<RunId, RunDid>,
++    /// Every cell a start, a letting go or a question names.
++    cells: BTreeMap<CellId, CellAt>,
++    /// Every block that has a version.
++    blocks: BTreeMap<BlockId, BlockAt>,
++    /// Every halt the halts, results and holdings name.
++    halts: BTreeMap<HaltId, HaltAt>,
++    /// Every question, by its name.
++    questions: BTreeMap<String, questions::Entries>,
++    /// The pauses and lettings on, by their positions, in the order of their places.
++    pauses: Vec<usize>,
++    /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
++    own_letting_on: Option<usize>,
++}
++
++/// Where a work's runs are, and what became of each: their starts, rounds, returns, finishes and abandonings. It is the
++/// part of the index that says whether a run is open or under way, whether a cell has finished and where a work stands
++/// as a whole, built from those five lists alone ([`Runs::of`]), and read alone by a question about the runs.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub(crate) struct Runs {
++    /// Every run any of the five lists names, by its name.
++    runs: BTreeMap<RunId, RunAt>,
++    /// The runs that started and neither finished nor were abandoned, in the order of their names.
++    open: Vec<RunId>,
++    /// The runs more of whose rounds began than ended, started or not, in the order of their names.
++    unended: Vec<RunId>,
++    /// Every cell a start names, with its runs.
++    cells: BTreeMap<CellId, CellRuns>,
++}
++
++/// Where the entries of one run that say what became of it are.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct RunAt {
++    /// Its start: the last of the list that names it, which stands for the run.
++    start: Option<usize>,
++    /// Its finish: the first of the list that names it.
++    finish: Option<usize>,
++    /// The earliest place it was abandoned at.
++    abandoned: Option<Seq>,
++    /// Whether the walk abandoned it because the run guard stopped its round twice in a row, as the first entry that
++    /// abandoned it says ([`crate::Abandoned::guarded`]).
++    for_guard: bool,
++    /// The places its rounds began at, in the order of the list.
++    rounds: Vec<Seq>,
++    /// Its returns, in the order of the list.
++    returns: Vec<usize>,
++}
++
++/// Where the entries of what one run asked and was given are.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct RunDid {
++    /// Its halts, in the order of the list.
++    halts: Vec<usize>,
++    /// The versions put in to it, in the order of the list.
++    put_in: Vec<usize>,
++    /// The tellings to hand in what it has, in the order of the list.
++    hurried: Vec<usize>,
++}
++
++/// The runs of one cell.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct CellRuns {
++    /// Its runs, by the start that stands for each, in the order of those starts' places.
++    runs: Vec<(Seq, RunId)>,
++    /// Its runs that finished, in the order of their finishes' places.
++    finished: Vec<FinishAt>,
++    /// Whether a run that finished has a start of this cell, whichever of its starts stands for it.
++    ended_here: bool,
++}
++
++/// What the index keeps of one cell beside its runs.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct CellAt {
++    /// The places the owner let it go on at, in order.
++    let_go: Vec<Seq>,
++    /// The latest start of a run of it that finished and had a reason that goes forward.
++    forward: Rises,
++    /// Of each block, the latest version a run of it that finished dealing with the block was told of.
++    consumed: BTreeMap<BlockId, Rises>,
++    /// Of each block, the latest version a run of it that finished and was not abandoned was told of.
++    seen: BTreeMap<BlockId, Rises>,
++    /// The calls whose results its runs that finished were given: what it is owed no longer.
++    given: BTreeSet<HaltId>,
++    /// The halts its runs asked for as their returns were taken that no run of it that finished was given, by their
++    /// positions, in the order of their places.
++    owed: Vec<usize>,
++    /// Each change of `owed`, in the order of the finishes that made it, so that what the cell was owed before a place
++    /// is what it is owed now with the changes from there on taken back.
++    owing: Vec<Owing>,
++    /// The latest versions of the questions that are its and hold the work at it, by their positions, in the order of
++    /// the questions' names.
++    held: Vec<usize>,
++}
++
++/// A value of a cell worked out of its runs that finished, each time it rose: the place of the finish that raised it
++/// and the value it rose to, in the order of those places. The value now is the last; the value as the records stood
++/// before a place is the last raised before it.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct Rises(Vec<(Seq, Seq)>);
++
++impl Rises {
++    /// Raises the value to `to` by the finish at the place `at`, later than every finish that raised it before, where
++    /// `to` is higher than the value or it has none.
++    fn raise(&mut self, at: Seq, to: Seq) {
++        if self.0.last().is_none_or(|&(_, now)| to > now) {
++            self.0.push((at, to));
++        }
++    }
++
++    /// The value as the records stood before the place `before`, or now where none is given.
++    fn before(&self, before: Option<Seq>) -> Option<Seq> {
++        let raised = match before {
++            Some(before) => self.0.partition_point(|&(at, _)| at < before),
++            None => self.0.len(),
++        };
++        raised.checked_sub(1).map(|k| self.0[k].1)
++    }
++}
++
++/// A change of what a cell is owed, made by the finish of one of its runs.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Owing {
++    /// The place of the finish that made it.
++    at: Seq,
++    /// The halt, by its position.
++    halt: usize,
++    /// Whether the cell came to be owed the call, which its run asked for; else it was given the call's result.
++    owed: bool,
++}
++
++impl CellAt {
++    /// Takes in what a run of the cell that finished did, `start` and `finish` being its start and its finish, `run`
++    /// what became of it and `did` what it asked and was given: the latest start that goes forward, the versions it
++    /// consumed and saw, the calls whose results its start was given, owed no longer, and the calls it asked for as its
++    /// returns were taken, after its last round ended, owed where no run of the cell that finished was given them. The
++    /// runs of a cell are taken in in the order of their finishes.
++    fn took(&mut self, records: &Records, start: &Started, finish: &Finished, run: &RunAt, did: &RunDid) {
++        if start.because.iter().any(Cause::forward) {
++            self.forward.raise(finish.at, start.at);
++        }
++        let told = |block: &BlockId| told_of(records, start, &did.put_in, block, None);
++        let dealt: Vec<&BlockId> = match &finish.dealt_with {
++            Some(named) => named.iter().collect(),
++            None => start.basis.keys().collect(),
++        };
++        for block in dealt {
++            if let Some(version) = told(block) {
++                raise(&mut self.consumed, block, finish.at, version);
++            }
++        }
++        if run.abandoned.is_none() {
++            let put_in = did.put_in.iter().map(|&i| &records.put_in[i].block);
++            for block in start.basis.keys().chain(put_in) {
++                if let Some(version) = told(block) {
++                    raise(&mut self.seen, block, finish.at, version);
++                }
++            }
++        }
++        for cause in &start.because {
++            let Cause::Results { halts } = cause else {
++                continue;
++            };
++            for halt in halts {
++                if !self.given.insert(*halt) {
++                    continue;
++                }
++                let (left, paid): (Vec<usize>, Vec<usize>) = std::mem::take(&mut self.owed)
++                    .into_iter()
++                    .partition(|&i| records.halted[i].halt != *halt);
++                self.owed = left;
++                (self.owing).extend(paid.into_iter().map(|halt| Owing {
++                    at: finish.at,
++                    halt,
++                    owed: false,
++                }));
++            }
++        }
++        let ended = run.returns.iter().map(|&i| records.returned[i].at).max();
++        for &i in &did.halts {
++            let c = &records.halted[i];
++            if ended.is_none_or(|e| c.at > e) && c.at < finish.at && !self.given.contains(&c.halt) {
++                let k = self.owed.partition_point(|&j| records.halted[j].at < c.at);
++                self.owed.insert(k, i);
++                self.owing.push(Owing {
++                    at: finish.at,
++                    halt: i,
++                    owed: true,
++                });
++            }
++        }
++    }
++
++    /// The halts the cell was owed as the records stood before the place `before`, by their positions, in the order of
++    /// their places: those it is owed now, with each change made by a finish at that place or after taken back.
++    fn owed_before(&self, records: &Records, before: Seq) -> Vec<usize> {
++        let mut owed = self.owed.clone();
++        let from = self.owing.partition_point(|o| o.at < before);
++        for o in self.owing[from..].iter().rev() {
++            if o.owed {
++                owed.retain(|&i| i != o.halt);
++            } else {
++                let at = records.halted[o.halt].at;
++                let k = owed.partition_point(|&j| records.halted[j].at < at);
++                owed.insert(k, o.halt);
++            }
++        }
++        owed
++    }
++}
++
++/// A run of a cell that finished.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct FinishAt {
++    run: RunId,
++    /// The position of its finish.
++    finish: usize,
++    /// The latest start of this run and of every run of the cell that finished before it.
++    highest: Seq,
++}
++
++/// The versions of one block.
++#[derive(Clone, Debug, Default)]
++struct BlockAt {
++    /// Its number among the index's blocks: a number no other block of the index has, which a reading keeps what it
++    /// worked out of the block's versions by. An index built whole numbers its blocks in the order of their names, one
++    /// kept between readings in the order it met them.
++    n: usize,
++    /// Its versions, in the order of their places; at one place, a person's or the outside's before a run's.
++    versions: Vec<VersionAt>,
++    /// The places of the versions a person wrote, in order: the latest is the last.
++    people: Vec<Seq>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct VersionAt {
++    pub(crate) at: Seq,
++    write: WriteAt,
++}
++
++/// Which entry wrote a version.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum WriteAt {
++    /// A person's or the outside's write, by its position.
++    Written(usize),
++    /// A run's finish, by its position, and the write's among the finish's writes.
++    Run(usize, usize),
++}
++
++/// What the index keeps of one halt.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct HaltAt {
++    /// Whether a halt of this name was made.
++    halted: bool,
++    /// Its first result, by its position, where it has one.
++    done: Option<usize>,
++    /// Whether a holding of a call made it the engine's wait.
++    waited: bool,
++}
++
++impl Runs {
++    /// Where the runs of these records are: one pass over each of the starts, rounds, returns, finishes and
++    /// abandonings, and one over the runs they name.
++    pub(crate) fn of(records: &Records) -> Runs {
++        let mut runs: BTreeMap<RunId, RunAt> = BTreeMap::new();
++        for (i, s) in records.started.iter().enumerate() {
++            runs.entry(s.run).or_default().start = Some(i);
++        }
++        for r in &records.rounds {
++            runs.entry(r.run).or_default().rounds.push(r.at);
++        }
++        for (i, r) in records.returned.iter().enumerate() {
++            runs.entry(r.run).or_default().returns.push(i);
++        }
++        for (i, f) in records.finished.iter().enumerate() {
++            runs.entry(f.run).or_default().finish.get_or_insert(i);
++        }
++        for a in &records.abandoned {
++            let run = runs.entry(a.run).or_default();
++            if run.abandoned.is_none() {
++                run.for_guard = a.guarded;
++            }
++            let earliest = run.abandoned.get_or_insert(a.at);
++            *earliest = (*earliest).min(a.at);
++        }
++        let mut cells: BTreeMap<CellId, CellRuns> = BTreeMap::new();
++        for s in &records.started {
++            if runs.get(&s.run).is_some_and(|run| run.finish.is_some()) {
++                cell_mut(&mut cells, &s.cell).ended_here = true;
++            }
++        }
++        let (mut open, mut unended) = (Vec::new(), Vec::new());
++        for (&id, run) in &runs {
++            if run.rounds.len() > run.returns.len() {
++                unended.push(id);
++            }
++            let Some(start) = run.start else {
++                continue;
++            };
++            let s = &records.started[start];
++            let cell = cell_mut(&mut cells, &s.cell);
++            cell.runs.push((s.at, id));
++            match run.finish {
++                Some(finish) => cell.finished.push(FinishAt {
++                    run: id,
++                    finish,
++                    highest: s.at,
++                }),
++                None if run.abandoned.is_none() => open.push(id),
++                None => {}
++            }
++        }
++        for cell in cells.values_mut() {
++            cell.runs.sort_by_key(|(at, _)| *at);
++            cell.finished.sort_by_key(|f| records.finished[f.finish].at);
++            let mut highest: Option<Seq> = None;
++            for f in &mut cell.finished {
++                if let Some(before) = highest {
++                    f.highest = f.highest.max(before);
++                }
++                highest = Some(f.highest);
++            }
++        }
++        Runs {
++            runs,
++            open,
++            unended,
++            cells,
++        }
++    }
++}
++
++impl Index {
++    /// The index of these records: where the runs are ([`Runs::of`]), then one pass over each other list, and one over
++    /// what the passes found.
++    pub(crate) fn of(records: &Records) -> Index {
++        let mut began = Instant::now();
++        let mut index = Index {
++            latest: records.entry_places().max(),
++            runs: Runs::of(records),
++            ..Index::default()
++        };
++        phase("runs and the latest place", &mut began);
++        let did = &mut index.did;
++        for (i, c) in records.halted.iter().enumerate() {
++            did.entry(c.run).or_default().halts.push(i);
++            index.halts.entry(c.halt).or_default().halted = true;
++        }
++        for (i, d) in records.done.iter().enumerate() {
++            index.halts.entry(d.halt).or_default().done.get_or_insert(i);
++        }
++        for h in &records.held {
++            index.halts.entry(h.wait).or_default().waited = true;
++        }
++        for (i, p) in records.put_in.iter().enumerate() {
++            did.entry(p.run).or_default().put_in.push(i);
++        }
++        for (i, h) in records.hurried.iter().enumerate() {
++            did.entry(h.run).or_default().hurried.push(i);
++        }
++        phase("halts and what each run did", &mut began);
++        // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
++        // place, as the walk has always read them.
++        for (i, w) in records.written.iter().enumerate() {
++            let block = block_mut(&mut index.blocks, &w.block);
++            block.versions.push(VersionAt {
++                at: w.at,
++                write: WriteAt::Written(i),
++            });
++            if w.by == Outsider::Person {
++                block.people.push(w.at);
++            }
++        }
++        for (i, f) in records.finished.iter().enumerate() {
++            for (j, w) in f.writes.iter().enumerate() {
++                block_mut(&mut index.blocks, &w.block).versions.push(VersionAt {
++                    at: f.at,
++                    write: WriteAt::Run(i, j),
++                });
++            }
++        }
++        for (n, block) in index.blocks.values_mut().enumerate() {
++            block.n = n;
++            block.versions.sort_by_key(|v| v.at);
++            block.people.sort();
++        }
++        phase("blocks", &mut began);
++        // What each cell keeps of what its runs that finished did, read run by run in the order of their finishes: a
++        // cell is named by every run that started of it, finished or not.
++        for run in index.runs.runs.values() {
++            if let Some(start) = run.start {
++                cell_mut(&mut index.cells, &records.started[start].cell);
++            }
++        }
++        let no_did = RunDid::default();
++        for (id, runs) in &index.runs.cells {
++            let cell = cell_mut(&mut index.cells, id);
++            for f in &runs.finished {
++                let run = &index.runs.runs[&f.run];
++                let Some(start) = run.start else {
++                    continue;
++                };
++                // default: a run that no halt, version put in or telling names asked for and was given none.
++                let did = index.did.get(&f.run).unwrap_or(&no_did);
++                cell.took(records, &records.started[start], &records.finished[f.finish], run, did);
++            }
++        }
++        phase("cells", &mut began);
++        for l in &records.let_go {
++            cell_mut(&mut index.cells, &l.cell).let_go.push(l.at);
++        }
++        for cell in index.cells.values_mut() {
++            cell.let_go.sort();
++        }
++        phase("lettings go", &mut began);
++        for (name, question) in questions::entries(records) {
++            let standing = question.standing(records);
++            if standing.holds() {
++                cell_mut(&mut index.cells, &standing.latest.cell)
++                    .held
++                    .push(question.latest);
++            }
++            index.questions.insert(name.to_owned(), question);
++        }
++        phase("questions", &mut began);
++        index.pauses = (0..records.pauses.len()).collect();
++        index.pauses.sort_by_key(|&i| records.pauses[i].at);
++        index.own_letting_on = (0..index.pauses.len())
++            .rev()
++            .find(|&k| own_letting_on(records, &index.pauses, k))
++            .map(|k| index.pauses[k]);
++        phase("pauses", &mut began);
++        index.orderly = orderly(records, &index);
++        phase("orderly", &mut began);
++        index
++    }
++}
++
++/// Whether the records can be read as they stood before a place through their index ([`Index::orderly`]).
++fn orderly(r: &Records, index: &Index) -> bool {
++    fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
++        list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
++    }
++    let lists = in_order(&r.started, |e| e.at)
++        && in_order(&r.rounds, |e| e.at)
++        && in_order(&r.returned, |e| e.at)
++        && in_order(&r.halted, |e| e.at)
++        && in_order(&r.done, |e| e.at)
++        && in_order(&r.held, |e| e.at)
++        && in_order(&r.finished, |e| e.at)
++        && in_order(&r.abandoned, |e| e.at)
++        && in_order(&r.put_in, |e| e.at)
++        && in_order(&r.hurried, |e| e.at)
++        && in_order(&r.written, |e| e.at)
++        && in_order(&r.questions, |e| e.at)
++        && in_order(&r.answers, |e| e.at)
++        && in_order(&r.let_go, |e| e.at)
++        && in_order(&r.pauses, |e| e.at)
++        && in_order(&r.cancels, |at| *at)
++        && in_order(&r.reopens, |at| *at)
++        && in_order(&r.outside_merges, |e| e.at);
++    lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
++}
++
++/// Whether the run finished after it started, and returned nothing after it finished.
++fn run_in_order(r: &Records, run: &RunAt) -> bool {
++    let Some(finish) = run.finish.map(|i| r.finished[i].at) else {
++        return true;
++    };
++    let started = run.start.is_some_and(|i| r.started[i].at < finish);
++    started && run.returns.iter().all(|&i| r.returned[i].at < finish)
++}
++
++pub(crate) fn own_letting_on(records: &Records, in_order: &[usize], k: usize) -> bool {
++    let pause = &records.pauses[in_order[k]];
++    let lifted = (k.checked_sub(1).map(|j| &records.pauses[in_order[j]])).filter(|p| p.paused);
++    !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none())
++}
++
++fn block_mut<'i>(blocks: &'i mut BTreeMap<BlockId, BlockAt>, block: &BlockId) -> &'i mut BlockAt {
++    let known = blocks.contains_key(block);
++    if !known {
++        blocks.insert(block.clone(), BlockAt::default());
++    }
++    blocks.get_mut(block).expect("made above")
++}
++
++/// The cell's entry, made where it has none. Its name is copied only then: the map's entry would take a copy of it for
++/// every run.
++fn cell_mut<'i, T: Default>(cells: &'i mut BTreeMap<CellId, T>, cell: &CellId) -> &'i mut T {
++    let known = cells.contains_key(cell);
++    if !known {
++        cells.insert(cell.clone(), T::default());
++    }
++    cells.get_mut(cell).expect("made above")
++}
++
++/// Raises the block's version to this one by the finish at the place `at` ([`Rises::raise`]). The block's name is copied
++/// only where it has none.
++fn raise(versions: &mut BTreeMap<BlockId, Rises>, block: &BlockId, at: Seq, version: Seq) {
++    match versions.get_mut(block) {
++        Some(v) => v.raise(at, version),
++        None => {
++            versions.insert(block.clone(), Rises(vec![(at, version)]));
++        }
++    }
++}
++
++/// What the run was told of the block ([`Records::told`]), read from the versions put in to it by their positions, the
++/// only ones the index gives it.
++fn told_of(
++    records: &Records,
++    started: &Started,
++    put_in: &[usize],
++    block: &BlockId,
++    before: Option<Seq>,
++) -> Option<Seq> {
++    records::told_of(started, put_in.iter().map(|&i| &records.put_in[i]), block, before)
++}
+diff --git a/crates/decide/src/index.rs b/crates/decide/src/index.rs
+index ad54ed755..81133da44 100644
+--- a/crates/decide/src/index.rs
++++ b/crates/decide/src/index.rs
+@@ -58,6 +58,55 @@ pub(crate) fn count_entries(entries: u64) {
+     ENTRIES_READ.with(|read| read.set(read.get() + entries));
+ }
+ 
++thread_local! {
++    /// The time each phase of building the index took on this thread, for a measurement only.
++    static PHASES: std::cell::RefCell<Vec<(&'static str, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// Adds the time since `began` to the phase, and begins the next.
++fn phase(name: &'static str, began: &mut std::time::Instant) {
++    let ms = began.elapsed().as_secs_f64() * 1_000.0;
++    PHASES.with(|phases| {
++        let mut phases = phases.borrow_mut();
++        match phases.iter_mut().find(|(n, _)| *n == name) {
++            Some(phase) => phase.1 += ms,
++            None => phases.push((name, ms)),
++        }
++    });
++    *began = std::time::Instant::now();
++}
++
++/// Builds the index of the records: the time it took, and the time of each phase of it.
++#[doc(hidden)]
++pub fn measure_build_after(records: &Records) -> (f64, Vec<(&'static str, f64)>) {
++    index_phases();
++    let began = std::time::Instant::now();
++    std::hint::black_box(Index::of(records));
++    let ms = began.elapsed().as_secs_f64() * 1_000.0;
++    (ms, index_phases())
++}
++
++/// The time of looking up, for each run of each cell that finished, its run and what it did, in the index built, as
++/// the cell phase of its build does.
++#[doc(hidden)]
++pub fn measure_lookups_after(records: &Records) -> f64 {
++    let index = Index::of(records);
++    let began = std::time::Instant::now();
++    for runs in index.runs.cells.values() {
++        for f in runs.finished.iter() {
++            std::hint::black_box(index.runs.runs.get(&f.run));
++            std::hint::black_box(index.did.get(&f.run));
++        }
++    }
++    began.elapsed().as_secs_f64() * 1_000.0
++}
++
++/// The time each phase of building the index took on this thread since this was last asked, for a measurement only.
++#[doc(hidden)]
++pub fn index_phases() -> Vec<(&'static str, f64)> {
++    PHASES.with(|phases| std::mem::take(&mut *phases.borrow_mut()))
++}
++
+ /// Where the entries of one work's records are. What grows with the work is kept in structures a copy shares whole and a
+ /// change copies only in part ([`crate::shared`]): a copy of the records handed out with a round shares the index, and
+ /// the next change of either copies the paths it changes, not the index. What does not grow with the work, a map of its
+@@ -542,11 +591,13 @@ impl Index {
+     /// The index of these records: where the runs are ([`Runs::of`]), then one pass over each other list, and one over
+     /// what the passes found.
+     pub(crate) fn of(records: &Records) -> Index {
++        let mut began = std::time::Instant::now();
+         let mut index = Index {
+             latest: records.entry_places().max(),
+             runs: Runs::of(records),
+             ..Index::default()
+         };
++        phase("runs and the latest place", &mut began);
+         let mut did: BTreeMap<RunId, RunDid> = BTreeMap::new();
+         let mut halts: BTreeMap<HaltId, HaltAt> = BTreeMap::new();
+         for (i, c) in records.halted.iter().enumerate() {
+@@ -567,6 +618,7 @@ impl Index {
+         }
+         index.did = did.into();
+         index.halts = halts.into();
++        phase("halts and what each run did", &mut began);
+         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
+         // place, as the walk has always read them.
+         let mut blocks: BTreeMap<BlockId, (Vec<VersionAt>, Vec<Seq>)> = BTreeMap::new();
+@@ -600,6 +652,7 @@ impl Index {
+                 (block, at)
+             })
+             .collect();
++        phase("blocks", &mut began);
+         // What each cell keeps of what its runs that finished did, read run by run in the order of their finishes: a
+         // cell is named by every run that started of it, finished or not.
+         for run in index.runs.runs.values() {
+@@ -620,6 +673,7 @@ impl Index {
+                 cell.took(records, &records.started[start], &records.finished[f.finish], run, did);
+             }
+         }
++        phase("cells", &mut began);
+         let mut let_go: BTreeMap<CellId, Vec<Seq>> = BTreeMap::new();
+         for l in &records.let_go {
+             named(&mut let_go, &l.cell).push(l.at);
+@@ -628,6 +682,7 @@ impl Index {
+             places.sort();
+             named(&mut index.cells, &id).let_go = places.into();
+         }
++        phase("lettings go", &mut began);
+         let mut asked: BTreeMap<String, questions::Entries> = BTreeMap::new();
+         for (name, question) in questions::entries(records) {
+             let standing = question.standing(records);
+@@ -639,6 +694,7 @@ impl Index {
+             asked.insert(name.to_owned(), question);
+         }
+         index.questions = asked.into();
++        phase("questions", &mut began);
+         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
+         pauses.sort_by_key(|&i| records.pauses[i].at);
+         index.pauses = pauses.into();
+@@ -646,7 +702,9 @@ impl Index {
+             .rev()
+             .find(|&k| own_letting_on(records, index.pauses.all(), k))
+             .map(|k| index.pauses[k]);
++        phase("pauses", &mut began);
+         index.orderly = orderly(records, &index);
++        phase("orderly", &mut began);
+         index
+     }
+ }
+diff --git a/crates/decide/src/lib.rs b/crates/decide/src/lib.rs
+index 7e8a484ae..3b0dcac6b 100644
+--- a/crates/decide/src/lib.rs
++++ b/crates/decide/src/lib.rs
+@@ -24,6 +24,7 @@
+ //! ([`told_before`], [`seen_by`]), and with the finish of a run supposed, as a return is tried ([`stuck_blocks`]),
+ //! with no copy of them.
+ 
++mod before_index;
+ pub mod flow;
+ mod index;
+ pub mod questions;
+@@ -35,10 +36,11 @@ pub mod shared;
+ pub mod view;
+ pub mod walk;
+ 
++pub use before_index::{measure_build_before, measure_lookups_before};
+ pub use flow::{
+     Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
+ };
+-pub use index::{KeptIndex, entries_read};
++pub use index::{KeptIndex, entries_read, index_phases, measure_build_after, measure_lookups_after};
+ pub use reading::Reading;
+ pub use records::{
+     Abandoned, Answered, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId, Halted, Heard,
+diff --git a/crates/web/src/works.rs b/crates/web/src/works.rs
+index b8106d7e2..777f3c533 100644
+--- a/crates/web/src/works.rs
++++ b/crates/web/src/works.rs
+@@ -10070,4 +10070,388 @@ pub(crate) mod tests {
+         let none = Block::of(&block, vec![version(1, run("plan"), true)]);
+         assert_eq!((none.held, none.writer), (0, None));
+     }
++
++    /// Times catching the tally up by one round of a work of 1,000 rounds and of one of 10,000, built as the release
++    /// profile builds them, and fails on purpose to say what it read: for a reading of whether
++    /// `decide::streaks_after` grows with the work. Not kept in the tests.
++    #[allow(
++        clippy::useless_conversion,
++        reason = "the texts are converted so that the patch also applies where the work does not share them"
++    )]
++    mod tally_timed {
++        use std::time::Instant;
++
++        use super::*;
++
++        /// A text of this many bytes.
++        fn text(bytes: usize) -> String {
++            let mut text = String::new();
++            while text.len() < bytes {
++                text.push_str("the work's text, as a round writes it; ");
++            }
++            text.truncate(bytes);
++            text
++        }
++
++        /// A work of the flow that never ends ([`endless`]) grown round by round in the proportions of the largest work
++        /// of the owner's store, as research/work-copies-measured.md grows it: for each round a run's start from the
++        /// latest request, the round, a try and its measures, six rounds in ten a call made and its result, the return
++        /// with its spend and what it handed in, what the round was given, the finish writing the text, a version of
++        /// the request written from outside and a second in three rounds of ten, a keep-warm ping in one round of
++        /// eight, and a moment for each entry.
++        struct Growing {
++            work: Work,
++            place: u64,
++            rounds: u64,
++            request: Seq,
++            handed: String,
++            written: std::sync::Arc<str>,
++            result: std::sync::Arc<str>,
++        }
++
++        impl Growing {
++            fn new() -> Growing {
++                let mut growing = Growing {
++                    work: Work::default(),
++                    place: 0,
++                    rounds: 0,
++                    request: Seq(0),
++                    handed: text(3_062),
++                    written: text(2_427).into(),
++                    result: text(3_085).into(),
++                };
++                growing.request();
++                growing
++            }
++
++            /// The next place, with a moment a second after the one before.
++            fn next(&mut self) -> Seq {
++                self.place += 1;
++                self.work.moments.push(work::Moment {
++                    from: Seq(self.place),
++                    at: Time(1_800_000_000_000 + 1_000 * self.place),
++                    launch: None,
++                });
++                Seq(self.place)
++            }
++
++            /// A version of the request written from outside.
++            fn request(&mut self) {
++                let at = self.next();
++                self.work.records.written.push(Written {
++                    block: "request".into(),
++                    by: Outsider::Outside,
++                    matters: true,
++                    value: None,
++                    empty: false,
++                    said_to: None,
++                    at,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("request".into(), at), content);
++                self.request = at;
++            }
++
++            /// One more round, of a run of its own.
++            fn round(&mut self) {
++                let k = self.rounds;
++                self.rounds += 1;
++                let run = RunId(k + 1);
++                let at = self.next();
++                self.work.records.started.push(decide::Started {
++                    run,
++                    cell: "write".into(),
++                    at,
++                    because: Vec::new(),
++                    basis: BTreeMap::from([
++                        (BlockId::from("request"), Some(self.request)),
++                        (BlockId::from("text"), None),
++                    ]),
++                });
++                let at = self.next();
++                self.work.records.rounds.push(decide::Round { run, at });
++                self.work.ran.push(work::Ran {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    on: work::RanOn {
++                        program: "claude".to_string(),
++                        level: "2".to_string(),
++                        model: "opus".to_string(),
++                        effort: None,
++                        directory: None,
++                        account: None,
++                    },
++                });
++                self.work.measured.push(work::Measured {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    measures: work::Measures {
++                        model_calls: 3,
++                        added: 2_000,
++                        first_context: Some(40_000),
++                        given: 8_000,
++                        received: true,
++                        ..work::Measures::default()
++                    },
++                });
++                if k % 10 < 6 {
++                    let halt = HaltId(k + 1);
++                    let at = self.next();
++                    self.work.records.halted.push(decide::Halted {
++                        halt,
++                        run,
++                        on: None,
++                        at,
++                    });
++                    self.work.halts.insert(
++                        halt,
++                        HaltOf::Asked(work::Ask::Tool {
++                            name: "look".to_string(),
++                            input: "the items".to_string(),
++                        }),
++                    );
++                    let at = self.next();
++                    self.work.records.done.push(decide::Done { halt, at });
++                    let result = self.result.clone();
++                    self.work.results.insert(halt, result);
++                }
++                let at = self.next();
++                self.work.records.returned.push(decide::Returned {
++                    run,
++                    at,
++                    ended: decide::Ending::CameBack,
++                    calls_line: None,
++                });
++                self.work.spent.insert(
++                    (run, 1),
++                    work::Spent {
++                        took: work::Took {
++                            usd_micros: 50_000,
++                            uncached_tokens: 1_000,
++                            cache_written_tokens: Some(400),
++                            cached_tokens: 40_000,
++                            output_tokens: 2_000,
++                            ..work::Took::NOTHING
++                        },
++                        context_tokens: Some(42_000),
++                        ..work::Spent::NOTHING
++                    },
++                );
++                let back = BackOf::Returned {
++                    dealt_with: vec!["request".into()],
++                    handed: vec![work::Handed {
++                        block: "text".into(),
++                        content: self.handed.clone(),
++                        matters: true,
++                        value: None,
++                    }],
++                    asks: Vec::new(),
++                    found: Vec::new(),
++                    said: Default::default(),
++                    engine: Vec::new(),
++                    waits_for: None,
++                    read: Vec::new(),
++                    seen: Vec::new(),
++                    protected: Default::default(),
++                    expected: Default::default(),
++                };
++                self.work.back.insert((run, 1), back.into());
++                self.work.given.insert((run, 1), GivenOf::Task);
++                let at = self.next();
++                self.work.records.finished.push(decide::Finished {
++                    run,
++                    at,
++                    writes: vec![decide::Write {
++                        block: "text".into(),
++                        meaning_unchanged: false,
++                        value: None,
++                        empty: false,
++                    }],
++                    dealt_with: Some(vec!["request".into()]),
++                    waits_for: None,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("text".into(), at), content);
++                for _ in 0..(1 + u64::from(k % 10 < 3)) {
++                    self.request();
++                }
++                if k.is_multiple_of(8) {
++                    let at = self.next();
++                    self.work.pinged.push(work::Pinged {
++                        at,
++                        line: "main".to_string(),
++                        session: 0,
++                        spent: work::Spent::NOTHING,
++                        failed: None,
++                    });
++                }
++            }
++
++            /// How many entries the work's records hold.
++            fn entries(&self) -> usize {
++                let r = &self.work.records;
++                r.started.len()
++                    + r.rounds.len()
++                    + r.returned.len()
++                    + r.halted.len()
++                    + r.done.len()
++                    + r.finished.len()
++                    + r.written.len()
++            }
++        }
++
++        /// The milliseconds since this began.
++        fn ms(began: Instant) -> f64 {
++            began.elapsed().as_secs_f64() * 1_000.0
++        }
++
++        /// The median and the samples, in the order taken, of these times in milliseconds, in words.
++        fn said(times: &[f64]) -> String {
++            let mut sorted = times.to_vec();
++            sorted.sort_by(f64::total_cmp);
++            let samples: Vec<String> = times.iter().map(|ms| format!("{ms:.3}")).collect();
++            format!("median {:.3} ms ({})", sorted[sorted.len() / 2], samples.join(", "))
++        }
++
++        /// Catches the tally up with the work as it stands, as the driver does at each change, and says how long it took.
++        fn caught_up(tally: &mut Tally, kept: Kept<'_>) -> f64 {
++            let by = (kept.on.version(), kept.work.readings.len());
++            let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
++            let began = Instant::now();
++            tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
++                model.to_string()
++            });
++            ms(began)
++        }
++
++        /// The median and the least of these times, in words.
++        fn spread(times: &[f64]) -> String {
++            let mut sorted = times.to_vec();
++            sorted.sort_by(f64::total_cmp);
++            format!("median {:.3} least {:.3}", sorted[sorted.len() / 2], sorted[0])
++        }
++
++        // The index built anew before and after it was kept in shared structures, the two builds taken in turn on the
++        // same records in one process, 9 times each, at 1,000, 10,000 and 100,000 rounds, with each phase of a build
++        // and the lookups of the runs that finished, as the cell phase makes them. Fails on purpose, to say them.
++        #[test]
++        fn the_index_built_anew_before_and_after_is_timed_in_turn() {
++            assert!(
++                !cfg!(debug_assertions),
++                "the test crate is built with no debug assertions"
++            );
++            let mut lines = Vec::new();
++            for rounds in [1_000, 10_000, 100_000] {
++                let mut growing = Growing::new();
++                for _ in 0..rounds {
++                    growing.round();
++                }
++                let records = &growing.work.records;
++                let (mut before, mut after) = (Vec::new(), Vec::new());
++                let (mut looked_before, mut looked_after) = (Vec::new(), Vec::new());
++                let mut phases: BTreeMap<(&str, &str), Vec<f64>> = BTreeMap::new();
++                for _ in 0..9 {
++                    let (ms, of) = decide::measure_build_before(records);
++                    before.push(ms);
++                    for (name, ms) in of {
++                        phases.entry((name, "before")).or_default().push(ms);
++                    }
++                    let (ms, of) = decide::measure_build_after(records);
++                    after.push(ms);
++                    for (name, ms) in of {
++                        phases.entry((name, "after")).or_default().push(ms);
++                    }
++                    looked_before.push(decide::measure_lookups_before(records));
++                    looked_after.push(decide::measure_lookups_after(records));
++                }
++                let phases: Vec<String> = (phases.iter())
++                    .map(|((name, when), times)| format!("{name} {when} {}", spread(times)))
++                    .collect();
++                lines.push(format!(
++                    "{rounds} rounds, {} entries: built before {}; built after {}; lookups before {}; lookups after {}; phases: {}",
++                    growing.entries(),
++                    spread(&before),
++                    spread(&after),
++                    spread(&looked_before),
++                    spread(&looked_after),
++                    phases.join("; "),
++                ));
++            }
++            panic!("built in turn: {}", lines.join(" | "));
++        }
++
++        #[ignore = "this branch measures the index built in turn"]
++        #[test]
++        fn what_catching_the_tally_up_by_one_round_takes_is_timed() {
++            assert!(
++                !cfg!(debug_assertions),
++                "the test crate is built with no debug assertions"
++            );
++            let flow = endless();
++            let stored = Stored::new(&flow.name);
++            let on = driver::On::installed_flow(&flow);
++            let mut lines = Vec::new();
++            for rounds in [1_000, 10_000, 100_000] {
++                let mut growing = Growing::new();
++                for _ in 0..rounds {
++                    growing.round();
++                }
++                let mut tally = Tally::default();
++                let whole = caught_up(&mut tally, stored.kept(&flow, &on, &growing.work));
++                // The index built anew from the records, on copies of them that keep no index, and one decision of the
++                // walk with the index kept and brought up.
++                let mut built = Vec::new();
++                for _ in 0..3 {
++                    let fresh = growing.work.records.before(Seq(u64::MAX));
++                    let began = Instant::now();
++                    std::hint::black_box(fresh.rounds_of(RunId(1)));
++                    built.push(ms(began));
++                }
++                std::hint::black_box(decide::decide(&flow.flow, &growing.work.records));
++                let mut decided = Vec::new();
++                for _ in 0..7 {
++                    let began = Instant::now();
++                    std::hint::black_box(decide::decide(&flow.flow, &growing.work.records));
++                    decided.push(ms(began));
++                }
++                // One more round, caught up as the driver does at each change, and of it the rows of runs that only ask
++                // for calls read alone on the same records just after.
++                let (mut more, mut streaks) = (Vec::new(), Vec::new());
++                for _ in 0..7 {
++                    let finished = growing.work.records.finished.last().map(|f| f.at);
++                    growing.round();
++                    let kept = stored.kept(&flow, &on, &growing.work);
++                    more.push(caught_up(&mut tally, kept));
++                    let began = Instant::now();
++                    std::hint::black_box(decide::streaks_after(&kept.work.records, finished));
++                    streaks.push(ms(began));
++                }
++                // One more round while a copy of the work made before it is held, as a round handed out holds one: the
++                // copy shares the records' index until the records are read with entries it lacks.
++                let mut copied = Vec::new();
++                for _ in 0..7 {
++                    let copy = growing.work.clone();
++                    growing.round();
++                    copied.push(caught_up(&mut tally, stored.kept(&flow, &on, &growing.work)));
++                    drop(copy);
++                }
++                lines.push(format!(
++                    "{rounds} rounds, {} entries: tally caught up with one more round {}; the rows of runs that only ask \
++                     for calls alone {}; caught up with one more round while a copy of the work is held {}; tally read \
++                     from the first entry {whole:.3} ms; index built anew {}; one decision {}",
++                    growing.entries(),
++                    said(&more),
++                    said(&streaks),
++                    said(&copied),
++                    said(&built),
++                    said(&decided),
++                ));
++            }
++            panic!("tally timing: {}", lines.join(" | "));
++        }
++    }
+ }

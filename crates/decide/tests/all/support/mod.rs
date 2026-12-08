@@ -18,6 +18,7 @@ pub fn word(name: &str) -> Test {
         kind: TestKind::None,
         reads: vec![name.into()],
         is: Some("no".to_string()),
+        answer: None,
     }
 }
 
@@ -28,6 +29,7 @@ pub fn gate_word() -> Test {
         kind: TestKind::All,
         reads: vec![GATE.into()],
         is: Some("yes".to_string()),
+        answer: None,
     }
 }
 
@@ -47,13 +49,19 @@ fn tests_for(cells: &[Cell], given: &BTreeMap<TestName, Test>) -> BTreeMap<TestN
 }
 
 /// The flow of these cells, with these named tests and the owner's word for each other test a cell names, and these
-/// writers of blocks besides the cells: people write each other block a named test reads, and the notes.
+/// writers of blocks besides the cells: people write each other block a named test reads, and the notes. Where
+/// `ends_at_last` says so, its last cell ends the work, as the merge, the conclusion and the delivery end the works of
+/// the engine's flows; else no cell ends it but those the cells say do.
 fn flow_of(
-    cells: Vec<Cell>,
+    mut cells: Vec<Cell>,
+    ends_at_last: bool,
     tests: &BTreeMap<TestName, Test>,
     notes: &[BlockId],
     declared: &BTreeMap<BlockId, Outsiders>,
 ) -> Flow {
+    if ends_at_last && let Some(last) = cells.last_mut() {
+        last.ends = true;
+    }
     let tests = tests_for(&cells, tests);
     let mut outsiders = declared.clone();
     for block in tests.values().flat_map(|t| &t.reads) {
@@ -91,6 +99,8 @@ pub struct World {
     /// Who besides the cells writes these blocks, which [`World::install`] keeps. Every other block a named test reads
     /// people write, as the owner's word.
     outsiders: BTreeMap<BlockId, Outsiders>,
+    /// No cell ends the work ([`World::unending`]), which [`World::install`] keeps; else its last cell ends it.
+    unending: bool,
     seq: u64,
     ids: u64,
 }
@@ -139,13 +149,14 @@ impl World {
     pub fn with_tests(cells: Vec<Cell>, tests: BTreeMap<TestName, Test>) -> Self {
         let mut tests = tests;
         tests.entry(GATE.into()).or_insert_with(gate_word);
-        let flow = flow_of(cells, &tests, &[], &BTreeMap::new());
+        let flow = flow_of(cells, true, &tests, &[], &BTreeMap::new());
         Self {
             flow,
             records: Records::default(),
             tests,
             notes: Vec::new(),
             outsiders: BTreeMap::new(),
+            unending: false,
             seq: 0,
             ids: 0,
         }
@@ -158,9 +169,19 @@ impl World {
         Self::new(cells)
     }
 
-    /// Installs a changed flow over the same records, with the same named tests, notes and writers of blocks.
+    /// A work on these cells none of which ends it, as the work of a project's root, which goes on for good: its last
+    /// cell is run again by what is new to it.
+    pub fn unending(cells: Vec<Cell>) -> Self {
+        let mut w = Self::new(cells.clone());
+        w.unending = true;
+        w.install(cells);
+        w
+    }
+
+    /// Installs a changed flow over the same records, with the same named tests, notes and writers of blocks, its last
+    /// cell ending the work unless the work is one no cell ends.
     pub fn install(&mut self, cells: Vec<Cell>) {
-        self.flow = flow_of(cells, &self.tests, &self.notes, &self.outsiders);
+        self.flow = flow_of(cells, !self.unending, &self.tests, &self.notes, &self.outsiders);
     }
 
     /// Makes these blocks notes: what a person writes in them are their words to the cells that read them, which a
@@ -273,7 +294,7 @@ impl World {
         assert_eq!(next.as_str(), cell, "the walk runs another cell");
         let run = RunId(self.id());
         let at = self.tick();
-        self.records.started.push(Started {
+        self.records.push_started(Started {
             run,
             cell: next,
             at,
@@ -281,7 +302,7 @@ impl World {
             basis,
         });
         let at = self.tick();
-        self.records.rounds.push(Round { run, at });
+        self.records.push_rounds(Round { run, at });
         run
     }
 
@@ -308,23 +329,32 @@ impl World {
     /// The round of the cell's run that is under way ends, the run neither finishing nor resting at a call: the walk
     /// will say to go on with it.
     pub fn returns(&mut self, cell: &str) {
+        self.returns_ending(cell, decide::Ending::CameBack);
+    }
+
+    /// The round of the cell's run that is under way ends as `ended` says, the run neither finishing nor resting at a
+    /// call.
+    pub fn returns_ending(&mut self, cell: &str, ended: decide::Ending) {
         let run = self.open(cell);
         assert!(self.under_way(run), "no round of {cell} is under way");
         let at = self.tick();
-        self.records.returned.push(Returned {
+        self.records.push_returned(Returned {
             run,
             at,
+            ended,
             calls_line: None,
         });
     }
 
     /// The history gave the line, as the latest round that ended did: the walk reads it of the cell's latest run.
     pub fn gives_line(&mut self, allowed: u32, whole_flow: bool) {
-        let latest = self.records.returned.last_mut().expect("a round ended");
-        latest.calls_line = Some(decide::CallsLine {
-            allowed,
-            samples: 30,
-            whole_flow,
+        self.records.change_in_place(|r| {
+            let latest = r.returned.last_mut().expect("a round ended");
+            latest.calls_line = Some(decide::CallsLine {
+                allowed,
+                samples: 30,
+                whole_flow,
+            });
         });
     }
 
@@ -336,7 +366,7 @@ impl World {
         let run = self.open(cell);
         let call = HaltId(self.id());
         let at = self.tick();
-        self.records.halted.push(Halted {
+        self.records.push_halted(Halted {
             halt: call,
             run,
             on,
@@ -348,7 +378,7 @@ impl World {
     /// The call has its result.
     pub fn done(&mut self, call: HaltId) {
         let at = self.tick();
-        self.records.done.push(Done { halt: call, at });
+        self.records.push_done(Done { halt: call, at });
     }
 
     /// Begins the next round of the cell's run, which the walk must have said to go on with.
@@ -358,7 +388,7 @@ impl World {
         };
         assert_eq!(next.as_str(), cell, "the walk goes on with another cell");
         let at = self.tick();
-        self.records.rounds.push(Round { run, at });
+        self.records.push_rounds(Round { run, at });
     }
 
     /// What ran the round of the cell's open run, which its return may name as dealt with: each block new to the cell
@@ -396,9 +426,10 @@ impl World {
         let run = self.open(cell);
         if self.under_way(run) {
             let at = self.tick();
-            self.records.returned.push(Returned {
+            self.records.push_returned(Returned {
                 run,
                 at,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }
@@ -414,7 +445,7 @@ impl World {
                 },
             })
             .collect();
-        self.records.finished.push(Finished {
+        self.records.push_finished(Finished {
             run,
             at,
             writes,
@@ -432,7 +463,7 @@ impl World {
         self.returns(cell);
         let call = HaltId(self.id());
         let at = self.tick();
-        self.records.halted.push(Halted {
+        self.records.push_halted(Halted {
             halt: call,
             run,
             on,
@@ -446,8 +477,10 @@ impl World {
     /// work writes, as the engine's own check says where what fails also fails on main.
     pub fn run_waiting_for(&mut self, cell: &str, writes: &[(&str, Says)], block: &str) -> Seq {
         let at = self.run(cell, writes);
-        let finished = (self.records.finished.iter_mut()).find(|f| f.at == at);
-        finished.expect("the run finished").waits_for = Some(block.into());
+        self.records.change_in_place(|r| {
+            let finished = (r.finished.iter_mut()).find(|f| f.at == at);
+            finished.expect("the run finished").waits_for = Some(block.into());
+        });
         at
     }
 
@@ -463,7 +496,8 @@ impl World {
             panic!("nothing to abandon: {:?}", self.decide())
         };
         let at = self.tick();
-        self.records.abandoned.push(Abandoned { run, at });
+        let guarded = matches!(because, Abandoning::Guarded);
+        self.records.push_abandoned(Abandoned { run, at, guarded });
         because
     }
 
@@ -481,7 +515,7 @@ impl World {
             panic!("nothing to hurry: {:?}", self.decide())
         };
         let at = self.tick();
-        self.records.hurried.push(Hurried {
+        self.records.push_hurried(Hurried {
             run,
             block,
             version,
@@ -495,7 +529,7 @@ impl World {
     pub fn given_the_hurry(&mut self, cell: &str, block: &str, version: Seq) {
         let run = self.open(cell);
         let at = self.tick();
-        self.records.put_in.push(PutIn {
+        self.records.push_put_in(PutIn {
             run,
             block: block.into(),
             version,
@@ -506,9 +540,10 @@ impl World {
     /// The round of the run, abandoned with its round under way, ends as it was stopped: nothing it returned is taken.
     pub fn stopped(&mut self, run: RunId) {
         let at = self.tick();
-        self.records.returned.push(Returned {
+        self.records.push_returned(Returned {
             run,
             at,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }
@@ -536,7 +571,7 @@ impl World {
     /// A person writes prose into the block, and the entry says the change does not matter.
     pub fn person_writes_not_mattering(&mut self, block: &str) -> Seq {
         let at = self.tick();
-        self.records.written.push(Written {
+        self.records.push_written(Written {
             block: block.into(),
             by: Outsider::Person,
             matters: false,
@@ -552,7 +587,7 @@ impl World {
     /// way: a changed specification of a cell, for one.
     pub fn outside_writes_not_mattering(&mut self, block: &str) -> Seq {
         let at = self.tick();
-        self.records.written.push(Written {
+        self.records.push_written(Written {
             block: block.into(),
             by: Outsider::Outside,
             matters: false,
@@ -566,7 +601,7 @@ impl World {
 
     fn outsider_writes(&mut self, block: &str, by: Outsider, value: Option<String>) -> Seq {
         let at = self.tick();
-        self.records.written.push(Written {
+        self.records.push_written(Written {
             block: block.into(),
             by,
             matters: true,
@@ -581,7 +616,7 @@ impl World {
     /// A person writes the block and leaves its value as it was: a confirmation of what was recommended, for one.
     pub fn person_confirms(&mut self, block: &str, value: &str) -> Seq {
         let at = self.tick();
-        self.records.written.push(Written {
+        self.records.push_written(Written {
             block: block.into(),
             by: Outsider::Person,
             matters: false,
@@ -596,13 +631,13 @@ impl World {
     /// The owner lets the cell go on after it reached its limit.
     pub fn let_go(&mut self, cell: &str) {
         let at = self.tick();
-        self.records.let_go.push(LetGo { cell: cell.into(), at });
+        self.records.push_let_go(LetGo { cell: cell.into(), at });
     }
 
     /// The owner pauses the work.
     pub fn pause(&mut self) {
         let at = self.tick();
-        self.records.pauses.push(Pause {
+        self.records.push_pauses(Pause {
             paused: true,
             at,
             by: Pauser::Person,
@@ -615,7 +650,7 @@ impl World {
     /// The owner pauses the work with every work going on, as one press of Pause all, in this batch.
     pub fn pause_in_batch(&mut self, batch: u64) {
         let at = self.tick();
-        self.records.pauses.push(Pause {
+        self.records.push_pauses(Pause {
             paused: true,
             at,
             by: Pauser::Person,
@@ -628,7 +663,7 @@ impl World {
     /// The engine pauses the work with every work going on as it starts, in this batch.
     pub fn engine_pauses_in_batch(&mut self, why: &str, batch: u64) {
         let at = self.tick();
-        self.records.pauses.push(Pause {
+        self.records.push_pauses(Pause {
             paused: true,
             at,
             by: Pauser::Engine,
@@ -641,7 +676,7 @@ impl World {
     /// The engine pauses the work, for this reason: as when a round failed, or the work spent more than it may.
     pub fn engine_pauses(&mut self, why: &str) {
         let at = self.tick();
-        self.records.pauses.push(Pause {
+        self.records.push_pauses(Pause {
             paused: true,
             at,
             by: Pauser::Engine,
@@ -661,7 +696,7 @@ impl World {
     /// The owner lets the work on again.
     pub fn resume(&mut self) {
         let at = self.tick();
-        self.records.pauses.push(Pause {
+        self.records.push_pauses(Pause {
             paused: false,
             at,
             by: Pauser::Person,
@@ -673,13 +708,13 @@ impl World {
 
     pub fn cancel(&mut self) {
         let at = self.tick();
-        self.records.cancels.push(at);
+        self.records.push_cancels(at);
     }
 
     /// The engine sends a request to merge the work's pull request, keeping it first: the place names the request.
     pub fn merge_is_sent(&mut self, pull: u64) -> Seq {
         let at = self.tick();
-        self.records.merge_sent.push(MergeSent {
+        self.records.push_merge_sent(MergeSent {
             at,
             pull,
             checked: "c0ffee".to_string(),
@@ -690,14 +725,14 @@ impl World {
     /// The engine learns for certain whether the request kept at `sent` landed.
     pub fn merge_is_settled(&mut self, sent: Seq, landed: bool) -> Seq {
         let at = self.tick();
-        self.records.merge_settled.push(MergeSettled { at, sent, landed });
+        self.records.push_merge_settled(MergeSettled { at, sent, landed });
         at
     }
 
     /// A person ends the work's item as merged by this pull request, which was merged outside the engine.
     pub fn merge_outside(&mut self, pull: u64) {
         let at = self.tick();
-        self.records.outside_merges.push(OutsideMerge { at, pull, why: None });
+        self.records.push_outside_merges(OutsideMerge { at, pull, why: None });
     }
 
     /// The cell's latest run asks the owner the question of this name, which its cell waits for or not: a version of
@@ -718,7 +753,7 @@ impl World {
             .expect("the cell has run")
             .run;
         let at = self.tick();
-        self.records.questions.push(Questioned {
+        self.records.push_questions(Questioned {
             name: name.to_string(),
             cell: id,
             run,
@@ -733,7 +768,7 @@ impl World {
     /// The owner answers this version of the question, taking this option.
     pub fn answers(&mut self, name: &str, version: Seq, option: u64) -> Seq {
         let at = self.tick();
-        self.records.answers.push(Answered {
+        self.records.push_answers(Answered {
             question: name.to_string(),
             version,
             option,

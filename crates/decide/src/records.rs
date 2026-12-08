@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::{BlockId, CellId};
+use crate::index::{Indexed, KeptIndex};
+use crate::list::List;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
 /// it as it writes a version, and the store works it out so for a version kept before it was recorded.
@@ -28,85 +30,273 @@ pub struct RunId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct HaltId(pub u64);
 
-/// Everything recorded of one work.
+/// Everything recorded of one work: its lists of entries ([`Lists`]), read through it, and the index kept of them.
+/// Its lists are only added to, by the methods that add an entry to one of them ([`Records::push_started`] and the
+/// rest); an entry is changed in place only through [`Records::change_in_place`], which empties the index kept. Records
+/// are built whole from their lists ([`From`]), by [`Default`] or as they are read back, each with no index kept, and
+/// compare and serialize as their lists do.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Records {
+    lists: Lists,
+    /// The index of these records, kept with them between readings and brought up to them by the entries added since
+    /// ([`KeptIndex`]): no record. Nothing sets it: a reading keeps it, [`Records::forget_index`] and
+    /// [`Records::change_in_place`] empty it.
+    #[serde(skip)]
+    index: KeptIndex,
+}
+
+/// The lists of entries a work's records hold, each in the order its entries were added: what [`Records`] are read
+/// as, and what they are built from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lists {
     /// Each run that started.
-    pub started: Vec<Started>,
+    pub started: List<Started>,
     /// Each round of a run that began: the agent was given something, or the engine began an act of its own.
-    pub rounds: Vec<Round>,
+    pub rounds: List<Round>,
     /// Each round that ended: the agent returned, or the act was done.
-    pub returned: Vec<Returned>,
+    pub returned: List<Returned>,
     /// Each halt a run rests at until it has its result.
-    pub halted: Vec<Halted>,
+    pub halted: List<Halted>,
     /// Each halt that has its result.
-    pub done: Vec<Done>,
+    pub done: List<Done>,
     /// Each time a call the host could not carry out for now was held, to be asked again once a wait of the engine's
     /// had its result. Records kept before calls were held so have none, and read so.
     #[serde(default)]
-    pub held: Vec<Held>,
+    pub held: List<Held>,
     /// Each run that handed in its return and passed everything the flow requires of it, with the blocks it wrote.
-    pub finished: Vec<Finished>,
+    pub finished: List<Finished>,
     /// Each run that was abandoned, leaving no record.
-    pub abandoned: Vec<Abandoned>,
+    pub abandoned: List<Abandoned>,
     /// Each version of a block put into a round while it was under way, which the round was told of beside those it
     /// began with. Records kept before a version reached a round so have none, and read so.
     #[serde(default)]
-    pub put_in: Vec<PutIn>,
+    pub put_in: List<PutIn>,
     /// Each time the round of a run, which was under way, was told to hand in what it has now, because the owner turned
     /// to a cell before it. The engine writes it as it begins to tell the round, so that it tells it once; whether
     /// the round was given the telling is a [`PutIn`]. Records kept before a round was told so have none, and read so.
     #[serde(default)]
-    pub hurried: Vec<Hurried>,
+    pub hurried: List<Hurried>,
     /// Every write of a block by a person or from outside the work.
-    pub written: Vec<Written>,
+    pub written: List<Written>,
     /// Each version of a question put to the owner: asked, asked anew or withdrawn under its name (design document
     /// `data-and-context`, 32, 33). Records kept before questions were data of their own have none, and read so.
     #[serde(default)]
-    pub questions: Vec<Questioned>,
+    pub questions: List<Questioned>,
     /// Each answer the owner gave to a version of a question (34). Records kept before answers were data of their own
     /// have none, and read so.
     #[serde(default)]
-    pub answers: Vec<Answered>,
+    pub answers: List<Answered>,
     /// Each time the owner let a cell go on after it reached its limit.
-    pub let_go: Vec<LetGo>,
+    pub let_go: List<LetGo>,
     /// Each time the work was paused or let on again; the latest says which it is.
-    pub pauses: Vec<Pause>,
+    pub pauses: List<Pause>,
     /// Each time the work's item was cancelled, in order. The cancel that stands is [`Records::cancelled`].
-    pub cancels: Vec<Seq>,
+    pub cancels: List<Seq>,
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
     #[serde(default)]
-    pub reopens: Vec<Seq>,
+    pub reopens: List<Seq>,
     /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands
     /// the item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine
     /// kept them have none, and read so.
     #[serde(default)]
-    pub outside_merges: Vec<OutsideMerge>,
+    pub outside_merges: List<OutsideMerge>,
     /// Each time what the work held outside the engine was let go, once it had ended and nothing of it was under way:
     /// its worktree, and its pull request where it did not merge. Records kept before the engine let go of anything
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
     #[serde(default)]
-    pub releases: Vec<Seq>,
+    pub releases: List<Seq>,
     /// Each time the work's item came to be followed or ceased to be, in order: the latest says which it is. Records kept
     /// before the engine kept follows have none, and read so: the item is not followed.
     #[serde(default)]
-    pub follows: Vec<Follow>,
+    pub follows: List<Follow>,
     /// Each time the owner cleared what was new in the work's item: everything written up to the place `upto` is read.
     /// Records kept before the engine kept clears have none, and read so.
     #[serde(default)]
-    pub clears: Vec<Cleared>,
+    pub clears: List<Cleared>,
     /// Each time the owner marked a message of the item's conversation read or unread, in order. Records kept before the
     /// engine kept marks have none, and read so. Whether a message is read is worked out beside the records, from these and the messages' own places.
     #[serde(default)]
-    pub read_marks: Vec<ReadMark>,
+    pub read_marks: List<ReadMark>,
     /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
     /// Records kept before the engine kept them have none, and read so.
     #[serde(default)]
-    pub merge_sent: Vec<MergeSent>,
+    pub merge_sent: List<MergeSent>,
     /// Each time the engine learned for certain whether a merge request it sent landed, in order. Records kept before
     /// the engine kept them have none, and read so.
     #[serde(default)]
-    pub merge_settled: Vec<MergeSettled>,
+    pub merge_settled: List<MergeSettled>,
+}
+
+/// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
+impl std::ops::Deref for Records {
+    type Target = Lists;
+
+    fn deref(&self) -> &Lists {
+        &self.lists
+    }
+}
+
+/// Records built whole from their lists, with no index kept.
+impl From<Lists> for Records {
+    fn from(lists: Lists) -> Records {
+        Records {
+            lists,
+            index: KeptIndex::default(),
+        }
+    }
+}
+
+/// For each list of the records, the method that adds one entry at its end and the one that adds many, in order. A list
+/// of places alone (`cancels`, `reopens`, `releases`) has methods of its own like any other, since the entry's type
+/// could not say which list it goes to.
+macro_rules! adding {
+    ($($list:ident: $entry:ty => $one:ident, $many:ident;)*) => {
+        impl Records {
+            $(
+                #[doc = concat!("Adds the entry at the end of the list `", stringify!($list), "`.")]
+                pub fn $one(&mut self, entry: $entry) {
+                    self.lists.$list.push(entry);
+                }
+
+                #[doc = concat!("Adds the entries, in their order, at the end of the list `", stringify!($list), "`.")]
+                pub fn $many<E>(&mut self, entries: impl IntoIterator<Item = E>)
+                where
+                    List<$entry>: Extend<E>,
+                {
+                    self.lists.$list.extend(entries);
+                }
+            )*
+        }
+    };
+}
+
+adding! {
+    started: Started => push_started, extend_started;
+    rounds: Round => push_rounds, extend_rounds;
+    returned: Returned => push_returned, extend_returned;
+    halted: Halted => push_halted, extend_halted;
+    done: Done => push_done, extend_done;
+    held: Held => push_held, extend_held;
+    finished: Finished => push_finished, extend_finished;
+    abandoned: Abandoned => push_abandoned, extend_abandoned;
+    put_in: PutIn => push_put_in, extend_put_in;
+    hurried: Hurried => push_hurried, extend_hurried;
+    written: Written => push_written, extend_written;
+    questions: Questioned => push_questions, extend_questions;
+    answers: Answered => push_answers, extend_answers;
+    let_go: LetGo => push_let_go, extend_let_go;
+    pauses: Pause => push_pauses, extend_pauses;
+    cancels: Seq => push_cancels, extend_cancels;
+    reopens: Seq => push_reopens, extend_reopens;
+    outside_merges: OutsideMerge => push_outside_merges, extend_outside_merges;
+    releases: Seq => push_releases, extend_releases;
+    follows: Follow => push_follows, extend_follows;
+    clears: Cleared => push_clears, extend_clears;
+    read_marks: ReadMark => push_read_marks, extend_read_marks;
+    merge_sent: MergeSent => push_merge_sent, extend_merge_sent;
+    merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
+}
+
+impl Records {
+    /// Empties the index kept of the records, so that the next reading builds it anew from them.
+    pub fn forget_index(&mut self) {
+        self.index = KeptIndex::default();
+    }
+
+    /// Changes the lists of the records in place, as `change` does, and then empties the index kept of them, so that
+    /// the next reading builds it anew from the records as they then stand: the one way to change an entry once added.
+    pub fn change_in_place<T>(&mut self, change: impl FnOnce(&mut Lists) -> T) -> T {
+        let changed = change(&mut self.lists);
+        self.forget_index();
+        changed
+    }
+
+    /// Holds each list of the records from its first entry at or after the place on, but its last entry, which a list
+    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. Whether the records were held: only
+    /// records in order and found at no fault by their check are, as only those are read through their index alone;
+    /// others are read through their whole lists, and stay whole. The index kept of the records and its check are
+    /// brought up to them first, so that they have read every entry dropped; a position stays counted from each list's
+    /// first entry, so the index stays as it is, and reads only the entries added after, which are checked alone. A
+    /// reading that would reach before what is held is refused: one that builds the index anew, as a change in place or
+    /// new entries out of order or at fault ask, and one that reads back to an entry dropped, such as the start of a
+    /// run that finishes after, so the place is to lie before every entry still to be read back to.
+    #[must_use]
+    pub fn hold_from(&mut self, place: Seq) -> bool {
+        // The index kept of the records and its check are brought up to every entry first, so that none they have not
+        // read is dropped.
+        if !self.with_index(|index, checked, _| index.orderly() && checked.result().is_ok()) {
+            return false;
+        }
+        /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
+        /// counting.
+        fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {
+            let from = list.held_from();
+            let before = list.tail_from(from).partition_point(|entry| at(entry) < place);
+            list.hold_from(from + before);
+        }
+        let l = &mut self.lists;
+        hold(&mut l.started, place, |e| e.at);
+        hold(&mut l.rounds, place, |e| e.at);
+        hold(&mut l.returned, place, |e| e.at);
+        hold(&mut l.halted, place, |e| e.at);
+        hold(&mut l.done, place, |e| e.at);
+        hold(&mut l.held, place, |e| e.at);
+        hold(&mut l.finished, place, |e| e.at);
+        hold(&mut l.abandoned, place, |e| e.at);
+        hold(&mut l.put_in, place, |e| e.at);
+        hold(&mut l.hurried, place, |e| e.at);
+        hold(&mut l.written, place, |e| e.at);
+        hold(&mut l.questions, place, |e| e.at);
+        hold(&mut l.answers, place, |e| e.at);
+        hold(&mut l.let_go, place, |e| e.at);
+        hold(&mut l.pauses, place, |e| e.at);
+        hold(&mut l.cancels, place, |at| *at);
+        hold(&mut l.reopens, place, |at| *at);
+        hold(&mut l.outside_merges, place, |e| e.at);
+        hold(&mut l.releases, place, |at| *at);
+        hold(&mut l.follows, place, |e| e.at);
+        hold(&mut l.clears, place, |e| e.at);
+        hold(&mut l.read_marks, place, |e| e.at);
+        hold(&mut l.merge_sent, place, |e| e.at);
+        hold(&mut l.merge_settled, place, |e| e.at);
+        true
+    }
+
+    /// Whether every list of the records holds every entry it has, none held from a position on ([`Records::hold_from`]).
+    pub fn holds_every_entry(&self) -> bool {
+        let l = &self.lists;
+        // Each list in turn, with no array gathered first, as an unoptimised build pays for every step of one.
+        l.started.held_from() == 0
+            && l.rounds.held_from() == 0
+            && l.returned.held_from() == 0
+            && l.halted.held_from() == 0
+            && l.done.held_from() == 0
+            && l.held.held_from() == 0
+            && l.finished.held_from() == 0
+            && l.abandoned.held_from() == 0
+            && l.put_in.held_from() == 0
+            && l.hurried.held_from() == 0
+            && l.written.held_from() == 0
+            && l.questions.held_from() == 0
+            && l.answers.held_from() == 0
+            && l.let_go.held_from() == 0
+            && l.pauses.held_from() == 0
+            && l.cancels.held_from() == 0
+            && l.reopens.held_from() == 0
+            && l.outside_merges.held_from() == 0
+            && l.releases.held_from() == 0
+            && l.follows.held_from() == 0
+            && l.clears.held_from() == 0
+            && l.read_marks.held_from() == 0
+            && l.merge_sent.held_from() == 0
+            && l.merge_settled.held_from() == 0
+    }
+
+    /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
+    pub(crate) fn kept_index(&self) -> &KeptIndex {
+        &self.index
+    }
 }
 
 impl Records {
@@ -117,20 +307,32 @@ impl Records {
             || (self.finished.iter()).any(|f| f.at == at && f.writes.iter().any(|w| &w.block == block))
     }
 
-    /// The places the versions of a datum were written at, in the order they were written, each once: of a block, each
-    /// write of it by a person or from outside and each run that finished writing it; of a group of blocks a cell
-    /// watches or reads as one, each place that wrote any of them, which is one version of the group.
-    fn places<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>) -> Vec<Seq> {
+    /// What `read` makes of the places the versions of a datum were written at, in the order they were written, each
+    /// once: of a block, each write of it by a person or from outside and each run that finished writing it; of a group
+    /// of blocks a cell watches or reads as one, each place that wrote any of them, which is one version of the group.
+    /// Read through the index kept of the records: of one block of records not at fault, its versions as the index
+    /// keeps them, each at a place of its own, with no copy; of a group, or of records at fault, where a run may have
+    /// written a block twice or two entries share a place, the versions of its blocks put together, each place once.
+    /// What is read is counted ([`crate::entries_read`]): of one block, each version given; of a group, every version
+    /// of its blocks.
+    fn with_places<'b, T>(
+        &self,
+        datum: impl IntoIterator<Item = &'b BlockId>,
+        read: impl FnOnce(Places<'_>) -> T,
+    ) -> T {
         let blocks: Vec<&BlockId> = datum.into_iter().collect();
-        let of = |block: &BlockId| blocks.contains(&block);
-        let people = (self.written.iter()).filter(|w| of(&w.block)).map(|w| w.at);
-        let runs = (self.finished.iter())
-            .filter(|f| f.writes.iter().any(|w| of(&w.block)))
-            .map(|f| f.at);
-        let mut places: Vec<Seq> = people.chain(runs).collect();
-        places.sort();
-        places.dedup();
-        places
+        self.with_index(|index, checked, _| match blocks.as_slice() {
+            [block] if checked.result().is_ok() => read(Places::One(index.version_places(block, None))),
+            group => {
+                let mut places: Vec<Seq> = (group.iter())
+                    .flat_map(|block| index.version_places(block, None).iter().map(|v| v.at))
+                    .collect();
+                crate::index::count_entries(places.len() as u64);
+                places.sort();
+                places.dedup();
+                read(Places::Group(places))
+            }
+        })
     }
 
     /// The latest version of the block that the run was told of: the one it started from, or one put in to its round
@@ -138,8 +340,8 @@ impl Records {
     /// `before` counts where one is given. This is the one definition of what a run was told, for the walk, the engine
     /// and the page: the walk's index gives `told_of` the versions put in to the run, which it keeps apart.
     pub fn told(&self, started: &Started, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
-        let of_run = self.put_in.iter().filter(|p| p.run == started.run);
-        told_of(started, of_run, block, before)
+        // The versions put in to the run, as the index kept of the records finds them.
+        told_of(started, self.put_in_of(started.run), block, before)
     }
 
     /// The number of the datum's version written at this place: its place among the datum's versions, counted from one
@@ -148,14 +350,13 @@ impl Records {
     /// orders what happened inside the engine; the number is what an agent or a person is told of a version, and what
     /// they name it by.
     pub fn number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, at: Seq) -> Option<u64> {
-        let places = self.places(datum);
         // default: none is the documented answer for a place where no version was written.
-        places.binary_search(&at).ok().map(|i| i as u64 + 1)
+        self.with_places(datum, |places| places.position(at).map(|i| i as u64 + 1))
     }
 
     /// The number the datum's next version will have: one after its latest, 1 where it has none.
     pub fn next_number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>) -> u64 {
-        self.places(datum).len() as u64 + 1
+        self.with_places(datum, |places| places.len() as u64 + 1)
     }
 
     /// The place the datum's version of this number was written at, the other way of [`Records::number`]; none where
@@ -163,16 +364,16 @@ impl Records {
     pub fn place<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, number: u64) -> Option<Seq> {
         // default: none is the documented answer for a number that no version has.
         let i = usize::try_from(number).ok()?.checked_sub(1)?;
-        self.places(datum).get(i).copied()
+        self.with_places(datum, |places| places.get(i))
     }
 
     /// The records as they stood before this place: every entry at an earlier place, and none at it or after. Records
     /// are only added to, so these are what was recorded then, and what was decided then is decided again from them.
     pub fn before(&self, place: Seq) -> Records {
-        fn kept<T: Clone>(entries: &[T], at: impl Fn(&T) -> Seq, place: Seq) -> Vec<T> {
+        fn kept<T: Clone>(entries: &[T], at: impl Fn(&T) -> Seq, place: Seq) -> List<T> {
             entries.iter().filter(|e| at(e) < place).cloned().collect()
         }
-        Records {
+        Records::from(Lists {
             started: kept(&self.started, |e| e.at, place),
             rounds: kept(&self.rounds, |e| e.at, place),
             returned: kept(&self.returned, |e| e.at, place),
@@ -197,60 +398,51 @@ impl Records {
             read_marks: kept(&self.read_marks, |e| e.at, place),
             merge_sent: kept(&self.merge_sent, |e| e.at, place),
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
-        }
+        })
     }
 
-    /// How many times the call was held.
-    pub fn holds(&self, halt: HaltId) -> usize {
-        self.held.iter().filter(|h| h.halt == halt).count()
-    }
-
-    /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
-    /// call is not asked again yet.
-    pub fn is_held(&self, halt: HaltId) -> bool {
-        let Some(held) = self.held.iter().rev().find(|h| h.halt == halt) else {
-            return false;
-        };
-        !self.done.iter().any(|d| d.halt == halt) && !self.done.iter().any(|d| d.halt == held.wait)
-    }
-
-    /// The place of every entry of the records, in no order: each entry takes a place of its own.
+    /// The place of every entry of the records, in no order: each entry takes a place of its own. Read without counting,
+    /// by the index, which counts what it reads by hand, and by [`Records::next_place`], which counts every entry.
     pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {
-        (self.started.iter().map(|e| e.at))
-            .chain(self.rounds.iter().map(|e| e.at))
-            .chain(self.returned.iter().map(|e| e.at))
-            .chain(self.halted.iter().map(|e| e.at))
-            .chain(self.done.iter().map(|e| e.at))
-            .chain(self.held.iter().map(|e| e.at))
-            .chain(self.finished.iter().map(|e| e.at))
-            .chain(self.abandoned.iter().map(|e| e.at))
-            .chain(self.put_in.iter().map(|e| e.at))
-            .chain(self.hurried.iter().map(|e| e.at))
-            .chain(self.written.iter().map(|e| e.at))
-            .chain(self.questions.iter().map(|e| e.at))
-            .chain(self.answers.iter().map(|e| e.at))
-            .chain(self.let_go.iter().map(|e| e.at))
-            .chain(self.pauses.iter().map(|e| e.at))
-            .chain(self.follows.iter().map(|e| e.at))
-            .chain(self.clears.iter().map(|e| e.at))
-            .chain(self.read_marks.iter().map(|e| e.at))
-            .chain(self.merge_sent.iter().map(|e| e.at))
-            .chain(self.merge_settled.iter().map(|e| e.at))
-            .chain(self.cancels.iter().copied())
-            .chain(self.reopens.iter().copied())
-            .chain(self.outside_merges.iter().map(|e| e.at))
-            .chain(self.releases.iter().copied())
+        (self.started.tail_from(0).iter().map(|e| e.at))
+            .chain(self.rounds.tail_from(0).iter().map(|e| e.at))
+            .chain(self.returned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.halted.tail_from(0).iter().map(|e| e.at))
+            .chain(self.done.tail_from(0).iter().map(|e| e.at))
+            .chain(self.held.tail_from(0).iter().map(|e| e.at))
+            .chain(self.finished.tail_from(0).iter().map(|e| e.at))
+            .chain(self.abandoned.tail_from(0).iter().map(|e| e.at))
+            .chain(self.put_in.tail_from(0).iter().map(|e| e.at))
+            .chain(self.hurried.tail_from(0).iter().map(|e| e.at))
+            .chain(self.written.tail_from(0).iter().map(|e| e.at))
+            .chain(self.questions.tail_from(0).iter().map(|e| e.at))
+            .chain(self.answers.tail_from(0).iter().map(|e| e.at))
+            .chain(self.let_go.tail_from(0).iter().map(|e| e.at))
+            .chain(self.pauses.tail_from(0).iter().map(|e| e.at))
+            .chain(self.follows.tail_from(0).iter().map(|e| e.at))
+            .chain(self.clears.tail_from(0).iter().map(|e| e.at))
+            .chain(self.read_marks.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_sent.tail_from(0).iter().map(|e| e.at))
+            .chain(self.merge_settled.tail_from(0).iter().map(|e| e.at))
+            .chain(self.cancels.tail_from(0).iter().copied())
+            .chain(self.reopens.tail_from(0).iter().copied())
+            .chain(self.outside_merges.tail_from(0).iter().map(|e| e.at))
+            .chain(self.releases.tail_from(0).iter().copied())
     }
 
-    /// The place the next entry would take: one after the latest of every entry's.
+    /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
     pub fn next_place(&self) -> Seq {
+        let (read, latest) =
+            (self.entry_places()).fold((0u64, None), |(read, latest), at| (read + 1, latest.max(Some(at))));
+        crate::index::count_entries(read);
         // default: records with no entry give place 0, which is the first place.
-        Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
+        Seq(latest.map_or(0, |at| at.0 + 1))
     }
 
     /// The follow entry that stands: the latest, which says whether the item is followed.
     pub fn follow(&self) -> Option<&Follow> {
-        self.follows.iter().max_by_key(|f| f.at)
+        // The engine adds each follow at the next place, so the latest is the last.
+        self.follows.last()
     }
 
     /// Whether the work's item is followed: its latest follow entry says it is.
@@ -262,7 +454,9 @@ impl Records {
     /// that stands begins (its baseline). None where nothing is read: what a follow began with no baseline and no clear
     /// since leave new is everything.
     pub fn baseline(&self) -> Option<Seq> {
-        let cleared = self.clears.iter().map(|c| c.upto).max();
+        // The engine keeps a clear only where it reaches past every one before it, so that the last reaches furthest of
+        // those it kept; the clears of everything, which it writes no more, the index kept of the records keeps apart.
+        let cleared = self.clears.last().map(|c| c.upto).max(self.cleared_through());
         let followed = self.follow().and_then(|f| f.baseline);
         cleared.max(followed)
     }
@@ -272,22 +466,27 @@ impl Records {
         self.baseline().is_none_or(|baseline| place > baseline)
     }
 
-    /// The cancel that stands: the latest cancel, where no reopen came after it.
+    /// The cancel that stands: the latest cancel, where no reopen came after it. Read through the index kept of the
+    /// records, of the last cancel and the last reopen of records in the order of their places, and of every one of
+    /// others.
     pub fn cancelled(&self) -> Option<Seq> {
-        let cancel = self.cancels.iter().max().copied()?;
-        let reopened = self.reopens.iter().any(|at| *at > cancel);
-        (!reopened).then_some(cancel)
+        self.with_index(|index, _, _| Indexed::new(self, index).cancelled())
     }
 
-    /// The merge outside the engine that stands, if the work's item was ended by one.
+    /// The merge outside the engine that stands, if the work's item was ended by one: the latest, read as
+    /// [`Records::cancelled`] reads the cancels.
     pub fn merged_outside(&self) -> Option<&OutsideMerge> {
-        self.outside_merges.iter().max_by_key(|e| e.at)
+        match self.orderly() {
+            true => self.outside_merges.last(),
+            false => merged_outside_of(self),
+        }
     }
 
     /// Where the engine learned for certain that a merge request it sent for the work landed on main: the first such
-    /// answer. A pull request merges once, so no other request lands after it.
+    /// answer, which the index kept of the records keeps. A pull request merges once, so no other request lands after
+    /// it.
     pub fn merge_landed(&self) -> Option<Seq> {
-        self.merge_settled.iter().filter(|s| s.landed).map(|s| s.at).min()
+        self.with_index(|index, _, _| Indexed::new(self, index).merge_landed())
     }
 
     /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
@@ -298,12 +497,37 @@ impl Records {
     }
 
     /// When what the work held outside was let go, where it was since the work's latest reopen: a reopened work holds
-    /// its place again once it is let on, and lets it go again when it ends again.
+    /// its place again once it is let on, and lets it go again when it ends again. Read as [`Records::cancelled`] reads
+    /// the cancels: the last release and the last reopen.
     pub fn released(&self) -> Option<Seq> {
-        let reopened = self.reopens.iter().max().copied();
-        let release = self.releases.iter().max().copied()?;
-        reopened.is_none_or(|reopened| release > reopened).then_some(release)
+        self.with_index(|index, _, _| Indexed::new(self, index).released())
     }
+}
+
+/// The cancel that stands among every cancel and reopen of the records ([`Records::cancelled`]): what records not in
+/// the order of their places are read by.
+pub(crate) fn cancelled_of(records: &Records) -> Option<Seq> {
+    let cancel = records.cancels.iter().max().copied()?;
+    let reopened = records.reopens.iter().any(|at| *at > cancel);
+    (!reopened).then_some(cancel)
+}
+
+/// The merge outside the engine that stands, among every one of the records ([`Records::merged_outside`]).
+pub(crate) fn merged_outside_of(records: &Records) -> Option<&OutsideMerge> {
+    records.outside_merges.iter().max_by_key(|e| e.at)
+}
+
+/// The first answer that a merge request landed, among every answer of the records ([`Records::merge_landed`]).
+pub(crate) fn merge_landed_of(records: &Records) -> Option<Seq> {
+    records.merge_settled.iter().filter(|s| s.landed).map(|s| s.at).min()
+}
+
+/// When what the work held outside was let go, since its latest reopen, among every release and reopen of the records
+/// ([`Records::released`]).
+pub(crate) fn released_of(records: &Records) -> Option<Seq> {
+    let reopened = records.reopens.iter().max().copied();
+    let release = records.releases.iter().max().copied()?;
+    reopened.is_none_or(|reopened| release > reopened).then_some(release)
 }
 
 /// A run began.
@@ -315,7 +539,8 @@ pub struct Started {
     /// Why the run was started, as the decision gave it.
     pub because: Vec<Cause>,
     /// The version the run started from, of each block that runs its cell or that it may write; `None` where there was
-    /// none. Of a block that runs the cell, it is the version the round was told of as it began.
+    /// none. Of a block that runs the cell, it is the version the round was told of as it began: the latest, or, of a
+    /// block the cell takes as a queue, the last of the earliest new versions its bound lets a run be told of.
     pub basis: BTreeMap<BlockId, Option<Seq>>,
 }
 
@@ -337,6 +562,42 @@ pub struct Returned {
     /// (principle `the-past-as-it-ran`). Records kept before the engine kept it have none, and read so.
     #[serde(default)]
     pub calls_line: Option<CallsLine>,
+    /// How the round ended ([`Ending`]). Records kept before the engine kept it read every round as come back.
+    #[serde(default)]
+    pub ended: Ending,
+}
+
+/// How a round ended, as the walk reads it to abandon the run of a work that never ends whose round the run guard
+/// stopped twice in a row of failed rounds ([`crate::Abandoning::Guarded`]): the row the engine's pause reads
+/// (`run::pausing`), read from the records alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// It came back with a return, which ends a row of failed rounds.
+    #[default]
+    CameBack,
+    /// It failed, otherwise than by the run guard: it stays in a row of failed rounds.
+    Failed,
+    /// The run guard stopped it.
+    Guarded,
+}
+
+impl Ending {
+    /// The name the store keeps it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ending::CameBack => "came_back",
+            Ending::Failed => "failed",
+            Ending::Guarded => "guarded",
+        }
+    }
+
+    /// The ending of this name; none where the name is no ending's.
+    pub fn named(name: &str) -> Option<Ending> {
+        [Ending::CameBack, Ending::Failed, Ending::Guarded]
+            .into_iter()
+            .find(|ending| ending.as_str() == name)
+    }
 }
 
 /// How many of a cell's runs in a row may each ask for calls and deal with nothing, as the history of the cell, or of
@@ -458,6 +719,11 @@ pub struct Write {
 pub struct Abandoned {
     pub run: RunId,
     pub at: Seq,
+    /// Whether the walk abandoned it because the run guard stopped its round twice in a row
+    /// ([`crate::Abandoning::Guarded`]): what the walk reads to count such runs of its cell in a row. Records kept
+    /// before the engine kept it read every run as abandoned for another reason.
+    #[serde(default)]
+    pub guarded: bool,
 }
 
 /// A version of a block was put into the round of the run that was under way, after the round began, so that the
@@ -508,18 +774,21 @@ pub struct Written {
 }
 
 /// A version of a question put to the owner, named by the place of this entry: what the walk reads of it. What it asks
-/// and its options are kept with what came back from the round that brought it. A question has a name no other
-/// question of the work has, and belongs to the cell of its latest version: one cell's alone where an agent asks it,
-/// the cell of the round at whose end the engine found what it asks where the engine does. A version that withdraws it
-/// leaves it standing no more.
+/// and its options are kept with what came back from the round that brought it, or, of one the engine asked as a run
+/// finished, with the work beside the records. A question has a name no other question of the work has, and belongs to
+/// the cell of its latest version: one cell's alone where an agent asks it; where the engine does, the cell the flow
+/// names for what the engine asks, else the cell of the round at whose end it found what it asks, and, of the question
+/// a test of an answer names, the cell the test names. A version that withdraws it leaves it standing no more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Questioned {
     pub name: String,
-    /// The cell it belongs to: the cell of the run whose return asked it, or whose round's end the engine asked it at.
+    /// The cell it belongs to: the cell of the run whose return asked it; of one the engine asked, the cell it was
+    /// asked in, as the type says.
     pub cell: CellId,
-    /// The run whose return brought it.
+    /// The run whose return brought it, or as whose round ended or as which finished the engine asked it.
     pub run: RunId,
-    /// The engine itself asked it, from what it found of the work as the run's round ended, and not the run's agent.
+    /// The engine itself asked it, and not the run's agent: from what it found of the work as the run's round ended,
+    /// or, as the run finished having written a block a test of an answer reads, the question the test names.
     pub engine: bool,
     /// The cell waits for the answer: the work goes past the cell to no later one until this version is answered.
     pub waits: bool,
@@ -646,6 +915,19 @@ pub enum Heard {
     Talk { n: u64 },
 }
 
+/// What the records hold that bears on whether the owner has read a message of the item's conversation, but the follow
+/// that stands and the talk, which the work holds: read through the index kept of the records ([`Records::bearing_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bearing {
+    /// The place of the latest clear of everything that reads the message's place.
+    pub cleared: Option<Seq>,
+    /// Of a reply, the place of the latest version of its block that a person or the outside wrote with something in
+    /// it: the owner's latest words to the cell. None of a message of the talk.
+    pub spoken: Option<Seq>,
+    /// The owner's latest mark on the message: its place, and whether it says the message is read.
+    pub mark: Option<(Seq, bool)>,
+}
+
 /// The owner marked a message of the item's conversation read or unread, as of this place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadMark {
@@ -680,8 +962,9 @@ pub struct Pause {
 }
 
 /// Who pauses a work: a person, or the engine itself, as when a round failed or the work spent more than it may. Which
-/// person, the owner or a session, is kept beside the pause (`work::Work::acted_for`). Only a person lets a work on
-/// again. A pause kept before who paused was kept says `Owner`, which is read as the same: a person.
+/// person, the owner, a session or the architect of a project, is kept beside the pause (`work::Work::acted_for`). Only
+/// a person lets a work on again. A pause kept before who paused was kept says `Owner`, which is read as the same: a
+/// person.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pauser {
     #[default]
@@ -698,8 +981,10 @@ pub enum Cause {
     NoRecord,
     /// A block that runs the cell is new to it: it has a version, changing its meaning, later than the one the cell
     /// consumed, that the cell did not write itself (design document `data-and-context`, 6). `was` is the version the
-    /// cell consumed, `None` where it consumed none; the run starts from the latest, as its `basis` says. `behind` says
-    /// every such new version was written by a cell after this one: a judging cell's opinion on what it wrote, for one.
+    /// cell consumed, `None` where it consumed none; the run starts from the version its `basis` says: the latest, or,
+    /// of a block the cell takes as a queue, the last of the earliest new ones its bound lets it be told of. `behind`
+    /// says every such new version was written by a cell after this one: a judging cell's opinion on what it wrote, for
+    /// one.
     /// `worked` is the version the cell last worked from as the run began: the latest of the one it consumed, one a run
     /// of it wrote and one the owner ruled on, which a message and the page name alike (design document
     /// `data-and-context`, 10). `was` stays the consumed version, the one the walk reads back. A cause recorded before
@@ -788,4 +1073,49 @@ pub(crate) fn told_of<'a>(
         .filter(|p| &p.block == block && before.is_none_or(|place| p.at < place))
         .map(|p| p.version);
     began.into_iter().chain(put_in).max()
+}
+
+/// The places the versions of a datum were written at, in the order they were written, each once ([`Records::number`]):
+/// of one block, its versions as the index kept of the records holds them; of a group of blocks, theirs put together.
+/// Of one block, each version given is counted as read ([`crate::entries_read`]); a group's were counted as they were
+/// put together.
+enum Places<'a> {
+    One(crate::shared::Part<'a, crate::index::VersionAt>),
+    Group(Vec<Seq>),
+}
+
+impl Places<'_> {
+    /// How many there are, which reads none of them.
+    fn len(&self) -> usize {
+        match self {
+            Places::One(versions) => versions.len(),
+            Places::Group(places) => places.len(),
+        }
+    }
+
+    /// The one at this position.
+    fn get(&self, i: usize) -> Option<Seq> {
+        match self {
+            Places::One(versions) => {
+                let found = versions.get(i).map(|v| v.at);
+                crate::index::count_entries(u64::from(found.is_some()));
+                found
+            }
+            Places::Group(places) => places.get(i).copied(),
+        }
+    }
+
+    /// The position of this place among them, where it is one.
+    fn position(&self, at: Seq) -> Option<usize> {
+        let found = match self {
+            Places::One(versions) => {
+                let found = versions.binary_search_by_key(&at, |v| v.at);
+                crate::index::count_entries(u64::from(found.is_ok()));
+                found
+            }
+            Places::Group(places) => places.binary_search(&at),
+        };
+        // default: a place no version was written at has no position, which is the answer the caller asks for.
+        found.ok()
+    }
 }

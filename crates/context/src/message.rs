@@ -25,6 +25,9 @@ use crate::text::{self, Piece, fill, filled, join, put, with_slots, written};
 pub enum Stands {
     /// No one has written it yet: it is left out.
     Unwritten,
+    /// The kind the cell is given it in gives none of its versions, as no question of a cell's questions that stands
+    /// open or was answered since the cell last worked from them: it is left out.
+    NonePicked,
     /// The session lacks its latest version and the version the cell last worked from.
     Lacks,
     /// The session lacks its latest version, the version the cell last worked from, an earlier one, and what changed
@@ -57,6 +60,7 @@ impl Stands {
     pub fn name(self) -> &'static str {
         match self {
             Stands::Unwritten => "unwritten",
+            Stands::NonePicked => "none_picked",
             Stands::Lacks => "lacks",
             Stands::LacksLast => "lacks_last",
             Stands::HoldsLast => "holds_last",
@@ -159,8 +163,13 @@ pub struct Datum {
     pub lacks_last: bool,
     /// What changed from the version last worked from to the latest, where it is sent so.
     pub diff: Option<String>,
-    /// Of a datum given `all`, each version sent, the first first.
+    /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `new_entries`,
+    /// `open_and_newly_answered`), each version sent, the first first.
     pub versions: Vec<Version>,
+    /// Of a datum given as the entries new to the cell up to a bound (`new_entries`), how many entries new to the cell
+    /// are later than those given, which come in a later run: the round is told how many after what it is given of the
+    /// datum; none where none are.
+    pub later: usize,
 }
 
 /// The versions a round is told of a datum or group new to it, by their numbers: of a group, among the versions of the
@@ -170,8 +179,17 @@ pub struct NewVersions {
     /// The version the cell last worked from: the latest it consumed, wrote itself or the owner ruled on; none where
     /// it worked from none.
     pub last: Option<u64>,
-    /// Each version new to the cell, which changed the meaning, the earliest first.
-    pub changed: Vec<u64>,
+    /// The versions new to the cell that changed the meaning, as far as its run was told of them; none where none did.
+    pub changed: Option<Span>,
+}
+
+/// Versions new to a cell, told by the first and the last of them and how many there are, so that what a round is told
+/// stays short however many came: of a datum, some versions between the two may be no change of its meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub first: u64,
+    pub to: u64,
+    pub count: usize,
 }
 
 /// A version of a datum.
@@ -931,8 +949,8 @@ impl Build<'_> {
                         .result
                         .as_deref()
                         .map(str::trim_end)
-                        // default: a call with no result is told with the `none` words of `results.toml` ("It has no
-                        // result."), so it is said.
+                        // default: a call with no result is told with the `none` words of `results.toml` ("It has
+                        // no result."), so it is said.
                         .unwrap_or(&words.none)
                         .to_string();
                     let places: Vec<(&str, &str)> = (places.iter().map(|(n, v)| (*n, v.as_str())))
@@ -1096,6 +1114,20 @@ impl Build<'_> {
                 let ticked: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
                 vec![("blocks", ticked.join(&words.between))]
             }
+            Unmet::TooManyRequests { name, count, most } => {
+                vec![
+                    ("name", name.clone()),
+                    ("count", count.to_string()),
+                    ("most", most.to_string()),
+                ]
+            }
+            // How many lines past the bound is said beside the two, so that the agent sees how much to cut.
+            Unmet::TooManyLines { block: b, lines, most } => vec![
+                block(b),
+                ("lines", lines.to_string()),
+                ("most", most.to_string()),
+                ("over", lines.saturating_sub(*most).to_string()),
+            ],
         };
         // The sentence is the file's for the key the page shows (`Unmet::key`); every key has one (a test holds it).
         let text = f
@@ -1124,15 +1156,21 @@ impl Build<'_> {
                         Some(last) => fill(&words(&part.since), &[("last", &last.to_string())]),
                         None => Vec::new(),
                     };
-                    let numbers: Vec<String> = new.changed.iter().map(u64::to_string).collect();
-                    let changed = match new.changed.len() {
-                        0 => None,
-                        1 => Some(&part.changed_one),
-                        _ => Some(&part.changed_many),
-                    };
-                    if let Some(changed) = changed {
-                        let numbers = numbers.join(&words(&part.between));
-                        pieces.extend(fill(&words(changed), &[("changed", &numbers)]));
+                    match new.changed {
+                        Some(span) if span.count == 1 => {
+                            pieces.extend(fill(&words(&part.changed_one), &[("changed", &span.first.to_string())]));
+                        }
+                        Some(span) => {
+                            let (count, first, to) =
+                                (span.count.to_string(), span.first.to_string(), span.to.to_string());
+                            let places = [
+                                ("count", count.as_str()),
+                                ("first", first.as_str()),
+                                ("to", to.as_str()),
+                            ];
+                            pieces.extend(fill(&words(&part.changed_many), &places));
+                        }
+                        None => {}
                     }
                     join(pieces)
                 }
@@ -1159,7 +1197,7 @@ impl Build<'_> {
         let form = |text: &str| fill(&text.replace("{choice}", choice), &[("block", block.as_str())]);
         let datum = self.run().and_then(|run| run.data.get(block));
         let text = match (kind, datum) {
-            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), block, &datum.versions),
+            (_, Some(datum)) if kind.one_by_one() => self.versions(&form(&words.text), block, &datum.versions),
             (_, Some(datum)) => self.filled_by(form(&words.text), block, datum, &datum.latest),
             (_, None) => form(&words.text),
         };
@@ -1178,10 +1216,29 @@ impl Build<'_> {
             Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
         };
+        // How many entries new to the cell are later than those a kind that gives them up to a bound gives is said after
+        // what is given of the datum, in the kind's words for one or for more.
+        let more = datum.filter(|datum| datum.later > 0).and_then(|datum| {
+            let words = match datum.later {
+                1 => words.more_one.as_deref(),
+                _ => words.more.as_deref(),
+            }?;
+            Some(filled(form(words), &[("left", &datum.later.to_string())]))
+        });
+        let then_more = |mut pieces: Vec<Piece>| match &more {
+            Some(more) => {
+                pieces.push(Piece::Text {
+                    text: "\n\n".to_string(),
+                });
+                pieces.extend(more.iter().cloned());
+                join(pieces)
+            }
+            None => pieces,
+        };
         DatumForms {
-            text,
-            held: held_as(&given.held),
-            held_new: held_as(&given.held_new),
+            text: then_more(text),
+            held: then_more(held_as(&given.held)),
+            held_new: then_more(held_as(&given.held_new)),
             whole,
             lacks_compared,
         }
@@ -1201,7 +1258,7 @@ impl Build<'_> {
             Some((Form::Whole, join(pieces)))
         };
         match stands {
-            Stands::Unwritten | Stands::Holds => None,
+            Stands::Unwritten | Stands::NonePicked | Stands::Holds => None,
             Stands::HoldsLatest => Some((Form::Held, forms.held)),
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
@@ -1228,6 +1285,9 @@ impl Build<'_> {
             InputKind::Latest => &given.latest,
             InputKind::LastAndLatest => &given.last_and_latest,
             InputKind::All => &given.all,
+            InputKind::LatestEntries(_) => &given.latest_entries,
+            InputKind::NewEntries(_) => &given.new_entries,
+            InputKind::OpenAndNewlyAnswered => &given.open_and_newly_answered,
         }
     }
 
@@ -1307,9 +1367,9 @@ impl Build<'_> {
         filled(pieces, &places)
     }
 
-    /// The text of a datum given `all` with each of these versions: the first as the text says, and in place of
-    /// `{each_version}` each later one as the first, as what stands before that place says it, and between two of them
-    /// what stands between the first and that place.
+    /// The text of a datum given as some of its versions one after another, as `all`, with each of these versions: the
+    /// first as the text says, and in place of `{each_version}` each later one as the first, as what stands before that
+    /// place says it, and between two of them what stands between the first and that place.
     fn versions(&self, pieces: &[Piece], block: &BlockId, versions: &[Version]) -> Vec<Piece> {
         let each = pieces
             .iter()

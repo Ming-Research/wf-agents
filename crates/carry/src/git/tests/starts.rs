@@ -7,7 +7,7 @@
 //! The listing of the process table ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a thread of its
 //! own while a program of the pace runs, so how many an operation sees depends on how long its programs ran: it is not
 //! counted here. The tests of `crate::process` count it, as that purpose's doc says, and the test
-//! `a_run_of_a_program_starts_the_programs_counted_and_no_more` there counts what the overseer's shell starts by
+//! `a_run_of_a_program_starts_the_programs_counted_and_no_more` there counts what the group stopper's shell starts by
 //! itself, which the entry does not see.
 
 use std::collections::BTreeMap;
@@ -62,7 +62,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::Round(_) => "round",
         Purpose::OutsideCheck(_) => "outside check",
         Purpose::Declared => "declared",
-        Purpose::Overseer => "overseer",
+        Purpose::GroupStopper => "group stopper",
         Purpose::ProcessTable(_) => "process table",
         Purpose::ProcessLook(_) => "process look",
         Purpose::WorkingDirectory(_) => "working directory",
@@ -190,6 +190,70 @@ async fn the_start_of_a_work_given_again() {
     .await;
     started.expect("the work starts again");
     made(&starts, &[("git read", 7)]);
+}
+
+/// The directory of a new work that follows main, made by `place`: the repository's configuration, read before the
+/// host's read of main's head and again just before the directory is made, since making it runs the filters the
+/// configuration names; the repository's worktrees pruned, as for a work's start, since one whose directory was taken
+/// away is still named and would refuse a new one there; and the worktree made, on no branch. A worktree's files, its
+/// index and its entry in the repository are git's to write, so git makes it. A work's start makes the same starts but
+/// the read of whether its branch is made already, as a work that follows main has no branch.
+#[tokio::test]
+async fn the_place_of_a_new_work_that_follows_main() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let (placed, starts) = counted(
+        &repo,
+        crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(())),
+    )
+    .await;
+    placed.expect("the directory is made");
+    made(&starts, &[("git read", 2), ("git change", 2)]);
+}
+
+/// The `place` of a work that follows main given again after a stop, its directory made: the configuration, read in
+/// the repository and in the directory, before the host's read and again; then one read of the commit the directory
+/// holds and of whether it is on a branch, which only git can say of a worktree, and nothing made.
+#[tokio::test]
+async fn the_place_of_a_work_that_follows_main_given_again() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let host = Fake::new(&main);
+    crate::acts::make_place(&repo.project, &host, &place, &Held::new(()))
+        .await
+        .expect("the directory is made");
+    let (placed, starts) = counted(
+        &repo,
+        crate::acts::make_place(&repo.project, &host, &place, &Held::new(())),
+    )
+    .await;
+    placed.expect("the directory is taken");
+    made(&starts, &[("git read", 5)]);
+}
+
+/// The directory of a work that follows main moved to main's new head before a run of a cell on a line that follows
+/// main: the configuration, read in the repository and in the directory, since a checkout runs the filters it names,
+/// and the checkout, on no branch, which only git can make of a worktree's files and index. Main's head is read from
+/// the work's records and where the directory stands from what the engine kept beside it, so neither starts git; and
+/// where the directory stands at main's head already, nothing is started. The round's first read of the design tree at
+/// the new head follows, one start, as after main is taken into a branch.
+#[tokio::test]
+async fn the_move_of_a_directory_that_follows_main() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(()))
+        .await
+        .expect("the directory is made");
+    let (stays, starts) = counted(&repo, crate::follows::moved(&repo.project, &place, &main)).await;
+    assert_eq!(stays, Ok(false), "main has not moved");
+    made(&starts, &[]);
+    let moved_to = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let (moved, starts) = counted(&repo, crate::follows::moved(&repo.project, &place, &moved_to)).await;
+    assert_eq!(moved, Ok(true), "main has moved");
+    made(&starts, &[("git read", 2), ("git change", 1)]);
 }
 
 /// The check of a work whose branch merges into a main that moved, the work's change holding a protected file, which
@@ -411,7 +475,12 @@ async fn a_call_of_run_tests_on_the_local_host() {
     said.expect("the tests are run").expect("they are not stopped");
     made(
         &starts,
-        &[("git read", 9), ("git change", 2), ("declared", 1), ("overseer", 1)],
+        &[
+            ("git read", 9),
+            ("git change", 2),
+            ("declared", 1),
+            ("group stopper", 1),
+        ],
     );
 }
 
@@ -439,7 +508,12 @@ async fn the_verdict_of_the_local_host() {
     verdict.expect("the check runs").expect("it is not stopped");
     made(
         &starts,
-        &[("git read", 3), ("git change", 2), ("declared", 1), ("overseer", 1)],
+        &[
+            ("git read", 3),
+            ("git change", 2),
+            ("declared", 1),
+            ("group stopper", 1),
+        ],
     );
 }
 
@@ -689,7 +763,7 @@ fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
     let before = under(root).len();
     record(Purpose::ProcessTable("ps"), None, &[]);
     record(Purpose::Declared, None, &[]);
-    record(Purpose::Overseer, None, &[]);
+    record(Purpose::GroupStopper, None, &[]);
     record(Purpose::ProcessLook("ps"), None, &[]);
     record(Purpose::GitHub("gh"), None, &["api"]);
     let (repo, elsewhere) = (root.join("repo"), Path::new("/elsewhere"));
@@ -700,7 +774,7 @@ fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
         &starts,
         &[
             ("declared", 1),
-            ("overseer", 1),
+            ("group stopper", 1),
             ("process look", 1),
             ("github", 1),
             ("git read", 1),

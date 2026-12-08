@@ -192,7 +192,7 @@ async fn a_check_that_comes_back_after_another_account_was_taken_is_kept_under_i
         account(&mut trial, name, AccountAct::Added);
     }
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial.step().await.unwrap();
@@ -222,7 +222,7 @@ async fn a_round_that_meets_the_usage_limit_says_the_accounts_changed() {
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     while trial.owners_call(work).is_none() {
         assert!(trial.step().await.is_some(), "the plan calls the owner");
     }
@@ -252,7 +252,7 @@ async fn a_check_that_finds_the_account_well_ends_its_limit_for_the_pages() {
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     while trial.owners_call(work).is_none() {
         assert!(trial.step().await.is_some(), "the plan calls the owner");
     }

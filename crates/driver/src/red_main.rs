@@ -99,6 +99,23 @@ pub struct Red {
     pub nightly: Vec<Failure>,
 }
 
+/// A test, by its unit and its name, or a check the project's fast workflow runs by name, by its name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Failing {
+    Test { unit: String, name: String },
+    Check { name: String },
+}
+
+/// Where a test or a check that is red on main came to fail, as its readings on main say: the head of the latest
+/// reading of it that passed before the failures that make it red, none where no reading of it passed before them, and
+/// the head of the first of those failures. The merges main took between the two brought the failure in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Came {
+    pub failing: Failing,
+    pub passed: Option<String>,
+    pub failed: String,
+}
+
 /// A work of a project, as far as whether main is red is read from it.
 pub struct Member<'a> {
     pub number: WorkNumber,
@@ -382,7 +399,7 @@ fn latest_main<'a>(member: &Member<'a>) -> Option<&'a str> {
     let (_, text) = (member.work.contents)
         .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)))
         .next_back()?;
-    Some(text.as_str())
+    Some(&text[..])
 }
 
 /// When the red that goes on now began, from the spans of time in which a test failed, each from its first failure to
@@ -443,21 +460,26 @@ fn told_heads<'a>(members: &[Member<'a>]) -> BTreeSet<&'a str> {
         .collect()
 }
 
-/// Where main is red in the project, if it is: of its works, with how each waits given by `waiting`. Where no work of
-/// it has not ended, nothing tells what the head of main is: no test or check is red then, and one that last failed is
-/// not known to be red or green.
-pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNumber) -> bool) -> Option<Red> {
-    let going: Vec<&Member<'_>> = members.iter().filter(|m| !m.ended && m.main.is_some()).collect();
-    // The works of a project are mostly told one head, so the readings are matched against the distinct words.
-    let heads = told_heads(members);
-    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let mut seen_tests: BTreeMap<(&str, &str), Vec<Seen>> = BTreeMap::new();
-    let mut seen_checks: BTreeMap<&str, Vec<Seen>> = BTreeMap::new();
-    let mut readings: Vec<(WorkNumber, Vec<Said<'_>>)> = members
+/// The commit a version of the block of main names: the first run of 40 or 64 hexadecimal digits in its words, which
+/// the engine fills with the whole name of the head it read; none where the words hold none.
+fn commit_in(words: &str) -> Option<&str> {
+    (words.split(|c: char| !c.is_ascii_hexdigit())).find(|run| run.len() == 40 || run.len() == 64)
+}
+
+/// Each test, by its unit and its name, and each named check, by its name, with what each reading of it said.
+type SeenOnMain<'a> = (BTreeMap<(&'a str, &'a str), Vec<Seen>>, BTreeMap<&'a str, Vec<Seen>>);
+
+/// Each test and each named check the readings on main of a project say anything of, with what each reading of it
+/// said, in no order: the runs of the checks on the heads of main, and the passes of the merges that matter
+/// ([`carried`]). `current` says whether a commit is a head of main the works not ended were told last.
+fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool) -> SeenOnMain<'a> {
+    let mut seen_tests: BTreeMap<(&'a str, &'a str), Vec<Seen>> = BTreeMap::new();
+    let mut seen_checks: BTreeMap<&'a str, Vec<Seen>> = BTreeMap::new();
+    let mut readings: Vec<(WorkNumber, Vec<Said<'a>>)> = members
         .iter()
         .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
         .collect();
-    let given = carried(members, &readings, &current);
+    let given = carried(members, &readings, current);
     readings.extend(given.into_iter().map(|(work, said)| (work, vec![said])));
     for (work, readings) in &readings {
         for said in readings {
@@ -478,6 +500,18 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
             }
         }
     }
+    (seen_tests, seen_checks)
+}
+
+/// Where main is red in the project, if it is: of its works, with how each waits given by `waiting`. Where no work of
+/// it has not ended, nothing tells what the head of main is: no test or check is red then, and one that last failed is
+/// not known to be red or green.
+pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNumber) -> bool) -> Option<Red> {
+    let going: Vec<&Member<'_>> = members.iter().filter(|m| !m.ended && m.main.is_some()).collect();
+    // The works of a project are mostly told one head, so the readings are matched against the distinct words.
+    let heads = told_heads(members);
+    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
+    let (seen_tests, seen_checks) = seen_on_main(members, &current);
     let mut tests = Vec::new();
     let mut checks = Vec::new();
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
@@ -563,6 +597,55 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
     known.into_values().collect()
 }
 
+/// Where each test and each named check that is red on main of the project came to fail ([`Came`]), the tests in the
+/// order of their units and names, then the checks in the order of their names; read from the same readings as
+/// [`of_project`], so that what is red here is what is red there.
+pub fn came_of_project(members: &[Member<'_>]) -> Vec<Came> {
+    let heads = told_heads(members);
+    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
+    let (seen_tests, seen_checks) = seen_on_main(members, &current);
+    let mut came = Vec::new();
+    for ((unit, name), list) in seen_tests {
+        if let Some((passed, failed)) = came_in(list) {
+            let failing = Failing::Test {
+                unit: unit.to_string(),
+                name: name.to_string(),
+            };
+            came.push(Came {
+                failing,
+                passed,
+                failed,
+            });
+        }
+    }
+    for (name, list) in seen_checks {
+        if let Some((passed, failed)) = came_in(list) {
+            let failing = Failing::Check { name: name.to_string() };
+            came.push(Came {
+                failing,
+                passed,
+                failed,
+            });
+        }
+    }
+    came
+}
+
+/// Of the readings of one test or one check, where it is red as [`judged`] reads them: the head of the latest reading
+/// that passed before the run of failures that makes it red, none where none did, and the head of the first of those
+/// failures. None where it is not red: no reading is on the head main has, or the latest there passed.
+fn came_in(mut list: Vec<Seen>) -> Option<(Option<String>, String)> {
+    list.sort_by_key(|s| (s.time, s.work, s.place));
+    let at = list.iter().rposition(|s| s.current)?;
+    if list[at].passed {
+        return None;
+    }
+    // default: where no reading before the latest on the head passed, the run of failures begins at the first reading.
+    let first = list[..at].iter().rposition(|s| s.passed).map_or(0, |pass| pass + 1);
+    let passed = first.checked_sub(1).map(|pass| list[pass].head.clone());
+    Some((passed, list[first].head.clone()))
+}
+
 impl Driver {
     /// Each project whose main is red, in the order of the projects' names.
     pub fn red_main(&self) -> Vec<Red> {
@@ -597,9 +680,46 @@ impl Driver {
         let Some(project) = self.project_of(work) else {
             return Vec::new();
         };
+        self.known_of(project)
+    }
+
+    /// What the readings on the heads of main of the project say of each test and each named check
+    /// ([`known_of_project`]).
+    pub fn known_of(&self, project: &str) -> Vec<Known> {
         (self.members(Some(project)).into_values())
             .flat_map(|members| known_of_project(&members))
             .collect()
+    }
+
+    /// Where each test and each named check that is red on the main of the project came to fail
+    /// ([`came_of_project`]).
+    pub fn red_came(&self, project: &str) -> Vec<Came> {
+        (self.members(Some(project)).into_values())
+            .flat_map(|members| came_of_project(&members))
+            .collect()
+    }
+
+    /// The heads of main of the project that its works not ended were told last, each the whole name of its commit, in
+    /// order: mostly one, as the engine tells them all each head it reads. None where no work of it that has not ended
+    /// has a block of main, as then nothing tells what the head is.
+    pub fn main_heads(&self, project: &str) -> Vec<String> {
+        let members = self.members(Some(project));
+        let mut heads: Vec<String> = (members.values())
+            .flat_map(|members| told_heads(members))
+            .filter_map(commit_in)
+            .map(str::to_string)
+            .collect();
+        heads.sort();
+        heads.dedup();
+        heads
+    }
+
+    /// Where main of the project is red on a test or a named check of its checks, as the readings on its head say
+    /// ([`of_project`]): what the architect of the project watches ([`crate::watched`]). Neither the works that wait
+    /// for main nor the nightly workflows are read: the nightly workflows are watched apart.
+    pub(crate) fn red_of_checks(&self, project: &str) -> Option<Red> {
+        let members = self.members(Some(project));
+        (members.get(project)).and_then(|members| of_project(project, members, |_| false))
     }
 
     /// The project the work's item belongs to.
@@ -756,7 +876,7 @@ mod tests {
 
     fn says(work: &mut Work, at: u64, text: &str) {
         work.contents
-            .insert((BlockId(MAIN_BLOCK.to_string()), Seq(at)), text.to_string());
+            .insert((BlockId(MAIN_BLOCK.to_string()), Seq(at)), text.into());
     }
 
     fn red_of(members: &[Member<'_>]) -> Option<Red> {
@@ -1005,7 +1125,8 @@ mod tests {
                 from: Seq(1),
                 at: Time(100),
                 launch: None,
-            }],
+            }]
+            .into(),
             ..Work::default()
         };
         says(&mut work, 1, "main at A");
@@ -1428,5 +1549,81 @@ mod tests {
                 checks: BTreeMap::new(),
             }]
         );
+    }
+
+    // A test red on main came to fail between the head of its latest reading that passed and the head of the first of
+    // the failures after it, however many failures follow on later heads; a test that passed on the head main has came
+    // to fail nowhere. Fails where the range is one head, or ends at the latest failure and not the first.
+    #[test]
+    fn a_red_came_in_between_the_head_it_last_passed_on_and_the_head_it_first_failed_on() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(40);
+        says(&mut work, 1, "main at A");
+        check(
+            &mut work,
+            5,
+            "1",
+            "C",
+            "A",
+            &[("t", true), ("u", false)],
+            &[("t", true), ("u", false)],
+        );
+        says(&mut work, 10, "main at B");
+        check(
+            &mut work,
+            12,
+            "2",
+            "D",
+            "B",
+            &[("t", false)],
+            &[("t", false), ("u", true)],
+        );
+        says(&mut work, 20, "main at E");
+        check(
+            &mut work,
+            22,
+            "3",
+            "F",
+            "E",
+            &[("t", false)],
+            &[("t", false), ("u", true)],
+        );
+        let members = [member(1, &work, &block, false)];
+        assert_eq!(red_of(&members).map(|red| red.tests.len()), Some(1), "only `t` is red");
+        assert_eq!(
+            came_of_project(&members),
+            [Came {
+                failing: Failing::Test {
+                    unit: "unit".to_string(),
+                    name: "t".to_string(),
+                },
+                passed: Some("A".to_string()),
+                failed: "B".to_string(),
+            }]
+        );
+    }
+
+    // A test that failed in every reading of it came to fail after no head that is known: none is said to have passed.
+    // Fails where a red with no reading that passed is given a head it passed on.
+    #[test]
+    fn a_red_with_no_reading_that_passed_came_in_after_no_known_head() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(30);
+        says(&mut work, 1, "main at A");
+        check(&mut work, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        says(&mut work, 10, "main at B");
+        check(&mut work, 12, "2", "D", "B", &[("t", false)], &[("t", false)]);
+        let came = came_of_project(&[member(1, &work, &block, false)]);
+        assert_eq!(came.len(), 1, "{came:?}");
+        assert_eq!((came[0].passed.as_deref(), came[0].failed.as_str()), (None, "A"));
+    }
+
+    // The head of main a version of the block of main names is the whole name of a commit in its words, and none where
+    // they hold none. Fails where a word of hexadecimal letters shorter than a commit's name is taken for one.
+    #[test]
+    fn the_head_of_main_is_the_whole_name_of_a_commit_in_the_words_of_its_block() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(commit_in(&format!("The main branch main is at {head}.")), Some(head));
+        assert_eq!(commit_in("The main branch dead is at beef."), None);
     }
 }

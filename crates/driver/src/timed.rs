@@ -1162,7 +1162,7 @@ pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Ve
         .map(|(i, (call, input))| {
             // default: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may
             // be empty, which is a result; the missing words of the report are refused by `texts.must`.
-            let result = work.results.get(&call).map(String::as_str).unwrap_or_default();
+            let result = work.results.get(&call).map(|r| &**r).unwrap_or_default();
             let result = match tool {
                 None => result.trim_end().to_string(),
                 Some(tool) => {
@@ -1949,11 +1949,11 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            work.records.done.push(Done {
+            work.records.push_done(Done {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 1),
             });
-            work.results.insert(HaltId(call), result.to_string());
+            work.results.insert(HaltId(call), result.into());
         }
         let texts = Texts(vec![
             ("call".to_string(), "#{n} {request}: {result}".to_string()),
@@ -1991,11 +1991,11 @@ mod tests {
         work.halts.insert(HaltId(8), tool(FORK, "a fork asked"));
         work.halts.insert(HaltId(9), tool(RUN_TESTS, "tests asked after it"));
         for (n, (call, result)) in [(9, "tests said"), (8, "the fork said\n")].into_iter().enumerate() {
-            work.records.done.push(Done {
+            work.records.push_done(Done {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 10),
             });
-            work.results.insert(HaltId(call), result.to_string());
+            work.results.insert(HaltId(call), result.into());
         }
         assert_eq!(
             runs(&work, FORK, &texts, None),
@@ -2040,7 +2040,8 @@ mod tests {
                 reading(Source::Fast, &[("a", 30)]),
                 reading(Source::Full, &[("a", 1_000), ("full_only", 5)]),
                 two_units,
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let medians = fast_medians(std::iter::once(&work));
@@ -2073,7 +2074,8 @@ mod tests {
                 read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/1", 1, 100),
                 read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/2", 2, 100),
                 read_as(reading(Source::Fast, &[("a", 30)]), "run/1/round/3", 3, 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         assert_eq!(
@@ -2092,7 +2094,8 @@ mod tests {
                 read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/1", 1, 100),
                 read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/2", 2, 100),
                 read_as(reading(Source::Full, &[("fresh", 700)]), "run/1/round/3", 3, 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let Facts::Read { new, .. } = facts(&work, &history, 3) else {
@@ -2120,7 +2123,8 @@ mod tests {
                 stepped_as("run/1/round/1", 100),
                 stepped_as("run/1/round/2", 100),
                 stepped_as("run/1/round/3", 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let on_main = stepped(("c000", 1, None), &[("compiling", "carry", 1_000)]);
@@ -2403,7 +2407,8 @@ mod tests {
                 run("call/1", &[("t", true, 10), ("stopped", false, 4)]),
                 run("call/2", &[("t", false, 1), ("stopped", false, 6)]),
                 run("call/3", &[("t", true, 30), ("stopped", false, 8)]),
-            ],
+            ]
+            .into(),
             short_of_time: vec![work::ShortOfTime {
                 at: Seq(2),
                 call: decide::HaltId(1),
@@ -2413,7 +2418,8 @@ mod tests {
                     how: work::ShortHow::Stopped,
                     millis: Some(4),
                 }],
-            }],
+            }]
+            .into(),
             ..Work::default()
         };
         let medians = fast_medians(std::iter::once(&work));

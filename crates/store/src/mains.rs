@@ -1,27 +1,36 @@
 //! The main dependency of each item: of the dependencies on an item, the one whose item the owner's page draws it
-//! whole under, a shadow of it standing under the item of each other (decision `an-item-stands-in-one-place`). An item
-//! that some item depends on has exactly one, at all times, and an item nothing depends on has none. The store keeps
-//! that itself, in every write that can change what depends on what or which items are cancelled, so that no caller
-//! can break it. No change takes the mark off a dependency; it only moves to another:
+//! whole under, a shadow of it standing under the item of each other (decisions `an-item-stands-in-one-place` and
+//! `which-dependent-is-main`). An item that some item depends on has exactly one, at all times, and an item nothing
+//! depends on has none. The store keeps that itself, in every write that can change what depends on what or which
+//! items are cancelled, so that no caller can break it. No change takes the mark off a dependency; it only moves to
+//! another.
+//!
+//! The dependencies on an item are put in an order by two rules, which come in one order or the other by whether the
+//! item is cancelled. Of an item not cancelled, one of an item not cancelled comes before one of a cancelled item, and
+//! then one of an item of the item's own project before one of another, as the page draws each project's tree apart.
+//! Of a cancelled item, one of an item of its own project comes first, and then one of an item not cancelled. A
+//! cancelled item may so stand under a cancelled item of its own project, and an item not cancelled never stands
+//! under a cancelled one while an item not cancelled depends on it.
 //!
 //! - The first dependency on an item is its main one.
 //! - A dependency chosen as the main one ([`ItemChange::Main`](crate::ItemChange::Main)) takes the place of the one
 //!   before it.
-//! - The main one goes when its dependency is taken away, or the item it is of is cancelled, and one of those left is
-//!   chosen. A cancel takes no dependency away: where every item that depends on the item is cancelled, the main one
-//!   stays where it was, and goes as soon as an item not cancelled comes to depend on the item, or one that does is
-//!   reopened.
+//! - The main one goes when its dependency is taken away, or when it fails the first of the two rules and another
+//!   meets it: of an item not cancelled, when the main one is of a cancelled item and an item not cancelled depends on
+//!   the item; of a cancelled item, when the main one is of an item of another project and an item of its own project
+//!   depends on it. One of those left is then chosen. A cancel takes no dependency away, so a cancel or a reopen, of
+//!   the item or of an item that depends on it, moves the main one only by these rules.
 //!
-//! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then one of
-//! an item not cancelled before one of a cancelled item, then one of an item of the item's own project before one of
-//! another, as the page draws each project's tree apart, then the earliest made, then that of the item of the lowest
-//! number ([`settled`]).
+//! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then the
+//! first by the two rules, then the earliest made, then that of the item of the lowest number ([`settled`]).
 //!
 //! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
 //! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. Some
-//! dependent of an item never goes round, as there is no cycle, so the choice always has one to take. A main dependency
-//! that stays is not looked at again, so one that goes round stays until it is changed: the driver refuses an act that
-//! would make one, and the store keeps what it is given.
+//! dependent of an item never goes round, as there is no cycle, so the choice always has one to take; and of the
+//! dependents of the item's own project one never goes round, so a cancelled item that an item of its own project
+//! depends on is always given one of its own project. A main dependency that stays is not looked at again, so one that
+//! goes round stays until it is changed: the driver refuses an act that would make one, and the store keeps what it is
+//! given.
 //!
 //! The store keeps a row each time the main dependency of an item changes (`mains`), so that its rows are only added
 //! to: the latest row of an item names its main dependency, or none once nothing depends on it.
@@ -31,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use work::Time;
 
-use crate::{Fault, Item, ItemNumber, WorkNumber, cached, execute, items};
+use crate::{Fault, Item, ItemNumber, cached, execute, items};
 
 /// The main dependency of each item that some item depends on: by that item, the item whose dependency on it is the
 /// main one.
@@ -137,10 +146,10 @@ pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
 
 /// The main dependencies as a write leaves them. `kept` holds them as they stood before the write, with each one the
 /// write chose set over them in turn; `items`, and `cancelled`, the items whose works are cancelled, are as the write
-/// leaves them. A main dependency stays while it is there, and while its item is not cancelled or every item that
-/// depends on the same item is; otherwise one is chosen, as the module says. A caller that would know what a write
-/// will leave before it is made, such as the driver holding an act to how many children it leaves an item with, gives
-/// it the items, the cancels and the main dependencies chosen as the write would leave them.
+/// leaves them. A main dependency stays while it is there, and while it meets the first of the two rules of the order
+/// the module says or no dependency on the same item does; otherwise one is chosen, as the module says. A caller that
+/// would know what a write will leave before it is made, such as the driver holding an act to how many children it
+/// leaves an item with, gives it the items, the cancels and the main dependencies chosen as the write would leave them.
 pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -> Mains {
     let project: BTreeMap<ItemNumber, Option<&str>> = (items.iter())
         .map(|item| (item.number, item.project.as_deref()))
@@ -156,18 +165,25 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
     let mut reach = Reach::new(items);
     (on.into_iter())
         .filter_map(|(of, by)| {
-            let every_one_cancelled = by.iter().all(|(dependent, _)| is_cancelled(dependent));
+            // Where the dependency of `dependent` on `of` stands by the two rules, each false where it is met: of a
+            // cancelled item, being of an item of another project, then of a cancelled item; of any other, the two
+            // the other way round.
+            let order = |dependent: &ItemNumber| {
+                let other_project = project.get(dependent) != project.get(&of);
+                match is_cancelled(&of) {
+                    true => (other_project, is_cancelled(dependent)),
+                    false => (is_cancelled(dependent), other_project),
+                }
+            };
+            let none_meets_the_first = by.iter().all(|(dependent, _)| order(dependent).0);
             let stays = (kept.get(&of)).filter(|main| {
-                by.iter().any(|(dependent, _)| dependent == *main) && (every_one_cancelled || !is_cancelled(main))
+                by.iter().any(|(dependent, _)| dependent == *main) && (none_meets_the_first || !order(main).0)
             });
             let chosen = || {
                 let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
                 (by.iter())
                     .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
-                    .min_by_key(|(dependent, made)| {
-                        let other_project = project.get(dependent) != project.get(&of);
-                        (is_cancelled(dependent), other_project, *made, *dependent)
-                    })
+                    .min_by_key(|(dependent, made)| (order(dependent), *made, *dependent))
                     .map(|(dependent, _)| *dependent)
             };
             Some((of, stays.copied().or_else(chosen)?))
@@ -231,16 +247,6 @@ fn settle_over(
         keep(db, *of, None, at)?;
     }
     Ok(())
-}
-
-/// How many cancels and how many reopens the store keeps of the work: a save that adds to either may change which
-/// dependency is the main one.
-pub(crate) fn ends(db: &Connection, work: WorkNumber) -> Result<(u64, u64), Fault> {
-    Ok(cached(
-        db,
-        "SELECT (SELECT count(*) FROM cancelled WHERE work = ?1), (SELECT count(*) FROM reopened WHERE work = ?1)",
-    )?
-    .query_row([work.0], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
 /// Marks the main dependency of each item some item depends on, as the store first keeps them: each chosen as the

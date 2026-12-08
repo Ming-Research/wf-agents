@@ -59,7 +59,7 @@ fn work(limit: u32) -> World {
 /// A person writes nothing into the block.
 fn person_writes_nothing(w: &mut World, block: &str) {
     let at = w.tick();
-    w.records.written.push(Written {
+    w.records.push_written(Written {
         block: block.into(),
         by: Outsider::Person,
         matters: true,

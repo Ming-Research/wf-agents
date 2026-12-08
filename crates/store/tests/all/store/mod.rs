@@ -3,6 +3,7 @@
 //! subject, so that a new test goes into the module of what it tests.
 
 mod actors;
+mod asked_at_finish;
 mod bridge_and_refusals;
 mod cache_written;
 mod changes;
@@ -22,9 +23,13 @@ mod nightly;
 mod observations;
 mod only_added;
 mod opening;
+mod overseer_messages;
+mod parts;
 mod remarks;
+mod results_kept;
 mod round_trip;
 mod samples;
+mod scopes;
 mod talk_edges;
 mod talks;
 mod versions;
@@ -75,7 +80,7 @@ fn judged() -> Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         (
             "blocks/write_questions.toml",
-            "from = \"answer\"\n[writes]\n\
+            "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
              text = \"{question}, {version}: {option}, {does}.\"\n\
              asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
              asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
@@ -85,7 +90,8 @@ fn judged() -> Compiled {
         ),
         (
             "blocks/write_words.toml",
-            "from = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "from = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
+             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
         ),
     ];
     let write = r#"
@@ -402,18 +408,25 @@ impl Driver {
             who: Who::Owner,
             question: "which way?".to_string(),
         };
-        let called = self.work.records.halted.last_mut().expect("a call");
-        called.on = Some(Who::Owner);
-        let (call, run) = (called.halt, called.run);
+        let (call, run) = self.work.records.change_in_place(|r| {
+            let called = r.halted.last_mut().expect("a call");
+            called.on = Some(Who::Owner);
+            (called.halt, called.run)
+        });
+        // The call and what came back of the round, neither saved yet, are taken out and put in again as recorded: a key
+        // is inserted once.
+        self.work.halts.remove(&call);
         self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
-        for ((of, _), back) in &mut self.work.back {
-            if *of == run
-                && let engine::Back::Returned { asks, .. } = back
-                && let Some(last) = asks.last_mut()
-            {
-                *last = question.clone();
-            }
+        let round = *(self.work.back.keys())
+            .rfind(|(of, _)| *of == run)
+            .expect("what came back of the round");
+        let mut back = self.work.back.remove(&round).expect("what came back of the round");
+        if let engine::Back::Returned { asks, .. } = std::sync::Arc::make_mut(&mut back)
+            && let Some(last) = asks.last_mut()
+        {
+            *last = question.clone();
         }
+        self.work.back.insert(round, back);
         self.check_saved();
     }
 
@@ -727,9 +740,11 @@ fn history(d: &mut Driver) {
 /// it once it is migrated. For the tests that make a file before that and read it back.
 fn history_before_reaches(d: &mut Driver) {
     history(d);
-    for clear in &mut d.work.records.clears {
-        clear.reach = decide::Reach::Everything;
-    }
+    d.work.records.change_in_place(|r| {
+        for clear in r.clears.iter_mut() {
+            clear.reach = decide::Reach::Everything;
+        }
+    });
 }
 
 /// The [`history`], and then the work reopened, cancelled again and letting go again: what no store before items were
@@ -819,6 +834,8 @@ fn of_the_new_form() -> Work {
             ("verdict", None),
         ],
     );
+    // The round entered is given the result, in place of the task it was given as it was entered.
+    b.w.given.remove(&(judge, 1));
     b.w.given.insert((judge, 1), Given::Results(vec![call]));
     b.filled(judge, 1, vec![Fill::Results(vec![call])]);
     b.anew("other");
@@ -887,9 +904,9 @@ impl Building {
         let at = self.w.tick();
         (self.w.contents).insert(
             (block.into(), at),
-            format!("the {block}, as the owner wrote it at {}", at.0),
+            format!("the {block}, as the owner wrote it at {}", at.0).into(),
         );
-        self.w.records.written.push(Written {
+        self.w.records.push_written(Written {
             block: block.into(),
             by: Outsider::Person,
             matters: true,
@@ -905,7 +922,7 @@ impl Building {
     fn enters(&mut self, cell: &str, basis: &[(&str, Option<Seq>)]) -> RunId {
         let run = RunId(self.w.name());
         let at = self.w.tick();
-        self.w.records.started.push(Started {
+        self.w.records.push_started(Started {
             run,
             cell: cell.into(),
             at,
@@ -913,7 +930,7 @@ impl Building {
             basis: basis.iter().map(|(b, v)| ((*b).into(), *v)).collect(),
         });
         let at = self.w.tick();
-        self.w.records.rounds.push(Round { run, at });
+        self.w.records.push_rounds(Round { run, at });
         self.w.given.insert((run, 1), Given::Task);
         run
     }
@@ -967,7 +984,7 @@ impl Building {
     /// The round of the run is told to hand in what it has, for this version of the block.
     fn hurries(&mut self, run: RunId, block: &str, version: Seq) {
         let at = self.w.tick();
-        self.w.records.hurried.push(Hurried {
+        self.w.records.push_hurried(Hurried {
             run,
             block: block.into(),
             version,
@@ -977,7 +994,7 @@ impl Building {
 
     fn put_in(&mut self, run: RunId, block: &str, version: Seq) {
         let at = self.w.tick();
-        self.w.records.put_in.push(PutIn {
+        self.w.records.push_put_in(PutIn {
             run,
             block: block.into(),
             version,
@@ -987,9 +1004,10 @@ impl Building {
 
     fn returns(&mut self, run: RunId) {
         let at = self.w.tick();
-        self.w.records.returned.push(Returned {
+        self.w.records.push_returned(Returned {
             run,
             at,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }
@@ -997,11 +1015,13 @@ impl Building {
     /// The round of the run ends, the history having given the line of calls of its cell.
     fn returns_with_line(&mut self, run: RunId, allowed: u32, samples: u32, whole_flow: bool) {
         self.returns(run);
-        let latest = self.w.records.returned.last_mut().expect("a round ended");
-        latest.calls_line = Some(decide::CallsLine {
-            allowed,
-            samples,
-            whole_flow,
+        self.w.records.change_in_place(|r| {
+            let latest = r.returned.last_mut().expect("a round ended");
+            latest.calls_line = Some(decide::CallsLine {
+                allowed,
+                samples,
+                whole_flow,
+            });
         });
     }
 
@@ -1010,9 +1030,9 @@ impl Building {
     fn finishes(&mut self, run: RunId, writes: &[(&str, bool, Option<&str>)], dealt_with: &[&str]) -> Seq {
         let at = self.w.tick();
         for (block, _, _) in writes {
-            (self.w.contents).insert(((*block).into(), at), format!("the {block}, of run {}", run.0));
+            (self.w.contents).insert(((*block).into(), at), format!("the {block}, of run {}", run.0).into());
         }
-        self.w.records.finished.push(Finished {
+        self.w.records.push_finished(Finished {
             run,
             at,
             writes: (writes.iter())
@@ -1033,7 +1053,7 @@ impl Building {
     fn asks(&mut self, run: RunId, tool: &str) -> HaltId {
         let call = HaltId(self.w.name());
         let at = self.w.tick();
-        self.w.records.halted.push(Halted {
+        self.w.records.push_halted(Halted {
             halt: call,
             run,
             on: None,
@@ -1052,7 +1072,9 @@ impl Building {
     /// The call has its result, whole.
     fn answered(&mut self, call: HaltId, tool: &str) {
         let at = self.w.tick();
-        self.w.records.done.push(Done { halt: call, at });
-        self.w.results.insert(call, format!("the whole result of {tool}"));
+        self.w.records.push_done(Done { halt: call, at });
+        self.w
+            .results
+            .insert(call, format!("the whole result of {tool}").into());
     }
 }

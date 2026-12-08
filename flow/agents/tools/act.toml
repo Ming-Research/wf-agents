@@ -1,0 +1,191 @@
+# Changes the items of the asking work's project, run by the engine: one request is one batch of acts, which the engine
+# makes all of them or none, before the other tools the same return asks for, so that their reads see what it made. The
+# asking work is the project's architect, the work of the project's root: an act reaches only the project's own items,
+# and on the root only says something in its talk and changes which items the root depends on. Beside the items, an act
+# tells another project's architect something, or asks the overseer, the session outside the engine that does what no
+# act can; adds an observation, takes an observation into an item or deletes it; or closes a pull request of the
+# project's repository. Each act is kept with the architect of the project, the run and the call, and the batch's reason
+# is kept as the reason of each act that keeps one. The batch and its result are kept under the call that asked for it,
+# with what it made, so that a call given again after a stop is given the same result and nothing is done twice; so its
+# results are kept. A batch that closes pull requests is answered once the host has said what came of each close, the
+# host being asked after the batch is kept.
+words = '''
+`act`: changes your project's items, as one batch for one reason, made all of it or none, before your return's other
+  tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
+  is an object that names one act:
+  - `{"add": "title", "as": "a", "level": "2", "flow": "engineer", "under": ["#721"], "write": {"background": "..."},
+    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "until": "...", "waits_for": [...]}`: adds the item,
+    paused; `until` says what its pause waits for.
+  - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
+    `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
+    `merged_outside` (the pull request that merged it).
+  - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
+    `{"follow": "#n"}`.
+  - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
+    "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
+  - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
+  - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
+    `"tell": "overseer"`, your words to the overseer.
+  - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
+    fault of the flow or the engine.
+  - `{"observations": ["O12"], "take_into": "#n"}` or `{"observations": ["O12"], "delete": true}`: of observations no
+    item has taken in.
+  - `{"close_pull": 12, "comment": "..."}`: closes the pull request, saying `comment` on it, or else the batch's `why`.
+  The result gives the number each `as` got, and what the host did of each `close_pull`; or every refusal, nothing
+  being done. One batch a return.'''
+
+# What the result says, each text filled where it is said. `{item}` is an item written as items are (#721), or, in a
+# batch refused, an item an add would have made, as `new_labelled` (`{label}` the add's `as`) or `new_unlabelled`
+# (`{n}` the act that adds it, counted from one) says it.
+#
+# Of a batch made: `made`; `label` for each `as`, `{item}` the number its add got; `crowded` for each item it left
+# with more open children than the warning, `{children}` how many and `{limit}` the warning. Then, of a batch that
+# closes pull requests, once the host said what came of each, one line each, `{pull}` its number: `pull_closed`,
+# `pull_merged`, `pull_none` (the host has none of that number), `no_pulls` (the host keeps no pull requests),
+# `pull_failed` (`{why}` what the host said), or `pull_unknown` where the host said nothing of it. `comment` is what is
+# said on a pull request as it is closed, `{comment}` the act's `comment`, or else the batch's `why`.
+# Of a batch refused: `refused` first, then each refusal: `at` of an act, `{n}` the act counted from one, `{act}` its
+# name and `{why}` why; `whole` of what the whole batch leaves. `unreadable` where the request is no batch, `{error}`
+# what the reading said; `second` where the return asked for a batch before it, which only a call kept before a return
+# held at most one request of `act` can be.
+# Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
+# not take), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
+# names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
+# levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
+# Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
+# `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request), `not_split` (`{question}`),
+# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `long_tell`
+# (`{bytes}` the bytes of its words, `{most}` the most one takes),
+# `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
+# number, `{item}` the item that took it in), `cancelled`; of what an earlier act names: `pull_twice` (`{pull}`),
+# `observation_twice` (`{observation}`).
+# Of what the whole batch leaves: `too_many` (`{item}`, `{children}`, `{limit}` the most), `detour` (`{of}` would stand
+# under `{main}`, which reaches it through `{through}`), `not_main` (`{asked}`'s dependency on `{of}` would not be the
+# main one, `{instead}` as `main_instead` or `main_none` says), `drawn_under` (`{item}`, of another project, would stand
+# under `{under}`) and `orphaned`. Any other refusal is said as the engine says it everywhere.
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. One batch makes every act of a return, so a return holds one.
+requests = 1
+# The most bytes of the words of one `tell`: another project's architect is given twenty such entries in a round at
+# most, so 80 KB, less than one request of `look` gives.
+tell_bytes = 4096
+
+[texts]
+unreadable = "Nothing was done: the request is not `{\"why\": \"...\", \"acts\": [...]}`: {error}."
+second = "Nothing was done: one return holds one batch of `act`, and this is a second. Put every act in one batch."
+made = "Every act was made."
+label = "`{label}` is {item}."
+crowded = "{item} has {children} open children now, more than {limit} (`items.children_warn`): group some of them under a deliver item."
+refused = "Nothing was done, as the batch was refused:"
+at = "- act {n}, `{act}`: {why}."
+whole = "- what the batch leaves: {why}."
+new_labelled = "`{label}`"
+new_unlabelled = "the item act {n} adds"
+no_act = "it names no act"
+two_acts = "it names more than one act: {acts}"
+not_taken = "`{act}` takes no {keys}"
+missing = "`{act}` needs `{key}`"
+not_a_value = "`{key}` holds {value}, which it does not take"
+no_item = "\"{name}\" names no item: write an item as \"#721\", or as the `as` of an earlier `add`"
+bad_label = "\"{label}\" cannot be an `as`: it is empty, holds a space, begins with # or is only digits"
+label_twice = "an earlier `add` gave the `as` \"{label}\" already"
+level = "the level: {why}"
+title = "the title: {why}"
+continues = "`continues` names either a `branch` or a `pull`, or is `{}`"
+not_a_root = "your work is no project's root, so it reaches no item"
+other_project = "{item} is of another project, or of none: you reach only your project's items"
+on_root = "{item} is your root: on it you only `talk` and change which items it depends on"
+root_flow = "no item is added on the flow {flow}, whose items stand at a root"
+main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
+held_by_engine = "the engine paused {item}, which the owner alone lets on: tell the owner in its talk"
+drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
+not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"
+not_split = "`{question}` is not a question in which a cell asks how its work is split, the only kind you answer"
+no_such_add = "it names {item}, of an add after it"
+add_refused = "it names {item}, whose add was refused"
+too_many = "{item} would have {children} open children, more than {limit} (`items.children_max`): group some of them under a deliver item first"
+detour = "{of} would stand under {main} by its main dependency, but {main} reaches {of} through {through}, which depends on {of} too: make {through} the `main` of {of}"
+not_main = "the dependency of {asked} on {of} would not be its main one: {instead}"
+main_instead = "it would be that of {item}"
+main_none = "no item would depend on it"
+orphaned = "{item} would stand at a root, with no item of your project that has not ended depending on it: put it under one in the same batch"
+no_observation = "\"{name}\" names no observation: write one as \"O12\""
+take_or_delete = "`observations` takes either `take_into` or `\"delete\": true`"
+own_project = "you are this project's architect: `tell` is for another project's architect or the overseer"
+no_architect = "the project {project} has no architect to tell: none of its works keeps what other architects say"
+long_tell = "its words are {bytes} bytes, more than the {most} one `tell` takes: say what you ask or answer, and name the items that say the rest"
+pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the engine closes it as the work ends"
+other_observation = "O{observation} is no observation of your project, or it is deleted"
+taken_in = "O{observation} is taken in by {item} already"
+cancelled = "{item} is cancelled, and an observation it took in would be lost with it"
+pull_twice = "an earlier act closes PR{pull} already"
+observation_twice = "an earlier act changes O{observation} already"
+comment = "The project's architect closed this pull request: {comment}"
+pull_closed = "PR{pull} is closed."
+pull_merged = "PR{pull} merged, and was not closed."
+pull_none = "Your project's host has no PR{pull}, and nothing was closed."
+no_pulls = "Your project's host keeps no pull requests, so PR{pull} was not closed."
+pull_failed = "PR{pull} was not closed: the host said: {why}"
+pull_unknown = "Whether PR{pull} is closed is not known: the host said nothing of it."
+
+# One request: the batch's reason, `why`, and its acts, each an object that names one act by its key, with the keys that
+# act takes. No key of an act is named `why`: what a pause waits for is its `until`, and what is said on a pull request
+# as it is closed is its `comment`, so that each name has one meaning.
+[request]
+type = "object"
+required = ["why", "acts"]
+additionalProperties = false
+
+[request.properties.why]
+type = "string"
+
+[request.properties.acts]
+type = "array"
+
+[request.properties.acts.items]
+type = "object"
+additionalProperties = false
+
+[request.properties.acts.items.properties]
+add = { type = "string" }
+change = { type = "string" }
+pause = { type = "string" }
+resume = { type = "string" }
+cancel = { type = "string" }
+reopen = { type = "string" }
+follow = { type = "string" }
+remark = { type = "string" }
+answer_split = { type = "string" }
+talk = { type = "string" }
+tell = { type = "string" }
+observe = { type = "string" }
+observations = { type = "array", items = { type = "string" } }
+close_pull = { type = "integer" }
+as = { type = "string" }
+title = { type = "string" }
+level = { type = "string" }
+flow = { type = "string" }
+under = { type = "array", items = { type = "string" } }
+write = { type = "object", additionalProperties = { type = "string" } }
+tags = { type = "array", items = { type = "string" } }
+untags = { type = "array", items = { type = "string" } }
+depends_on = { type = "array", items = { type = "string" } }
+no_longer_depends_on = { type = "array", items = { type = "string" } }
+main = { type = "string" }
+merged_outside = { type = "integer" }
+until = { type = "string" }
+waits_for = { type = "array", items = { type = "string" } }
+question = { type = "string" }
+version = { type = "integer" }
+option = { type = "integer" }
+after = { type = "integer" }
+text = { type = "string" }
+comment = { type = "string" }
+engine = { type = "boolean" }
+take_into = { type = "string" }
+delete = { type = "boolean" }
+
+[request.properties.acts.items.properties.continues]
+type = "object"
+properties = { branch = { type = "string" }, pull = { type = "integer" } }
+additionalProperties = false

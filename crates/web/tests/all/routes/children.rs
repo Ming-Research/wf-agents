@@ -20,14 +20,14 @@ fn item(title: &str, on: Value) -> Value {
     })
 }
 
-/// A root of the tree that is a deliverable and has no home, which items come to depend on and have it for their main
-/// dependency: the first item that depends on it is the one it stands under.
+/// A root of the tree, on the flow whose items stand at one, which has no home, which items come to depend on and have
+/// it for their main dependency: the first item that depends on it is the one it stands under.
 fn leaf(title: &str) -> Value {
     json!({
         "title": title,
         "dependsOn": [],
         "project": "trial",
-        "flow": "deliver",
+        "flow": "home",
         "writes": [],
         "root": true,
         "why": "A root.",
@@ -60,7 +60,7 @@ fn refusal(item: &str, children: usize) -> (StatusCode, Value) {
 async fn an_add_a_change_and_a_cancel_answer_with_their_warnings_and_are_refused_past_the_most() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.children = Some(service::Children { warn: 1, most: 2 });
     let running = running_carried(Box::new(store), dir, carriers);
     let router = &running.router;

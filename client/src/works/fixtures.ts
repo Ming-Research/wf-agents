@@ -12,6 +12,8 @@
 // `?fixtures&projects=12` does, and one, added before items had projects, to none.
 
 import type { Flow } from '../api';
+import { talkOf, talkPageOf } from '../console/talk';
+import { recordPartOf } from './record';
 import { cell, flowOf, named, outlineOf, stateKeyOf, test, tested } from '../testing';
 import type {
   Ask,
@@ -27,16 +29,20 @@ import type {
   Fill,
   Handed,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
   Projects,
+  RecordAsked,
+  RecordPart,
   Round,
   RoundPage,
   Run,
   Spent,
   Step,
   SystemPage,
+  TalkAsked,
   TalkPage,
   ToldPage,
   Unmet,
@@ -239,10 +245,14 @@ class History {
     return v;
   }
 
+  /// A write of the block, a version of it; the owner's is a step of the work's history as well, and the outside's is
+  /// none, as the engine gives a work's history.
   wrote(block: string, by: 'owner' | 'outside', content: string, value: string | null = null, minutes = 5) {
     const at = this.next(minutes);
     const v = this.version(block, { kind: by }, content, value, true);
-    this.steps.push({ kind: 'wrote', at, time: this.time, block, by: { kind: by }, changed: v.meaning === v.number, value, chars: v.chars });
+    if (by === 'owner') {
+      this.steps.push({ kind: 'wrote', at, time: this.time, block, by: { kind: by }, changed: v.meaning === v.number, value, chars: v.chars });
+    }
   }
 
   did(kind: 'paused' | 'resumed' | 'cancelled', minutes = 5) {
@@ -528,12 +538,13 @@ class History {
           ? now.at
           : null;
     const agentAt = FLOW.cells.find((c) => c.id === standing)?.kind === 'agent';
+    const added = this.steps[0]?.time ?? this.time;
     return {
       summary: {
         number,
         item,
         flow: FLOW.name,
-        added: this.steps[0]?.time ?? this.time,
+        added,
         paused: o.paused ?? null,
         now,
         state: stateKeyOf({ now, cells, waits: o.waits ?? [] }),
@@ -541,6 +552,8 @@ class History {
         waits: o.waits ?? [],
         spent: runs.reduce((s, r) => add(s, r.spent), nothing()),
         last: this.steps.length > 0 ? this.time : null,
+        bar: barOf(this.steps, this.time),
+        sentBack: runs.reduce((n, r) => n + r.rounds.filter((x) => x.given.kind === 'sentBack').length, 0),
         level: '2',
         cellLevel: agentAt ? '2' : null,
       },
@@ -548,7 +561,7 @@ class History {
       level: '2',
       // How many projects there are is the build's to say (`build`), which gives the work its project.
       project: null,
-      history: { first: { title, level: '2', dependsOn: [] }, changes: [] },
+      record: recordPartOf({ added, history: firstOf(title) }, this.steps).entries,
       dependencies: { on: [], by: [] },
       outline: outlineOf(FLOW),
       flow: FLOW,
@@ -559,6 +572,41 @@ class History {
   }
 }
 
+
+/// The item of a made-up work as it was added, at level 2 and depending on nothing, and changed since in nothing.
+const firstOf = (title: string): ItemHistory => ({ first: { title, level: '2', dependsOn: [] }, changes: [] });
+
+/// How many equal cells a work's bar is cut into, as the engine cuts it.
+const BAR_CELLS = 96;
+
+/// A made-up work's bar, by the engine's rule (`Summary.bar`) on what ran: a round of an agent's cell is a model's; a
+/// round of an engine cell, and a tool's call from when it was made to when it was done, are the tools'; the one under
+/// way is counted to `now`. What the work waited for between is made up as nothing that says, `.`.
+function barOf(steps: Step[], now: number): string {
+  const agent = new Set(FLOW.cells.filter((c) => c.kind === 'agent').map((c) => c.id));
+  const stretches: [number, number, boolean][] = [];
+  for (const s of steps) {
+    if (s.kind !== 'run') continue;
+    for (const r of s.rounds) stretches.push([r.began, Math.max(r.began, r.ended ?? now), agent.has(s.cell)]);
+    for (const c of s.halts) if (c.what.kind === 'tool') stretches.push([c.made, Math.max(c.made, c.done ?? now), false]);
+  }
+  if (stretches.length === 0) return '';
+  const from = Math.min(...stretches.map(([start]) => start));
+  const until = Math.max(...stretches.map(([, end]) => end));
+  const span = until - from;
+  if (span <= 0) return '';
+  const cells = Array.from({ length: BAR_CELLS }, () => [0, 0]);
+  for (const [a, b, model] of stretches) {
+    const [s, e] = [(a - from) * BAR_CELLS, (b - from) * BAR_CELLS];
+    const first = Math.min(BAR_CELLS - 1, Math.floor(s / span));
+    const last = Math.min(BAR_CELLS - 1, Math.floor(Math.max(0, e - BAR_CELLS) / span));
+    for (let i = first; i <= last; i++) {
+      const lo = span * i;
+      cells[i][model ? 0 : 1] += Math.max(0, Math.min(e, lo + span) - Math.max(s, lo));
+    }
+  }
+  return cells.map(([m, t]) => ((m + t) * 2 < span ? '.' : m >= t ? 'm' : 't')).join('');
+}
 
 /// The content of a plan, a solution or code, long enough to look like one.
 function prose(head: string, lines: string[]): string {
@@ -759,8 +807,8 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     works.set(built.page.summary.number, built);
     const s = built.page.summary;
     built.page.project = projectOf(s.number, projects);
-    const { title, level, project, history } = built.page;
-    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, history, work: s });
+    const { title, level, project } = built.page;
+    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, work: s });
   };
 
   keep(long(hours(30)));
@@ -987,12 +1035,12 @@ export function fixtureItems(projects = PROJECTS): Items {
   return { items: fixtures(projects).items, outage: null };
 }
 
-/// The talk between the owner and the architect of the item of this number, of `projects` projects: in the made-up
-/// works nothing was said in it.
-export function fixtureTalk(item: number, projects = PROJECTS): TalkPage {
+/// The page asked for of the talk between the owner and the architect of the item of this number, of `projects`
+/// projects: in the made-up works nothing was said in it.
+export function fixtureTalk(item: number, projects = PROJECTS, asked: TalkAsked = {}): TalkPage {
   const found = fixtures(projects).items.find((i) => i.number === item);
   if (found === undefined) throw new Error(`/api/v1/items/${item}/talk answered 404: there is no item ${item}`);
-  return { item, title: found.title, project: found.project, messages: [] };
+  return talkPageOf(talkOf(item, found.title, found.project, []), asked);
 }
 
 /// The projects the fixtures' installation names, `projects` of them, in order of their names.
@@ -1021,6 +1069,12 @@ export function fixtureCopies(): Copies {
 
 export function fixtureWork(n: number, projects = PROJECTS): WorkPage {
   return work(n, projects).page;
+}
+
+/// A page of the record of the item of the made-up work of this number, as the engine gives it.
+export function fixtureRecord(n: number, projects = PROJECTS, asked: RecordAsked = {}): RecordPart {
+  const { page } = work(n, projects);
+  return recordPartOf({ added: page.summary.added, history: firstOf(page.title) }, page.steps, asked);
 }
 
 export function fixtureVersion(n: number, block: string, number: number): VersionPage {
@@ -1072,6 +1126,49 @@ export function fixtureHalt(n: number, halt: number): HaltPage {
 /// The runs of the long history, for the tests to find their parts by.
 export function longHistory(): WorkPage {
   return fixtureWork(41);
+}
+
+/// A work that has run a long time, for the tests of a history read a part at a time, and no item of the fixtures:
+/// the owner's request, then `runs` runs by turns of the plan, each after the owner's opinion for it, and of the
+/// implementation, which calls a tool and hands in, every third of them started for the results of the call of the one
+/// before it as well; the review runs after runs 3 and 120 alone; and the work is paused and let on again after every
+/// tenth run. It waits at the merge for the owner's approval.
+export function manyRuns(runs: number, now = Date.now()): WorkPage {
+  const h = new History(now - runs * 30 * MINUTE);
+  h.wrote('request', 'owner', REQUEST_TEXT('Keep the works page quick for a work that never ends.'));
+  let call: number | null = null;
+  for (let n = 1; n <= runs; n += 1) {
+    if (n % 2 === 1) {
+      h.wrote('opinions_plan', 'owner', `The plan must say what round ${n} changes.`, null, 2);
+      h.ran('plan', [
+        { block: 'plan', content: prose('Plan', [`Round ${n}`]) },
+        { block: 'needs_deep_research', content: '', value: 'no' },
+      ]);
+    } else {
+      const run = h.start('implement');
+      if (n % 6 === 0 && call !== null) run.because.push({ kind: 'results', halts: [call] });
+      h.round(run, { minutes: 3, asks: [{ kind: 'tool', name: 'shell', input: 'npm test', result: 'All passed.' }] });
+      // default: a round that asked for a call made one.
+      call = run.halts.at(-1)?.halt ?? call;
+      h.round(run, {
+        hands: [
+          { block: 'code', content: `commit ${(0x7a000 + n).toString(16)}` },
+          { block: 'answer_review', content: `Round ${n} answered.` },
+        ],
+      });
+      h.finish(run);
+    }
+    if (n === 3 || n === 120) h.ran('review', [{ block: 'content', content: '', value: 'yes' }]);
+    if (n % 10 === 0) {
+      h.did('paused');
+      h.did('resumed');
+    }
+  }
+  return h.page(900, 990, 'Keep the works page quick', {
+    kind: 'waits',
+    at: 'merge',
+    on: [{ kind: 'precondition', test: 'approved', words: 'The owner approved the merge', by: [{ kind: 'owner' }] }],
+  });
 }
 
 export type { Run };

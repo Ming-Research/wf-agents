@@ -9,9 +9,12 @@ import type {
   Ends,
   HaltRow,
   Cause,
+  GuardedLately,
   Failure,
   Halt,
   HeldCall,
+  ItemChanged,
+  Lately,
   Limit,
   Line,
   Maker,
@@ -24,6 +27,7 @@ import type {
   Scope,
   SessionWhy,
   Spent,
+  Step,
   Summary,
   Waited,
   Writer,
@@ -45,17 +49,19 @@ export const SPAN_WORDS: Record<Period, { name: string; title: string }> = {
   all: { name: 'All time', title: 'Everything the engine recorded' },
 };
 
-/// The subject of each read of the System view that can fail, as its line says it.
+/// The subject of each read of the System view that can fail, as its line says it. The week under way is read apart
+/// from the span only while All time is shown, for the Now part.
 const READ_SAYS = {
   works: 'The works could not be read',
   engine: 'The engine could not be read',
   span: 'The span could not be read',
+  week: 'The week under way could not be read',
   going: 'What the rounds under way have come to could not be read',
 } as const;
 
 /// The line of the System view that says which of its reads failed, each with why, in the order the view draws them,
 /// and that what is shown is from before.
-export function systemReadFailedWords(failed: { read: 'works' | 'engine' | 'span' | 'going'; why: string }[]): string {
+export function systemReadFailedWords(failed: { read: keyof typeof READ_SAYS; why: string }[]): string {
   return `${failed.map((f) => `${READ_SAYS[f.read]}: ${f.why}.`).join(' ')} What is shown is from before.`;
 }
 
@@ -119,6 +125,16 @@ export function minuteOf(ms: number): string {
   return clock(ms).slice(6);
 }
 
+/// When what a view shows was read, where it is not read again by itself: its minute where it was read the day `now`
+/// is in, else its day too: `as of 14:32`, `as of 11-09 14:32`.
+export function asOf(ms: number, now: number): string {
+  return `as of ${new Date(ms).toDateString() === new Date(now).toDateString() ? minuteOf(ms) : clock(ms)}`;
+}
+
+/// What a press of the System view's "All time" does while it is the span shown: it is read once as it is picked, and
+/// again only as it is picked again.
+export const READ_ALL_TIME_AGAIN = 'All time — read again';
+
 /// How long something took, in its two largest units: `45s`, `4m 12s`, `2h 5m`, `3d 4h`.
 export function duration(ms: number): string {
   const n = Math.max(0, Math.round(ms / SECOND)) * SECOND;
@@ -149,8 +165,51 @@ export function lineWords(line: Line): string {
     tool: 'calls of its tool',
     works: 'other works of its flow',
     line: 'rounds of its line',
+    days: 'past days of its own',
   };
   return `${line.samples} ${of[line.scope]} give`;
+}
+
+/// What a project's root card writes of its architect's spend over the last 24 hours: the amount, `$1.20`, and
+/// `$1.20 and more` where some of it is not known, which the card has no room to say whole ([`latelyWords`] does).
+export function latelyFigure(lately: Pick<Lately, 'usdMicros' | 'unpriced'>): string {
+  return lately.unpriced ? `${dollars(lately.usdMicros)} and more` : dollars(lately.usdMicros);
+}
+
+/// What pointing at a project's architect's spend over the last 24 hours says on its root card: the amount, whether
+/// some of it is not known, and whether it is far above what the architect usually spends in 24 hours, by the line of
+/// its own past days; or why it is not judged: no policy judges it, too few past days have passed, or they give no
+/// line, the architect having spent nothing on nearly all of them.
+export function latelyWords(lately: Lately): string {
+  const more = lately.unpriced ? ' and more not known' : '';
+  const spent = `Spent over the last 24 hours: ${dollars(lately.usdMicros)}${more}.`;
+  if (lately.line === null) {
+    if (lately.least === null) return `${spent} No policy is loaded, so nothing judges it.`;
+    if (lately.days < lately.least) {
+      return `${spent} Not judged yet: ${lately.days} of the ${lately.least} past days of its own a line needs have passed.`;
+    }
+    return `${spent} Not judged: its ${lately.days} past days give no line, as it spent nothing on nearly all of them.`;
+  }
+  const how = lately.past ? 'Far above what it usually spends' : 'Within what it usually spends';
+  return `${spent} ${how}: its line is ${dollars(lately.line.value)}, which ${lineWords(lately.line)}.`;
+}
+
+/// The name of a round, as the owner copies it: `W12 run 340 round 2`.
+export function roundName(work: number, run: number, round: number): string {
+  return `W${work} run ${run} round ${round}`;
+}
+
+/// What pointing at the mark of the runs of a project's architect abandoned for the run guard over the last 24 hours
+/// says: how many, the engine's words of why such a run is abandoned, once, then each of the latest given, its time and
+/// its cell, how many more there were, and what a click opens: the latest one's last round, by its name.
+export function guardedWords(work: number, guarded: GuardedLately): string {
+  const runs = guarded.runs.map((r) => `${clock(r.time)}, run ${r.run} of \`${r.cell}\``).join('; ');
+  const more = guarded.count - guarded.runs.length;
+  const rest = more > 0 ? `; and ${more} more` : '';
+  const latest = guarded.runs[0];
+  const opens = latest === undefined ? '' : ` A click opens ${roundName(work, latest.run, latest.round)}.`;
+  const how = guarded.count === 1 ? '1 run' : `${guarded.count} runs`;
+  return `${how} abandoned for the run guard over the last 24 hours. ${guarded.why} ${runs}${rest}.${opens}`;
 }
 
 /// A count in full, its thousands apart: `12,345`.
@@ -241,11 +300,12 @@ export function tokensWords(spent: Spent): string {
   ].join(', ');
 }
 
-/// Why a line began a new session, as a clause: `a new one, its context having been 612k tokens, past the limit of 500k`.
+/// Why a line began a new session, as a clause: `a new one, its context of 612k tokens having reached the limit of
+/// 500k`.
 export function sessionWords(why: SessionWhy): string {
   switch (why.kind) {
     case 'limit':
-      return `a new one, its context having been ${tokens(why.context)} tokens, past the limit of ${tokens(why.limit)}`;
+      return `a new one, its context of ${tokens(why.context)} tokens having reached the limit of ${tokens(why.limit)}`;
     case 'program':
       return `a new one, its rounds running with another agents' program than ${why.was}`;
     case 'model':
@@ -486,6 +546,9 @@ export const STATE = {
   turn: 'Waiting for its turn to check and merge',
   /// Waiting, where nothing the engine gives names who gives it.
   waiting: 'Waiting',
+  /// The work stands at its last cell and nothing new runs it: it has nothing to do until something new comes, and
+  /// waits for no one.
+  idle: 'Idle',
 } as const;
 
 /// When a round that is to be given again is given: once the work is let on, or, while its pause holds it, once that
@@ -609,11 +672,221 @@ export const REPLY_READ = {
 /// The names of the sections of an item's window that are no datum of its card: the talk between the owner and the
 /// architect, and under it what the owner says to the work's cells and their answers, each named for the one the owner
 /// speaks with there.
-export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
+export const WINDOW_SECTIONS = {
+  talk: 'Architect',
+  agents: 'Agents',
+  /// What the work did, where the card names the part `@did`.
+  did: 'What it did',
+  /// The item's record of changes, each with who made it and why.
+  changes: 'Changes',
+} as const;
+
+/// What the parts of every work say in the item's window, where its card names them: how long ago a thing was done, the
+/// reason given for it, that a run is under way and what opens it on the Step tab; how many runs, changes or messages
+/// are a press away, and why earlier messages could not be read; and what the window says of a part the card names that
+/// the page does not know.
+export const PART_WORDS = {
+  ago: (age: string): string => `${age} ago`,
+  why: 'Why',
+  underWay: 'Under way',
+  open: 'Show this run as the Step tab does',
+  earlier: (n: number): string => `Show ${n} earlier`,
+  earlierUnreadable: (why: string): string => `The page could not read the earlier messages: ${why}`,
+  unknownPart: (name: string): string => `The card names ${name}, a part this page does not know`,
+} as const;
+
+/// What the part `@did` says in the item's window: how many of the work's runs that did something are new, what marks a
+/// new one, where what the owner read ends and when they read it; what woke a run, what it left out, its batches it does
+/// not show, and the mark of a text cut at its bound; a run's write the block's file gives no words for, and an add
+/// whose item's number was not kept; and while the part is read, where it could not be, and with nothing done yet.
+export const DID_WORDS = {
+  fresh: (n: number): string => `${n} new`,
+  newTitle: 'New since you last read this item',
+  readUpTo: (age: string): string => `Read up to here, ${age} ago`,
+  youSaid: 'You said in',
+  versionOf: 'A new version of',
+  more: (n: number): string => `and ${n} more`,
+  earlierBatches: (n: number): string => (n === 1 ? 'and 1 earlier batch' : `and ${n} earlier batches`),
+  cut: '…',
+  cutTitle: 'Cut here: the Step tab shows the whole',
+  wrote: 'Wrote',
+  notKept: 'its number was not kept',
+  /// Another project, as an act told its architect something.
+  architectOf: (project: string): string => `${project}'s architect`,
+  /// The overseer, as an act told it something.
+  overseer: 'the overseer',
+  /// What stands before what a pause waits for, after the item.
+  until: 'until',
+  /// What pointing at the title beside an act's item says: the item's title as the page holds it today, which may have
+  /// changed since the act, or the title an add gave its item.
+  titleToday: "The item's title today, which may have changed since",
+  titleGiven: 'The title the add gave the item',
+  /// What an act set beside its item, by the key it set it by; a key the page does not know is said by its name.
+  sets: new Map([
+    ['under', 'under'],
+    ['depends_on', 'depending on'],
+    ['no_longer_depends_on', 'no longer depending on'],
+    ['waits_for', 'waiting for'],
+    ['title', 'titled'],
+  ]) as ReadonlyMap<string, string>,
+  showSection: (title: string): string => `Show it in ${title}`,
+  nothing: 'Nothing done yet',
+  reading: 'Reading what it did',
+  unreadable: (why: string): string => `The page could not read what it did: ${why}`,
+} as const;
+
+/// What each act the engine takes is called where what a work did shows it (`ACTS`, crates/service/src/act_tool.rs,
+/// which `console/acts.json` lists for the tests), as the record of changes words what acts did to an item; an act the
+/// page does not know is shown by its name.
+export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
+  ['add', 'Added'],
+  ['change', 'Changed'],
+  ['pause', 'Paused'],
+  ['resume', 'Let on'],
+  ['cancel', 'Cancelled'],
+  ['reopen', 'Reopened'],
+  ['follow', 'Followed'],
+  ['remark', 'Remarked on'],
+  ['answer_split', 'Answered how to split'],
+  ['talk', 'Said in'],
+  ['tell', 'Told'],
+  ['observe', 'Reported'],
+  ['observations', 'Dealt with the observations'],
+  ['close_pull', 'Closed pull request'],
+]);
+
+/// The name an act `tell` names the overseer by in place of a project's (`work::OVERSEER` in the engine), which
+/// `console/overseer.json` holds for the tests.
+export const OVERSEER = 'overseer';
+
+/// The acts drawn as the big things a work did, their verbs semibold: those that change which items are to be done.
+export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'pause']);
+
+/// The acts whose names are words, the title of the item an add makes or of the observation an act reports, set in
+/// the page's font; what any other act names is an item, a number or a name, set in the monospace.
+export const ACT_PROSE: ReadonlySet<string> = new Set(['add', 'observe']);
+
+/// What the window says of a datum's earlier versions on the item's card: who wrote the version shown and when, the
+/// button that shows the earlier ones, each with what changed from the one before it, and while they are read or where
+/// they could not be.
+export const VERSION_WORDS = {
+  version: (n: number): string => `v${n}`,
+  by: 'by',
+  earlier: (n: number): string => (n === 1 ? 'Show 1 earlier version' : `Show ${n} earlier versions`),
+  hide: 'Hide the earlier versions',
+  reading: 'Reading the earlier versions',
+  unreadable: (why: string): string => `The page could not read the earlier versions: ${why}`,
+  /// What the head of a section folded at first says of its datum: how many lines its latest version holds, and when it
+  /// was written, or rewritten where it has earlier versions; `age` as `age` of the console gives it.
+  lines: (n: number): string => (n === 1 ? '1 line' : `${n} lines`),
+  written: (age: string): string => `written ${age} ago`,
+  rewritten: (age: string): string => `rewritten ${age} ago`,
+} as const;
+
+/// The words of the history chart's row of the runs before those it draws: what the row says, how many runs they are;
+/// what a press does, read on pointing at it, the part before being as many runs as a part holds or fewer; while the
+/// part is read; why it could not be; and why the row reads nothing, where the source reads no parts.
+export const EARLIER_RUNS_WORDS = {
+  row: (n: number): string => (n === 1 ? '1 earlier run' : `${n} earlier runs`),
+  press: (n: number): string => (n === 1 ? 'Reads the run before these' : `Reads the ${n} runs before these`),
+  reading: 'Reading the earlier runs',
+  unreadable: (why: string): string => `The page could not read the earlier runs: ${why}`,
+  none: 'This page reads no earlier runs',
+} as const;
+
+/// Fills the places of words a block's file gives the owner's page (`[page]`): `{age}` how long ago its version was
+/// written, `{n}` how many earlier versions it has. A place the words do not hold is not filled; the compiler refuses a
+/// place their key does not fill.
+export const pageWords = (words: string, places: { age?: string; n?: number }): string =>
+  words
+    // default: a place not given is left as written, which only words with no such place are filled without.
+    .replaceAll('{age}', places.age ?? '{age}')
+    .replaceAll('{n}', places.n === undefined ? '{n}' : String(places.n));
+
+/// Who did a thing to an item, in the record of its changes: the owner, a session by the name it gave itself, or the
+/// architect, whose run that did it the name opens; and what is said where who did it was not kept.
+export const ACTOR_WORDS = {
+  owner: 'You',
+  session: 'Session',
+  projectArchitect: 'Architect',
+  run: (work: string, run: number): string => `Open the run ${run} of ${work} that made it`,
+  unknown: 'Who did it was not kept',
+} as const;
+
+/// A piece of a line of the item's record of changes: words, a name or a value in the monospace, or an item by its
+/// number, which the window draws as a link to it.
+export type ChangePiece = string | { name: string } | { item: number };
+
+/// What each change of an item in its record says, in pieces: what the change did, as the engine keeps it.
+export function changedPieces(what: ItemChanged): ChangePiece[] {
+  switch (what.kind) {
+    case 'title':
+      return ['Titled it ', { name: what.title }];
+    case 'level':
+      return ['Put it at level ', { name: what.level }];
+    case 'dependsOn':
+      return ['Made it depend on ', { item: what.item }];
+    case 'noLongerDependsOn':
+      return ['Made it no longer depend on ', { item: what.item }];
+    case 'main':
+      return ['Drew ', { item: what.item }, ' under it'];
+    case 'tagged':
+      return ['Tagged it ', { name: what.tag }];
+    case 'untagged':
+      return ['Took the tag ', { name: what.tag }, ' off it'];
+    case 'continues':
+      return what.continues === null
+        ? ['Made it continue nothing']
+        : what.continues.kind === 'branch'
+          ? ['Made it continue the branch ', { name: what.continues.name }]
+          : ['Made it continue pull request ', { name: String(what.continues.number) }];
+    case 'account':
+      return what.account === null
+        ? ['Made it run under the account in use']
+        : ['Pinned it to the account ', { name: what.account.account }, ' of ', { name: what.account.program }];
+    case 'holdsBeforeMerge':
+      return what.holds
+        ? ['Made it stop before the check that precedes the merge']
+        : ['Made it no longer stop before the check that precedes the merge'];
+  }
+}
+
+/// What a step of the item's work that a person did says in the item's record of changes; none of a step that is no
+/// change of the item, as a run, or that the engine or the outside did.
+export function steppedPieces(step: Step): ChangePiece[] | null {
+  switch (step.kind) {
+    case 'paused':
+      return step.by === 'owner' ? ['Paused it'] : null;
+    case 'resumed':
+      return ['Let it on'];
+    case 'cancelled':
+      return ['Cancelled it'];
+    case 'mergedOutside':
+      return ['Ended it as merged outside the engine'];
+    case 'reopened':
+      return ['Reopened it'];
+    case 'wrote':
+      return step.by.kind === 'owner' ? ['Wrote ', { name: step.block }] : null;
+    case 'letGo':
+      return ['Let ', { name: step.cell }, ' go on past its limit'];
+    default:
+      return null;
+  }
+}
+
+/// What the record of an item's changes says of the item's first entry: that it was added.
+export const ADDED_PIECES: ChangePiece[] = ['Added it'];
 
 /// What the button under a question's card does, said on pointing at it: fold the card down to what it asks, or show it
 /// whole.
 export const FOLD_WORDS = { fold: 'Fold it', show: 'Show it all' } as const;
+
+/// What the time track in an item's line says on pointing at it where it lays out only the latest days of a work that
+/// never ends: how many days, and how long ago they begin and end.
+export const BAR_WORDS = {
+  span: (days: number, since: string, until: string): string =>
+    `The latest ${days} days, from ${since} ago to ${until} ago: a work that never ends shows no more`,
+} as const;
 
 /// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
@@ -627,6 +900,21 @@ export const MESSAGE_BOX = {
   keyDoes: 'send the message typed in a box of the item window',
 } as const;
 
+/// What the window says where the owner's words to a line or to a cell reach no cell: why, in the engine's words where
+/// it gives them, and else that it does not say.
+export const SPEAKING_WORDS = {
+  noOne: (why: string): string => `No cell takes the words: ${why}`,
+  unsaid: 'the engine does not say which cell the words would reach',
+  noReason: 'the engine does not say why',
+} as const;
+
+/// What the bar says of a tab that runs a page older than the one the engine serves, which reading it again did not
+/// bring (client/src/served.ts).
+export const SERVED_WORDS = {
+  old: 'Old page',
+  why: 'The engine serves a newer page than this tab runs, and this tab could not bring it by itself: read the page again, bypassing the cache.',
+} as const;
+
 /// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
 /// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {
@@ -637,23 +925,43 @@ export const TALK_WORDS = {
   waiting: 'The architect has not answered it yet',
 } as const;
 
+/// What the Usage tab says of its reads, and of the span it draws the time and the context of a work that never ends over.
+export const USAGE_WORDS = {
+  reading: 'Reading what the work used',
+  unreadable: (why: string): string => `The page could not read what the work used: ${why}`,
+  unsourced: 'this source gives no usage',
+  span: (days: number, since: string, until: string): string =>
+    `The latest ${days} days, from ${since} to ${until}: a work that never ends shows no more here, ` +
+    'and its totals above cover its whole life',
+  context: 'Context after each round',
+  contextOf: (days: number): string => `Context after each round of the latest ${days} days`,
+} as const;
+
+/// What the item's window says of its record of changes while a page of it is read, and where one could not be.
+export const RECORD_WORDS = {
+  reading: 'Reading the record',
+  unreadable: (why: string): string => `The page could not read the record: ${why}`,
+  unsourced: 'this source gives no record',
+} as const;
+
 /// What the architect's remark on a question says, where the question was asked anew since it was written.
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the source outside the work, or else the cells, for a
-/// precondition only they make hold, the source a work waits on, and the work that holds the project's turn. None for
-/// what waits on the owner, which the engine's list says.
+/// work shares, the sources outside the work, or else the cells, for a precondition only they make hold, any one of
+/// them as it writes a block the precondition reads, so that they are said with "or", as the wait's own words say them;
+/// the source a work waits on, and the work that holds the project's turn. None for what waits on the owner, which the
+/// engine's list says, and for a new version of what runs the last cell, which a work waits for only where it is idle
+/// and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
       return w.who === null ? 'the engine' : null;
-    case 'new':
     case 'precondition': {
       const sources = w.by.flatMap((m) => (m.kind === 'outside' ? [m.source] : []));
       const cells = w.by.flatMap((m) => (m.kind === 'cell' ? [m.cell] : []));
       const who = sources.length > 0 ? sources : cells;
-      return who.length > 0 ? who.join(' and ') : null;
+      return who.length > 0 ? who.join(' or ') : null;
     }
     case 'slot':
     case 'agents':
@@ -668,6 +976,7 @@ function whoGives(w: Waited): string | null {
     case 'limit':
     case 'calls':
     case 'answer':
+    case 'new':
       return null;
   }
 }
@@ -810,8 +1119,8 @@ export type StateKey = keyof typeof STATE | 'calling';
 /// work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of
 /// the work has begun; an agent's round under way is running; the calls of tools the engine carries out for a
 /// cell, and the act of an engine cell under way, which the engine carries out as it does a call and marks its cell so,
-/// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done;
-/// anything else waits for whoever gives it.
+/// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done; a
+/// work at its last cell that nothing new runs is idle; anything else waits for whoever gives it.
 export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
   const now = s.now;
   const cell =
@@ -835,6 +1144,8 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
       const who = [...new Set((now.kind === 'waits' ? now.on : []).flatMap((w) => whoGives(w) ?? []))];
       return { tone: 'quiet', word: who.length > 0 ? waitingFor(who.join(' and ')) : STATE.waiting, which, cell };
     }
+    case 'idle':
+      return { tone: 'quiet', word: STATE.idle, which, cell };
     case 'paused':
       return { tone: 'quiet', word: STATE.paused, which, cell };
     case 'notStarted':
@@ -852,12 +1163,13 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
 
 /// The states the list of works tells apart, in the order of its column of states and of the buttons that filter it:
 /// waiting for the owner, stuck (a state that cannot be worked out with it), running, waiting for another (the calls
-/// of tools among it), paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
+/// of tools among it), idle, paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
 export const LISTED_STATES = [
   'owner',
   'stuck',
   'running',
   'waiting',
+  'idle',
   'paused',
   'notStarted',
   'merged',
@@ -873,7 +1185,7 @@ export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
   if (tone === 'failed') return 'stuck';
   if (tone === 'running') return 'running';
   if (tone === 'done') return 'merged';
-  if (which === 'cancelled' || which === 'notStarted' || which === 'paused') return which;
+  if (which === 'cancelled' || which === 'notStarted' || which === 'paused' || which === 'idle') return which;
   return 'waiting';
 }
 
@@ -884,6 +1196,7 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
   stuck: 'failed',
   running: 'running',
   waiting: 'quiet',
+  idle: 'quiet',
   paused: 'quiet',
   notStarted: 'quiet',
   merged: 'done',
@@ -945,8 +1258,9 @@ export const ORDER_WORDS: Record<OrderBy, Record<Way, string>> = {
   item: { descending: 'Order by item, the newest first', ascending: 'Order by item, the oldest first' },
   title: { ascending: 'Order by title, from A to Z', descending: 'Order by title, from Z to A' },
   state: {
-    ascending: 'Order by state: waiting for you, stuck, running, waiting, paused, not started, merged, cancelled',
-    descending: 'Order by state: cancelled, merged, not started, paused, waiting, running, stuck, waiting for you',
+    ascending: 'Order by state: waiting for you, stuck, running, waiting, idle, paused, not started, merged, cancelled',
+    descending:
+      'Order by state: cancelled, merged, not started, paused, idle, waiting, running, stuck, waiting for you',
   },
   level: {
     descending: 'Order by level, the highest first, those with none last',
@@ -999,7 +1313,8 @@ export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>
 
 /// What a work does now, in its view's line: its state's words, and why: for what waits on the owner, the engine's
 /// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
-/// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say.
+/// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say;
+/// and for an idle work nothing, as it waits for no one.
 export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
@@ -1014,7 +1329,7 @@ export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, 
           ? now.words
           : now.kind === 'stalled'
             ? now.why
-            : now.kind === 'waits'
+            : now.kind === 'waits' && s.state !== 'idle'
               ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
               : null;
   return [stateWords(s, time), why === null ? null : plain(why)].filter((x) => x !== null && x !== '').join(' · ');
@@ -1074,6 +1389,21 @@ export function ranLast(run: Pick<Run, 'rounds'>): RanOn | null {
   }
   return null;
 }
+
+/// What a call's row says where the engine does not hold its result, as one of a tool whose results are not kept: that
+/// the result is in the message of the round given it, which `message` opens; or, where no round was given it yet,
+/// that.
+export const RESULT_NOT_KEPT = {
+  sent: 'its result is not kept: it is in the message of the round given it',
+  message: 'the message that gave its result',
+  none: 'its result is not kept, and no round was given it yet',
+} as const;
+
+/// What the Step tab says while it reads the run it shows, and where the read failed.
+export const RUN_WORDS = {
+  reading: 'Reading the run',
+  unreadable: (why: string): string => `The page could not read the run: ${why}`,
+} as const;
 
 /// A call's state in words: when it was made and, once it has one, when its result came; a call with no result of a
 /// run that was abandoned was withdrawn with it.
@@ -1141,8 +1471,12 @@ export const NOW_WORDS = {
   engine: 'Engine',
   notGiven: 'not given',
   slots: 'Slots',
-  slotsTitle: 'Rounds of agents under way, of how many may be at once: agents.slots',
-  slotsTaken: (taken: number, slots: number): string => `${taken} taken of ${slots}`,
+  slotsTitle: "Rounds of agents under way of each project's works, of how many may be at once: projects.<name>.slots",
+  noProjectSlots: 'no project has slots',
+  slotsOf: (project: string): string => `Slots of ${project}`,
+  slotsOfTitle: (project: string): string =>
+    `Rounds of agents under way of the works of ${project}, of how many may be at once: projects.${project}.slots`,
+  slotsTaken: (taken: number, slots: number, free: number): string => `${taken} taken of ${slots}, ${free} free`,
   shared: 'The wait every work shares',
   mainOf: (project: string): string => `Main of ${project}`,
   nightlyOf: (workflow: string, project: string): string => `Nightly ${workflow} of ${project}`,
@@ -1511,7 +1845,7 @@ export const OUTSIDE_WORDS = {
 /// The words of a standing: the tile's name and what it counts, for each standing the view draws a tile of. The running
 /// standing has none: the view draws no tile for the rounds under way, which are in their own list.
 export const STANDING_WORDS: Record<
-  'stuck' | 'broken' | 'owner' | 'due' | 'others' | 'paused' | 'notStarted',
+  'stuck' | 'broken' | 'owner' | 'due' | 'others' | 'idle' | 'paused' | 'notStarted',
   { name: string; title: string }
 > = {
   stuck: { name: STATE.stuck, title: 'At a fault, or stalled: no cell can move it on' },
@@ -1522,6 +1856,7 @@ export const STANDING_WORDS: Record<
     title: 'Its next round begins once a slot is free, or once its pause is lifted',
   },
   others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
+  idle: { name: STATE.idle, title: 'Nothing new to do: the work stands at its last cell until something new comes' },
   paused: {
     name: STATE.paused,
     title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on',

@@ -145,6 +145,7 @@ impl Repo {
             project: Project {
                 repo,
                 main: "main".to_string(),
+                slots: 1,
                 allowed_config: Vec::new(),
                 github: None,
                 commits: crate::acts::writes().commits,
@@ -444,6 +445,28 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
         "",
     ] {
         assert!(!is_a_works_branch(name), "{name}");
+    }
+}
+
+// A branch is a work's of this installation where its name is the one the installation gives the work's branch: its
+// number, then the installation's tag. Another installation's work's branch, and any other name, is no work's of this
+// one. Fails where a branch of another installation is taken for this one's work of the same number.
+#[test]
+fn a_branch_is_the_work_whose_number_and_installations_tag_its_name_holds() {
+    let tag = "0a1b2c3d";
+    assert_eq!(
+        work_of(&place(Path::new("/data"), tag, WorkNumber(226)).branch, tag),
+        Some(WorkNumber(226))
+    );
+    for name in [
+        "work-226-ffffffff",
+        "work--0a1b2c3d",
+        "work-x-0a1b2c3d",
+        "work-2260a1b2c3d",
+        "main",
+        "",
+    ] {
+        assert_eq!(work_of(name, tag), None, "{name}");
     }
 }
 

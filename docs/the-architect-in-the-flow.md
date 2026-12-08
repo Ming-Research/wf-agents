@@ -1,0 +1,785 @@
+# The architect in the flow
+
+Each project gets an architect that runs in the engine, as a flow of its own, and keeps the project's items through its
+cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
+design: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the owner's page. The
+owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked, for the owner to
+tune as he uses it. Both parts are built but for what "The order of building" lists as left. The work that builds a
+part writes the decisions it makes true.
+
+The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
+assistant think designs through and build what the owner tunes by sight. The overseer, a session of its own outside the
+engine, does for the architects what they cannot, and mends the system when it is down (section "The overseer").
+Keeping the items is the architects' alone.
+
+## Why the architect moves into the engine
+
+Each project is to have its own architect (decision one-architect-for-each-project). Run as sessions beside the engine,
+six architects would bring six faults:
+
+1. Each session's context is put together by `architect/assemble.py` (now `overseer/assemble.py`) in the repository it
+   starts in, so each project would need an architect directory of its own, and every copy would have to be put together
+   again whenever the rules or the settings change. A checkout not brought up to date gave a session old rules once
+   already. The engine already puts together each agent's context from the project's declaration
+   (`flow/agents/session.toml`): the project's guide, its constitution, the tree's rules and the line's rules. That is
+   what each architect needs.
+2. The engine cannot count what a session outside it spends, stop it, or show it on the page (Article 1), and what the
+   session does is no cell the owner can trace (Article 7).
+3. Each session keeps itself awake with a script around `wf-agents wait` that drops what it saw before; item #722 was
+   made to mend that.
+4. The architect's notebook is a file outside the system, which the owner reads only in git.
+5. The owner would talk with six sessions in six conversations.
+
+## What the old architect taught
+
+The engine ran an architect flow from 2026-10-28 to 11-06 (branch `old-main`, flow `architect`): 933 matters, 1,041
+item changes made and 832 revised. The owner stopped it on 11-10, when how a project moves still came mostly from his
+word, and the assistant had answered 27 of the engineers' 35 questions for him. This design keeps what worked and leaves
+out what went wrong:
+
+1. The owner wanted an architect that first understands the whole project, not one pushed only by events. Its first
+   agent cell, L1, reads the project and its policy at the start of every session.
+2. The policy kept drifting into the architect's own writing. Here P1 drafts a new policy only when one is asked for,
+   the engine asks the owner whether the work is to follow it, and it becomes the policy only once the owner answers
+   so.
+3. A base session forked for each matter forgot every matter before it and had to be given what came since, and the
+   queue and the base tangled into two paths the owner could not follow. Here one session runs until its context
+   reaches the limit, and there is no queue: the engine's data wake the cell, as they wake every cell.
+4. Triggers the assistant added unasked looped: re-planning after every ten reports made 10 of 20 base rereads, which
+   with the other added conditions cost $36.9. Here nothing runs the architect but a new version of a datum it watches
+   (principle a-cell-knows-only-its-data).
+5. Twenty-four states mixed the items' states with the architect's own. Here an item's state is the item's, and the
+   architect's state is only where its own work stands.
+6. The notebook had several sections and every cell wrote any of them; one section gathered 42 entries nobody handled.
+   Here the notes hold at most twenty lines, by rules that say what goes in and when it is deleted.
+7. The second eye, a check of each change that could lose something, is left out until a test shows a change it would
+   have stopped (principle locate-and-price-the-fix).
+
+## Part 1. The flow
+
+### One architect for each project
+
+Each project has one root item, on the flow `architect`: the project's architect is that item's work. The deliver
+items that are the project's roots today go under it, so that the root depends on them. A project has one root for
+now; the engine allows more on the flow `architect`, should one be needed later. The root is added with the project,
+paused, and the owner lets it on as he lets on any work. The root and its work stay for good. Every work held after the
+engine starts again is held the same way, the architect's too. An item that only items of other projects depend on,
+which today stands at a root of its own, stands under its project's root.
+
+### The cells
+
+```
+S1 Start -> L1 Learn the project -> P1 Draft the policy -> P2 The policy takes effect -> K1 Keep the items
+```
+
+A cell's id is its stage's initial and a number (principle cell-numbering): Start, Learn, Policy, Keep. The walk goes
+from the first cell and enters the first that has something new (decision the-walk-goes-from-the-first-cell), so a new
+session always runs L1 first, and while the policy is being changed, P1 and P2 stand before K1 and K1 does not run.
+
+**S1 Start** (engine). Run by `start`, which the engine writes once, as the owner first lets the root on. It waits for
+nothing: the root depends on every deliver item of the project, which never all end. Its act, `place`, makes the
+architect's read-only directory and writes `place` (decision a-work-that-follows-main-has-no-branch).
+
+**L1 Learn the project** (agent). Run by `start` in the line's first session, and by `session`, which the engine writes
+each time it begins a new session of the architect's line after that, saying why: the context reached its limit, the
+guide changed, a round was stopped, the model changed. A new policy does not run it; it is given the latest. It is given
+the policy, the notes, `place`, `main` and `tree`, and, as every agent cell of the flow is, P1's questions and words.
+Its task asks it to use `look`, and it reads the code and the design tree with its own tools. It writes `notes` and
+`policy_change`. Its task:
+
+```
+Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
+changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
+Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
+tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
+what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
+notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
+you changed it.
+```
+
+Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
+
+**P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer "Do not follow" to the question about its
+draft, and by `p1_words`, the owner's words to it. An answer runs the cell it is asked in only where it changes the
+option the work goes by (decision an-answer-that-changes-nothing-runs-no-cell), and the question recommends "Follow":
+"Do not follow" runs P1, and so does "Follow" given after it to the same draft. It is given the policy, the notes,
+`policy_change` and its last `policy_draft`, and its task asks it to use `look`. It writes `policy_draft`, the whole new
+policy in at most fifty lines, which the engine holds it to (`most_lines` of the block's file, a return over it sent
+back saying how many lines over), and its answers in `p1_words`. It does not ask whether the work is to follow the
+draft: as each of its runs that wrote a draft finishes, the engine asks that in P1's questions, named `follow`, in the
+words of P2's test (below), so that no slip of an agent's in the question's name, the order of its options, what it
+recommends or whether it waits leaves the policy unchanged without anyone seeing why (decision
+the-engine-asks-the-question-a-test-of-an-answer-names). The question is asked in P1's questions, so that the answer not
+to follow runs the cell that can change the draft; a return of P1 that asks or withdraws `follow` itself is sent back.
+The work does not wait for the answer: only the draft taking effect needs it, and P2 waits for it, while K1 goes on
+keeping the items by the policy in force. Nothing withdraws the question: a draft is replaced only by a newer one, which
+the engine asks about anew. Its task:
+
+```
+Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
+Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
+most fifty lines. The owner is asked whether the work is to follow each draft you hand in; where the owner answers
+not to, or writes to you, change the draft as the owner says.
+```
+
+Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered
+`follow`. Where the answer is to follow the draft, hand in nothing. Where it is not to follow it, and the owner's words
+to you say what to change, change the draft as they say; where they say nothing of it, ask the owner in `p1_words`
+what to change, and hand in no draft.", which says what to do for each answer: a draft handed in again, even unchanged,
+is a new version the engine asks about anew, which would undo the answer to follow it, and after "Do not follow" with
+no words of what to change, a draft handed in unchanged would only be asked about again. The owner's words then run P1,
+which changes the draft, and the engine asks about the new one. For `p1_words`, "The owner wrote to you about the
+draft: answer, and change the draft where the owner asks."
+
+**P2 The policy takes effect** (engine). Run by a new `policy_draft` where the question `follow` on that draft is
+answered "Follow". That is its condition, a named test of the kind `answered`, `tests/followed.toml`, which holds only
+where the latest version of the question, asked after the latest `policy_draft`, is answered with its first option. The
+test also gives the question's words, which the engine asks it in: what it asks, and the options "Follow" and "Do not
+follow", in that order, the second saying that the policy in force stays and that the owner tells the architect what to
+change. While the test does not hold, P2 is passed and holds back nothing after it: K1 runs while there
+is no draft, while the owner has not answered, and after "Do not follow" once P1 has run for the answer; a precondition
+would hold K1 as well. The answer "Follow" runs no other cell, and P2 runs once a round of K1 under way has ended.
+Its act, `adopt`, writes that draft, as it is, as the new `policy`, saying which answer of the owner's it follows
+(decision the-engine-adopts-what-the-owner-said-to-follow). The engine does it, not an agent, because copying a text
+exactly is what a program does without fault (principle mechanical-engine), and an engine step is a cell the owner
+sees on the chart (Article 7).
+
+**K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy, the notes
+and `main`, and, as every agent cell of the flow is, P1's questions and words; of the four that run it, it is given what
+it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
+owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
+it never stops to wait for an answer. Its task:
+
+```
+Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
+each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
+that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
+about. Where the policy should change, write in `policy_change` what should change and why. Keep the notes by their
+rules, and hand them in whole when you change them.
+```
+
+Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
+wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the
+talk, and change the items where the answer needs it."; for `architects`, "Another project's architect or the overseer
+wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
+`policy`, "The
+policy changed: look at the items the change touches, and pause, let on or move them as the policy now says." Two
+architects that each answered every word of the other would run each other's K1 without end, so an architect answers
+only where it was asked for something.
+
+The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
+the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
+item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
+under way, as no entry of `happened`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
+
+### The data
+
+| Datum | Written by | What it is | What a round is given of it |
+| --- | --- | --- | --- |
+| `start` | the engine | the owner first let the root on | one version |
+| `place` | S1 | the architect's read-only directory | one version |
+| `main` | the engine | the head of main, which the directory is moved to before each run | the latest |
+| `session` | the engine | a new session of the line begins, and why | the latest |
+| `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
+| `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
+| `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
+| `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran |
+| `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
+| `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
+| `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
+| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
+| `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
+| `tree` | the engine | the design tree's files that changed | the files that changed |
+
+A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
+writes what follows into an item, the notes or the policy, and the answered question is given no more and not shown on
+the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the messages new to
+K1 are given. Every agent cell of the flow is given P1's questions and words (`[every_agent]` of the flow's file), in
+the kinds the table says, so that what the owner answered and said is known to the whole work (decisions
+a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
+ends is not given more of them each round.
+
+K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`), as a queue: each entry later than
+the one K1 last worked from, oldest first, up to a hundred of `happened`, three of `talks` and twenty of `architects`.
+Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
+earliest so many alone, and dealing with the datum consumes only those; the round is told how many later ones wait, and
+they come in K1's next runs. A backlog of ten with a bound of eight gives eight, then two, then each new one as it
+comes. Why K1 runs names the entries it was told of by the first, the last and how many. Each of the owner's words in a
+talk comes with its item whole, at most 32 KB, so three bound the items a round is given to 96 KB, what one request of
+`look` gives.
+
+### What happened in the project
+
+The engine writes an entry of `happened` once, as the thing happens. K1 deals with it and says so in its return, and the
+entry is done; one it did not deal with stays new, and K1 is run again for it. Nothing is said a second time after a
+while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
+with. What the architect's own acts made writes no entry, as the records say who made it: an item it ended, a pause it
+made, an item it made depend on another project's cancelled item, a slot free where only items its acts reached could
+start. What followed from its acts in the same call does: a pause it did not make that is over, a work the engine
+paused as the slots were given away. As the engine starts, what the start itself caused is told, such as a work it
+paused for a look it refused, or how a work stands as a newly installed flow reads it; what stood before is not.
+
+| What happened | What K1 does |
+| --- | --- |
+| A work merged, by the engine or outside it | Narrows the items it delivered part of, and sees what its parent still lacks |
+| A study ended | Reads its conclusion and adds parts under the item that waited for it |
+| Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
+| A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault, otherwise tells the owner in its talk |
+| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question |
+| A question to the owner was asked or asked anew | Reads the question and the work, and writes a remark |
+| An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
+| Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
+| An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
+| A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
+| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then what the owner said comes first, then the one the most items wait for |
+
+### The notes
+
+The notes hold only what the architect must remember from one session to the next and that no item, item talk or the
+policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at again
+at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in the
+item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
+rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
+what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines, which the engine holds them
+to as it holds the draft to fifty, and are handed in whole. A line is deleted when its condition has passed or an item
+has taken it over; each rewrite checks every line; L1 checks every line against the items at the start of every session.
+The architect's rules say so, in their section 10.
+
+### The session
+
+The architect's line is not compacted. When its context reaches the installation's limit, the engine begins a new
+session and writes `session`, so the line goes through L1 again: it reads the project, the policy and the notes, and K1
+then goes on with what is waiting. The line's file says so (`anew_at_limit`), and the engine begins a new session for
+that line at the limit instead of having the program compact it (decision
+a-session-is-compacted-at-the-installations-number).
+
+What a new session begins with grows with the project: the system prompt holds its rules, constitution and principles,
+and L1 reads the project again. Where a session begun anew at the limit reaches the limit too after at most one turn of
+work after L1, the line goes round, beginning session after session with room for one turn of K1 at most. A turn of work
+is a run of a cell of the line other than L1, with each of its rounds tried again or sent back; a run of K1 started for
+the results of the calls an earlier run asked for goes on with that run's turn, unless it takes in a version of a datum
+later than the one that run was told of, such as a new entry of `happened`, which is new work. The engine says so in an
+observation of its own project, reported by the item's project, with what the session held once L1 ended, the limit and
+the size of the system prompt it began with: once for each such session, and none while the last it said of the work and
+line is not handled. The engine looks for it as it takes each event, after the event's step. Where the engine stops
+between the step that began the next session and writing the observation, nothing is lost: the line goes on round, and
+the next session it begins anew is found again.
+
+### What the architect is given
+
+The system prompt of the architect's line is made as every line's is (`flow/agents/session.toml`): the project's guide,
+its constitution, the tree's rules, the line's rules and how a cell returns, and besides them the project's principles,
+whole. A line's file names the kinds of the design tree's entries whose files its system prompt holds whole
+(`entry_kinds`, each a kind of `flow/agents/tree.toml`), and the architect's line is to name `principle`. Its system
+prompt then holds, after the constitution, every Markdown file under the principles' directory of the project's tree
+(`tree` of its declaration), each under its path, in the byte order of the paths. They are read from the work's
+directory as the session begins, as the guide is, never through a symbolic link, and a change of them on main reaches
+the line as a change of the guide does: the round that moves the work's directory to that main still runs in its
+session, and after it the line begins a new session, since the system prompt a new one would begin with is not the one
+its session began with.
+
+The line's rules are `general` and `architect` (`flow/agents/rules/architect.md`): the global architect's rules of
+`architect/rules.md` (which became the overseer's, `overseer/rules.md`), with what only a session beside the engine
+needed taken out, the policy in place of the notebook,
+the roots as deliver items under the project's root item, and the notes' rules added. The settings of the installation
+they name (`owner.language`, `items.children_warn`, `items.title_max`, `agents.levels` and `engine.project`) are given
+with their values beside them, as `flow/agents/installation.toml` names them. Four rules that hold for every agent
+moved from `engineering` to `general` (on this branch): say whether a claim is a goal, a proposal, an implemented
+capability or a measurement on a given day; old material is evidence only; read the design tree first to learn why, and
+read a named address with `query` or git; a reference leads to its target and a cited passage supports the claim.
+
+`flow/agents/how_you_work_here.md`, which every agent is given, now tells only what an agent needs to read what it is
+given (on this branch), and nothing of the flow around it (principle an-agent-knows-only-its-task): what a block is,
+that each message gives a task and is answered by one return, what a message holds, and to work from what is new. Its
+last line says what the current directory is, by the line (`flow/agents/your_line.toml`): the worktree of the work's
+own branch, or, for the architect, whose line says `follows_main`, the head of main as the engine knew it when it sent
+the message that began what the agent is working on, on no branch, since the engine moves the directory to main's head
+before each new run.
+
+### The tools
+
+The architect deals with items all day, and `query` cannot give where a work stands, which the engine works out and
+does not store, nor read talks and remarks, which are hidden from agents; putting an item together by SQL takes several
+rounds and goes wrong, which is why `version` was added. So the architect has two tools of its own, asked for in the
+return like every tool (decision tools-are-asked-for-in-the-return), and `query` stays for what they do not cover. A
+view is made only for what the engine works out or what `query` cannot read, never for a plain read of the records.
+
+- `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
+- Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
+  design, as one batch makes every act and one request of `look` holds ten views; 32 of `query` and 8 of `version`,
+  above the most any return asked (`research/requests-per-return-measured.md`). The form of a return holds each tool's
+  list to it, and the engine sends back a return that asks more, saying how many.
+  The `look`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
+  request holds at most ten views.
+- What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
+  know is said as not known, never as none or as normal.
+- Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
+  run and is named. A cut says how much is left and how to ask for it. A round is given its results whole within 100 KB,
+  counted from the latest, which is always whole; each older one past it is given as one sentence (principle
+  what-grows-is-read-in-bounded-parts). A result of `look`, `query` or `version`, which is worked out again when asked
+  again, is written to no file, and its sentence says to ask for it again; the result of `act`, of a `look` that read the
+  project's host and of any tool that keeps its results is written to a file for the round, which its sentence names.
+  One exception stands until the engine keeps, with the work in the store, which calls read the host: after the engine
+  starts again, a `look` that read the host before is told to be asked again as any other `look` is, and asked again it
+  reads the host again.
+- Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
+- Talks and remarks are given of the project's own items only; a search of another project reads titles and
+  backgrounds.
+- The flow gives every agent cell the four tools, `look`, `act`, `query` and `version` (`tools` of its `flow.toml`): the
+  form of a return and the system prompt are the line's, the same on every call of a session (principle
+  one-form-of-return-for-a-session), and every cell is given the same tools. L1's and P1's tasks ask only for `look`.
+
+| View | What it gives, in order | Bound |
+| --- | --- | --- |
+| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The latest ten talk messages, numbered, each at most 1,500 bytes, before the card, so that a long card does not push them out. The data its flow's card shows, the background first, each latest version with its number and writer, each at most 4 KB. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty, and each earlier twenty on request, as `item #n course` before the time of the oldest given. Its pull request; the files its work changed are not known to the view, which reads no work's repository. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
+| `items [#n]` | The project's tree from its root, or from #n: one line an item, indented by depth, with its state (the cell it runs at, what it waits for, paused with the first 80 characters of its reason and for how long, not begun), how long it has been still, and a mark where a round went past the engine's lines. Ended items are counted on their parent's line; a deliver item's line gives its progress: merged, open, and Stuck or Broken. An item several wait for is drawn once and pointed to elsewhere; other projects' items are marked | 48 KB, the deepest levels folded past it; Whitefoot's 142 open items come to about 34 KB, worked out from a recorded list |
+| `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
+| `startable` | The items that could be let on now, by how many items not paused wait for each, then the earliest added: level, how many items not paused wait for it, how long since added, the pause's reason. The order the owner gave and which item mends a red main are not known to the view, which says so. Then how many paused items wait for items not ended, whether main is red, the project's slots and how many are free, and the works going on, each with what it does now; the files each changed are not known to the view | 16 KB |
+| `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
+| `observations [tag or On]` | The observations no item has taken in, newest first: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
+| `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
+| `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
+| `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
+| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
+
+The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer_split`,
+`talk`, `observe`, `observations`, `tell`, `close_pull`.
+
+- `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
+  its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
+  `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
+  what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
+  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
+  names the question and its version; `talk` names the item and the latest message read; `tell` names a project, or
+  `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is given twenty
+  such entries in a round; `answer_split` answers only
+  the engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
+- An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
+  number each label got.
+- The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
+  its own words on what it waits for, `until`, and a pull request closed has the words said on it, `comment`, or else
+  the batch's reason. No key of an act is named `why`, so that each name has one meaning (principle
+  one-name-one-meaning). A batch is all done or none, and every refusal is said at once, with the engine's warnings,
+  such as an item with more open children than `items.children_warn`. What the store judges by what the whole batch
+  leaves, the batch judges so too, whatever the order of its acts: an observation taken into an item the batch cancels
+  is refused, and so is a close of a pull request that an item the batch adds continues. A change the store still
+  refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine.
+- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result, with the number
+  each of its adds gave its item, under the call that asked for it, in the same store transaction as its changes, so
+  that a call given again after a stop gets the same result and nothing is done twice (principle
+  effects-known-as-done). A batch that closes pull requests is kept in that transaction with what its result says of
+  it and the pull requests to close, keyed by the call; the host is asked after the transaction, and the call is
+  answered once the host has said what came of each close, so that the result says only what is known. After a stop
+  the call is given again, its batch is not made again, and the host is asked again; it finds closed what it closed.
+- An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
+  deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
+  may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
+  would make the main one, as on an item not cancelled that no item of its own project that is not cancelled depends
+  on, or on a cancelled item nothing depends on, is refused too.
+  It adds no item on the flow `architect`.
+- It cannot merge, install, change the settings, answer a question to the owner other than `split`, let a protected
+  change merge, let on or reopen a work the engine held (after a restart or at a limit), whatever pause it made over
+  the engine's since, unfollow an item or clear what is new. The engine's hold stays among what waits on the owner
+  under such a pause.
+
+### Slots
+
+Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
+order: when one of the project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay
+paused. The architect's own cells take no slot (`takes_slot = false`): the slots bound the project's works, and an
+architect that waited for a slot could not let on the next item while every slot is taken.
+
+### What grows for as long as the architect runs
+
+The root and its work stay for good, so whatever grows with each round, message or event has a live part with an upper
+bound, which is all that a round is given, a new session is filled with and a look at the page reads at first; what
+passes out of it is kept in the store and read only when someone asks for what came earlier. The bounds of what a round
+is given are in the data's table above; the page's are in part 2.
+
+- The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
+  by the entries added since and checks for those alone (decision
+  the-deciding-code-reads-the-records-through-a-kept-index). The records' lists are only added to: an entry is changed
+  in place only through one method, which empties the kept index, so a reading with nothing added takes the index as it
+  is kept, and a debug build holds an index caught up to one built anew at its first catch-up and every third after
+  (decision
+  records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index). The copy of the records each round, ping, call or fork is
+  handed out with shares the index, which keeps what grows with the work in structures a copy shares whole and a
+  change copies only in part (crate `decide`, module `shared`): the next change of the held work's index copies the
+  nodes on the paths it changes, each of at most 32 entries, and not the index. The same index reads them as they stood before a place,
+  as what a round was told as it began and the versions a round is given are read (`decide::told`, crate `carry`, the
+  context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
+  (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
+  returns, the records cost what happened since the run began: the cost is bounded by how long a run lives, not by the
+  work's history. Each list of the records can hold its entries from a place on (`Records::hold_from`, crate `decide`,
+  type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
+  each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
+  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The index
+  kept of the records and its check are brought up to them before they are held, so that they have read what is dropped,
+  and the entries added after are checked alone. Only records in order and at no fault are held, as others are read
+  through their whole lists. An index built anew reads every entry, so it is refused of records held: after a change in
+  place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the start or the
+  returns of a run that finishes after, or the earlier versions of a question answered after. The work holds its own
+  lists and maps kept by place with its records (`Work::hold_from`, crate `work`; type `Map` for a map, crate `decide`):
+  each list from the place on, but its last entry; the moments from the one that covers the place, so that every entry
+  held has its time; and each map kept by the places of a list's entries (why the item was cancelled or reopened, what
+  was asked as a run finished, who acted in a moment) from the first entry its list holds, where that comes before the
+  place. A map held from a key refuses, in every build, a reading or a change below it and a reading of the whole map.
+  What the work keeps by a run, a call or a block, and its observations, are held whole, and a work whose records are
+  not held is kept whole. Nothing holds a work so yet: W2-6b6 drops what lies before the window after each save, keeps
+  the entries still to be read back to, and reads the work whole again from the store where the index must be built
+  anew. Before it does, it bounds each reading that a held work would refuse: the store's seam, which looks in the work
+  for the last entry it saved of each table, so a work is held only right after a save, and which reads a table it holds
+  nothing of from its first entry (`store` `after`, `placed_after`); the maps kept by place, which do not yet keep the
+  entry of their highest key, as the seam reads it (`acted`, `asked_at_finish`); the page's search and plan, which read
+  why the item was cancelled and reopened whole; the driver's watching, which looks for a cancel among every cancel;
+  the pauses after a work's end, found by halving (engine `letting_go_failed`), which a held work is to hold back to;
+  and the turn, which starts over from the first moment.
+  `Work::untimed` reads every list too, and only the store's whole load reads it, before a work is held. What still
+  reads the whole records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time
+  bar and since when a work has waited on the owner read each past moment through the kept index before the moment's
+  place, with no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest
+  from its next round in a room that keeps the work from the turn is the work read from a copy of what it recorded
+  before the place, as the engine reads a whole work):
+  - what the context manager reads as a round is entered: of each block the round's cell is given, the versions the kind
+    it is given in may give (`decide::versions_from`): those since the version the cell last worked from, the latest so
+    many of `latest_entries`, every version of `all`, and of `open_and_newly_answered` those from the earliest version a
+    question open, or answered since the version the cell last worked from, was written in, the questions open read
+    through the kept index and those answered since from the answers since
+    (`decide::questions::open_or_answered_since`); of a block it writes and is not given, the latest, or the version its
+    return would write over. A datum given its latest is read from the version the cell last worked from however far
+    back that is: the architect's P1 is given `notes` and `policy` as `latest`; K1 writes `notes` in its rounds, and P1
+    runs only when a change of the policy is asked for, so each round of P1 reads every version of `notes` since P1's
+    last finished run, a run of P1 having a round for each answer and each word of the owner. Bounding it is a piece of
+    its own: the index keeping each block's versions that change its meaning, so that the test of what is new is one
+    halving. The first version read has its meaning read back to the latest that gave one (the piece named below). The
+    version the cell last worked from is read through the kept index: the cell's latest finish and that run's rounds,
+    the block's version before that round, the latest a run of the cell wrote, read back from the latest, and the latest
+    point the owner ruled on, read back from the owner's ruling. The cell of a run and the versions put in to a run
+    (`Records::told`) are read through the kept index too. What the session holds (`held`) is read from the session's
+    start on: the sessions back from the latest, and the rounds, fills, readings and versions put in since, each run's
+    rounds, returns and finish through the index; where the line recorded no session, from the work's first entry. So a
+    line of a work that never ends must begin its sessions anew, as the architect's does at the limit of its session
+    (`anew_at_limit`): a line that only compacts records no session of its own after its first, and is read from that
+    one each time. A check that a flow that never ends begins each line's sessions anew belongs to the flow's compiler,
+    and is a piece of its own. The number of a version among its datum's (`Records::number`, `place`, `next_number`) is
+    read through the kept index, and a question as it stood before a place by halving its versions and answers. The
+    carrier works out only what the round may be given (`context::needs`): the results of the calls its run's rounds are
+    given, the cut of each version of test results its kind may give, and what changed in each datum of the branch from
+    the version the cell last worked from. It writes the file of each of those results that is cut, for that round
+    alone, and a fork of an old round writes again the files of that round's cut results from what the work holds: a cut
+    result's file is for the round it is given to (decision a-cut-results-file-is-for-the-round-it-is-given-to). A fork
+    lacks the file of a result whose text the work no longer holds, and of a result of `version`, whose file is made by
+    the compiled flow of the version the work is on, which a fork is not given;
+  - whether every pause made after the engine's own was an architect's (`owner::waits`, `by_architects_alone`), which
+    reads every pause of the work, as the records stand and before a place alike, at each reading of what a work waits
+    on the owner for; a work that never ends gains pauses for good;
+  - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
+    (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
+    nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
+    answer. So each walk reads every version of the questions back to the latest answer that took another option.
+    Keeping each version's meaning needs the flow, and is a piece of its own, after W2-6b7;
+  - what the judgments of a flow's rounds and calls read (`judged::Part::of`, `judged::judged`): every round and call
+    of each work on the flow, worked out when the judgments are read, once for each time a work grew: by the page and
+    the command line; by the architect's own `look` at items (crate `web`, `look/items.rs`), which reads every flow's,
+    its own whole history among them, at each look after its work grew, about once a round; and by the architect's
+    watching as a step of a work it watches ends, which reads the works of that work's flow and never the architect's
+    own, on a flow of its own. Each round and call is to be worked out once, as it ends (W2-8a2).
+
+  The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
+  one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
+  call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered, which is
+  what a run is told of them, and of another a return names, that one by its name, and a block's latest version, the
+  runs under way and the calls with no result, by which what is pending, unwanted, let go or at rest is worked out; and
+  the next name from the last start and halt alone. Of a work that has ended, where it ended, whether it is stopped and
+  whether letting go of what it holds failed or is done are read from the last cancel, reopen, merge outside the engine,
+  release, finish, return and abandon, the first answer that its merge landed, which the index keeps, and the pauses
+  after its end alone; records not in the order of their places are read whole (crate `decide`, test module
+  `walk::ends`, and crate `engine`, `engine_loop::ending`). A run of CI, the cut of a call's tests and a call made again
+  are each looked for among those kept since what they follow, and a clear is held to the last clear, which reaches
+  furthest. What is new in an item is read from the last clear and the clears of everything the index keeps, and the
+  follow that stands is the last; the message the owner marks is found by its number in the talk, or as a run's write at
+  its place through the index. A test holds what is read to be the same before and after a turn of every kind, for each
+  of these kinds: the owner's request, a round's try and its measures, a return that hands in, a failure and the pause
+  it makes, the owner's pause and letting on, a return that asks for a call, the call held, its wait, its cut, its run
+  of CI and its result, the host's question whether a call waits, two questions asked, of names new in every turn, and
+  their answers, one of which takes the other option than the one recommended (see the meaning above), and the owner's
+  words and the answer in them, and the owner's and the architect's messages in the talk, the owner's marks of a message
+  and of a reply and the owner's clear (crate `engine`, test module `bounded`). The driver's part of a step reads
+  through the same index, the work's tally and what is caught up beside it as the work grows: whether a round is under
+  way on a line, where the work can come back to, the sessions it keeps warm by the latest round of each session that
+  called the model and the pings since, the prices the reports tell (`prices::Learned`), the turn's stretches, and who
+  acted on the work. A test of the driver holds what each step of one more request to a work that never ends reads to be
+  the same after three requests as after two (crate `driver`, test
+  `a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one`).
+- The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
+  holds after that, so that a save costs the same however long the work's history (decision
+  a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
+  was given and took, each call and its result) it keeps in the order the keys came, which is the order the store
+  numbers its rows in.
+- What the work did: the runs that did something, a call of `act` or a finish that wrote a version holding something,
+  are kept by the tally in the order of each one's latest doing, as the records grow (`history::Detail::did`). The page
+  reads them a page at a time (`GET /api/v1/works/{work}/did`), found by halving that list, each with what woke it, its
+  batches and its writes; the first page reaches back to the oldest run the owner has not read, at most a hundred, and
+  three read before them. A run that did something again moves to the end, which moves only the runs that did something
+  during its own life, and a catch-up of many entries at once orders them as one entry at a time does. Whether a batch
+  was made, and the item each of its adds made, the store keeps under the call as the engine answers it (tables
+  `act_batches` and `act_adds`), never read from the words of its answer, which change as the tool's file is reworded; a
+  page reads them, and the owner's words its talks' entries name, once for the whole page. Every text an agent wrote is
+  cut, a block gives at most ten batches and thirty acts across them, and so a block at every bound takes about 80 KB
+  and a first page of a hundred and three about 8 MB, which a test holds under 9 MB; a page is a few KB as a rule.
+- A part of the work's history (`GET /api/v1/works/{work}/steps`): the latest 50 runs, or the 50 before a place, read
+  back from the cut over the steps alone, with the versions its steps name (the version each run started from and the
+  one its meaning is from, and each write's), each read through the records' index by its place. Each block's count of
+  versions and of those that hold something is read through the index, and the one cell that wrote those is kept by the
+  tally (`history::Detail::writers`). What the rows of the part read from before it comes with it: when each of its
+  cells ran before it, found among the cell's starts the tally keeps in order (`history::Detail::cell_starts`), and the
+  calls made before it whose results started a run of it. The work's page gives its latest part, with of each block
+  the versions the part names and those the page reads beside them (each block's latest, its latest that holds
+  something, the version the owner read of a section new to them, and every version of a cell's words the card does
+  not name); and the page reads each part before at the owner's press on the history chart's row of earlier runs,
+  joining the parts read (`client/src/works/history-parts.ts`). It reads a part again only once a run it held open has
+  ended; and as the latest part moves on with the work, it reads the part right before it, which fills the gap above
+  the parts held, or drops them where that part does not reach them. The walk's view of a work still holds every version of every block (`decide::View::blocks`), which each read of
+  the work's page builds whole, a leftover with no work named.
+- The item's record: its changes are kept by the store's item in the order of their times as each is made
+  (`store::Item::changes_by_time`), and the entries its work holds, what a person did to it and the owner's words and
+  answers, by the tally as the records grow (`history::Detail::record`), with the pauses the engine made beside them. A
+  page of the record finds where it begins in each by halving and walks back over both together, so that it reads its
+  own entries and the versions of the blocks its writes name, and no other; its count is the lengths of the two. Look
+  gives the course a page at a time before a time, the latest first, found by the same walk over the record and the
+  engine's pauses together; it counts them all and names the view that gives the page before. What is kept grows by an
+  entry for each, in memory, as the records do.
+- The roots line of the console: since when an item has stood at a root is read from one entry of the latest end of an
+  item of its project that depends on it, worked out once a read, and one of the latest time an item of its project
+  stopped depending on it, which the driver keeps as each change of an item is made (`Driver::released_since`), not
+  from every change of every item. That one grows by an entry for each item and project such a change named.
+- The System view: each work's part of it is carried on from its part before as the work changes, and a read of the
+  view takes of each part only what its span can show. Each list a part keeps is in the order of its times, put in its
+  place by halving as it comes, so that a step back of the clock leaves it in order, and a read halves it from the
+  span's start; the stops and the stretches a work held a slot and ran in keep their own order, and are read from the
+  first whose latest end up to it reaches the span. A read visits the parts of works going on and of works whose part
+  holds something at or after the span's start, and no other, the works whose waits are not known counted among those;
+  the list of a project's works that the commits of its main are compared with still names every work
+  (`outside::read`), and the parts are brought up to date by looking at the revision of every work the driver holds at
+  each read (`Parts::bring_up`), each still growing with the installation's life. All time, the span of every week
+  since the first thing recorded, still reads each part whole; it is read once as the owner picks it and again only as
+  the owner picks it again, the view's line saying when, and meanwhile the Now part reads the week under way as changes
+  come (decision the-system-views-all-time-is-read-as-the-owner-picks-it).
+- The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
+  all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
+  a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
+  it reads the work before the walk, whether a line begins a new session, what its session was begun on and last
+  held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
+  misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
+  long as the engine's process runs; the store keeps none of it.
+  The lines a round is judged by, the line of an act and the limit of calls are drawn from the history of every work on
+  the flow: the driver keeps each flow's values in order, smallest first, each put in its place as a work's tally adds
+  it, and a line reads its places with no sort (`history::InOrder`). A read after one more round reads that round's
+  values alone; only where a tally starts over, as where a work is read again from the store, or a work leaves the flow,
+  is the flow's history read anew from every tally. Each read still asks every work on the flow how far its tally
+  stands, and what the flow's other works spent in all is sorted at each round handed out.
+- The waits every work shares: what they read of each work's rounds (the latest round that came back under each
+  account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
+  not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,
+  not copied, and read again whole where the work is read again from the store. What is kept grows with each round: by
+  its time; by the places it began and ended at, with whether it came back; by the account of its last try; and, for
+  a round that did not come back, by an entry pointing to what came back of it. What the work adds to the judgments
+  of its flow (`judged::Part::of`) is worked out from its whole records when the judgments of its flow are read after
+  it grew, which no step of its own does; the sessions it keeps warm are worked out from its tally and the index kept
+  of its records.
+- What holds every work at once, which every work's bar and the time it went to read: the stretches a cause every
+  work shares held a service's rounds, the stretches each work held or wanted the turn of its project, and the stops
+  of the engine. The driver keeps them as the works change, not worked out of every work at each read. The outside
+  stretches take in what each work's rounds took in since they were last read, and are worked out again from the
+  earliest time that reaches (`outage::Outside`); only where a work's rounds are read anew, or a work is no longer
+  held, are they worked out again whole. The stretches of the turn are kept by each project in the order of their
+  ends, a work's taken out and put back from the first that changed (`turn::Turns`), so that a bar reads only the
+  works whose stretches reach the work's first moment, or the start of the span it shows. The stops are kept as each
+  is kept. What changed is taken in at the first read after a work changed, from the works changed alone, and a read
+  borrows what the driver keeps, with no copy (crate `web`, `works::Holding`). As it takes a change in, the driver
+  keeps the earliest time each part changed since the System view last asked: what holds every work alike, and each
+  project's turns (`held_all::HeldChanged`, `Driver::take_held_changed`). The System view carries a part's stops on to that
+  time and reads them again from there, keeping no copy of what holds every work to compare. A test holds the work of one more step
+  on these to be the same after a year as after a week, and the driver's test harness holds what is kept to be what
+  reading every work whole gives, and the times it says changed to be no later than where a copy before and after
+  first differs, after each step of every scripted test. Two readings still pass over every work: what
+  the driver works out of every work at once for a read of their state (`Driver::at_once`: the works paused together,
+  the waits through every work's rounds, which works take, and the turns of each project), W2-8's and W2-6's; and
+  the architect's `look`, which works out a summary and a bar of every item, a piece of its own.
+- Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
+  `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
+  is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
+  (`kept = false`). The engine holds such a text in memory only until the run given it has finished, so that the
+  root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
+  given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
+  batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
+- A copy of the work: each round, call, ping, release and fork the engine hands out is given a copy of the work, which
+  it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
+  call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are
+  still copied, in proportion to the work's entries. `research/work-copies-measured.md` gives the numbers before and
+  after, and why this way was taken.
+- How fast the store grows for an architect is measured on the test installation before the real one.
+- The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
+  in a run, a cell's runs in a row that only ask for calls, and three of K1's runs in a row that each ask P1 for a
+  change of the policy with no run of P1 for the owner's answer or words between, the flow's one way round.
+
+### The overseer
+
+What an act cannot do is no architect's: work on machines and software outside the system, such as installing a
+program on a CI machine; GitHub's settings; the engine itself, such as starting it again or installing a new build; and
+a fault of the whole system, such as the engine or GitHub being down, an account's limit spent or a token lost, which
+an architect in the engine cannot mend, since it stops when the engine does. The overseer does these: a session of its
+own outside the engine that the owner talks to, independent of every project's architect, with an AGENTS.md of its own
+(`overseer/AGENTS.md`, which `overseer/assemble.py` puts together from `overseer/rules.md`, the constitution, the
+principles, the tree's rules and the general rules). It also passes on to the owner what only the owner decides of the
+system as a whole, such as the installation's settings, money or accounts; a matter of a project's own items the
+architect asks the owner in the item's talk. It keeps no item, no policy and no notes.
+
+An architect asks the overseer with the act `tell`, naming `overseer` in place of a project (`work::OVERSEER`, a name
+the settings let no project take). The batch keeps the request among the overseer's messages with the project's
+architect (table `overseer_messages`), in the batch's scope, so that a batch keeps it with the rest or not at all.
+`wf-agents wait` gives a line for each project whose architect has requests the overseer has not answered, worked out
+of how far the overseer's words had read. The overseer reads them with `wf-agents overseer-messages <project>` and
+answers with `wf-agents tell <project> --after <n>`, `<n>` the latest message it read: its words are kept among the
+messages and written to the architect as an entry of `architects` ("The overseer:" and the words), in one scope, and
+reach K1's next round. It may tell an architect something unasked the same way. The page shows a request among the run
+that made it, as "Told the overseer", and the answer among what woke the next run.
+
+The overseer does the first four kinds itself and passes the fifth to the owner. Before any step that cannot be undone,
+costs money, sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
+project's own repository is not outward. Its rules say what it watches in `wait` and what it leaves to the architects.
+
+## Part 2. The page
+
+### The item window, by flow
+
+The item window keeps its four tabs. The Work, Step and Usage tabs are the same for every flow. The Item tab shows what
+the item's flow names, in the order it names it: each flow says in its `card` which of its data stand there, and, beside
+the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
+did, and the item's talk. The card may also name a section: a table of the title the page shows over it, as the flow
+writes it, the data drawn in it, and whether it starts folded. The first datum of a section is the one it shows; each
+later text stands inside it, in a frame of its own, lit against the first, while it was written after the first's
+latest version or a question of its cell waits, as a draft stands until the policy is written from it; the cell's
+questions stand with it, and the cell's words and box with it too, or, while a reply of the cell is unread, under the
+first. A cell's words the card names never stand in Agents, and where the card names the words of every cell that
+takes the owner's words, Agents is not drawn. So the page names no flow and no cell (principle engine-knows-no-cell),
+and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
+they are.
+
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and the
+page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among what
+a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a run of
+P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the architect did, and
+a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line of the version shown
+(`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`, `{n}` how many) and the
+title of the box that stands with the block, in which the owner writes to a cell (`box`): in the block's frame, the box
+of the cell that writes it, and under the section's first datum, the box of a cell whose text does not stand; a block
+whose file gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier
+versions", and the box named by its cell. A folded section says in its head how many lines its datum holds, as the
+engine counts them for `most_lines`, and when it was written.
+
+### The architect's Item tab
+
+The project's root item opens like any item, and its Item tab shows, in this order:
+
+1. **What it did**: a block for each run that did something, newest first, a run that only read doing nothing and
+   standing in none. A block says when the run did its latest thing, which opens the run on the Step tab; what woke it:
+   the owner's words in an item's talk, after the item ("You said in #43: …"), an entry of what happened or another
+   architect's words as the engine wrote them, or a new version of a datum in the words its block's file gives, the
+   first three and how many more; every batch of acts it asked for, the latest first, each act on a line in the page's
+   words with the item it reaches as a link and its title as it stands today, which pointing at it says, or the title an
+   add gave it ("Added #45 Show the policy on the page, under #40"), with what it set beside the item, an observation's
+   title in the page's font and names and numbers in the monospace, adding, pausing and cancelling semibold, at most
+   thirty acts across the run, the batch's reason, and the engine's answer only where the batch was not made; and each
+   version it wrote, in the words its block's file gives ("Proposed a new policy", semibold whole), a link to the
+   section of the card that draws it. The runs new to the owner stand on the ground of what is new, the head counts
+   them, and the line "Read up to here, 3h ago" stands under them; the page reads them back to the oldest the owner has
+   not read, at most a hundred, and three read before them, and the ten before the oldest at each press. As the engine
+   says what the work did changed, the runs from the oldest one held that was under way are read again: a run that did
+   more stands once, at the top, and the run the owner sees stays where it stands. A text an agent wrote is cut at the
+   engine's bound, and says so; the whole is on the Step tab.
+2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
+3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
+   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
+   a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
+   questions are not shown.
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
+   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+   agent keeps for its own use (principle what-an-agent-keeps-is-readable).
+
+There is no Now, Rounds or Agents section: the round under way and the state stand in the window's head, and what
+waits on the owner in the counts at the top of the page; what the architect did replaces every run; and the only cell
+that takes the owner's words is P1, whose box stands by the draft. The flow's `card` names these in this order:
+`@did`, `@talk`, the section `Policy` of `policy`, `policy_draft`, `p1_questions` and `p1_words`, and the section
+`Notes` of `notes`, folded; the words of the policy section are in the files of `policy` and `policy_draft`. A version
+of the flow kept while its card named `@now` and `@rounds` reads them as naming nothing.
+
+What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
+of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,
+and, in place of how long a work has gone on, which tells nothing of a work that never ends, what the architect spent
+over the last 24 hours: the amount alone, in the warning colour where it is past the line of what the architect spent
+over each of its own past days, back four weeks, and plain while fewer than the 19 whole past days a line needs have
+passed: the first warning can come 20 days after the architect was added, its 19 past days and the last 24 hours (decision
+a-work-that-never-ends-is-held-to-no-budget). A line is drawn unless the architect spent nothing on nearly every one of
+those days. The architect has no budget, and waits for none of its spend or its time. Nor does it wait where the run
+guard stops a round of its run twice in a row of failed rounds, whatever failed between, as the guard's pause of any
+work counts them: the run is abandoned, and what it was given is new to its cell again, for a run whose first round
+begins a session of its own. Only the third run of a cell in a row so abandoned, with no run of the cell finished or
+abandoned otherwise and no letting on of the architect's own between, pauses the architect, as the guard pauses any
+work, and once the owner lets it on its round runs past the guard (decision
+a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Start all after the engine starts again is no letting on
+of its own, and starts no count anew.
+
+The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
+for the guard in the last 24 hours, the card draws a mark left of the spend, a triangle in the warning colour, with how
+many such runs. Pointing at it says once why such a run is abandoned, in the words `[abandoned]` of the waits file
+gives, then the time and the cell of each of the latest three, how many more there are, and the round a click opens, by
+its name (`W12 run 340 round 2`): the last round of the latest run, the second the guard stopped. A click selects the
+item and opens that round on the item window's Step, the run read by its number whatever part of the work's history the
+window has read, with the round's name above it as a link that can be selected and copied. The mark is explained in the
+legend. The run's page, beside the run's end, and the tool `look`, in its line of the run, say why the run was
+abandoned.
+
+### The other items' windows
+
+- An item's talk stays in its Architect section; its answers now come from the project's architect.
+- The item's record of changes, which the engine keeps, is shown, each change with who made it and why, so that the
+  owner reads the architect's changes where they happened.
+- The architect's remark on a question stays where it is.
+
+### Counts, and the Flow and Works views
+
+The question `follow` is counted in the one count of what waits on the owner, and the architect's unread messages in
+the blue number, as every cell's are (principle one-count-of-what-waits). The flow `architect` is drawn on the Flow
+view as every flow is; on the Works view the architect's work is a row like any other.
+
+## Testing it
+
+The architect is built in the owner's session, beside a test installation, and tuned there before it is installed:
+
+- a data directory of its own, apart from `wf-agents-data`, with a new store, its own port and page, and the engine
+  built from the branch the work is on;
+- two small test projects, local git repositories with no GitHub, so that two architects can talk;
+- cases run one by one, the owner watching: an architect let on with no policy asks for one; the owner asks in an
+  item's talk and the architect reads the item first; a work merges and the architect narrows its item and lets the
+  next one on when a slot comes free; a question comes and the architect writes a remark; an engineer asks how to split
+  a work; one architect needs an item of the other project; the owner has the policy changed and the architect moves
+  items for it; the context reaches its limit and a new session goes through L1; an architect needs something outside
+  the system, asks the overseer, and acts on its answer.
+
+## The order of building
+
+1. The flow's files: the flow `architect`, its cells, data and line, the rule sets, the tools. Built.
+2. The engine's changes part 1 asks for. Built.
+3. The test installation, and the cases above.
+4. The page. Built, for the owner to tune as he uses it.
+5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
+   owner settled, and the architect session and its notebook taken away; the lines of the notebook move into each
+   project's first policy. The session beside the engine becomes the overseer's, started in `overseer/`; the untracked
+   `architect/.claude/` of the checkout is left there and taken away by hand. `wf-agents wait` then gives only what the
+   overseer handles. Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then
+   closed.
+6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
+   abandonment on the run's page. Built.

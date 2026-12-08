@@ -918,6 +918,7 @@ dependencies = [
 name = "service"
 version = "0.1.0"
 dependencies = [
+ "context",
  "decide",
  "driver",
  "engine",
@@ -1369,6 +1370,7 @@ dependencies = [
  "test_support",
  "third-party",
  "tokio",
+ "toml",
  "web",
  "work",
 ]

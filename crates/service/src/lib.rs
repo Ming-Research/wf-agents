@@ -36,10 +36,12 @@
 //! out, none where none is, which no agent's call runs under (decision no-default-credential). What the agents' service
 //! says of an account's usage, a carrier says under the account its call was handed out with, and the driver keeps it;
 //! as the owner opens the accounts, a look is taken under each whose usage was last heard of long enough ago, with the
-//! check of the outside, off the loop (crate `driver`, module `usage`). How many rounds of agents go on at once is what
-//! the carriers say as the loop opens ([`Carriers::slots`]), and then what the owner last set ([`Handle::set_slots`]),
-//! which the driver takes at once; it gives no more.
+//! check of the outside, off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works
+//! go on at once is what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the
+//! owner last set of it ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
 //!
+//! - `act_tool`: the tool `act`, a batch of acts on a project's items, which the loop makes with the driver it holds
+//!   as the call is handed out, before the other calls handed out with it.
 //! - `carriers`: the interfaces, what each is given, and how it says what came of it.
 //! - `clock`: the clock, read by the loop alone.
 //! - `levels`: the levels of the items, which choose what their agents' rounds run on.
@@ -51,6 +53,7 @@
 #[macro_use]
 extern crate test_support;
 
+pub mod act_tool;
 mod carriers;
 mod clock;
 mod fork_tool;
@@ -74,11 +77,13 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
 use work::{Ask, Halt, RanOn, Time};
 
+pub use act_tool::Acting;
 pub use carriers::{
-    Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkBegins,
-    ForkFailed, ForkLeft, Forked, Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping,
-    PingReply, Pull, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round,
-    RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
+    Account, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork,
+    ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark,
+    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
+    PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling,
+    Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -121,22 +126,35 @@ pub struct Service {
     /// worktree, under the program the ping runs. Lost in a stop, when the driver gives what is to be done again.
     pinging: BTreeMap<WorkNumber, Pinging>,
     /// What was to be done for a work that lacked what it names, and was not given: the work is paused, and what it
-    /// lacked is given again once the owner lets it on. Lost in a stop, when the driver gives what is to be done again.
+    /// lacked is given again once the owner, or a batch of the tool `act`, lets it on. Lost in a stop, when the driver
+    /// gives what is to be done again.
     held_back: BTreeMap<WorkNumber, Vec<Todo>>,
     /// What a carrier gave of a work, or the loop answered itself, that the store did not take as the work was held, in
-    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner lets the work
-    /// on, so that a round that ended is not left under way for ever. Lost in a stop, when the driver gives what is to
-    /// be done again.
+    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner, or a batch
+    /// of the tool `act`, lets the work on, so that a round that ended is not left under way for ever. Lost in a stop,
+    /// when the driver gives what is to be done again.
     held_events: BTreeMap<WorkNumber, Vec<Event>>,
     /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
     observed: bool,
+    /// Whether a batch of the tool `act` changed the items while the loop took what it takes now, which whoever listens
+    /// is told.
+    acted: bool,
     /// The lock every handle takes to add an account.
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
     limits: BTreeMap<String, driver::Limit>,
+    /// Each project whose main is red or could not be read, and since when, as last told to whoever listens: told again
+    /// once it changed.
+    mains: Mains,
+    /// Whether the watch of a project's main said something since whoever listens was last told: what it read may
+    /// change which mains could not be read.
+    main_looked: bool,
     /// The calls of the tool `fork` that were handed out in this process, by work and call: a fork under way, with the
     /// way to cut it where the call is withdrawn, or one that answered. A call handed out before a stop is in none.
     forking: Arc<Mutex<BTreeMap<(WorkNumber, HaltId), Forking>>>,
+    /// The batches of the tool `act`, by work and call, whose pull requests this process is closing: each is closed
+    /// once in a process. One begun before a stop is in none, and is begun again.
+    closing: BTreeSet<(WorkNumber, HaltId)>,
 }
 
 /// Where a call of the tool `fork` stands.
@@ -200,7 +218,7 @@ pub enum Message {
         n: usize,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The owner, or a session, acts on a work.
+    /// The owner, a session or the architect of a project acts on a work.
     Act {
         work: WorkNumber,
         act: Act,
@@ -250,8 +268,9 @@ pub enum Message {
         moving: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
-    /// The owner sets how many rounds of agents may go on at once.
+    /// The owner sets how many rounds of agents of the project's works may go on at once.
     Slots {
+        project: String,
         slots: usize,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
@@ -280,6 +299,16 @@ pub enum Message {
         by: Actor,
         reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
     },
+    /// The overseer, said by `by`, tells the architect of the project of this name these words, as having read the
+    /// project's messages with the overseer up to the one numbered `after`: answered with the number the words took
+    /// among them.
+    Tell {
+        project: String,
+        after: u64,
+        words: String,
+        by: Actor,
+        reply: oneshot::Sender<Result<Option<u64>, Refusal>>,
+    },
     /// A source outside the works says this now of the project of this name: the head of the project's main branch,
     /// for one.
     Outside {
@@ -294,6 +323,21 @@ pub enum Message {
     Read(Reader),
     /// The time of the engine's wait, this halt of this work, has come.
     Due { work: WorkNumber, halt: HaltId },
+    /// The host of the project of the work that made this call of the tool [`LOOK`] was read for its views, which the
+    /// loop works out now, as `input` asks: their result brought in what the engine's records do not hold, and is kept.
+    HostRead {
+        work: WorkNumber,
+        call: HaltId,
+        input: String,
+        read: HostRead,
+    },
+    /// The host of the project of a batch of the tool `act` that closes pull requests said what came of each close, in
+    /// the order the batch asked them: the loop answers the call that asked for the batch.
+    PullsClosed {
+        work: WorkNumber,
+        call: HaltId,
+        said: Vec<PullClosedSaid>,
+    },
     /// The time the driver asked to be told has come; where it asked for a check of the outside of the agents' rounds,
     /// the check heard this, under the account of this name, the one in use as it was taken, and where it asked for a
     /// look at the network to the acts' host, the look found it reached or not.
@@ -343,29 +387,22 @@ pub enum Act {
     },
     /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
     /// is refused.
-    LetGo {
-        cell: CellId,
-    },
+    LetGo { cell: CellId },
     /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
-    GoOn {
-        halt: HaltId,
-    },
+    GoOn { halt: HaltId },
     /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
     /// cancelled.
     Pause {
         why: Option<String>,
         waits_for: Vec<ItemNumber>,
     },
-    Resume,
+    /// Lets the work on again, saying why where a reason is given: kept with who let it on. The owner's own letting on
+    /// from the page gives none.
+    Resume { why: Option<String> },
     /// Cancels the work's item, for this reason where one is given.
-    Cancel {
-        why: Option<String>,
-    },
+    Cancel { why: Option<String> },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
-    Say {
-        to: engine::spoken::To,
-        words: String,
-    },
+    Say { to: engine::spoken::To, words: String },
     /// Answers this version of a question, by its number among the versions of its cell's questions, taking this
     /// option, counted from one, and nothing else.
     Answer {
@@ -381,24 +418,15 @@ pub enum Act {
         text: String,
     },
     /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
-    Follow {
-        why: Option<String>,
-    },
+    Follow { why: Option<String> },
     /// Stops following the work's item, for this reason where one is given.
-    Unfollow {
-        why: Option<String>,
-    },
+    Unfollow { why: Option<String> },
     /// Clears what is new in the sections of the work's item's card: all that was written up to this place is read. A
     /// place the work has not reached is refused.
-    Clear {
-        upto: u64,
-    },
+    Clear { upto: u64 },
     /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
     /// does not have, are refused.
-    Mark {
-        of: decide::Heard,
-        read: bool,
-    },
+    Mark { of: decide::Heard, read: bool },
     /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
     /// `after` (none, 0).
     Talk {
@@ -425,6 +453,17 @@ pub struct Acted {
     pub said: Option<u64>,
 }
 
+/// Each project whose main is red, with since when, and each whose main could not be read, with since when: what the
+/// System view's Now part says of the mains, which whoever listens is told of where it changed.
+type Mains = (Vec<(String, u64)>, Vec<(String, u64)>);
+
+/// The mains the driver says are red or could not be read now ([`Mains`]).
+fn mains_of(driver: &Driver) -> Mains {
+    let red = (driver.red_main().into_iter()).map(|red| (red.project, red.since.0));
+    let unreadable = (driver.unreadable_main().into_iter()).map(|main| (main.project, main.since.0));
+    (red.collect(), unreadable.collect())
+}
+
 /// Something happened: these works grew, an item was added where `items`, the copies of the database changed where
 /// `copies`, the accounts, their usage or their usage limits changed where `accounts`, and what an agent's round under
 /// way has come to changed where `going`, and what the engine read of a project's nightly workflows changed where
@@ -442,6 +481,9 @@ pub struct Changed {
     pub going: bool,
     /// What the engine read of a project's nightly workflows on main changed: a reading differed from the one before.
     pub nightly: bool,
+    /// Which projects' mains are red or could not be read, or since when, changed from what the last notice that said
+    /// so was told.
+    pub main: bool,
 }
 
 impl Changed {
@@ -501,6 +543,9 @@ pub enum Refusal {
     Closed(String),
     /// The work is held at fault: nothing more is decided of it, and what was to happen to it was not kept.
     AtFault(WorkNumber),
+    /// The words told a project's architect are this many bytes, more than the most one `tell` takes, the bound of
+    /// what its architect is given of each entry of what it is told: nothing was told.
+    TooLong { bytes: usize, most: usize },
     /// Changes were asked, `asked` of them together, and each of these ends an item as merged outside the engine by a
     /// pull request that the host of the item's project does not say is merged into its main: none of the changes was
     /// made.
@@ -624,7 +669,7 @@ impl Service {
         let (mut driver, todos) = Driver::open(
             store,
             flows,
-            carriers.slots,
+            carriers.slots.clone(),
             policy,
             driver::ToolWords {
                 tests: carriers.tests_tool.clone(),
@@ -654,6 +699,7 @@ impl Service {
         let (to, inbox) = mpsc::unbounded_channel();
         let (changed, _) = broadcast::channel(CHANGES);
         let limits = driver.limits();
+        let mains = mains_of(&driver);
         let mut service = Service {
             driver,
             flows: by_name,
@@ -668,11 +714,20 @@ impl Service {
             held_back: BTreeMap::new(),
             held_events: BTreeMap::new(),
             observed,
+            acted: false,
             adding: Arc::default(),
             limits,
+            mains,
+            main_looked: false,
             forking: Arc::default(),
+            closing: BTreeSet::new(),
         };
         if let Err(fault) = service.hand(now, todos) {
+            end_launch_as_fault(&mut service.driver, now, fault.to_string());
+            return Err(fault);
+        }
+        // The pull requests of a batch kept before the stop are closed now: the host finds closed those it closed.
+        if let Err(fault) = service.close_pulls() {
             end_launch_as_fault(&mut service.driver, now, fault.to_string());
             return Err(fault);
         }
@@ -902,6 +957,8 @@ impl Service {
             } => {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
+                // A head of main said ends the main's not being read, whether or not a work grew by it.
+                self.main_looked |= source == driver::MAIN;
                 self.hand(now, todos)?;
             }
             Message::Sampled { stretch } => {
@@ -947,10 +1004,12 @@ impl Service {
             Message::MainUnreadable { project, why } => {
                 let now = self.now()?;
                 self.driver.main_unreadable(now, &project, &why);
+                self.main_looked = true;
             }
             Message::MainLine { project, read } => {
                 let now = self.now()?;
                 self.driver.main_line(now, &project, read);
+                self.main_looked = true;
             }
             Message::Due { work, halt } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -965,6 +1024,47 @@ impl Service {
                         result: self.carriers.halts.waited.clone(),
                     };
                     let todos = self.give_event(now, work, event)?;
+                    self.hand(now, todos)?;
+                }
+            }
+            Message::HostRead {
+                work,
+                call,
+                input,
+                read,
+            } => {
+                // A call withdrawn while the host was read has its result already, and what was read is dropped; a call
+                // made again as its result was lost, which a run still open is given, waits for it, and is answered.
+                // The records say which, with the texts the work holds: a text not held is no sign that a call is open,
+                // as the text of a call withdrawn is not kept either.
+                let open = (self.driver.work(work)).is_some_and(|kept| kept.work.waits_for_answer(call));
+                if open && let Some(views) = self.carriers.views.clone() {
+                    let now = self.now()?;
+                    let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
+                    let result = views.look(&self.driver, now, (work, project.as_deref()), &input, Some(&read));
+                    // What the host said is held by no record of the engine's: the result is kept, so that a round
+                    // given it after a stop is given the same, and the host is not read again for it.
+                    let todos = self.give_event(now, work, Event::Brought { halt: call, result })?;
+                    self.hand(now, todos)?;
+                }
+            }
+            Message::PullsClosed { work, call, said } => {
+                self.closing.remove(&(work, call));
+                // A batch whose call has its result, as one answered before a stop, waits for nothing.
+                let closings =
+                    (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+                if let Some(closing) = closings
+                    .iter()
+                    .find(|closing| closing.work == work && closing.call == call)
+                {
+                    let result = match self.carriers.acting.as_deref() {
+                        Some(acting) => act_tool::closed(acting, closing, &said),
+                        // default: a batch that closes pull requests is made only where the carriers have the tool's
+                        // words, so none is missing here; what the batch made is said as it was kept.
+                        None => closing.made.clone(),
+                    };
+                    let now = self.now()?;
+                    let todos = self.give_event(now, work, Event::Done { halt: call, result })?;
                     self.hand(now, todos)?;
                 }
             }
@@ -1065,6 +1165,7 @@ impl Service {
                         observations: false,
                         going,
                         nightly: false,
+                        main: false,
                     });
                 }
                 // A work that begins to wait for the turn on a machine, or stops, changes the stretches measurements hold
@@ -1083,6 +1184,7 @@ impl Service {
                             observations: true,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                 }
@@ -1098,7 +1200,7 @@ impl Service {
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
-                let resumes = matches!(act, Act::Resume);
+                let resumes = matches!(act, Act::Resume { .. });
                 match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
@@ -1155,6 +1257,7 @@ impl Service {
                             observations: std::mem::take(&mut self.observed),
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1191,6 +1294,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1222,6 +1326,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1255,6 +1360,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                     Err(failed) => {
@@ -1268,9 +1374,9 @@ impl Service {
                     }
                 }
             }
-            Message::Slots { slots, reply } => {
+            Message::Slots { project, slots, reply } => {
                 let now = self.now()?;
-                match self.driver.set_slots(now, slots) {
+                match self.driver.set_slots(now, &project, slots) {
                     Ok(todos) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
@@ -1321,6 +1427,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                     Err(failed) => {
@@ -1345,6 +1452,44 @@ impl Service {
                     }
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
+                        let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
+            Message::Tell {
+                project,
+                after,
+                words,
+                by,
+                reply,
+            } => {
+                let now = self.now()?;
+                // The words are held to the bound of one `tell`, as the architect is given its entries within it. With
+                // no tool `act` beside the flows, no architect runs, and none can be told.
+                let most = self.carriers.acting.as_ref().and_then(|acting| acting.tool.tell_bytes);
+                let told = match most {
+                    Some(most) if words.len() > most => Err(Refusal::TooLong {
+                        bytes: words.len(),
+                        most,
+                    }),
+                    Some(_) => {
+                        let sayer = driver::entries::Sayer::Overseer { by: &by, after };
+                        (self.driver.tell(now, &project, sayer, &words)).map_err(Refusal::Failed)
+                    }
+                    None => Err(Refusal::Failed(Failed::NoArchitect(project))),
+                };
+                match told {
+                    Ok(told) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Ok(told.message));
+                        self.hand(now, told.todos)?;
+                    }
+                    Err(refusal) => {
                         let stopped = stopped(&refusal);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
@@ -1381,7 +1526,32 @@ impl Service {
             }
         }
         self.set_wake();
+        self.note_looped(&before)?;
         self.tell(&before, items, accounts, answered, engine);
+        Ok(())
+    }
+
+    /// Says each looped session of a work that grew in this step ([`driver::sessions::Looped`]), with the system prompt
+    /// the looped session began with, as the agents' carrier kept it, read only then. A stop between the step that began
+    /// the next session and this loses nothing: the session's line goes on looping, and its next new session is found
+    /// again.
+    fn note_looped(&mut self, before: &BTreeMap<WorkNumber, usize>) -> Result<(), Fault> {
+        let grew: Vec<WorkNumber> = (self.sizes().into_iter())
+            .filter(|(work, size)| before.get(work) != Some(size))
+            .map(|(work, _)| work)
+            .collect();
+        for work in grew {
+            for looped in self.driver.looped(work) {
+                let now = self.now()?;
+                // default: a system prompt the carrier kept none of, or could not read, is said not to be known.
+                let system = (self.carriers.system(work, &looped.line, looped.session).ok().flatten()).map(|s| s.len());
+                let said = (self.driver)
+                    .note_looped(now, &self.carriers.engine_project, work, &looped, system)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said > 0;
+            }
+        }
         Ok(())
     }
 
@@ -1479,7 +1649,8 @@ impl Service {
     /// the engine chose for them, as it chooses it on the work as it stands before it takes them.
     fn act(&mut self, now: Time, work: WorkNumber, act: Act, by: &Actor) -> Result<(Vec<Todo>, Acted), Refusal> {
         let mut acted = Acted::default();
-        // What the person did is kept with who did it, and with the reason given for a text they wrote.
+        // What the person did is kept with who did it, and with the reason given for a text they wrote or for a letting
+        // on.
         let mut person = work::Acted::by(by.clone());
         let event = match act {
             Act::Write {
@@ -1520,7 +1691,10 @@ impl Service {
                     batch: None,
                 }
             }
-            Act::Resume => Event::Resumed,
+            Act::Resume { why } => {
+                person.why = why;
+                Event::Resumed
+            }
             Act::Cancel { why } => {
                 // A cancel is a change of the item, judged as every change is.
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
@@ -1593,10 +1767,18 @@ impl Service {
         Ok((todos, acted))
     }
 
-    /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left.
+    /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left. A batch
+    /// of the tool `act` is made before every other call handed out with it, so that the reads a return asks beside
+    /// its batch, `look`, `query` and `version`, see what the batch made.
     fn hand(&mut self, now: Time, todos: Vec<Todo>) -> Result<(), Fault> {
-        let mut queue = VecDeque::from(todos);
+        let (batches, others): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(is_batch);
+        let mut queue = VecDeque::from(batches);
+        queue.extend(others);
         while let Some(todo) = queue.pop_front() {
+            if let Some(todos) = self.act_call(now, &todo)? {
+                queue.extend(todos);
+                continue;
+            }
             // A ping runs beside no round of its line and no letting go of what its work holds: these wait for the
             // pings that hold them to end, and a round stopped before it was given is not given. Everything else
             // is done beside it.
@@ -1625,7 +1807,7 @@ impl Service {
                 true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
                 false => Vec::new(),
             };
-            let given = match self.give(&todo, machine_faults) {
+            let given = match self.give(now, &todo, machine_faults) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -1781,9 +1963,10 @@ impl Service {
     }
 
     /// Gives one todo to what carries it out, with what it needs read from the driver now; or gives what the loop
-    /// answers to it itself.
+    /// answers to it itself, as it stands at `now`.
     fn give(
         &self,
+        now: Time,
         todo: &Todo,
         machine_faults: Vec<driver::machine_fault::NotPlaced>,
     ) -> Result<Option<Event>, Missing> {
@@ -1807,6 +1990,7 @@ impl Service {
                 lines,
                 known_tests,
                 account: self.account_of(kept.item),
+                named_items: BTreeMap::new(),
             };
             Ok((round, spec.kind))
         };
@@ -1817,7 +2001,8 @@ impl Service {
                 number,
                 given,
             } => {
-                let (round, kind) = round(*run, cell, *number, given.clone())?;
+                let (mut round, kind) = round(*run, cell, *number, given.clone())?;
+                round.named_items = self.named_items(now, &round);
                 let reply = RoundReply::new(work, *run, self.to.clone());
                 self.rounds(kind).give(round, reply);
             }
@@ -1856,6 +2041,15 @@ impl Service {
                 ..
             } if name == driver::timed::FORK && self.carriers.fork_tool.is_some() => {
                 return Ok(self.ask_fork(work, *call, input));
+            }
+            // The views of the items are worked out from the driver, which only the loop holds, as they stand now: the
+            // call has its result at once, or once the host its views read was read.
+            Effect::Halt {
+                halt: call,
+                what: Halt::Asked(Ask::Tool { name, input }),
+                ..
+            } if name == LOOK && self.carriers.views.is_some() => {
+                return Ok(self.views(now, (work, kept.item.project.as_deref()), *call, input));
             }
             Effect::Halt {
                 halt: call,
@@ -1939,6 +2133,28 @@ impl Service {
                         }),
                     });
                 }
+                // A call of the views is answered as it is handed out, or once the host it reads was read: one not
+                // answered was never handed out in this process, or waits for the host, and is answered as withdrawn
+                // here, what the host says after being dropped. One answered keeps its answer, whether or not the
+                // work holds its text.
+                Some(Halt::Asked(Ask::Tool { name, .. })) if name == LOOK && self.carriers.views.is_some() => {
+                    let answered = records.done.iter().any(|done| done.halt == *call);
+                    return Ok((!answered).then(|| Event::Done {
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
+                    }));
+                }
+                // A batch is made as its call is handed out, and kept with its result, so a call with no result made
+                // nothing: it is answered as withdrawn here, and nothing of it is made.
+                Some(Halt::Asked(Ask::Tool { name, .. }))
+                    if name == driver::batch::ACT && self.carriers.acting.is_some() =>
+                {
+                    let answered = records.done.iter().any(|done| done.halt == *call);
+                    return Ok((!answered).then(|| Event::Done {
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
+                    }));
+                }
                 Some(Halt::Asked(Ask::Tool { name, input })) => {
                     let called = (records.halted.iter().find(|c| c.halt == *call)).ok_or(Missing::Halt(*call))?;
                     let order = ToolCall {
@@ -1986,6 +2202,28 @@ impl Service {
             }
         }
         Ok(None)
+    }
+
+    /// What the round is given after each version new to its cell that names an item ([`Round::named_items`]): each
+    /// item the versions name, whole, as the view `item` of [`LOOK`] gives it to the round's work at `now`, worked out
+    /// here as the round is handed out, since only the loop holds the driver it is worked out from; an item several
+    /// versions name once, at the latest of them ([`context::named_items`]). The store keeps the versions alone, and
+    /// the round's message what it was given. None where the carriers have nothing that works out the views, as they
+    /// then answer no call of [`LOOK`] either.
+    fn named_items(&self, now: Time, round: &Round) -> BTreeMap<(BlockId, Seq), String> {
+        let Some(views) = self.carriers.views.as_ref() else {
+            return BTreeMap::new();
+        };
+        let asking = (round.work, round.item.project.as_deref());
+        let named = context::named_items(&round.flow, &round.kept, round.run, round.number);
+        (named.into_iter())
+            .filter_map(|(version, item)| {
+                // The engine writes an item's number alone in the place of the item, so a version that names one names
+                // it so; one that names it otherwise names no item there is, and is given as it is.
+                let item = ItemNumber::from_written(&item)?;
+                Some((version, views.item(&self.driver, now, asking, item)))
+            })
+            .collect()
     }
 
     /// Asks the fork a call of the tool `fork` asks for, in a task of its own, which answers the call once the fork
@@ -2043,6 +2281,192 @@ impl Service {
         None
     }
 
+    /// The result of a call of the tool [`LOOK`] the work `asking` made, whose item is of the project it names: the
+    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]). Views that read the host
+    /// of that project are worked out once the host was read, in a task of its own that reads it once for the call,
+    /// its open pull requests and its branches side by side, and says what it read to the loop
+    /// ([`Message::HostRead`]); the call has its result then, which is kept, as it brought in what the records do not
+    /// hold, where a result worked out from the records alone is not.
+    fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
+        // default: the caller names the tool only where the carriers have what works out its views.
+        let views = self.carriers.views.as_ref()?;
+        if let (true, Some(project)) = (views.reads_host(input), asking.1) {
+            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+            let (work, project, input) = (asking.0, project.to_string(), input.to_string());
+            tokio::spawn(async move {
+                let (for_pulls, for_branches) = (acts.clone(), acts);
+                let (of_pulls, of_branches) = (project.clone(), project.clone());
+                let pulls = tokio::spawn(async move { for_pulls.open_pulls(&of_pulls).await });
+                let branches = tokio::spawn(async move { for_branches.branches(&of_branches).await });
+                let pulls = (pulls.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                let branches = (branches.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                let read = HostRead {
+                    project,
+                    pulls,
+                    branches,
+                };
+                // default: the send fails only where the loop has ended, and then no round waits for the call.
+                let _ = to.send(Message::HostRead {
+                    work,
+                    call,
+                    input,
+                    read,
+                });
+            });
+            return None;
+        }
+        let result = views.look(&self.driver, now, asking, input, None);
+        Some(Event::Done { halt: call, result })
+    }
+
+    /// Makes the batch a call of the tool `act` asks for, where the todo hands one out and the carriers have the tool,
+    /// and gives what is to be done after it; none for any other todo, which is handed out as any is. The batch changes
+    /// items through the driver, which only the loop holds, and is kept with the call's result in one write, so it is
+    /// made here, as the call is handed out ([`driver::Driver::act_batch`]). A call that has its result already made
+    /// its batch, and nothing is made again; a call after another of the same return is answered as refused, as a
+    /// return holds one batch, which only a call kept before a return was held to one request of `act` can be, a
+    /// return that asks two being sent back as it is read; and a request that cannot be read is answered with why,
+    /// nothing being made.
+    ///
+    /// A batch that closes pull requests is kept without the call's result, and the host is asked to close them off
+    /// the loop ([`Service::close_pulls`]): the call is answered once the host has said what came of each
+    /// ([`Message::PullsClosed`]). Such a call, handed out again or withdrawn while it waits, made its batch, which is
+    /// not made again: the call waits for the host as before.
+    fn act_call(&mut self, now: Time, todo: &Todo) -> Result<Option<Vec<Todo>>, Fault> {
+        let (call, input) = match &todo.effect {
+            Effect::Halt {
+                halt,
+                what: Halt::Asked(Ask::Tool { name, input }),
+                ..
+            } if name == driver::batch::ACT => (*halt, Some(input)),
+            Effect::Withdraw { halt } => (*halt, None),
+            _ => return Ok(None),
+        };
+        let Some(acting) = self.carriers.acting.clone() else {
+            return Ok(None);
+        };
+        let work = todo.work;
+        // A work the driver does not hold is the loop's fault, which handing the todo out finds.
+        let Some(kept) = self.driver.work(work) else {
+            return Ok(None);
+        };
+        if kept.work.records.done.iter().any(|done| done.halt == call) {
+            return Ok(input.map(|_| Vec::new()));
+        }
+        let closings = (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+        if closings
+            .iter()
+            .any(|closing| closing.work == work && closing.call == call)
+        {
+            self.close_pulls()?;
+            return Ok(Some(Vec::new()));
+        }
+        // A call withdrawn that made no batch is answered as any call of the tool is.
+        let Some(input) = input else {
+            return Ok(None);
+        };
+        // A call refused before a batch is read of it is answered as a refused batch's is: that its batch was refused
+        // is kept with the answer.
+        let refuse = |this: &mut Self, result: String| {
+            let event = Event::Done {
+                halt: call,
+                result: result.clone(),
+            };
+            let given = this.driver.refuse_batch_call(now, (work, call), result);
+            this.carried(now, work, &Source::of_carrier(&event), event, given)
+        };
+        if self.driver.batch_asked_before(work, call) {
+            return refuse(self, act_tool::second(&acting)).map(Some);
+        }
+        let mut read = match act_tool::read(&acting, input, &self.carriers.engine_project) {
+            Ok(read) => read,
+            Err(result) => return refuse(self, result).map(Some),
+        };
+        let (why, acts) = (std::mem::take(&mut read.why), std::mem::take(&mut read.acts));
+        let batch = self.driver.act_batch(now, (work, call), &why, acts, |batched| {
+            act_tool::result(&acting, &read, batched)
+        });
+        match batch {
+            Ok((batched, mut todos)) => {
+                self.acted |= batched.made();
+                if batched.closing {
+                    self.close_pulls()?;
+                }
+                // What was held back for a work the batch let on is given again, as when the owner lets it on: what the
+                // work lacked, and what the store did not take of it, after what the batch gives.
+                let mut held = Vec::new();
+                for resumed in &batched.resumed {
+                    // default: a work nothing was held back for has nothing to give again.
+                    todos.extend(self.held_back.remove(resumed).unwrap_or_default());
+                    if let Some(events) = self.held_events.remove(resumed) {
+                        held.push((*resumed, events));
+                    }
+                }
+                if held.is_empty() {
+                    return Ok(Some(todos));
+                }
+                self.hand(now, todos)?;
+                for (resumed, events) in held {
+                    self.give_held(now, resumed, events)?;
+                }
+                Ok(Some(Vec::new()))
+            }
+            // The store did not take the call's result, nothing of the batch being kept: the work is paused, and the
+            // call is handed out again once the owner lets it on, when its batch is made anew.
+            Err(Failed::Unsaved(fault)) => {
+                let engine = &self.carriers.engine_project;
+                let paused = (self.driver.pause_unsaved(now, work, &fault, engine)).map_err(Fault::Driver)?;
+                self.observed |= paused.observed;
+                if !paused.observed {
+                    self.held_back.entry(work).or_default().push(todo.clone());
+                }
+                Ok(Some(paused.todos))
+            }
+            // What the driver refused of the call itself is what the work refused of what came from the call.
+            Err(failed) => {
+                let event = Event::Done {
+                    halt: call,
+                    result: String::new(),
+                };
+                let from = Source::of_carrier(&event);
+                self.carried(now, work, &from, event, Err(failed)).map(Some)
+            }
+        }
+    }
+
+    /// Asks the host of each batch of the tool `act` that waits for its pull requests to be closed, and that this
+    /// process has not asked already, to close them, in a task of its own, one after another in the order the batch
+    /// asked them, off the loop; the task says what the host said of each to the loop ([`Message::PullsClosed`]).
+    ///
+    /// On GitHub a close costs three starts of `gh`, the program through which the engine makes every call of GitHub:
+    /// one reads the pull request, so that one merged or closed already is left as it is and a close asked again after
+    /// a stop says nothing twice, and two say the words on it and close it, as a work's own pull request is closed. No
+    /// request of GitHub's says words on a pull request and closes it at once.
+    fn close_pulls(&mut self) -> Result<(), Fault> {
+        let closings = (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+        for closing in closings {
+            if !self.closing.insert((closing.work, closing.call)) {
+                continue;
+            }
+            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+            tokio::spawn(async move {
+                let mut said = Vec::with_capacity(closing.closes.len());
+                for close in closing.closes {
+                    said.push(acts.close_pull(&closing.project, close.pull, close.said).await);
+                }
+                let message = Message::PullsClosed {
+                    work: closing.work,
+                    call: closing.call,
+                    said,
+                };
+                // default: the send fails only where the loop has ended, and the closes are asked again when the
+                // process starts again, the host finding closed those it closed.
+                let _ = to.send(message);
+            });
+        }
+        Ok(())
+    }
+
     /// What carries out the rounds of cells of this kind.
     fn rounds(&self, kind: Kind) -> &dyn Rounds {
         &**self.carriers.rounds(kind)
@@ -2079,8 +2503,16 @@ impl Service {
             accounts |= limits != self.limits;
             self.limits = limits;
         }
+        // A work's records say whether a main is red, and the watch of main whether one could be read.
+        let mut main = false;
+        if !works.is_empty() || answered || engine || std::mem::take(&mut self.main_looked) {
+            let mains = mains_of(&self.driver);
+            main = mains != self.mains;
+            self.mains = mains;
+        }
         let observations = std::mem::take(&mut self.observed);
-        if !works.is_empty() || items || accounts || engine || observations {
+        let items = items || std::mem::take(&mut self.acted);
+        if !works.is_empty() || items || accounts || engine || observations || main {
             // default: nobody may be listening.
             let _ = self.changed.send(Changed {
                 works,
@@ -2090,12 +2522,18 @@ impl Service {
                 observations,
                 going: false,
                 nightly: false,
+                main,
             });
         }
     }
 
-    /// Tells whoever listens that what the engine read of the nightly workflows changed, and nothing else.
-    fn tell_nightly(&self) {
+    /// Tells whoever listens that what the engine read of the nightly workflows changed, and whether which projects'
+    /// mains are red changed with it: a nightly workflow that failed on main makes it red, and one that passed again, or
+    /// is no longer declared, may end that.
+    fn tell_nightly(&mut self) {
+        let mains = mains_of(&self.driver);
+        let main = mains != self.mains;
+        self.mains = mains;
         // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
@@ -2105,6 +2543,7 @@ impl Service {
             observations: false,
             going: false,
             nightly: true,
+            main,
         });
     }
 
@@ -2119,6 +2558,7 @@ impl Service {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 }
@@ -2165,6 +2605,7 @@ impl Handle {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -2180,6 +2621,7 @@ impl Handle {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -2195,6 +2637,7 @@ impl Handle {
             observations: true,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -2325,13 +2768,15 @@ impl Handle {
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
-    /// Sets how many rounds of agents may go on at once, which the engine takes at once: the slots added go to the works
-    /// that wait for one, and with fewer no round under way is stopped. The engine keeps them only while it runs:
-    /// whoever sets them keeps them where it reads them as it starts again.
-    pub async fn set_slots(&self, slots: usize) -> Result<(), Refusal> {
+    /// Sets how many rounds of agents of the project's works may go on at once, which the engine takes at once: the
+    /// slots added go to the project's works that wait for one, and with fewer no round under way is stopped. The slots
+    /// of every other project stay as they are. The engine keeps them only while it runs: whoever sets them keeps them
+    /// where it reads them as it starts again.
+    pub async fn set_slots(&self, project: &str, slots: usize) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
+        let project = project.to_string();
         (self.to)
-            .send(Message::Slots { slots, reply })
+            .send(Message::Slots { project, slots, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -2534,6 +2979,21 @@ impl Handle {
         (self.to.send(Message::Change {
             why,
             changes,
+            by,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// The overseer, said by `by`, tells the architect of the project these words, as having read the project's
+    /// messages with the overseer up to the one numbered `after`, and says the number the words took among them.
+    pub async fn tell(&self, project: String, after: u64, words: String, by: Actor) -> Result<Option<u64>, Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to.send(Message::Tell {
+            project,
+            after,
+            words,
             by,
             reply,
         }))
@@ -2916,6 +3376,11 @@ fn known_for(
 fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
     kept.cell(cell)
         .map(|c| if c.agent { Kind::Agent } else { Kind::Engine })
+}
+
+/// Whether the todo hands out a call of the tool `act`, whose batch is made before every other call handed out with it.
+fn is_batch(todo: &Todo) -> bool {
+    matches!(&todo.effect, Effect::Halt { what: Halt::Asked(Ask::Tool { name, .. }), .. } if name == driver::batch::ACT)
 }
 
 /// What the work keeps of a fork of the round of this number of the run that ended, whether it answered or failed
@@ -3385,17 +3850,23 @@ mod tests {
                 ..Has::default()
             };
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
-            let carriers = Scripted::new(Script::default()).carriers();
+            let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+            // The home the work stands under is on the deliver flow of the repository, named `home`, as one whose items
+            // stand at a root (`root = true`): it only delivers, where the repository's flow whose items stand at a
+            // root, the architect's, runs agents.
+            let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
                 .expect("the deliver flow is read");
+            source.flow = source
+                .flow
+                .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
             let has = Has {
                 sources: [driver::DEPENDENCIES.to_string()].into(),
                 texts: driver::texts(),
                 acts: ["deliver".to_string()].into(),
                 ..Has::default()
             };
-            let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
+            let deliver = flow::compile(&source, &has).expect("the flow of the home compiles");
             let (mut service, inbox) = Service::open(
                 Box::new(store),
                 vec![trial, deliver],
@@ -3408,7 +3879,7 @@ mod tests {
                 title: "Home".to_string(),
                 level: "1".to_string(),
                 project: "trial".to_string(),
-                flow: "deliver".to_string(),
+                flow: "home".to_string(),
                 why: Some("The work stands under it.".to_string()),
                 root: true,
                 ..NewItem::default()
@@ -3457,7 +3928,7 @@ mod tests {
                 _inbox: inbox,
                 work,
             };
-            going.acts(Act::Resume);
+            going.acts(Act::Resume { why: None });
             going
         }
 
@@ -3515,7 +3986,7 @@ mod tests {
         );
         assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo.clone()]));
         // The owner lets it on: what it lacked is given again, and the work is paused again, as it lacks it still.
-        going.acts(Act::Resume);
+        going.acts(Act::Resume { why: None });
         assert_eq!(going.pause().map(|(by, _)| by), Some(Pauser::Engine));
         assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo]));
         assert!(going.service.driver().fault().is_none());

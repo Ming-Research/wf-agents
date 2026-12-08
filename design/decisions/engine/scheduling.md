@@ -1,6 +1,6 @@
 # Scheduling
 
-What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots their agents' rounds take, and the turn of a project to check and merge.
+What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots of its project their agents' rounds take, and the turn of a project to check and merge.
 
 ### decision a-work-is-added-paused
 An item and its one work are added in one transaction, with the work paused, and the work starts nothing until the owner lets it go on.
@@ -18,8 +18,10 @@ A paused work runs a cell for the owner's words to it, and keeps an answer to a 
 - rejected: the owner proposed telling whoever answers that the work is paused and that the answer runs a round at once, and letting them decide; the owner rejected it, because the answerer still could not answer without a round, and the page and the command line would each need a notice.
 
 ### decision slots-in-the-scheduler
-The engine starts an agent's round only when a slot is free, and otherwise the work's walk says that the work waits for a slot; what carries out the rounds sets no limit of its own.
+A round of a cell that takes a slot, an agent's unless its file says `takes_slot = false`, starts only when a slot of its project is free, else the walk says it waits for one; carriers set no limit.
+- replaced: Every agent's round taking a slot was on main; the owner changed it, because a project's architect keeps the project's items while every slot of the project is taken, and lets the next item on as one comes free.
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
+- replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision one-work-checks-and-merges-at-a-time
 The works of a project take turns at the cells that take it: a work holds or waits for it while its walk stays at them or at an engine act; the next is the work that has waited longest.

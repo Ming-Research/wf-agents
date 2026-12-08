@@ -12,7 +12,7 @@ use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, Too
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, post_as, refused, running,
+    START, add_item, edit, get_json, greeted, home, home_flow, not_homes, pass, post, post_as, refused, running,
     running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
 };
 
@@ -233,7 +233,7 @@ async fn a_pause_with_no_reason_and_slots_free_while_items_could_be_let_on_are_g
     let whole = get_json(router, "/api/v1/attention").await;
     assert_eq!(kinds(&whole), ["unexplained", "slots"], "{whole}");
     let since = get_json(router, &format!("/api/v1/attention?since={marked}")).await;
-    assert_eq!(kinds(&since), ["idle"], "{since}");
+    assert_eq!(kinds(&since), ["itemsNotGoingOn"], "{since}");
     assert_eq!(
         (&standing(&since)[0]["of"]["work"], &standing(&since)[0]["since"]),
         (&json!(4), &json!(START + 2000))
@@ -289,7 +289,7 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
     assert_ne!(long, text, "the script's merge takes half a second");
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers(&crate::routes::projects());
     let began = tokio::time::Instant::now();
     carriers.acts = Arc::new(Queueing {
         acts: carriers.acts.clone(),
@@ -419,7 +419,7 @@ async fn a_measurement_waiting_for_its_machine_is_given_once_it_has_waited_the_s
     script.tools.get_mut("ci").unwrap().ms = Some(3 * 3_600_000);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     let began = tokio::time::Instant::now();
     carriers.tools = Arc::new(Measuring {
         tools: carriers.tools.clone(),
@@ -825,8 +825,8 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, deliver_flow()],
-        2,
+        vec![flow, home_flow()],
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         work::Time(START),
@@ -837,7 +837,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         title: "Home".to_string(),
         level: "2".to_string(),
         project: "trial".to_string(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The home of the items.".to_string()),
         root: true,
         ..driver::NewItem::default()
@@ -883,8 +883,8 @@ fn cross_project_root(dir: &Path) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, deliver_flow()],
-        2,
+        vec![flow, home_flow()],
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         work::Time(START),
@@ -904,9 +904,9 @@ fn cross_project_root(dir: &Path) -> Store {
         };
         driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0
     };
-    let home = add("Home", "trial", "deliver", true, vec![]);
+    let home = add("Home", "trial", "home", true, vec![]);
     let trial = add("Item of trial", "trial", "trial", false, vec![home]);
-    let other_home = add("Home", "other", "deliver", true, vec![]);
+    let other_home = add("Home", "other", "home", true, vec![]);
     let other = add("Item of other", "other", "trial", false, vec![other_home]);
     drop(driver);
     let mut store = Store::open(dir.join("store.sqlite")).unwrap();
@@ -957,16 +957,17 @@ fn roots_of(answer: &Value) -> Option<RootsLine> {
     })
 }
 
-// The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item the
-// engine added stands at one, and a deliverable that does is not given. Fails where an item that ended is left out of
-// the line, or each stands in a line of its own.
+// The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item
+// the engine added stands at one, and an item on a flow whose items stand at one, as the home is, is not given. Fails
+// where an item that ended is left out of the line, or each stands in a line of its own.
 #[tokio::test(start_paused = true)]
 async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     let dir = tempfile::tempdir().unwrap();
     let store = legacy_roots(dir.path(), 2);
     let running = running_on(Box::new(store), dir);
     let router = &running.router;
-    // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does and is no line.
+    // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does, its flow saying its
+    // items stand at one, and is in no line.
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         roots_of(&answer),
@@ -1111,7 +1112,7 @@ async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
     assert_ne!(long, text, "the script's merge takes half a second");
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Queueing {
         acts: carriers.acts.clone(),
         began: tokio::time::Instant::now(),

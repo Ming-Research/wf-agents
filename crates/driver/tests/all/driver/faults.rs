@@ -389,6 +389,49 @@ fn a_start_block_that_is_a_choice_is_a_fault_naming_it() {
     assert!(faults[0].contains("written with no value"), "{}", faults[0]);
 }
 
+// What tells that a line's session begins is written with no value: a flow whose block of the source `session` is a
+// choice would refuse every step of a work as its line begins a new session, and is a fault that names the block.
+#[test]
+fn a_session_block_that_is_a_choice_is_a_fault_naming_it() {
+    let words: String = (driver::SESSION_WORDS.iter())
+        .map(|word| format!("{word} = \"{word}\"\n"))
+        .collect();
+    let session = format!(
+        "values = [\"new\", \"old\"]\nfrom = \"{}\"\n[writes]\n{words}",
+        driver::SESSION
+    );
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        ("blocks/session.toml", session.as_str()),
+    ];
+    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                 watches = [\"session\"]\noutputs = [\"text\"]\n[kinds]\nsession = \"latest\"\n";
+    let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+    let source = flow::Source {
+        flow: "name = \"choosing\"\norder = [\"write\", \"merge\"]\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\n"
+            .to_string(),
+        cells: test_support::texts(&[("write", write), ("merge", merge)]),
+        files: super::beside_with(&parts),
+    };
+    let has = Has {
+        sources: [driver::SESSION.to_string()].into(),
+        texts: driver::texts(),
+        acts: ["merge".to_string()].into(),
+        ..Default::default()
+    };
+    let choosing = flow::compile(&source, &has).expect("the definition compiles");
+    let faults = driver::faults(&choosing);
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0].contains("the block session (from session) is a choice"),
+        "{}",
+        faults[0]
+    );
+    assert!(faults[0].contains("written with no value"), "{}", faults[0]);
+}
+
 // A key the file lacks is refused as the flow is read, before the driver has anything to check.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read() {

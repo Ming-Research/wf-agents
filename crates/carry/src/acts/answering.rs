@@ -126,6 +126,18 @@ impl<H: Host> Host for Answering<H> {
         open
     }
 
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        let branches = self.host.branches().await;
+        self.tell(branches.is_ok());
+        branches
+    }
+
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        let closed = self.host.close_pull(number, said).await;
+        self.tell(closed.is_ok());
+        closed
+    }
+
     async fn pull_merged(&self, number: u64) -> Result<PullMerged, Failed> {
         let said = self.host.pull_merged(number).await;
         self.tell(said.is_ok());

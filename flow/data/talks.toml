@@ -1,0 +1,18 @@
+# The owner's words in the talks of the project's items, the root's included: the engine adds one version for each
+# message the owner says in an item's talk, in the same transaction as the message, to each work of the project whose
+# flow has this datum, the work of the project's root. Each version is an entry beside those before it, written though
+# it reads as one before it does. It points to the item and to the message, and copies neither: the message is kept
+# with the item's talk. It stops no round under way: the owner's words reach the architect's next round.
+what = "The owner's words in the talks of the project's items, the root's included, one entry for each message the owner says: the item, and the number of the message in its talk."
+from = "talks"
+records_entries = true
+# Each entry names its item in `{item}` below, so that the architect reads the item before it answers: a round given an
+# entry new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it as the round is
+# handed out. An item several such entries of one round name is given once, after the latest of them. The store keeps
+# the entry alone.
+names_item = true
+
+# What the engine writes for each message: `{item}` the item, by its number, and `{message}` the number of the message
+# in the item's talk.
+[writes]
+text = "The owner wrote message {message} in the talk of {item}."

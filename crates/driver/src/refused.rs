@@ -55,9 +55,10 @@ impl Source {
             | Event::SaidSession { run, .. }
             | Event::BeganOn { run, .. }
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
-            Event::Done { halt: call, .. } | Event::Held { halt: call, .. } | Event::ShortOfTime { call, .. } => {
-                Source::Call { call: *call }
-            }
+            Event::Done { halt: call, .. }
+            | Event::Brought { halt: call, .. }
+            | Event::Held { halt: call, .. }
+            | Event::ShortOfTime { call, .. } => Source::Call { call: *call },
             Event::ForkBegan { run, round, .. } | Event::Forked { run, round, .. } => Source::Fork {
                 run: *run,
                 round: *round,

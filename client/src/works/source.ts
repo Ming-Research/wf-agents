@@ -11,7 +11,16 @@
 // hidden (seen.ts) the parts read nothing and read once when it is seen again; only the items are still read at each
 // notice, since the browser's notifications of what waits on the owner come from them (notify.ts).
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { listenShared } from '../changes';
 import { projectsAsked, usesFixtures } from '../mock-data';
@@ -23,6 +32,8 @@ import type {
   Changed,
   ChangesPage,
   Copies,
+  DidAsked,
+  DidPart,
   DiffPage,
   DoingPage,
   Done,
@@ -34,16 +45,28 @@ import type {
   ItemsRead,
   NewTalkMessage,
   Projects,
+  RecordAsked,
+  RecordPart,
   RoundPage,
+  RunPage,
   Said,
   SystemPage,
   TalkAdded,
+  TalkAsked,
   TalkPage,
   ToldPage,
+  UsageAsked,
+  UsagePage,
+  StepsPart,
   VersionPage,
+  VersionsPart,
+  WordsAsked,
+  WordsPart,
   WorkPage,
 } from '../works-api';
 import type { Source as ConsoleSource } from '../console/source';
+import { earlierRuns, joinParts, staleParts } from './history-parts';
+import { isMessage, latestPartOf, partOf, runPageOf, versionsPartOf, wordsPartOf } from './pages';
 import { pulsing } from './state-marks';
 import { workName } from './words';
 
@@ -53,9 +76,22 @@ export interface Source {
   loadItems(since?: string): Promise<ItemsRead>;
   /// The projects the installation names.
   loadProjects(): Promise<Projects>;
+  /// The work, with the latest part of its history.
   loadWork(work: number): Promise<WorkPage>;
+  /// The part of the work's history before the place `before`, as the engine gives it. Absent from a source that gives
+  /// no parts, whose reader says so.
+  loadSteps?(work: number, before: number): Promise<StepsPart>;
   /// The content of the block's version of this number.
   loadVersion(work: number, block: string, number: number): Promise<VersionPage>;
+  /// A page of the block's versions that hold something, those numbered below `before`, or the latest, ten or `count`;
+  /// and a page of a cell's words, as the engine gives them. Absent from a source that gives no pages, whose readers
+  /// say so.
+  loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
+  loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
+  /// A page of what the work did, as the engine gives it. Absent from a source that gives none, whose reader says so.
+  loadDid?(work: number, asked?: DidAsked): Promise<DidPart>;
+  /// One run in full, as the engine gives it. Absent from a source that gives no runs, whose reader says so.
+  loadRun?(work: number, run: number): Promise<RunPage>;
   loadRound(work: number, run: number, round: number): Promise<RoundPage>;
   loadTold(work: number, run: number, round: number): Promise<ToldPage>;
   loadDoing(work: number, run: number, round: number): Promise<DoingPage>;
@@ -64,14 +100,20 @@ export interface Source {
   /// Each file the work changed, and the diff of one of them.
   loadChanges(work: number): Promise<ChangesPage>;
   loadDiff(work: number, path: string): Promise<DiffPage>;
+  /// A page of the record of the work's item, the latest entries made before the time asked for, as the engine gives it.
+  /// Absent from a source that gives no record, whose reader says so.
+  loadRecord?(work: number, asked?: RecordAsked): Promise<RecordPart>;
+  /// What the work used, as the engine works it out, with a page of its sessions. Absent from a source that gives no
+  /// usage, whose reader says so.
+  loadUsage?(work: number, asked?: UsageAsked): Promise<UsagePage>;
   loadSystem(work: number, line: string, session: number): Promise<SystemPage>;
   loadHalt(work: number, call: number): Promise<HaltPage>;
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
   /// nothing.
   act(work: number, what: Act): Promise<Said | null>;
-  /// The item's talk between the owner and the architect, whole; and what is said in it, which answers with the number
-  /// it was given there.
-  loadTalk(item: number): Promise<TalkPage>;
+  /// A page of the item's talk between the owner and the architect; and what is said in it, which answers with the
+  /// number it was given there.
+  loadTalk(item: number, asked?: TalkAsked): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
   /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
@@ -87,13 +129,20 @@ export const INTERFACE: Source = {
   loadItems: api.loadItems,
   loadProjects: api.loadProjects,
   loadWork: api.loadWork,
+  loadSteps: api.loadSteps,
   loadVersion: api.loadVersion,
+  loadVersions: api.loadVersions,
+  loadWords: api.loadWords,
+  loadDid: api.loadDid,
+  loadRun: api.loadRun,
   loadRound: api.loadRound,
   loadTold: api.loadTold,
   loadDoing: api.loadDoing,
   followDoing: api.followDoing,
   loadChanges: api.loadChanges,
   loadDiff: api.loadDiff,
+  loadRecord: api.loadRecord,
+  loadUsage: api.loadUsage,
   loadSystem: api.loadSystem,
   loadHalt: api.loadHalt,
   act: api.act,
@@ -128,7 +177,35 @@ async function stateItems(): Promise<Item[]> {
 /// console's made-up project of every state a work can stand in as well (`?fixtures&states`), whose works and talks are
 /// read from the console's made-up items. What the owner does to a fixture, and says in an item's talk, is only
 /// logged, and no stream of changes is opened.
-export const fixturesOf = (projects: number | null, states = false): Source => ({
+export const fixturesOf = (projects: number | null, states = false): Source => {
+  const made: Source = fixturesWithout(projects, states);
+  // The versions of a block of a made-up work, in the order written.
+  const versionsOf = async (work: number, block: string) =>
+    // default: a block the made-up work does not hold has no version.
+    (await made.loadWork(work)).blocks.find((b) => b.name === block)?.versions ?? [];
+  return {
+    ...made,
+    // A made-up work is told whole, and given a part at a time as the engine gives it.
+    loadWork: async (work) => latestPartOf(await made.loadWork(work)),
+    loadSteps: async (work, before) => partOf(await made.loadWork(work), before),
+    loadRun: async (work, run) => runPageOf(await made.loadWork(work), run),
+    loadVersions: async (work, block, before, count) => versionsPartOf(await versionsOf(work, block), before, count),
+    loadWords: async (work, block, asked) => {
+      const versions = await versionsOf(work, block);
+      const contents = new Map(
+        await Promise.all(
+          versions.filter(isMessage).map(async (v) => [v.number, (await made.loadVersion(work, block, v.number)).content] as const),
+        ),
+      );
+      // default: a version the made-up work holds no content of holds nothing.
+      return wordsPartOf(versions, (n) => contents.get(n) ?? '', asked);
+    },
+    loadUsage: async (work, asked) => (await import('./used')).usagePageOf(await made.loadWork(work), Date.now(), asked),
+  };
+};
+
+/// The made-up source but for its pages, which `fixturesOf` works out of it.
+const fixturesWithout = (projects: number | null, states: boolean): Source => ({
   loadCopies: async () => (await import('./fixtures')).fixtureCopies(),
   loadItems: async () => {
     // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
@@ -165,18 +242,29 @@ export const fixturesOf = (projects: number | null, states = false): Source => (
   },
   loadChanges: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
   loadDiff: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
+  loadRecord: async (work, asked) => {
+    const item = states ? (await stateItems()).find((i) => i.work.number === work) : undefined;
+    if (item !== undefined) {
+      const { recordPartOf } = await import('./record');
+      // The made-up items of every state hold no change since they were added.
+      const history = { first: { title: item.title, level: item.level, dependsOn: item.dependsOn }, changes: [] };
+      return recordPartOf({ added: item.added, history }, (await (await statesSource()).loadWork(work)).steps, asked);
+    }
+    // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
+    return (await import('./fixtures')).fixtureRecord(work, projects ?? undefined, asked);
+  },
   loadSystem: async (work, line, session) => (await import('./fixtures')).fixtureSystem(work, line, session),
   loadHalt: async (work, call) => (await import('./fixtures')).fixtureHalt(work, call),
   act: async (work, what) => {
     console.info(`works/${work}/acts`, what);
     return null;
   },
-  loadTalk: async (item) => {
+  loadTalk: async (item, asked) => {
     if (states && (await stateItems()).some((i) => i.number === item)) {
-      return (await statesSource()).loadTalk(item);
+      return (await statesSource()).loadTalk(item, asked);
     }
     // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-    return (await import('./fixtures')).fixtureTalk(item, projects ?? undefined);
+    return (await import('./fixtures')).fixtureTalk(item, projects ?? undefined, asked);
   },
   // What is said is only logged, as an act is, and given the number after the last one read, which no read holds.
   sayInTalk: async (item, said) => {
@@ -191,8 +279,15 @@ export const FIXTURES: Source = fixturesOf(null);
 
 /// What the item's window reads a work's contents through, each read once.
 export interface Reader {
+  /// One run in full; read anew each time, as a run still open has more to come.
+  run(run: number): Promise<RunPage>;
   /// The content of the block's version of this number.
   version(block: string, number: number): Promise<string>;
+  /// A page of the block's versions that hold something, those numbered below `before`, ten or `count`; read anew each
+  /// time, as later versions come.
+  versions(block: string, before: number, count?: number): Promise<VersionsPart>;
+  /// A page of what the work did; read anew each time, as runs still open do more.
+  did(asked?: DidAsked): Promise<DidPart>;
   /// A round in full; kept once read only where the round had ended, since one under way has more to come.
   round(run: number, number: number, ended: boolean): Promise<RoundPage>;
   /// What a round was told and returned, as its carrier kept them; kept once read only where the round had ended.
@@ -226,8 +321,20 @@ export function readerOf(source: Source, work: number): Reader {
     return p;
   };
   return {
+    run: (run) =>
+      source.loadRun === undefined
+        ? Promise.reject(new Error('This source gives no runs'))
+        : source.loadRun(work, run),
     version: (block, number) =>
       cached(`v:${block}/${number}`, async () => (await source.loadVersion(work, block, number)).content),
+    versions: (block, before, count) =>
+      source.loadVersions === undefined
+        ? Promise.reject(new Error('This source gives no pages of versions'))
+        : source.loadVersions(work, block, before, count),
+    did: (asked) =>
+      source.loadDid === undefined
+        ? Promise.reject(new Error('This source gives no pages of what a work did'))
+        : source.loadDid(work, asked),
     round: (run, number, ended) =>
       ended
         ? cached<RoundPage>(`r:${run}/${number}`, () => source.loadRound(work, run, number))
@@ -271,7 +378,8 @@ export function onlyGoing(changed: Changed): boolean {
     !changed.copies &&
     !changed.accounts &&
     !changed.observations &&
-    changed.nightly !== true
+    changed.nightly !== true &&
+    changed.main !== true
   );
 }
 
@@ -411,6 +519,122 @@ export function useReading<T>(load: () => Promise<T>): { value: T | null; failed
   useEffect(read, [read]);
   return { ...state, read };
 }
+
+/// The parts before a work's latest part the owner asked for, of the work they were read of, each by the place it was
+/// read before, the part right before the latest first.
+interface Held {
+  work: number;
+  parts: { before: number; part: StepsPart }[];
+}
+
+/// What the history chart's row of earlier runs says and does: how many runs came before the parts read that the page
+/// does not draw; whether the part before them is being read, or why it could not be; and the read of it, none where
+/// the source reads no parts.
+export interface EarlierRuns {
+  runs: number;
+  reading: boolean;
+  failed: string | null;
+  read: (() => void) | null;
+}
+
+/// A work's page as the parts of its history read make it (`history-parts.ts`): its latest part, read at once and
+/// again on `read`, as `useReading` reads; and the parts before it the owner asked for at the row of earlier runs
+/// (`more`), each read again once a run it held open has ended, joined with it, with no gap between them: as the latest
+/// part moves on, the part right before it is read where it reaches the parts held, and they are dropped where it does
+/// not. `more` is none while nothing comes before the parts read. The parts asked for are dropped where another work is
+/// read.
+export function useWorkParts(work: number): {
+  value: WorkPage | null;
+  failed: string | null;
+  read: () => void;
+  more: EarlierRuns | null;
+} {
+  const source = useSource();
+  const load = useCallback(() => source.loadWork(work), [source, work]);
+  const latest = useReading(load);
+  const [held, setHeld] = useState<Held>({ work, parts: [] });
+  const [asked, setAsked] = useState<{ work: number; reading: boolean; failed: string | null }>({
+    work,
+    reading: false,
+    failed: null,
+  });
+  const parts = held.work === work ? held.parts : NO_PARTS;
+  const page = useMemo(
+    () => (latest.value === null ? null : joinParts(latest.value, parts.map((p) => p.part))),
+    [latest.value, parts],
+  );
+  // The work the view reads now, which a part read of another is dropped by.
+  const reading = useRef(work);
+  useEffect(() => {
+    reading.current = work;
+  }, [work]);
+  // The part read before a place, put in its place among those held: after the others, or in place of the one read
+  // before the same place again; dropped where the view reads another work meanwhile.
+  const take = useCallback(
+    (before: number, part: StepsPart) => {
+      if (reading.current !== work) return;
+      setHeld((h) => {
+        const kept = h.work === work ? h.parts : [];
+        const at = kept.findIndex((p) => p.before === before);
+        const parts = at < 0 ? [...kept, { before, part }] : kept.map((p, i) => (i === at ? { before, part } : p));
+        return { work, parts };
+      });
+    },
+    [work],
+  );
+  const loadSteps = source.loadSteps;
+  // default: a page with nothing before its parts has no place to read before.
+  const before = page?.earlier?.before ?? null;
+  const readMore = useCallback(() => {
+    if (loadSteps === undefined || before === null) return;
+    setAsked({ work, reading: true, failed: null });
+    // default: a part that could not be read is said in the row of earlier runs, which reads it again at a press.
+    loadSteps(work, before).then(
+      (part) => {
+        take(before, part);
+        setAsked({ work, reading: false, failed: null });
+      },
+      (e: unknown) => setAsked({ work, reading: false, failed: message(e) }),
+    );
+  }, [loadSteps, work, before, take]);
+  // As the work goes on, its latest part moves on, and leaves a gap above the parts held: the part right before the
+  // latest is read, and put above them where it reaches them; where it does not, more ran meanwhile than a part holds,
+  // and the parts held are dropped, the owner reading them again at a press.
+  useEffect(() => {
+    if (latest.value === null || loadSteps === undefined || parts.length === 0) return;
+    // default: a latest part nothing comes before holds every step, and leaves no gap.
+    const from = latest.value.earlier?.before ?? null;
+    const top = parts[0].before;
+    if (from === null || from <= top) return;
+    // default: a part that cannot be read keeps the parts held as they were; the next change tries again.
+    loadSteps(work, from).then((part) => {
+      if (reading.current !== work) return;
+      const reaches = part.earlier === null || part.earlier.before <= top;
+      setHeld((h) => {
+        if (h.work !== work) return h;
+        const kept = h.parts.filter((p) => p.before !== from);
+        return { work, parts: reaches ? [{ before: from, part }, ...kept] : [] };
+      });
+    }, () => undefined);
+  }, [latest.value, parts, loadSteps, work]);
+  // A part that held a run still open as it was read, which has ended since, is read again.
+  useEffect(() => {
+    if (latest.value === null || loadSteps === undefined) return;
+    for (const i of staleParts(latest.value, parts.map((p) => p.part))) {
+      const again = parts[i].before;
+      // default: a part that cannot be read again keeps what it was read as; the next change tries again.
+      loadSteps(work, again).then((part) => take(again, part), () => undefined);
+    }
+  }, [latest.value, parts, loadSteps, work, take]);
+  const runs = page === null ? 0 : earlierRuns(page);
+  const state = asked.work === work ? asked : { reading: false, failed: null };
+  const more: EarlierRuns | null =
+    runs === 0 ? null : { runs, reading: state.reading, failed: state.failed, read: loadSteps === undefined ? null : readMore };
+  return { value: page, failed: latest.failed, read: latest.read, more };
+}
+
+/// No part asked for, the same list each time, so that what is worked out from it is not worked out again.
+const NO_PARTS: Held['parts'] = [];
 
 /// No change the stream tells of is a change of the projects.
 const noChange = () => undefined;

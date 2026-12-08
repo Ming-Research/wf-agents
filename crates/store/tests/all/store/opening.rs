@@ -246,42 +246,58 @@ fn kept_before() -> Work {
     d.end_recording_a_question(Came::asks(vec![tool("search")]));
     // Its rounds were kept before a round said the context it ended with and how often it was compacted, and its
     // runs before a return said what it dealt with.
-    for spent in d.work.spent.values_mut() {
-        spent.context_tokens = None;
-        spent.compactions = 0;
-    }
-    for finished in &mut d.work.records.finished {
-        finished.dealt_with = None;
-    }
+    d.work.spent = (d.work.spent.in_order())
+        .map(|(round, spent)| {
+            let spent = Spent {
+                context_tokens: None,
+                compactions: 0,
+                ..*spent
+            };
+            (*round, spent)
+        })
+        .collect();
+    d.work.records.change_in_place(|r| {
+        for finished in r.finished.iter_mut() {
+            finished.dealt_with = None;
+        }
+    });
     d.work
 }
 
 /// A work as a file made before a round kept the line of calls holds it: no return came with a line.
 pub(crate) fn before_the_line_of_calls(work: &mut Work) {
-    for returned in &mut work.records.returned {
-        returned.calls_line = None;
-    }
+    work.records.change_in_place(|r| {
+        for returned in r.returned.iter_mut() {
+            returned.calls_line = None;
+        }
+    });
 }
 
 /// A work as a file made before pauses kept what they wait for holds it: its pauses wait for no item, which no table kept.
 pub(crate) fn before_pauses_waited_for_items(work: &mut Work) {
-    for pause in &mut work.records.pauses {
-        pause.waits_for.clear();
-    }
+    work.records.change_in_place(|r| {
+        for pause in r.pauses.iter_mut() {
+            pause.waits_for.clear();
+        }
+    });
 }
 
 /// A work as a file made before the calls the host could not carry out were kept holds it: no call is held until a wait of the engine's, which
 /// no table kept. The wait itself is a call like any, and stays.
 pub(crate) fn before_held_calls(work: &mut Work) {
-    work.records.held.clear();
+    work.records.change_in_place(|r| r.held.clear());
 }
 
 /// A work as a file made before it was said where a cost is not known holds it: the cost of every round, keep-warm ping and fork is
 /// known, no table saying where it was not.
 pub(crate) fn before_unpriced(work: &mut Work) {
-    for spent in work.spent.values_mut() {
-        spent.took.unpriced = false;
-    }
+    work.spent = (work.spent.in_order())
+        .map(|(round, spent)| {
+            let mut spent = *spent;
+            spent.took.unpriced = false;
+            (*round, spent)
+        })
+        .collect();
     for ping in &mut work.pinged {
         ping.spent.took.unpriced = false;
     }
@@ -304,8 +320,10 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
 /// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
 /// which the flows of these works declare no cell's words block for.
 pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
-    work.records.follows.clear();
-    work.records.clears.clear();
+    work.records.change_in_place(|r| {
+        r.follows.clear();
+        r.clears.clear();
+    });
     work
 }
 
@@ -537,7 +555,9 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     let upto = decide::Seq(d.work.tick().0 - 1);
     d.on(Event::Cleared { upto });
     // A clear kept before had no reach, and reads as reaching everything.
-    d.work.records.clears[0].reach = decide::Reach::Everything;
+    d.work
+        .records
+        .change_in_place(|r| r.clears[0].reach = decide::Reach::Everything);
     let causes: Vec<_> = (d.work.records.follows.iter())
         .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
         .collect();
@@ -566,7 +586,7 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     );
     // The migrated file takes a follow for words said to a cell, and keeps all it had.
     let at = d.work.tick();
-    d.work.records.follows.push(decide::Follow {
+    d.work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Said,
@@ -868,13 +888,16 @@ fn a_file_before_a_run_said_what_its_return_dealt_with_is_migrated_and_its_runs_
     let mut d = Driver::new();
     history(&mut d);
     let mut work = d.work;
-    for finished in &mut work.records.finished {
-        finished.dealt_with = None;
-    }
-    work.records.finished[0].writes[0].meaning_unchanged = true;
-    // Nor were its questions and answers entries of their own, and it kept no pull request.
-    work.records.questions.clear();
-    work.records.answers.clear();
+    work.records.change_in_place(|r| {
+        for finished in r.finished.iter_mut() {
+            finished.dealt_with = None;
+        }
+        r.finished[0].writes[0].meaning_unchanged = true;
+        // Nor were its questions and answers entries of their own.
+        r.questions.clear();
+        r.answers.clear();
+    });
+    // Nor did it keep a pull request.
     work.pulls.clear();
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
@@ -1075,17 +1098,37 @@ fn lines_of_calls(path: &Path) -> Vec<(Option<i64>, Option<i64>, Option<i64>)> {
 }
 
 // A file made before a round kept the line of calls is migrated: each return it kept came with no line of calls, so its
-// three columns hold nothing and it loads as it was kept, and a return written to the file afterwards with a line keeps
-// the line. Fails where the migration leaves a column out, fills one in, or makes an old row fail the checks of the new
-// columns, or where the line of a return is not written or read. Milliseconds.
+// three columns hold nothing and it loads as it was kept, a round that failed or that the run guard stopped read as
+// ended so from what came back of it; and a return written to the file afterwards with a line, and stopped by the
+// guard, keeps both. Fails where the migration leaves a column out, fills one in, or makes an old row fail the checks of
+// the new columns, where it reads a round as ending otherwise than what came back of it says, or where the line of a
+// return, or how its round ended, is not written or read. Milliseconds.
 #[test]
 fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_kept_reads_as_one_that_came_with_no_line()
  {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(hands_in(&[("text", None)]));
+    // The judge's round is stopped by the run guard and tried again, and then fails, and the work is let on.
+    let (run, _) = d.under_way();
+    let spent = d.spent();
+    d.on(Event::Failed {
+        run,
+        why: "the run guard stopped the round".to_string(),
+        failure: decide::run::Failure::Guarded,
+        resets: None,
+        hindrance: None,
+        spent,
+    });
+    d.fail("The agent's program could not start.");
+    d.on(Event::Resumed);
     d.end_recording_a_question(Came::asks(vec![tool("search")]));
     let work = d.work;
+    let ended: Vec<decide::Ending> = work.records.returned.iter().map(|r| r.ended).collect();
+    assert!(
+        ended.contains(&decide::Ending::Guarded) && ended.contains(&decide::Ending::Failed),
+        "a round failed and one was stopped by the guard: {ended:?}"
+    );
     let (old, new) = kept_in("202611302130", &work);
     assert!(
         (Connection::open(&old.path).expect("the database opens"))
@@ -1108,7 +1151,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
         vec![(None, None, None); loaded.records.returned.len()],
         "an old return has no line"
     );
-    // A return written afterwards keeps its line, and the old ones stay as they were.
+    // A return written afterwards keeps its line and that the guard stopped it, and the old ones stay as they were.
     let line = decide::CallsLine {
         allowed: 3,
         samples: 20,
@@ -1116,9 +1159,10 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     };
     let run = loaded.records.returned.last().expect("a return").run;
     let at = loaded.records.next_place();
-    loaded.records.returned.push(decide::Returned {
+    loaded.records.push_returned(decide::Returned {
         run,
         at,
+        ended: decide::Ending::Guarded,
         calls_line: Some(line),
     });
     store.save(WorkNumber(1), &loaded).expect("the work is saved");
@@ -1229,34 +1273,36 @@ fn kept_at_17(inverse: bool) -> Work {
     });
     d.end(hands_in(&[("text", None)]));
     let mut work = d.work;
-    for w in &mut work.records.written {
-        w.empty = match w.block.as_str() {
-            "request" => nothing(true),
-            "main" => {
-                w.said_to = Some(decide::CellId("write".into()));
-                nothing(false)
-            }
-            _ => false,
-        };
-    }
-    let finished = &mut work.records.finished[0];
-    let at = finished.at;
-    finished.writes[0].empty = nothing(false);
-    finished.writes.push(Write {
-        block: "request".into(),
-        meaning_unchanged: true,
-        value: None,
-        empty: nothing(true),
+    let at = work.records.change_in_place(|r| {
+        for w in r.written.iter_mut() {
+            w.empty = match w.block.as_str() {
+                "request" => nothing(true),
+                "main" => {
+                    w.said_to = Some(decide::CellId("write".into()));
+                    nothing(false)
+                }
+                _ => false,
+            };
+        }
+        let finished = &mut r.finished[0];
+        finished.writes[0].empty = nothing(false);
+        finished.writes.push(Write {
+            block: "request".into(),
+            meaning_unchanged: true,
+            value: None,
+            empty: nothing(true),
+        });
+        finished.writes.push(Write {
+            block: "verdict".into(),
+            meaning_unchanged: false,
+            value: Some("no".to_string()),
+            empty: false,
+        });
+        finished.at
     });
-    finished.writes.push(Write {
-        block: "verdict".into(),
-        meaning_unchanged: false,
-        value: Some("no".to_string()),
-        empty: false,
-    });
-    work.contents.insert(("text".into(), at), content(false));
-    work.contents.insert(("request".into(), at), content(true));
-    work.contents.insert(("verdict".into(), at), String::new());
+    work.contents.insert(("text".into(), at), content(false).into());
+    work.contents.insert(("request".into(), at), content(true).into());
+    work.contents.insert(("verdict".into(), at), "".into());
     work
 }
 
@@ -1400,7 +1446,9 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert!(!after.contains_key(table), "the migrated file still has {table}");
             continue;
         }
-        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before.
+        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before, and
+        // the one that keeps how a round ended adds one more, read from what came back of the round, which the work
+        // loaded at the end holds as it was kept.
         if table == "returned" {
             let mut with_no_line: Vec<Vec<String>> = rows
                 .iter()
@@ -1411,7 +1459,24 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
                 })
                 .collect();
             with_no_line.sort();
-            assert_eq!(after.get(table), Some(&with_no_line), "the rows of {table}");
+            let mut lines: Vec<Vec<String>> = (after[table].iter()).map(|row| row[..row.len() - 1].to_vec()).collect();
+            lines.sort();
+            assert_eq!(lines, with_no_line, "the rows of {table}");
+            continue;
+        }
+        // The migration that keeps whether a run was abandoned for the run guard adds a column to `abandoned`, zero in
+        // each row kept before.
+        if table == "abandoned" {
+            let mut for_another_reason: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.push("Integer(0)".to_string());
+                    row
+                })
+                .collect();
+            for_another_reason.sort();
+            assert_eq!(after.get(table), Some(&for_another_reason), "the rows of {table}");
             continue;
         }
         // The migration that keeps each launch of the engine adds a column to `moments`, null in each row kept before: no

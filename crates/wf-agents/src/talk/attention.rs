@@ -251,17 +251,18 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         ),
         Line::Slots {
             since,
+            project,
             slots,
             free,
             items,
         } => {
             let items = match *items {
-                1 => "1 item could".to_string(),
-                n => format!("{n} items could"),
+                1 => "1 item of it could".to_string(),
+                n => format!("{n} items of it could"),
             };
             return format!(
-                "{free} of {slots} slots are free while {items} be let on, the first of them for {} \
-                 (`wf-agents candidates` lists them).",
+                "{free} of {slots} slots of the project {project} are free while {items} be let on, the first of them \
+                 for {} (`wf-agents candidates` lists them).",
                 duration(now.saturating_sub(*since))
             );
         }
@@ -294,9 +295,9 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 }
             };
             return format!(
-                "Items stand at a root of the tree, no deliverable and with no parent of their own project: {}.{more} \
-                 An item that has not ended needs a parent of its own project that has not ended; give each a parent \
-                 with `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project.",
+                "Items stand at a root of the tree, with no parent of their own project and on no flow whose items stand \
+                 at one: {}.{more} An item that has not ended needs a parent of its own project that has not ended; \
+                 give each a parent with `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project.",
                 said.join("; ")
             );
         }
@@ -321,7 +322,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let waited = duration(now.saturating_sub(*since));
             (of, format!("waits for the owner{at} for {waited}: {}", why.join(" ")))
         }
-        Line::Idle {
+        Line::ItemsNotGoingOn {
             of,
             since,
             now: is,
@@ -332,13 +333,13 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 _ => String::new(),
             };
             let why: Vec<String> = (items.iter())
-                .map(|idle| format!("{} {}", item_number(idle.item), stuck(idle.why)))
+                .map(|on| format!("{} {}", item_number(on.item), stuck(on.why)))
                 .collect();
             let none = match items.len() {
                 1 => "which is not going on",
                 _ => "none of which is going on",
             };
-            let items = numbers(&items.iter().map(|idle| idle.item).collect::<Vec<_>>());
+            let items = numbers(&items.iter().map(|on| on.item).collect::<Vec<_>>());
             let waited = duration(now.saturating_sub(*since));
             (
                 of,
@@ -379,6 +380,23 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 },
                 duration(now.saturating_sub(*since)),
                 of.item
+            ),
+        ),
+        Line::Requests {
+            of,
+            since,
+            project,
+            requests,
+        } => (
+            of,
+            format!(
+                "the architect of {project} asked the overseer {} the overseer has not answered, the oldest {} ago: \
+                 `wf-agents overseer-messages {project}` reads them",
+                match requests {
+                    1 => "1 thing".to_string(),
+                    n => format!("{n} things"),
+                },
+                duration(now.saturating_sub(*since)),
             ),
         ),
         Line::Unremarked { of, questions, .. } => {
@@ -569,7 +587,7 @@ fn stuck(why: Stuck) -> &'static str {
         Stuck::Paused => "paused",
         Stuck::ForAPerson => "waiting for the owner",
         Stuck::Stalled => "stalled",
-        Stuck::Idle => "waiting in turn for items none of which is going on",
+        Stuck::ItemsNotGoingOn => "waiting in turn for items none of which is going on",
         Stuck::Fault => "unable to go on",
     }
 }
@@ -1125,14 +1143,15 @@ mod tests {
         );
         let slots = Line::Slots {
             since: hour,
+            project: "wf".to_string(),
             slots: 16,
             free: 11,
             items: 121,
         };
         assert_eq!(
             heed(&slots, 2 * hour),
-            "11 of 16 slots are free while 121 items could be let on, the first of them for 1h 00m (`wf-agents \
-             candidates` lists them)."
+            "11 of 16 slots of the project wf are free while 121 items of it could be let on, the first of them for \
+             1h 00m (`wf-agents candidates` lists them)."
         );
         let root = Line::Roots {
             since: hour,
@@ -1153,10 +1172,10 @@ mod tests {
         };
         assert_eq!(
             heed(&root, 26 * hour),
-            "Items stand at a root of the tree, no deliverable and with no parent of their own project: item #5 \"item \
-             5\" for 1d 01h; item #6 \"item 6\" (ended) for 1d 00h. 3 more are not said whole: #7, #8, #9. An item \
-             that has not ended needs a parent of its own project that has not ended; give each a parent with \
-             `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project."
+            "Items stand at a root of the tree, with no parent of their own project and on no flow whose items stand at \
+             one: item #5 \"item 5\" for 1d 01h; item #6 \"item 6\" (ended) for 1d 00h. 3 more are not said whole: \
+             #7, #8, #9. An item that has not ended needs a parent of its own project that has not ended; give each a \
+             parent with `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project."
         );
         // Past the numbers the line names, it says how many there are, and that they come as these are given a parent.
         let many = Line::Roots {
@@ -1243,6 +1262,30 @@ mod tests {
             heed(&line, 3 * hour),
             "Item #7 \"Greet\", work W3: the owner said 2 messages in its talk that the architect has not answered, the \
              oldest 2h 00m ago: `wf-agents talk 7` reads it."
+        );
+    }
+
+    // The line of `wait` for what a project's architect asked the overseer says the project, how many things and since
+    // when, on the line of the architect's own item and work, and the command that reads them. Fails where it names no
+    // project or no command, or counts or times wrong.
+    #[test]
+    fn what_an_architect_asked_the_overseer_is_said_in_a_line_of_wait() {
+        let hour = 3_600_000;
+        let of = Of {
+            work: 3,
+            item: 1,
+            title: "wf-agents".to_string(),
+        };
+        let line = Line::Requests {
+            of,
+            since: hour,
+            project: "wf-agents".to_string(),
+            requests: 2,
+        };
+        assert_eq!(
+            heed(&line, 3 * hour),
+            "Item #1 \"wf-agents\", work W3: the architect of wf-agents asked the overseer 2 things the overseer \
+             has not answered, the oldest 2h 00m ago: `wf-agents overseer-messages wf-agents` reads them."
         );
     }
 

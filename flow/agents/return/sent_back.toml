@@ -48,6 +48,10 @@ unchanged_first = "`{block}` is named in `meaning_unchanged`, but it has no earl
 asks_and_works = "The return asks for calls and also deals with something or writes a block: a return that asks for calls asks for nothing else."
 not_watched = "`{name}` is named in `dealt_with`, but it is not a name this cell is given."
 not_a_tool = "`{name}` is not a tool this cell may ask for."
+# A tool asked more often than one return asks it: `{count}` how often, `{most}` the most its file lets one return ask.
+too_many_requests = "The return asks `{name}` {count} times; one return asks it at most {most} times. Ask the rest in a later return."
+# A text longer than its block's file lets a version be: `{lines}` its lines, `{most}` the most, `{over}` how many past.
+too_many_lines = "`{block}` holds {lines} lines, {over} more than the {most} it may hold. Hand it in again in at most {most} lines."
 unchanged_not_written = "`{block}` is named in `meaning_unchanged`, but this return does not write it."
 # A question the return writes that is not its cell's own: another cell's, or one the engine asked.
 question_taken = "`{name}` is the name of a question this cell did not ask: give a question of yours a name of its own."

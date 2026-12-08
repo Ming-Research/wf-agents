@@ -11,7 +11,7 @@ use decide::{Decision, End, Pauser, Writer};
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
 
-use crate::works::ItemChanged;
+use crate::works::{ItemChanged, ProjectSlots};
 
 /// The most candidates an answer lists; how many more there are is counted.
 pub const CANDIDATES: usize = 10;
@@ -58,7 +58,7 @@ pub enum Standing {
 }
 
 impl Standing {
-    fn of(kept: &Kept<'_>) -> Standing {
+    pub(crate) fn of(kept: &Kept<'_>) -> Standing {
         match kept.decision() {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
@@ -95,10 +95,12 @@ struct Plan {
     waits: BTreeMap<u64, Vec<u64>>,
 }
 
-/// The items that could be let on now, by their numbers, as [`Candidates`] counts them.
-pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<u64> {
+/// The items that could be let on now, by their numbers, each with its project, as [`Candidates`] counts them.
+pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<(u64, Option<String>)> {
     let plan = Plan::of(driver);
-    plan.paused_free().0.into_iter().map(|row| row.item).collect()
+    (plan.paused_free().0.into_iter())
+        .map(|row| (row.item, row.project.clone()))
+        .collect()
 }
 
 impl Plan {
@@ -185,9 +187,8 @@ impl Plan {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidates {
-    /// How many rounds of agents may go on at once, and how many are under way.
-    pub slots: u64,
-    pub taken: u64,
+    /// How many rounds of agents of each project's works may go on at once, and how many are under way.
+    pub slots: Vec<ProjectSlots>,
     /// Every candidate there is, listed or not.
     pub total: usize,
     /// How many more paused items, every item they depend on merged or cancelled, are none yet: their pause waits for
@@ -228,15 +229,40 @@ impl Candidates {
             })
             .collect();
         found.sort_by_key(|c| (std::cmp::Reverse(c.waited_by), c.row.item));
-        let slots = driver.slots();
         Candidates {
-            slots: slots.slots as u64,
-            taken: slots.taken as u64,
+            slots: ProjectSlots::of(driver),
             total: found.len(),
             waiting: waiting.len(),
             rows: found.into_iter().take(CANDIDATES).collect(),
         }
     }
+}
+
+/// An item that could be let on now, as [`Candidates`] finds them, with what the architect's order reads of it
+/// (`flow/agents/rules/architect.md`, section 9): how many items not paused wait for it.
+pub(crate) struct Startable {
+    pub(crate) row: Row,
+    /// How many items that go on, neither ended nor paused, wait for it, by way of any items.
+    pub(crate) waited_by: usize,
+}
+
+/// The items of the project that could be let on now, as [`Candidates`] finds them, those the most items not paused
+/// wait for first, then the earliest added; and how many more paused items of the project are none yet, their pause
+/// waiting for items that have neither merged nor been cancelled. Of the items of no project where `project` is none.
+pub(crate) fn startable(driver: &Driver, project: Option<&str>) -> (Vec<Startable>, usize) {
+    let plan = Plan::of(driver);
+    let (ready, waiting) = plan.paused_free();
+    let of = |row: &&Row| row.project.as_deref() == project;
+    let mut found: Vec<Startable> = (ready.into_iter().filter(of))
+        .map(|row| Startable {
+            row: row.clone(),
+            waited_by: (plan.reach(row.item, Way::Down).into_iter())
+                .filter(|n| plan.rows[n].standing == Standing::Going)
+                .count(),
+        })
+        .collect();
+    found.sort_by_key(|startable| (std::cmp::Reverse(startable.waited_by), startable.row.item));
+    (found, waiting.into_iter().filter(of).count())
 }
 
 /// What an item waits for and what waits for it, walked to a depth: `up`, the items it depends on, each with those it
@@ -462,7 +488,7 @@ impl Hits {
                     );
                 }
             }
-            for change in &kept.item.changes {
+            for change in kept.item.changes() {
                 if let Some(why) = &change.why {
                     place(2, Field::Why { time: change.at.0 }, why);
                 }
@@ -497,6 +523,13 @@ impl Hits {
 /// The text around the first mention of the needle, already in small letters, and how many more mentions there are;
 /// none where there is none.
 fn snippet(text: &str, needle: &str) -> Option<(String, usize)> {
+    mention(text, needle, AROUND.saturating_sub(needle.chars().count()) / 2)
+}
+
+/// The text around the first mention of the needle, already in small letters, `side` characters on either side of it,
+/// the mention between « and », `…` where the text is cut, on one line; and how many more mentions there are. None
+/// where there is none.
+pub(crate) fn mention(text: &str, needle: &str, side: usize) -> Option<(String, usize)> {
     let lower = text.to_lowercase();
     let first = lower.find(needle)?;
     let again = lower[first + needle.len()..].matches(needle).count();
@@ -504,7 +537,6 @@ fn snippet(text: &str, needle: &str) -> Option<(String, usize)> {
     // Lowering may change where a letter begins; where it did, the text is shown as it is lowered.
     let same = lower.len() == text.len() && text.is_char_boundary(first) && text.is_char_boundary(end);
     let text: &str = if same { text } else { &lower };
-    let side = AROUND.saturating_sub(needle.chars().count()) / 2;
     let before: String = text[..first]
         .chars()
         .rev()
@@ -560,7 +592,8 @@ pub struct PlanLine {
     pub project: Option<String>,
     pub time: u64,
     pub why: Option<String>,
-    /// Who made the change: the owner, or a session; none where it was kept before who made it was kept.
+    /// Who made the change: the owner, a session or the architect of a project; none where it was kept before who made it
+    /// was kept.
     pub by: Option<work::Actor>,
     pub what: PlanChange,
 }
@@ -708,7 +741,7 @@ impl PlanChanges {
                 .filter(|written| kept.work.acted_for(written.at).is_some_and(|acted| acted.why.is_some()))
                 .map(|written| (written.at, written.block.as_str().to_string()))
                 .collect();
-            if read.0 > kept.item.changes.len()
+            if read.0 > kept.item.changes().len()
                 || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len()
                 || read.2 > written.len()
             {
@@ -739,7 +772,7 @@ impl PlanChanges {
                 let by = r.pauses.first().and_then(|pause| acted_by(pause.at));
                 adding.push_back((kept.item.added.0, line(kept.item.added.0, None, by, added)));
             }
-            let changes = (kept.item.changes.iter().skip(read.0))
+            let changes = (kept.item.changes().iter().skip(read.0))
                 .map(|change| {
                     let what = PlanChange::Changed {
                         change: ItemChanged::of(&change.what),
@@ -832,7 +865,7 @@ impl PlanChanges {
 
 /// Whether people write the block of the work, as the version the work is on says; of a work on none kept, which says
 /// nothing of its blocks, what a person wrote is found by the record alone.
-fn people_write(kept: Kept<'_>, block: &decide::BlockId) -> bool {
+pub(crate) fn people_write(kept: Kept<'_>, block: &decide::BlockId) -> bool {
     match kept.on.outline() {
         Some(_) => kept.from(block) == Some(flow::OWNER),
         None => true,

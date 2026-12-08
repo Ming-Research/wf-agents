@@ -2,7 +2,8 @@
 //! by run and round by round, and what each tool answers.
 //!
 //! ```toml
-//! # How many rounds of agents go on at once; two where it is left out, as the installation's sample settings give.
+//! # How many rounds of agents of the works of each project go on at once; two where it is left out, as the
+//! # installation's sample settings give a project.
 //! slots = 3
 //!
 //! # What a round takes where its entry says nothing; each is optional.
@@ -130,14 +131,14 @@ pub const TOOL_MS: u64 = 100;
 /// The source outside the work that writes the block of the work's head, as the real carriers read it of the branch.
 const HEAD: &str = "head";
 
-/// How many rounds of agents go on at once where the script says nothing: as many as the installation's sample
-/// settings give.
+/// How many rounds of agents of each project's works go on at once where the script says nothing: as many as the
+/// installation's sample settings give a project.
 pub const SLOTS: usize = 2;
 
 /// A script, as its file is written.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Script {
-    /// How many rounds of agents go on at once; [`SLOTS`] where the script says none.
+    /// How many rounds of agents of the works of each project go on at once; [`SLOTS`] where the script says none.
     #[serde(default)]
     pub slots: Option<usize>,
     /// What a round takes where its entry says nothing.
@@ -175,6 +176,8 @@ pub struct PullScript {
     pub project: String,
     pub number: u64,
     pub title: String,
+    /// The branch its head is on.
+    pub branch: String,
     #[serde(default)]
     pub draft: bool,
     /// When it was last updated, in milliseconds since 1970.

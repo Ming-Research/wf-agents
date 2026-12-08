@@ -8,6 +8,7 @@
 //! makes, and what was kept of a round that cannot be read answer 500, and an engine that stopped 503, each saying why.
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use axum::Router;
@@ -27,21 +28,31 @@ use store::WorkNumber;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::attention::{Times, Wanted};
+use crate::did::{Asked, DidPart};
 use crate::items_cache::{Failure, ItemsCache};
+use crate::overseer_messages::OverseerMessages;
 use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
+use crate::record::RecordPart;
 use crate::talks::Talks;
+use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
-    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage, ToldPage,
-    VersionPage, Warned, WorkPage, warnings,
+    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart,
+    SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
 /// these projects, and a work's rounds run at them; `wf-agents wait` goes by these times.
-pub fn router(handle: Handle, levels: Levels, projects: Projects, times: Times, talks: Talks) -> Router {
+pub fn router(
+    handle: Handle,
+    levels: Levels,
+    projects: Projects,
+    times: Times,
+    read: (Talks, OverseerMessages),
+) -> Router {
     let cache = std::sync::Arc::new(ItemsCache::new(handle.clone(), levels.clone()));
-    router_over(cache, handle, levels, projects, times, talks)
+    router_over(cache, handle, levels, projects, times, read)
 }
 
 /// [`router`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -51,7 +62,7 @@ pub fn router_over(
     levels: Levels,
     projects: Projects,
     times: Times,
-    talks: Talks,
+    (talks, overseer): (Talks, OverseerMessages),
 ) -> Router {
     let levels = std::sync::Arc::new(levels);
     let named = ProjectsPage::of(&projects);
@@ -67,11 +78,19 @@ pub fn router_over(
             pulls(handle, cache.clone(), projects.clone(), query)
         }
     };
+    let overseer_messages = crate::overseer_messages::router(handle.clone(), overseer.clone(), projects.clone());
     let attention = {
         let (cache, talks) = (cache.clone(), talks.clone());
         move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
-            crate::attention::attention(handle, cache.clone(), times, talks.clone(), asked)
+            let read = (talks.clone(), overseer.clone());
+            crate::attention::attention(handle, cache.clone(), times, read, asked)
         }
+    };
+    let did = {
+        let talks = talks.clone();
+        move |handle: State<Handle>,
+              path: Result<Path<u64>, PathRejection>,
+              asked: Result<Query<DidAsked>, QueryRejection>| { did(handle, talks.clone(), path, asked) }
     };
     let talking = crate::talks::router(handle.clone(), talks);
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
@@ -105,7 +124,12 @@ pub fn router_over(
         .route("/api/v1/pulls", get(pulls))
         .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
         .route("/api/v1/works/{work}", get(work))
+        .route("/api/v1/works/{work}/steps", get(steps))
+        .route("/api/v1/works/{work}/did", get(did))
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
+        .route("/api/v1/works/{work}/blocks/{block}/versions", get(versions))
+        .route("/api/v1/works/{work}/words/{block}", get(words))
+        .route("/api/v1/works/{work}/runs/{run}", get(run_page))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}", get(round))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/told", get(told))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/doing", get(doing))
@@ -115,6 +139,8 @@ pub fn router_over(
         )
         .route("/api/v1/works/{work}/changes", get(changes_of))
         .route("/api/v1/works/{work}/changes/diff", get(diff))
+        .route("/api/v1/works/{work}/record", get(record))
+        .route("/api/v1/works/{work}/usage", get(usage))
         .route(
             "/api/v1/works/{work}/lines/{line}/sessions/{session}/system",
             get(system),
@@ -136,6 +162,7 @@ pub fn router_over(
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
         .merge(talking)
+        .merge(overseer_messages)
 }
 
 async fn engine(State(handle): State<Handle>) -> Response {
@@ -458,6 +485,194 @@ async fn work(
     found(page, number, missing)
 }
 
+/// Which part of a work's history is asked for: the one before this place, or the latest where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Before {
+    before: Option<u64>,
+}
+
+/// A part of a work's history ([`StepsPart`], [`crate::works::Cut`]): its latest runs and the steps from the oldest of
+/// them on, with each run still open from before them; or the runs before the place asked for and the steps between.
+async fn steps(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<Before>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let before = match asked {
+        Ok(Query(asked)) => asked.before,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    let missing = format!("There is no work {number}.");
+    let part =
+        handle.read_at(move |driver, now| driver.work(number).map(|_| StepsPart::of(driver, number, before, now)));
+    found(part.await, number, missing)
+}
+
+/// Which page of what a work did is asked for: the first, back to the oldest run the owner has not read, where neither
+/// place is given; the latest runs whose latest doing stands before `before`, or at `since` or after it; at most `count`
+/// of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DidAsked {
+    before: Option<u64>,
+    since: Option<u64>,
+    count: Option<usize>,
+}
+
+/// A page of what a work did ([`DidPart`]), its runs that did something newest first, each with what woke it and what
+/// it did; the owner's words in a talk that woke a run read from the talks.
+async fn did(
+    State(handle): State<Handle>,
+    talks: Talks,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<DidAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds the page's number of runs.
+    let count = asked.count.unwrap_or(crate::did::PAGE);
+    if count == 0 || count > crate::did::MOST {
+        let most = crate::did::MOST;
+        let words = format!("A page of what a work did holds from 1 to {most} runs, and {count} were asked for.");
+        return fail(StatusCode::BAD_REQUEST, words);
+    }
+    let which = match (asked.before, asked.since) {
+        (None, None) => Asked::First,
+        (Some(before), None) => Asked::Before(before),
+        (None, Some(since)) => Asked::Since(since),
+        (Some(_), Some(_)) => {
+            let words = "A page of what a work did is asked for before a place or since one, not both.".to_string();
+            return fail(StatusCode::BAD_REQUEST, words);
+        }
+    };
+    let read = handle.read(move |driver| driver.work(number).map(|_| DidPart::of(driver, number, which, count)));
+    let mut part = match read.await {
+        Ok(Some(Ok(Some(part)))) => part,
+        other => return found(other, number, format!("There is no work {number}.")),
+    };
+    // The messages the talks' entries of the page name, read in one read of the talks.
+    let asked: Vec<(store::ItemNumber, u64)> = (part.talks())
+        .map(|(item, message, _)| (store::ItemNumber(item), message))
+        .collect();
+    let said = match talks.messages(asked).await {
+        Ok(said) => said,
+        Err(fault) => {
+            let words = format!("It cannot be shown: the messages of the talks it names cannot be read: {fault}.");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, words);
+        }
+    };
+    for (item, message, text) in part.talks() {
+        // A message the talk does not hold is said by its item and number alone, with no words.
+        let text_said = said.get(&(store::ItemNumber(item), message));
+        *text = text_said.map(|said| crate::did::Cut::of(said, crate::did::TEXT_CHARS));
+    }
+    Json(part).into_response()
+}
+
+/// Which page of a block's versions is asked for: the latest that hold something numbered below `before`, the latest
+/// where none is given, at most `count` of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionsAsked {
+    before: Option<u64>,
+    count: Option<usize>,
+}
+
+/// A page of a block's versions that hold something ([`VersionsPart`]): those numbered below the number asked for, or
+/// the latest; a page of more than a page holds, or of a block the work does not have, is refused.
+async fn versions(
+    State(handle): State<Handle>,
+    path: Result<Path<(u64, String)>, PathRejection>,
+    asked: Result<Query<VersionsAsked>, QueryRejection>,
+) -> Response {
+    let (number, block) = match path {
+        Ok(Path((number, block))) => (WorkNumber(number), block),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds as many versions as a page holds.
+    let count = asked.count.unwrap_or(VERSIONS);
+    if count > VERSIONS {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!("A page of a block's versions holds at most {VERSIONS}, and {count} were asked for."),
+        );
+    }
+    let before = asked.before;
+    let missing = format!("{number} has no block {block}.");
+    let part = handle.read(move |driver| {
+        driver
+            .work(number)
+            .map(|_| VersionsPart::of(driver, number, &block, before, count))
+    });
+    found(part.await, number, missing)
+}
+
+/// Which page of a cell's words is asked for: its latest messages among the versions numbered below `before`, the
+/// latest where none is given, at most `count` of them, as many as a page of a talk where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordsAsked {
+    before: Option<u64>,
+    count: Option<u64>,
+}
+
+/// A page of a cell's words ([`WordsPart`]), the messages of the item's conversation the block holds, each with what it
+/// holds, as a page of the item's talk is read; a page of more than a talk's page may hold, or of a block that is no
+/// cell's words, is refused.
+async fn words(
+    State(handle): State<Handle>,
+    path: Result<Path<(u64, String)>, PathRejection>,
+    asked: Result<Query<WordsAsked>, QueryRejection>,
+) -> Response {
+    let (number, block) = match path {
+        Ok(Path((number, block))) => (WorkNumber(number), block),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds as many messages as a page of a talk.
+    let count = asked.count.unwrap_or(crate::talks::PAGE);
+    if count > crate::talks::MOST {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "A page of a cell's words holds at most {} messages, and {count} were asked for.",
+                crate::talks::MOST
+            ),
+        );
+    }
+    let before = asked.before;
+    let missing = format!("No cell of {number} has words named {block}.");
+    let part =
+        handle.read(move |driver| (driver.work(number)).map(|_| WordsPart::of(driver, number, &block, before, count)));
+    found(part.await, number, missing)
+}
+
+/// The answer to a query that cannot be read.
+fn unreadable_query(rejection: &QueryRejection) -> Response {
+    fail(
+        StatusCode::BAD_REQUEST,
+        format!("The request cannot be read: {}.", rejection.body_text()),
+    )
+}
+
 /// The content of a version of a block, the version by its number among the block's versions.
 async fn version(State(handle): State<Handle>, path: Result<Path<(u64, String, u64)>, PathRejection>) -> Response {
     let (number, block, version) = match path {
@@ -470,6 +685,18 @@ async fn version(State(handle): State<Handle>, path: Result<Path<(u64, String, u
             .work(number)
             .map(|_| Ok(VersionPage::of(driver, number, &block, version)))
     });
+    found(page.await, number, missing)
+}
+
+/// One run of a work in full ([`RunPage`]), whatever its age: the run with its rounds in detail, the new sessions it
+/// began, and the versions it wrote.
+async fn run_page(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathRejection>) -> Response {
+    let (number, run) = match path {
+        Ok(Path((number, run))) => (WorkNumber(number), run),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let missing = format!("{number} has no run {run}.");
+    let page = handle.read_at(move |driver, now| driver.work(number).map(|_| RunPage::of(driver, number, run, now)));
     found(page.await, number, missing)
 }
 
@@ -674,6 +901,102 @@ async fn halt(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
     found(page.await, number, missing)
 }
 
+/// Which page of an item's record is asked for: the latest entries made before the time `before`, or the latest of all
+/// where none is given, `count` of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordAsked {
+    before: Option<u64>,
+    count: Option<usize>,
+}
+
+/// A page of the record of a work's item ([`RecordPart`]): its adding, the changes made to it and what a person did to
+/// the work, the latest first; a page of none, or of more than a page may hold, is refused.
+async fn record(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<RecordAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The request cannot be read: {}.", rejection.body_text()),
+            );
+        }
+    };
+    // default: a page with no count asked for holds as many entries as a page holds.
+    let asked_for = asked.count.unwrap_or(crate::record::PAGE);
+    let Some(count) = NonZeroUsize::new(asked_for).filter(|count| count.get() <= crate::record::MOST) else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "A page of an item's record holds from 1 to {} entries, and {asked_for} were asked for.",
+                crate::record::MOST
+            ),
+        );
+    };
+    let before = asked.before;
+    let missing = format!("There is no work {number}.");
+    let page = handle.read(move |driver| {
+        driver
+            .work(number)
+            .map(|_| RecordPart::of(driver, number, before, count))
+    });
+    found(page.await, number, missing)
+}
+
+/// Which page of a work's sessions its usage is asked with: the latest `count` of those before the place `before`, which
+/// a page gives as the number of sessions before it, or of all where none is given; as many as a page holds where no
+/// count is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageAsked {
+    before: Option<usize>,
+    count: Option<usize>,
+}
+
+/// What a work used ([`UsagePage`]), worked out by the engine from its records as of now, with a page of its sessions,
+/// the latest first; a page of none, or of more than a page may hold, is refused.
+async fn usage(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<UsageAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds as many sessions as a page holds.
+    let count = asked.count.unwrap_or(crate::usage::SESSIONS);
+    if !(1..=crate::usage::MOST).contains(&count) {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "A page of a work's sessions holds from 1 to {} sessions, and {count} were asked for.",
+                crate::usage::MOST
+            ),
+        );
+    }
+    let before = asked.before;
+    let missing = format!("There is no work {number}.");
+    let page = handle.read_at(move |driver, now| {
+        driver
+            .work(number)
+            .map(|_| UsagePage::of(driver, number, now, before, count))
+    });
+    found(page.await, number, missing)
+}
+
 async fn act(
     State(handle): State<Handle>,
     Extension(by): Extension<Actor>,
@@ -786,6 +1109,7 @@ async fn everything(handle: &Handle) -> Result<Changed, service::Refusal> {
         observations: true,
         going: true,
         nightly: false,
+        main: false,
     })
 }
 

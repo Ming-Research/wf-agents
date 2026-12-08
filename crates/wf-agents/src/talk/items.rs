@@ -312,6 +312,7 @@ fn state_words(state: State) -> &'static str {
         State::Calling => "waiting for calls",
         State::Items => "waiting for items",
         State::Waiting => "waiting",
+        State::Idle => "idle",
         State::Paused => "paused",
         State::NotStarted => "not started",
         State::Stuck => "stuck",
@@ -1367,12 +1368,13 @@ mod tests {
     }
 
     /// Every state a work is in.
-    const EVERY_STATE: [State; 11] = [
+    const EVERY_STATE: [State; 12] = [
         State::Owner,
         State::Running,
         State::Calling,
         State::Items,
         State::Waiting,
+        State::Idle,
         State::Paused,
         State::NotStarted,
         State::Stuck,
@@ -1412,7 +1414,7 @@ mod tests {
             .sum();
         assert_eq!(not_ended.parse::<usize>().unwrap(), sum, "{line}");
         // The ended are named after them, merged and cancelled each.
-        assert!(after.contains("10 merged, 11 cancelled"), "{line}");
+        assert!(after.contains("11 merged, 12 cancelled"), "{line}");
         for state in EVERY_STATE
             .iter()
             .filter(|s| !matches!(s, State::Merged | State::Cancelled))

@@ -1,0 +1,14 @@
+# The flow of the homes the items of the trial flow stand under, for trying the engine by hand and for the tests: an
+# item made of the items it depends on, as a deliverable item is, that stands at a root of its project's tree, since
+# only an item of a flow that says so is added with `--root`. The repository's flow whose items stand at a root, the
+# architect's, runs agents and never ends, which a home for trying the engine is not to do.
+name = "home"
+root = true
+
+# The order of the walk: the one cell, which delivers the item once the items it depends on have merged.
+order = ["V1"]
+
+[limits]
+runs = 1
+returns = 1
+calls = 1

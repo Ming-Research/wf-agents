@@ -68,12 +68,14 @@ fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
         ("../data/request.toml", "from = \"owner\"\n"),
         (
             "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\nshown = true\n\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n\
+             [writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
         ),
         (
             "../data/of_a_cell/questions.toml",
             concat!(
-                "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
+                "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+                "shown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
                 "text = \"`{question}`, version {version}, answered:\\n- option {option}, {does}: {follows}\"\n",
                 "why = \"\\nWhy: {why}\"\n",
                 "asked = \"`{question}`, version {version}, asked: {ask}{options}{recommends}{waits}\"\n",
@@ -359,6 +361,63 @@ fn a_question_that_recommends_none_of_its_options_or_has_the_name_of_the_engine_
             },
         ]
     );
+}
+
+/// The architect's flow as the repository defines it, compiled against what the engine has for it.
+fn architect() -> Compiled {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let source = flow::read(&dir).expect("the architect's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = flow::Has {
+        sources: names(&[
+            "answer",
+            "architects",
+            "happened",
+            "main",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap_or_else(|faults| {
+        panic!(
+            "the architect's flow does not compile: {}",
+            test_support::short(&faults)
+        )
+    })
+}
+
+// The question a test of an answer names is the engine's to ask from the first round of the cell it is asked in, before
+// the engine has asked it once: a return of the architect's P1 that asks or withdraws `follow`, the question of the
+// test `followed`, is found to take its name, whatever its form. Fails where only the engine's question of a protected
+// change is refused as the return is read, so that P1's first draft could ask `follow` itself.
+#[test]
+fn a_question_a_test_of_an_answer_names_is_found_taken_before_the_engine_first_asks_it() {
+    let flow = architect();
+    let p1 = (flow.cells.iter())
+        .find(|c| c.id.as_str() == "P1")
+        .expect("the cell P1");
+    let option = json!([{"does": "Follow", "follows": "it is the policy"}, {"does": "Do not", "follows": "it is not"}]);
+    let r = json!({"outcome": {
+        "dealt_with": ["policy_change"],
+        "outputs": {
+            "policy_draft": "Red items first.",
+            "p1_questions": [
+                {"name": "follow", "waits": false, "recommends": 1, "ask": "Follow it?", "options": option},
+                {"name": "follow", "withdrawn": "Drafted anew."},
+            ],
+        },
+    }});
+    let found = came(&r, &flow, p1, &beside()).expect("it is read").came.found;
+    let taken = Unmet::QuestionTaken {
+        name: "follow".to_string(),
+    };
+    assert_eq!(found, [taken.clone(), taken]);
 }
 
 // Why a return says the work changes each file the project protects is taken from the return that does the cell's
@@ -717,4 +776,55 @@ fn a_return_not_of_its_form_is_not_read() {
     ] {
         assert!(read(&r).is_err(), "{r} is taken");
     }
+}
+
+// A return asks a tool at most as often as the tool's file lets one return ask it (`requests`): one more is found,
+// saying how often and the bound, and the reading still lists every call, for the run's check to send the return back.
+// Fails where the bound is not read from the tool's file, or where a return at the bound is found wrong.
+#[test]
+fn a_tool_asked_more_often_than_its_file_lets_one_return_ask_it_is_found() {
+    let most = beside().tools["query"].requests;
+    let asking = |count: usize| {
+        let requests: Vec<Value> = (0..count).map(|n| json!({"sql": format!("select {n}")})).collect();
+        read(&json!({"tools": {"query": requests}})).expect("it is read")
+    };
+    assert_eq!(asking(most).found, []);
+    let over = asking(most + 1);
+    assert_eq!(
+        over.found,
+        [Unmet::TooManyRequests {
+            name: "query".to_string(),
+            count: most + 1,
+            most,
+        }]
+    );
+    assert_eq!(over.asks.len(), most + 1);
+}
+
+// A text its block's file bounds in lines (`most_lines`) is taken within the bound, the whitespace at its end not
+// counted, and found and not taken past it, saying how many lines it holds and the bound. Fails where a line past the
+// bound is taken, or where the blank end of a text at the bound counts.
+#[test]
+fn a_text_past_the_most_lines_its_block_holds_is_found_and_not_taken() {
+    let flow = compiled(FLOW, WRITE, &[("blocks/plan.toml", "shown = true\nmost_lines = 3\n")]);
+    let writing = |plan: &str| {
+        let r = json!({"outcome": {
+            "dealt_with": ["request"],
+            "outputs": {"plan": plan, "ok": {"value": "yes", "why": "It says how."}},
+        }});
+        came(&r, &flow, cell(&flow), &beside()).expect("it is read").came
+    };
+    let within = writing("One.\n\nThree.\n\n");
+    assert_eq!(within.found, []);
+    assert!(within.writes.iter().any(|w| w.block.as_str() == "plan"));
+    let past = writing("One.\nTwo.\nThree.\nFour.");
+    assert_eq!(
+        past.found,
+        [Unmet::TooManyLines {
+            block: "plan".into(),
+            lines: 4,
+            most: 3,
+        }]
+    );
+    assert!(!past.writes.iter().any(|w| w.block.as_str() == "plan"));
 }

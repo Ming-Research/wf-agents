@@ -339,6 +339,18 @@ pub trait Host: Send + Sync + 'static {
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
 
+    /// The branches on the host but main and those the engine pushes a call's commit to for a while, each by its name
+    /// with the whole name of the commit it is at, in the order of their names; none where the host keeps no branches
+    /// apart from the local repository, as the local repository. An `Err` is why the host could not say, which says
+    /// nothing of there being none.
+    fn branches(&self) -> impl Future<Output = Result<Option<Vec<(String, String)>>, String>> + Send;
+
+    /// Closes the pull request of this number, whatever its branch, saying `said` on it first, as the architect of the
+    /// project asks: a pull request closed already is left as it is and said closed, so that a close asked again after
+    /// a stop says nothing twice; one that merged, and one the host has none of, are said so and left. An `Err` is why
+    /// the host could not say, which says nothing of the pull request being closed or not.
+    fn close_pull(&self, number: u64, said: &str) -> impl Future<Output = service::PullClosedSaid> + Send;
+
     /// Whether the pull request of this number, in the project's repository, is merged into the project's main, with the
     /// reason in words where it is not: the host has none of that number, it is open, it was closed without a merge, or it
     /// merged into another branch; a host with no pull requests says so. An `Err` is why the host could not say, which
@@ -547,6 +559,14 @@ impl<H: Host> Host for Arc<H> {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         (**self).open_pulls().await
+    }
+
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        (**self).branches().await
+    }
+
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        (**self).close_pull(number, said).await
     }
 
     async fn pull_merged(&self, number: u64) -> Result<PullMerged, Failed> {

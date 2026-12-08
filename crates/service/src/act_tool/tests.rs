@@ -1,0 +1,400 @@
+//! A request of the tool `act` read into the driver's acts ([`read`]): each act's keys into the act of the batch it
+//! names, an add's `as` naming its item for the acts after it; and a request that cannot be read said with every
+//! reason, each by the act it is of, and nothing of it read.
+
+use super::*;
+use crate::Level;
+
+/// The engine's project, which an observation of a fault of the flow or the engine is of.
+const ENGINE: &str = "the-engine";
+
+/// The tool `act` as the repository's file says it, with two levels, `1` the one an item is added at where it is given
+/// none, and a title held to five words.
+fn acting() -> Acting {
+    let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flow/agents/tools/act.toml"));
+    let tool: Tool = toml::from_str(file).expect("the file of act reads");
+    let levels = ["1", "2"].map(|name| Level {
+        name: name.to_string(),
+        desc: format!("Work of level {name}"),
+    });
+    let levels = Levels::new(levels, "1", None, None)
+        .expect("the levels are made")
+        .with_title_max(5);
+    Acting { tool, levels }
+}
+
+/// A request of these acts, for the reason `Tidy.`.
+fn request(acts: &str) -> String {
+    format!(r#"{{"why": "Tidy.", "acts": [{acts}]}}"#)
+}
+
+/// The driver's acts the request is read into; fails where it is refused.
+fn acts(input: &str) -> Vec<BatchAct> {
+    match read(&acting(), input, ENGINE) {
+        Ok(read) => read.acts,
+        Err(said) => panic!("the request is refused: {said}"),
+    }
+}
+
+/// What the request is refused with; fails where it is read.
+fn refused(input: &str) -> String {
+    match read(&acting(), input, ENGINE) {
+        Ok(read) => panic!("the request is read: {:?}", read.acts),
+        Err(said) => said,
+    }
+}
+
+/// An item the driver holds, by its number.
+fn item(n: u64) -> Named {
+    Named::Item(ItemNumber(n))
+}
+
+/// A change of the item of this number.
+fn change(n: u64, change: Changing) -> BatchAct {
+    BatchAct::Change { item: item(n), change }
+}
+
+/// What is said on a pull request closed with these words, in the tool's words.
+fn comment(words: &str) -> String {
+    said(&acting().tool, "comment", &[("comment", words)])
+}
+
+// An add reads every key it takes into the item it adds, followed for the owner: its title, level, flow, the items it
+// stands under, what is written for it, its tags, what it continues, the words of its pause (`until`) and the items
+// the pause waits for. An add that gives no level is at the levels' default. An act after an add names its item by the
+// add's `as`, as the place of the add among the batch's adds. Fails where a key is dropped or read into another field.
+#[test]
+fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_by_its_as() {
+    let input = request(concat!(
+        r##"{"add": "Greet the user", "as": "a", "level": "2", "flow": "engineer", "under": ["#3"], "##,
+        r##""write": {"background": "Why it is wanted."}, "tags": ["greeting"], "continues": {"pull": 12}, "##,
+        r##""until": "It waits for the design.", "waits_for": ["#4"]}, "##,
+        r##"{"add": "Say goodbye", "flow": "study", "under": ["a"], "continues": {"branch": "old"}}, "##,
+        r##"{"resume": "a"}"##,
+    ));
+    assert_eq!(
+        acts(&input),
+        [
+            BatchAct::Add(Adding {
+                title: "Greet the user".to_string(),
+                level: "2".to_string(),
+                flow: "engineer".to_string(),
+                under: vec![item(3)],
+                tags: vec!["greeting".to_string()],
+                continues: Some(Continues::Pull(12)),
+                writes: vec![FirstWrite {
+                    block: BlockId::from("background"),
+                    content: "Why it is wanted.".to_string(),
+                    value: None,
+                }],
+                why: Some("It waits for the design.".to_string()),
+                waits_for: vec![item(4)],
+                follow: true,
+            }),
+            BatchAct::Add(Adding {
+                title: "Say goodbye".to_string(),
+                level: "1".to_string(),
+                flow: "study".to_string(),
+                under: vec![Named::Added(0)],
+                continues: Some(Continues::Branch("old".to_string())),
+                follow: true,
+                ..Adding::default()
+            }),
+            BatchAct::Resume { item: Named::Added(0) },
+        ]
+    );
+}
+
+// A change reads each key into its own change of the item, all of them one act of the request: the title, the level,
+// each tag given and each taken off, each item it comes to depend on and no longer depends on, its main dependency,
+// what it continues (`{}` for nothing), each text written, and last its end as merged outside the engine, which takes
+// no text after it. Fails where a key is dropped, read as another, or the end comes before a text.
+#[test]
+fn a_change_reads_each_key_into_its_own_change_of_the_item_its_end_last() {
+    let input = request(concat!(
+        r##"{"change": "#5", "title": "Greet by name", "level": "2", "tags": ["a", "b"], "untags": ["c"], "##,
+        r##""depends_on": ["#6"], "no_longer_depends_on": ["#7"], "main": "#6", "continues": {}, "##,
+        r##""write": {"background": "Now by name."}, "merged_outside": 31}"##,
+    ));
+    let read = read(&acting(), &input, ENGINE).expect("the request is read");
+    assert_eq!(
+        read.acts,
+        [
+            change(5, Changing::Title("Greet by name".to_string())),
+            change(5, Changing::Level("2".to_string())),
+            change(5, Changing::Tagged("a".to_string())),
+            change(5, Changing::Tagged("b".to_string())),
+            change(5, Changing::Untagged("c".to_string())),
+            change(5, Changing::DependsOn(item(6))),
+            change(5, Changing::NoLongerDependsOn(item(7))),
+            change(5, Changing::Main(item(6))),
+            change(5, Changing::Continues(None)),
+            BatchAct::Write {
+                item: item(5),
+                block: BlockId::from("background"),
+                content: "Now by name.".to_string(),
+            },
+            change(5, Changing::MergedOutside(31)),
+        ]
+    );
+    assert_eq!(
+        read.origin, [0; 11],
+        "every act of the batch is of the request's one act"
+    );
+}
+
+// The acts on one item each read into their own act of the batch, of the item they name: a pause with its words
+// (`until`) and the items it waits for, a resume, a cancel, a reopen and a follow. Fails where one is read as another.
+#[test]
+fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
+    let input = request(concat!(
+        r##"{"pause": "#2", "until": "It waits for the design.", "waits_for": ["#3", "#4"]}, "##,
+        r##"{"resume": "#5"}, {"cancel": "#6"}, {"reopen": "#7"}, {"follow": "#8"}"##,
+    ));
+    assert_eq!(
+        acts(&input),
+        [
+            BatchAct::Pause {
+                item: item(2),
+                why: "It waits for the design.".to_string(),
+                waits_for: vec![item(3), item(4)],
+            },
+            BatchAct::Resume { item: item(5) },
+            change(6, Changing::Cancel),
+            change(7, Changing::Reopen),
+            BatchAct::Follow { item: item(8) },
+        ]
+    );
+}
+
+// The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
+// and the answer of a split, each of a version of a question; a talk after the message read; words to another project's
+// architect, and a request of the overseer, named by its own name; an observation of the project's, and one of the
+// engine's project where it says so; observations taken into an item, one act each, and deleted; and a pull request
+// closed with the act's `comment` said on it, or the batch's reason where it gives none. Fails where one is read as
+// another, or a number, a flag or words are lost.
+#[test]
+fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_their_own_act() {
+    let input = request(concat!(
+        r##"{"remark": "#2", "question": "scope", "version": 3, "text": "Take the first."}, "##,
+        r##"{"answer_split": "#2", "question": "split", "version": 1, "option": 2}, "##,
+        r##"{"talk": "#2", "after": 4, "text": "Done."}, "##,
+        r##"{"tell": "two", "text": "Your item waits."}, "##,
+        r##"{"tell": "overseer", "text": "Install the linker."}, "##,
+        r##"{"observe": "Slow start", "text": "It took a minute.", "tags": ["speed"], "engine": true}, "##,
+        r##"{"observe": "Slow page", "text": "It took a second.", "engine": false}, "##,
+        r##"{"observations": ["O12", "O13"], "take_into": "#2"}, "##,
+        r##"{"observations": ["O14"], "delete": true}, "##,
+        r##"{"close_pull": 21, "comment": "Replaced."}, {"close_pull": 22}"##,
+    ));
+    assert_eq!(
+        acts(&input),
+        [
+            BatchAct::Remark {
+                item: item(2),
+                question: "scope".to_string(),
+                version: 3,
+                text: "Take the first.".to_string(),
+            },
+            BatchAct::AnswerSplit {
+                item: item(2),
+                question: "split".to_string(),
+                version: 1,
+                option: 2,
+            },
+            BatchAct::Talk {
+                item: item(2),
+                after: 4,
+                text: "Done.".to_string(),
+            },
+            BatchAct::Tell {
+                to: Hearer::Architect("two".to_string()),
+                words: "Your item waits.".to_string(),
+            },
+            BatchAct::Tell {
+                to: Hearer::Overseer,
+                words: "Install the linker.".to_string(),
+            },
+            BatchAct::Observe(Observing {
+                title: "Slow start".to_string(),
+                tags: vec!["speed".to_string()],
+                text: "It took a minute.".to_string(),
+                of: Some(ENGINE.to_string()),
+            }),
+            BatchAct::Observe(Observing {
+                title: "Slow page".to_string(),
+                tags: Vec::new(),
+                text: "It took a second.".to_string(),
+                of: None,
+            }),
+            BatchAct::TakeIn {
+                observation: 12,
+                item: item(2),
+            },
+            BatchAct::TakeIn {
+                observation: 13,
+                item: item(2),
+            },
+            BatchAct::Delete { observation: 14 },
+            BatchAct::ClosePull {
+                pull: 21,
+                said: comment("Replaced."),
+            },
+            BatchAct::ClosePull {
+                pull: 22,
+                said: comment("Tidy."),
+            },
+        ]
+    );
+}
+
+// A request that is no batch is said as one, with what the reading found, and nothing of it is read: no JSON, a batch
+// with no reason, no list of acts or a list that is no list, and one with a key a batch does not take, which is named.
+#[test]
+fn a_request_that_is_no_batch_is_said_with_what_the_reading_found() {
+    let tool = acting().tool;
+    let unreadable = |error: &str| said(&tool, "unreadable", &[("error", error)]);
+    assert_eq!(
+        refused(r#"{"why": "Tidy.", "acts": [], "more": 1}"#),
+        unreadable("it holds keys it does not take: more")
+    );
+    let said_before_the_error = unreadable("");
+    let before = said_before_the_error.trim_end_matches('.');
+    for input in [
+        "not a batch",
+        r#"{"why": "Tidy."}"#,
+        r#"{"acts": []}"#,
+        r#"{"why": "Tidy.", "acts": {}}"#,
+    ] {
+        let said = refused(input);
+        assert!(
+            said.starts_with(before) && said.len() > before.len() + 1,
+            "{input}: {said}"
+        );
+    }
+}
+
+// Every act of a request that cannot be read is said at once, each by its place counted from one and its name (`?`
+// where it names no act, or more than one), with why: a key the act does not take, a key it needs and lacks, a value of
+// a kind the key does not take, a name of no item, an `as` that cannot name an item or that an earlier add gave, a
+// title or a level the installation's levels refuse, a `continues` of both kinds, a name of no observation,
+// observations neither taken in nor deleted, words of no words, and a `why` on an act, which is the batch's reason
+// alone. Nothing of the request is read. Fails where a fault is passed over, said as another, or said at the wrong
+// act.
+#[test]
+fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
+    let acting = acting();
+    let tool = &acting.tool;
+    let input = request(concat!(
+        r##"{"resume": "#2", "cancel": "#2"}, {"title": "Greet"}, {"follow": "#2", "level": "2"}, "##,
+        r##"{"pause": "#2"}, {"talk": "#2", "text": "Hi."}, {"add": "Greet", "flow": "engineer"}, "##,
+        r##"{"add": "Greet", "under": ["#1"]}, {"change": "#2", "level": 3}, {"resume": "2"}, "##,
+        r##"{"add": "Greet", "as": "#a", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"add": "Greet", "as": "b", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"add": "Greet", "as": "b", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"add": "One two three four five six", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"add": "Greet", "level": "9", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"change": "#2", "continues": {"branch": "old", "pull": 1}}, "##,
+        r##"{"observations": ["12"], "delete": true}, {"observations": ["O12"]}, "##,
+        r##"{"tell": "two", "text": " "}, {"close_pull": "PR12"}, "##,
+        r##"{"observe": "Slow", "text": "It is slow.", "engine": "yes"}, "##,
+        r##"{"close_pull": 12, "why": "It is old."}"##,
+    ));
+    let why = |name: &str, places: &[(&str, &str)]| said(tool, name, places);
+    let missing = |act: &str, key: &str| why("missing", &[("act", act), ("key", key)]);
+    let title = acting
+        .levels
+        .title_fits("One two three four five six")
+        .expect_err("six words are too many");
+    let level = acting.levels.of_item(Some("9")).expect_err("9 is no level");
+    let each = [
+        ("?", why("two_acts", &[("acts", "`resume`, `cancel`")])),
+        ("?", why("no_act", &[])),
+        ("follow", why("not_taken", &[("act", "follow"), ("keys", "`level`")])),
+        ("pause", missing("pause", "until")),
+        ("talk", missing("talk", "after")),
+        ("add", missing("add", "under")),
+        ("add", missing("add", "flow")),
+        ("change", why("not_a_value", &[("key", "level"), ("value", "3")])),
+        ("resume", why("no_item", &[("name", "2")])),
+        ("add", why("bad_label", &[("label", "#a")])),
+        ("add", why("label_twice", &[("label", "b")])),
+        ("add", why("title", &[("why", &title)])),
+        ("add", why("level", &[("why", &level)])),
+        ("change", why("continues", &[])),
+        ("observations", why("no_observation", &[("name", "12")])),
+        ("observations", why("take_or_delete", &[])),
+        ("tell", missing("tell", "text")),
+        (
+            "close_pull",
+            why("not_a_value", &[("key", "close_pull"), ("value", "\"PR12\"")]),
+        ),
+        (
+            "observe",
+            why("not_a_value", &[("key", "engine"), ("value", "\"yes\"")]),
+        ),
+        (
+            "close_pull",
+            why("not_taken", &[("act", "close_pull"), ("keys", "`why`")]),
+        ),
+    ];
+    // The second add that gives the `as` `b` is the one refused; the first is read.
+    let at: Vec<usize> = (1..=10).chain(12..=21).collect();
+    assert_eq!(at.len(), each.len());
+    let lines: Vec<String> = (at.iter().zip(&each))
+        .map(|(n, (act, why))| said(tool, "at", &[("n", &n.to_string()), ("act", act), ("why", why)]))
+        .collect();
+    assert_eq!(refused(&input), refusals(tool, &lines));
+}
+
+// The words of one `tell` are read up to the bound the tool's file gives, and a longer one refuses the batch, saying
+// how long it was and the bound, so that what one architect says to another stays within what the other's round is
+// given of it. Fails where words past the bound are read, or where words at it are refused.
+#[test]
+fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() {
+    let acting = acting();
+    let most = acting.tool.tell_bytes.expect("the file of act bounds a tell");
+    let tell = |bytes: usize| request(&format!(r##"{{"tell": "two", "text": "{}"}}"##, "a".repeat(bytes)));
+    assert_eq!(
+        acts(&tell(most)),
+        [BatchAct::Tell {
+            to: Hearer::Architect("two".to_string()),
+            words: "a".repeat(most),
+        }]
+    );
+    let long = said(
+        &acting.tool,
+        "long_tell",
+        &[("bytes", &(most + 1).to_string()), ("most", &most.to_string())],
+    );
+    let line = said(&acting.tool, "at", &[("n", "1"), ("act", "tell"), ("why", &long)]);
+    assert_eq!(refused(&tell(most + 1)), refusals(&acting.tool, &[line]));
+}
+
+// The owner's page says a `tell` to the overseer in its own words, telling it from one to a project's architect by the
+// overseer's name, which it keeps beside its words (`client/src/console/overseer.json`): this holds that name to the
+// engine's own, so that the two cannot drift apart. Fails where they differ.
+#[test]
+fn the_page_keeps_the_name_the_overseer_is_told_by() {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/src/console/overseer.json"
+    ));
+    let kept: String = serde_json::from_str(file).expect("the page's name of the overseer reads");
+    assert_eq!(kept, work::OVERSEER);
+}
+
+// The owner's page names each act the engine takes in its own words, and its tests hold those words to the list of acts
+// the page keeps beside them (`client/src/console/acts.json`), which this holds to the engine's own list, so that an act
+// added to the engine and not to the page fails here, and then there. Fails where the two lists differ, in an act or in
+// its place.
+#[test]
+fn the_page_keeps_the_list_of_the_acts_the_engine_takes() {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/src/console/acts.json"
+    ));
+    let kept: Vec<String> = serde_json::from_str(file).expect("the page's list of acts reads");
+    let taken: Vec<&str> = ACTS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(kept, taken);
+}

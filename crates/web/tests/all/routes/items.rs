@@ -41,10 +41,8 @@ async fn the_items_are_given_each_with_its_work_in_brief() {
             "dependsOn": [],
             "mainDependent": 1,
             "tags": [],
-            "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
-                "changes": [],
-            },
+            // What it was as it was added and each change made to it are its record's, which its work's own route
+            // reads a page at a time: the list of items does not carry them.
             "work": summary,
         })
     );
@@ -344,7 +342,13 @@ async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Ru
     rounds.iter_mut().find(|r| r.cell == "merge").unwrap().took.ms = Some(4000);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let running = running_flow_on_levels(Box::new(store), dir, Scripted::new(script).carriers(), &source, levels);
+    let running = running_flow_on_levels(
+        Box::new(store),
+        dir,
+        Scripted::new(script).carriers(&crate::routes::projects()),
+        &source,
+        levels,
+    );
     let router = &running.router;
     let item = json!({
         "title": "Greet the user",

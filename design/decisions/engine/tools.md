@@ -73,10 +73,11 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
 ### decision agents-read-the-records-by-one-query
-An agent reads the engine's records through `query`, one read-only SQL query asked for in its return and answered with rows keyed by column; its cell's data it reads by `version`.
+An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.
 - rejected: an agent proposed a few fixed commands for reading the records; the owner rejected it, because fixed commands grow with every question, and a query reads more easily than commands wrapped around it.
 - rejected: an agent proposed giving agents the item's data as files or commands; the owner rejected it, because the engine and the agents may be on different machines, and the way into the store is his to control.
+- rejected: an agent proposed that the architect read what it needs through `query`; the owner rejected it, because reading through `query` was awkward and often went wrong, and the architect, which deals with items all day, needs a tool made for what it does.
 - replaced: The installation's switch for `query`, off until the owner turned it on, was on main; the owner changed it, because the flow's cells use the tool, so it is always open.
 - replaced: Setting the tool's four bounds in the installation was on main; the owner changed it, because they are the same on every machine.
 - replaced: Giving cells the list of every item as an input was on main; the owner changed it, because the whole flow was to drop the list in favour of the tool, since a list of every item grows with the items.
@@ -106,6 +107,16 @@ A session is given the schema's opening and each table's columns; a query reads 
 - rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and every cell is given the same tools.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
-A tool's result is kept whole in the records and in a file; a round is given it cut at the tool's limit, and a round's results within a total, older ones as a sentence naming the file.
+A result is kept whole only where its tool brings in what the store lacks; a round's results are given whole within a total from the latest, older ones as a sentence naming a file or to ask again.
+- replaced: Keeping every tool's result whole was on main; the owner changed it, because a result the engine works out from its own records is a second copy of what the store holds, and only what comes from outside is worth keeping.
+- replaced: Writing every tool's whole result to a file was on main; the owner changed it, because a result that can be worked out again needs no file, the architect's work never ends, and a file for each `look` would grow without end.
+- rejected: an agent proposed leaving out only results that can be worked out again, within 192 KB, keeping every kept result whole; the owner rejected it, because a kept result then had no bound and what a round does not use next is of no use later.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
+
+### decision a-cut-results-file-is-for-the-round-it-is-given-to
+The file that holds a result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.
+- replaced: Writing at every round the file of every cut result the work had, so that each stays as young as the work's last round, was on main; the owner changed it, because what comes back is used at once by the next round, and once that round has run it is of no use.
+- rejected: an agent proposed keeping the files the session's messages name, those of the calls the round is given and those the session holds; the owner rejected it, because a result the next round does not use will not be used later.
+- rejected: a reviewer agent proposed keeping the files named since the session's previous compaction; the owner rejected it, because a result the next round does not use will not be used later.
+- rejected: a reviewer agent proposed pointing a cut result at a reading the engine answers from the store, so that no file is needed; the owner rejected it, because once the round given the result has run, the result is of no use.

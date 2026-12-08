@@ -73,7 +73,7 @@ impl Sim {
     pub fn try_take(&mut self, event: Event) -> Result<Vec<Effect>, Refused> {
         self.time += 1;
         let follows = std::mem::take(&mut self.follows);
-        let then = |_: &Compiled, _: &Work| follows.clone();
+        let mut then = |_: &Compiled, _: &Work| follows.clone();
         handle_then(
             &self.flow,
             &mut self.work,
@@ -81,7 +81,7 @@ impl Sim {
             event,
             Room::FREE,
             Gate::Open,
-            &then,
+            &mut then,
         )
     }
 
@@ -212,22 +212,21 @@ impl Sim {
         enter(flow, words, &self.work, run, number, &carried, anew).expect("the round is entered")
     }
 
-    /// What changed in the tree from each earlier version to the latest as the round began, as the carrier says it.
+    /// What changed in the tree to the latest version as the round began, from each version the round may be told it
+    /// since ([`crate::needs`]), as the carrier says it: what the carrier works out, so that a test of what a round is
+    /// told fails where the round would read what changed from a version the needs do not name.
     pub fn changes(&self, round: &Given) -> Changes {
         let began = (self.work.records.rounds.iter())
             .filter(|r| r.run == round.run)
             .nth(round.number - 1)
             .expect("the round began")
             .at;
-        let versions = decide::versions(&self.work.records.before(began));
+        let needs = crate::needs(&self.flow, &self.work, round.run, round.number, &self.compared);
         let mut changes = Changes::new();
-        for block in &self.compared {
-            let all: Vec<Seq> = versions
-                .get(block)
-                // default: a block with no versions has no changes.
-                .map_or_else(Vec::new, |vs| vs.iter().map(|v| v.at).collect());
-            if let Some((latest, earlier)) = all.split_last() {
-                changes.extend(earlier.iter().map(|at| ((block.clone(), *at), changed(*at, *latest))));
+        for (block, since) in needs.since {
+            let latest = decide::latest_version(&self.work.records, &block, Some(began));
+            if let Some(latest) = latest.filter(|latest| since < *latest) {
+                changes.insert((block, since), changed(since, latest));
             }
         }
         changes
@@ -414,7 +413,7 @@ impl Sim {
             .get(&(BlockId::from(block), at))
             // default: the simulated work is a stand-in the tests and the search build, and it keeps content only for
             // the versions they give; the engine's own `manager::content` refuses a version with no content.
-            .map_or("", String::as_str)
+            .map_or("", |c| &c[..])
     }
 }
 

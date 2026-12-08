@@ -28,7 +28,7 @@ async fn a_build_on_a_line_of_tests_that_commits_beside_them_is_sent_back_until_
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -64,7 +64,7 @@ async fn a_build_that_commits_beside_the_tests_and_then_asks_for_a_call_is_sent_
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
@@ -101,7 +101,7 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !real.work(work).records.halted.is_empty()).await;
     let dir = real.place(work).dir;
     std::fs::write(dir.join("other.txt"), "Another cell's file.\n").expect("the file is written");
@@ -160,7 +160,7 @@ async fn the_build_of_a_line_of_tests_is_not_started_before_the_work_has_kept_th
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let asked = real.until_asked_to_keep_the_head_a_round_began_on().await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     // A call is there once the program has written its arguments, as it does first; its message only once it is whole.
@@ -191,7 +191,7 @@ async fn the_build_of_a_line_of_tests_is_not_started_before_the_work_has_kept_th
 async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_before_its_program_is_started() {
     let mut real = Real::open(On::Testing, Fake::default(), None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let Message::HappenedAndKept {
         event: Event::BeganOn { run, round, .. },
         kept: answer,
@@ -205,7 +205,7 @@ async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_befo
     real.until(|real| real.failures == 1 || started(real)).await;
     assert!(!started(&real), "its program was started");
     let kept = real.work(work);
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, round)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, round)).map(|b| &**b) else {
         panic!("the round did not fail: {:?}\n{}", kept.back, real.standing());
     };
     assert_eq!(*failure, Failure::Other);
@@ -229,7 +229,7 @@ async fn a_build_on_a_line_of_tests_that_commits_a_tree_out_of_its_forms_is_sent
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let sent_back = |real: &Real| {
         let kept = real.work(work);
         (kept.records.started.iter())
@@ -260,11 +260,11 @@ async fn a_round_of_a_line_of_tests_whose_branch_cannot_be_read_as_it_ends_fails
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)).map(|b| &**b) else {
         panic!("the build's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Other);
@@ -307,7 +307,7 @@ async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_f
     };
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !real.work(work).records.halted.is_empty()).await;
     let dir = real.place(work).dir;
     let other = commit_as_another_cell(&dir, "other.txt");

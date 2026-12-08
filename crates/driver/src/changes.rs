@@ -12,26 +12,28 @@
 //! that depends on an item that has not ended waits for it where it stands. A cancel takes away no dependency on the
 //! item, and an item may come to depend on a cancelled one: a dependency on a cancelled item holds as one on a merged
 //! item does. One relation between items holds whatever is changed: an item that has merged depends on no item that has
-//! not ended. A work whose last cell has a run open, which merges as it finishes, is held to it as if it had merged: it
-//! is not made to depend on an item that has not ended, and an item it depends on is not reopened. A work with a round
-//! of its last cell under way, whose merge is being made, is not cancelled: the merge counts if it lands, and a cancel
-//! is judged again once the round has ended. Nor is one whose merge request the engine sent and has no answer to: the
-//! merge may be on main, and what the engine records must be what main holds. A cancel is judged again once the request
-//! is answered as not landed, which the next round of the merge does by reading the pull request. A work whose merge
-//! request is known to have landed has ended as merged, and takes no change. An end as merged outside the engine is
-//! refused here only while a round of the last cell is under way or the work has ended; a work whose merge failed, and
-//! waits for a retry or for the owner, or whose request is in doubt, takes it. That the pull request it names is merged
-//! into the project's main is not judged here, which reads no host: the handle that takes the change asks the project's
-//! host before the change reaches the loop (crate `service`, `Handle::change`).
+//! not ended. A work with a run open of a cell that ends it, the merge, which merges it as the run finishes, is held to
+//! it as if it had merged: it is not made to depend on an item that has not ended, and an item it depends on is not
+//! reopened. A work with a round of such a cell under way, whose merge is being made, is not cancelled: the merge
+//! counts if it lands, and a cancel is judged again once the round has ended. Nor is one whose merge request the engine
+//! sent and has no answer to: the merge may be on main, and what the engine records must be what main holds. A cancel
+//! is judged again once the request is answered as not landed, which the next round of the merge does by reading the
+//! pull request. A work whose merge request is known to have landed has ended as merged, and takes no change. An end as
+//! merged outside the engine is refused here only while a round of a cell that ends the work is under way or the work
+//! has ended; a work whose merge failed, and waits for a retry or for the owner, or whose request is in doubt, takes it.
+//! That the pull request it names is merged into the project's main is not judged here, which reads no host: the handle
+//! that takes the change asks the project's host before the change reaches the loop (crate `service`,
+//! `Handle::change`).
 //!
 //! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
 //! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`]); it is judged
 //! by what the whole act leaves, so that a dependency and the main dependency it makes right can be asked together. So
 //! is the main dependency an act asks for: it is the one the act leaves, or the act is refused ([`not_main`]). The
-//! store keeps the main dependency of a cancelled item only where every item that depends on the item is cancelled, and
-//! moves it from an item that no longer depends on it, so one asked for on such an item beside another that stands
-//! would be reported as made and not stand.
+//! store moves a main dependency from an item that no longer depends on it, and from one that fails the first rule of
+//! its order while another meets it: of an item not cancelled, from a cancelled item while one not cancelled depends on
+//! the item; of a cancelled item, from an item of another project while one of its own depends on it. So one asked for
+//! that way would be reported as made and not stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
@@ -43,13 +45,13 @@
 //! An item with no parent stands at a root of the owner's tree. An act is refused where it leaves an item with no
 //! parent that had one before ([`new_orphans`]): the parents of an item are the items that depend on it, and of an
 //! item that has not ended only those that have not ended count, as it needs one that is still to wait for it. An item
-//! that stood at a root before keeps standing, and an item added as a root is the one the act names ([`delivers`] says
-//! which flows may be added so).
+//! that stood at a root before keeps standing, and an item on a flow whose items stand at a root (`root = true` in its
+//! `flow.toml`) stands there rightly, which is the only flow an item may be added as a root on.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
-use flow::{Compiled, Kind};
+use flow::Compiled;
 use store::{Continues, Detour, Item, ItemChange, ItemNumber, Mains};
 use work::Work;
 
@@ -74,8 +76,8 @@ pub enum Asked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planned {
     pub item: Item,
-    /// Whether its work has a run of the last cell of its flow that is open: neither finished nor abandoned, so that the
-    /// work merges as the run finishes.
+    /// Whether its work has a run open of a cell of its flow that ends the work: neither finished nor abandoned, so
+    /// that the work merges as the run finishes.
     pub merging: bool,
     /// Whether a round of that run is under way: the work's merge is being made, and what it comes to is not known.
     pub merge_under_way: bool,
@@ -99,11 +101,11 @@ pub struct Planned {
 pub enum Unchangeable {
     /// Its work has ended so: the item is what it ended as.
     Ended(End),
-    /// Its work has a run of its last cell open, and merges as it finishes: it is not to depend on an item that has not
-    /// ended, which would leave a merged item depending on one.
+    /// Its work has a run open of a cell that ends it, and merges as the run finishes: it is not to depend on an item
+    /// that has not ended, which would leave a merged item depending on one.
     Merging(ItemNumber),
-    /// Its work has a round of its last cell under way, which merges it as it ends: a cancel is not taken while the
-    /// merge may land, since a work that has merged on main is not cancelled. Once the round has ended, a cancel is
+    /// Its work has a round under way of a cell that ends it, which merges it as it ends: a cancel is not taken while
+    /// the merge may land, since a work that has merged on main is not cancelled. Once the round has ended, a cancel is
     /// judged as any.
     MergeUnderWay,
     /// The engine sent a merge request for its work's pull request and has no answer to it: the merge may be on main, so
@@ -122,8 +124,8 @@ pub enum Unchangeable {
     /// It is to be reopened, and these items, which have merged, depend on it: a merged item would depend on one that
     /// has not ended.
     MergedDependants(Vec<ItemNumber>),
-    /// It is to be reopened, and these items, whose works have a run of their last cell open, depend on it: they merge
-    /// as the run finishes, and a merged item would depend on one that has not ended.
+    /// It is to be reopened, and these items, whose works have a run open of a cell that ends them, depend on it: they
+    /// merge as the run finishes, and a merged item would depend on one that has not ended.
     MergingDependants(Vec<ItemNumber>),
     /// It is to be reopened, and is not cancelled.
     NotCancelled,
@@ -163,8 +165,9 @@ pub struct NotMade {
 /// would leave them, so that every refusal is said at once. `items` gives every item as it stands. A change that leaves
 /// its item as it is, a title, a level or a tag it has, or an item it depends on already, is no change, and is not
 /// refused for that; a title of no words is refused, as it is when an item is added. A dependency made the main one is
-/// no change where it is the main one already and no change before it takes that away: its dependency taken away, or
-/// its item cancelled.
+/// no change where it is the main one already and no change before it can move the main one of that item: a
+/// dependency on the item made, or the main one taken away, or a cancel or a reopen of the item or of an item that
+/// depends on it.
 pub fn judge(
     items: &BTreeMap<ItemNumber, Planned>,
     changes: &[(ItemNumber, Asked)],
@@ -173,19 +176,23 @@ pub fn judge(
     let mut changed = Vec::new();
     let mut refused = Vec::new();
     for (at, (item, asked)) in changes.iter().enumerate() {
-        match judge_one(&items, *item, asked) {
-            Ok(changes) => match if changes {
-                made(&mut items, *item, asked)
-            } else {
-                Ok(())
-            } {
-                Ok(()) => changed.push(changes),
-                Err(why) => refused.push(NotMade { at, item: *item, why }),
-            },
+        match take(&mut items, *item, asked) {
+            Ok(changes) => changed.push(changes),
             Err(why) => refused.push(NotMade { at, item: *item, why }),
         }
     }
     if refused.is_empty() { Ok(changed) } else { Err(refused) }
+}
+
+/// Judges one change against the items as they stand, and makes it in them where it makes its item other than it is:
+/// whether it does, or why it is refused, the items then left as they were. What [`judge`] does with each change in
+/// turn, for a caller that judges changes one at a time among other acts.
+pub fn take(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<bool, Refused> {
+    let changes = judge_one(items, number, asked)?;
+    if changes {
+        made(items, number, asked)?;
+    }
+    Ok(changes)
 }
 
 /// How many open children an act may leave an item with, as the installation sets it: past `warn` the act is done and
@@ -273,18 +280,24 @@ pub struct Orphan {
 /// How each item's work has ended, none for one that has not.
 pub type Ends = BTreeMap<ItemNumber, Option<End>>;
 
-/// The items that have no parent, of items each given as its number, its project, the items it depends on, and whether
-/// it has ended. The parents of an item are the items of its own project that depend on it: an item that only items of
-/// other projects depend on stands at a root of its own project, where the owner's page draws it. An item that has not
-/// ended has no parent while none that has not ended depends on it, and one that has ended while none does. The one
-/// definition of an item that stands at a root, which the act that leaves one ([`new_orphans`]) and the owner's `wait`
-/// share.
-pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[(N, P, &[N], bool)]) -> BTreeSet<N> {
+/// An item as the one definition of an item at a root reads it ([`parentless`]): its number, its project, the items it
+/// depends on, whether it has ended, and whether it is on a flow whose items stand at a root (`root = true` in its
+/// `flow.toml`), each of numbers and projects of any kind.
+pub type Node<'a, N, P> = (N, P, &'a [N], bool, bool);
+
+/// The items that have no parent, of items each given as its number, its project, the items it depends on, whether it
+/// has ended, and whether it is on a flow whose items stand at a root (`root = true` in its `flow.toml`). The parents
+/// of an item are the items of its own project that depend on it: an item that only items of other projects depend on
+/// stands at a root of its own project, where the owner's page draws it. An item that has not ended has no parent while
+/// none that has not ended depends on it, and one that has ended while none does. An item on a flow whose items stand
+/// at a root stands there rightly, and is none of these. The one definition of an item that stands at a root with no
+/// parent, which the act that leaves one ([`new_orphans`]) and the owner's `wait` share.
+pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[Node<'_, N, P>]) -> BTreeSet<N> {
     let project: BTreeMap<N, P> = items.iter().map(|(number, project, ..)| (*number, *project)).collect();
     // The items some item of their project depends on, and those some item of their project that has not ended depends
     // on.
     let (mut depended_on, mut waited_for) = (BTreeSet::new(), BTreeSet::new());
-    for (_, of, depends_on, over) in items {
+    for (_, of, depends_on, over, _) in items {
         for on in depends_on.iter().filter(|on| project.get(*on) == Some(of)) {
             depended_on.insert(*on);
             if !over {
@@ -293,47 +306,50 @@ pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[(N, P, &[N], bool
         }
     }
     (items.iter())
-        .filter(|(number, _, _, over)| !if *over { &depended_on } else { &waited_for }.contains(number))
+        .filter(|(_, _, _, _, rooted)| !rooted)
+        .filter(|(number, _, _, over, _)| !if *over { &depended_on } else { &waited_for }.contains(number))
         .map(|(number, ..)| *number)
         .collect()
 }
 
-/// The items that have no parent ([`parentless`]), by how each item's work has ended; an item `ends` does not hold has
-/// not ended.
-pub fn orphaned(items: &[Item], ends: &Ends) -> BTreeSet<ItemNumber> {
-    let nodes: Vec<(ItemNumber, Option<&str>, &[ItemNumber], bool)> = (items.iter())
+/// The items that have no parent ([`parentless`]), by how each item's work has ended, an item `ends` does not hold
+/// having not ended, and by the items on a flow whose items stand at a root, `rooted`.
+pub fn orphaned(items: &[Item], ends: &Ends, rooted: &BTreeSet<ItemNumber>) -> BTreeSet<ItemNumber> {
+    let nodes: Vec<Node<'_, ItemNumber, Option<&str>>> = (items.iter())
         .map(|item| {
             let ended = ends.get(&item.number).is_some_and(Option::is_some);
-            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
+            let at_root = rooted.contains(&item.number);
+            (
+                item.number,
+                item.project.as_deref(),
+                item.depends_on.as_slice(),
+                ended,
+                at_root,
+            )
         })
         .collect();
     parentless(&nodes)
 }
 
 /// Each item an act leaves with no parent that had one before it (or, for the item the act adds, none before it), as
-/// the items and how each has ended are before the act and as it leaves them, in the order of their numbers. `allowed`
-/// is the item the act adds as a root, which is left alone; `added` is the number the act gave the item it adds, which
-/// is said as none. An item that stood without a parent before still does, and is not new.
+/// the items and how each has ended are before the act and as it leaves them, in the order of their numbers. `rooted`
+/// are the items on a flow whose items stand at a root, the item the act adds among them where it is on such a flow,
+/// which stand there rightly and are left alone; `added` is the number the act gave the item it adds, which is said as
+/// none. An item that stood without a parent before still does, and is not new.
 pub fn new_orphans(
     before: (&[Item], &Ends),
     after: (&[Item], &Ends),
-    allowed: Option<ItemNumber>,
+    rooted: &BTreeSet<ItemNumber>,
     added: Option<ItemNumber>,
 ) -> Vec<Orphan> {
-    let was = orphaned(before.0, before.1);
-    (orphaned(after.0, after.1).into_iter())
-        .filter(|item| !was.contains(item) && Some(*item) != allowed)
+    let was = orphaned(before.0, before.1, rooted);
+    (orphaned(after.0, after.1, rooted).into_iter())
+        .filter(|item| !was.contains(item))
         .map(|item| Orphan {
             item: (Some(item) != added).then_some(item),
             unfinished: !after.1.get(&item).is_some_and(Option::is_some),
         })
         .collect()
-}
-
-/// Whether the flow has no cell that an agent carries out: it does no work of its own, and the item on it only delivers
-/// what the items it depends on make, so that it may stand at a root of the tree.
-pub fn delivers(flow: &Compiled) -> bool {
-    !flow.cells.iter().any(|cell| cell.kind == Kind::Agent)
 }
 
 /// A main dependency an act asks for and does not leave: the item depended on, the item whose dependency on it was to
@@ -396,31 +412,27 @@ pub fn starts(flow: &Compiled) -> bool {
     flow.cells.iter().any(|cell| cell.act.as_deref() == Some("start"))
 }
 
-/// Whether the work merges as a run finishes: a run of the last cell of its flow is open, neither finished nor
-/// abandoned.
+/// Whether the work merges as a run finishes: a run of a cell of its flow that ends the work is open, neither finished
+/// nor abandoned. A work on a flow none of whose cells ends it never merges so.
 pub fn merging(flow: &Compiled, work: &Work) -> bool {
     let records = &work.records;
-    let Some(last) = flow.cells.last() else {
-        return false;
-    };
+    let ending = flow.flow.ending();
     records.started.iter().any(|started| {
-        started.cell == last.id
+        ending.contains(&started.cell)
             && !records.finished.iter().any(|f| f.run == started.run)
             && !records.abandoned.iter().any(|a| a.run == started.run)
     })
 }
 
-/// Whether a round of the flow's last cell is under way: the work's merge is being made, and a cancel that came now
-/// would meet it ([`Unchangeable::MergeUnderWay`]).
+/// Whether a round of a cell of the flow that ends the work is under way: the work's merge is being made, and a cancel
+/// that came now would meet it ([`Unchangeable::MergeUnderWay`]).
 pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
-    flow.cells
-        .last()
-        .is_some_and(|last| work.run_under_way(&last.id).is_some())
+    (flow.flow.ending().iter()).any(|cell| work.run_under_way(cell).is_some())
 }
 
-/// Whether the merge of a work whose last cell has a run open may be on main: a merge request the engine sent has no
-/// answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`]); a work whose merge landed ends as
-/// merged, which every change refuses ([`Unchangeable::Ended`]).
+/// Whether the merge of a work with a run open of a cell that ends it may be on main: a merge request the engine sent
+/// has no answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`]); a work whose merge landed
+/// ends as merged, which every change refuses ([`Unchangeable::Ended`]).
 pub fn merge_may_have_landed(flow: &Compiled, work: &Work) -> bool {
     merging(flow, work) && work.merge_may_have_landed()
 }
@@ -452,9 +464,10 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         if planned.letting_go {
             return refused(Unchangeable::LettingGo);
         }
-        // Reopened, the item holds again those that depend on it: none that merged, or that merges as its last cell's run
-        // finishes, may come to wait for it. Every other, one that has started or not, waits for it again, and so does
-        // one that was cancelled, once it is reopened in its turn: its walk holds it until the item has ended.
+        // Reopened, the item holds again those that depend on it: none that merged, or that merges as a run of a cell
+        // that ends it finishes, may come to wait for it. Every other, one that has started or not, waits for it again,
+        // and so does one that was cancelled, once it is reopened in its turn: its walk holds it until the item has
+        // ended.
         let dependants = |what: fn(&Planned) -> bool| -> Vec<ItemNumber> {
             (items.values())
                 .filter(|other| other.item.depends_on.contains(&number) && what(other))
@@ -537,26 +550,14 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
 }
 
-/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened. An item
-/// the items do not hold is refused, and the change made to the others before that is no part of an outcome: a refusal
-/// leaves no change made.
+/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened, and
+/// the main dependency it makes known or not known. An item the items do not hold is refused, and nothing is made.
 fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<(), Refused> {
-    // Which dependency is the main one of an item is known while no change takes it away; a dependency made the main
-    // one is known to be. What the store makes of it otherwise is not judged here.
-    for other in items.values_mut() {
-        let main = other.main_dependent == Some(number);
-        match asked {
-            Asked::Item(ItemChange::Main(on)) if *on == other.item.number => other.main_dependent = Some(number),
-            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == other.item.number => {
-                other.main_dependent = None;
-            }
-            Asked::Cancel if main => other.main_dependent = None,
-            _ => {}
-        }
-    }
     let Some(planned) = items.get_mut(&number) else {
         return Err(Refused::NoSuchItem(number));
     };
+    // What the item depends on, which a cancel or a reopen leaves as it is.
+    let depends_on = planned.item.depends_on.clone();
     match asked {
         Asked::Item(change) => planned.item.is(change),
         // Cancelled, its work lets go of what it held, now or once what it has under way has ended: a reopen asked
@@ -571,6 +572,21 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
             planned.letting_go = true;
         }
         Asked::Reopen => planned.ended = None,
+    }
+    // Which dependency is the main one of an item is known while no change can move it, and a dependency made the main
+    // one is known to be. A dependency on the item made, the main one taken away, and a cancel or a reopen of the item
+    // or of an item that depends on it can move it: it is not known then, and what the store makes of it is judged by
+    // what the whole act leaves ([`not_main`]).
+    for other in items.values_mut() {
+        let main = other.main_dependent == Some(number);
+        let of = other.item.number;
+        match asked {
+            Asked::Item(ItemChange::Main(on)) if *on == of => other.main_dependent = Some(number),
+            Asked::Item(ItemChange::DependsOn(on)) if *on == of => other.main_dependent = None,
+            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == of => other.main_dependent = None,
+            Asked::Cancel | Asked::Reopen if of == number || depends_on.contains(&of) => other.main_dependent = None,
+            _ => {}
+        }
     }
     Ok(())
 }

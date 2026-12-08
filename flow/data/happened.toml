@@ -1,0 +1,57 @@
+# What in the project needs its architect, one version for each thing that happened, which the engine adds to each work
+# of the project whose flow has this datum, the work of the project's root. Each version is an entry beside those before
+# it, written though it reads as one before it does, as two things that happened may be told in the same words. It stops
+# no round under way: what happened reaches the architect's next round.
+#
+# The engine works out, as each of its calls that keeps something ends, what the architect watches of the project's
+# other works and of its main, and adds an entry for each thing that came to be since the call before, in the same
+# transaction as what caused it, so that a stop keeps both or neither. What the engine reads of a nightly workflow, and
+# an observation it adds, outside such a call are told by the next one. As the engine starts, what its start caused is
+# told: a work it paused for a look it refused, a work whose records it could not read, and how a work stands as a
+# newly installed flow reads it. What the architect's own acts made adds no entry; what followed from them does. A
+# round that goes past the line the engine draws from its cell's past rounds is told as it ends: no call of the engine
+# marks when it crosses the line by the clock. A work the page calls Broken, whose state the page could not work out,
+# is the page's alone: the engine has no such state to compare, and tells only that a work is stuck.
+what = "What in the project needs the architect, one entry for each thing that happened, in the order they happened."
+from = "happened"
+records_entries = true
+
+# What the engine writes for each kind of thing: `{item}` an item by its number and title. `{failing}` the tests and
+# checks that fail on the head of main; `{workflow}` a nightly workflow by its file's name, `{run}` the address of its
+# run; `{cell}` the cell that ends the work, or that asked, reported or ran the round; `{pull}` the pull request's
+# number; `{who}` one of the words for who did it below; `{items}` the items, with `between` between two; `{why}` the
+# first words of the reason given; `{question}` and `{version}` the question's name and version; `{words}` the first
+# words of the observation; `{observation}` and `{said}` an observation by its number, and its title; `{what}` one of
+# the words for what of a round went past its line below; `{other}` and `{project}` the item of another project and
+# that project; `{count}` how many items could start, and `{item}` the first of them. Where a reason was given,
+# `because` follows the sentence. `not_found` stands where the records do not give a part of an entry.
+[writes]
+main_red = "Main of the project went red: {failing} failed on its head."
+main_green = "Main of the project is no longer red: no test or check of its checks fails on its head."
+nightly_failed = "The nightly workflow {workflow} failed on main, in the run {run}."
+nightly_not_run = "The nightly workflow {workflow} has not run on main as it usually does: {why}"
+nightly_unreadable = "GitHub refused to give the runs of the nightly workflow {workflow}: {why}"
+ended = "{item} ended: its cell {cell} finished."
+merged_outside = "{item} was ended as merged outside the engine, by pull request {pull}, by {who}."
+cancelled = "{item} was cancelled by {who}."
+pause_over = "Every item the pause of {item} waited for has merged or was cancelled: {items}."
+held = "The engine paused {item}: {why}"
+stuck = "{item} is stuck: no cell of its flow will write what it waits for."
+at_fault = "{item} is stuck: its records cannot be read as a work's."
+asked = "{cell} of {item} asked the owner the question {question}, version {version}."
+split = "{cell} of {item} asked how to split its work, in the question {question}, version {version}."
+observed = "{cell} of {item} reported an observation: {words}"
+engine_observed = "The engine added the observation {observation}: {said}"
+past_lines = "A round of {cell} of {item} went past the line the engine draws from past rounds, in {what}."
+past_cost = "what it cost"
+past_time = "how long it took"
+past_both = "what it cost and how long it took"
+cancelled_elsewhere = "{other} of the project {project}, which {item} depends on, was cancelled by {who}."
+slot_free = "A slot of the project came free while {count} of its items could start, the first {item}."
+owner = "the owner"
+session = "the session {name}"
+architect = "the architect of {project}"
+engine = "the engine"
+because = " Why: {why}"
+between = ", "
+not_found = "(not found in the records)"

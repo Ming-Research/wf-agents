@@ -120,6 +120,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
 
     let line = raw("your_line.toml");
     for (said, key) in [
+        (&read.your_line.branch, "branch"),
+        (&read.your_line.follows_main, "follows_main"),
         (&read.your_line.reads_only, "reads_only"),
         (&read.your_line.tests_only, "tests_only"),
         (&read.your_line.expected, "expected"),
@@ -216,6 +218,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         );
         let bytes = file.get("given_bytes").map(|v| v.as_integer().unwrap());
         assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
+        let kept = file.get("kept").map(|v| v.as_bool().unwrap());
+        assert_eq!(tool.kept, kept != Some(false), "{name}");
         assert_eq!(tool.request, file["request"], "{name}");
         assert_eq!(
             tool.unreadable.as_deref(),
@@ -286,6 +290,10 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         raw("message/results.toml")["left_out"].as_str().unwrap()
     );
     assert_eq!(
+        read.results.not_given,
+        raw("message/results.toml")["not_given"].as_str().unwrap()
+    );
+    assert_eq!(
         read.results.bytes as i64,
         raw("message/results.toml")["bytes"].as_integer().unwrap()
     );
@@ -326,6 +334,26 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
+}
+
+// A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
+// engine's own records, `look`, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in
+// what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too.
+// Fails where the engine keeps or drops a tool's results by its name, where a file that says nothing drops them, or
+// where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
+#[test]
+fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
+    let read = agents::read(&beside()).unwrap();
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["look", "query", "version"]);
+    assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
+    let dir = copy("results-kept");
+    change(&dir, "agents/tools/query.toml", "kept = false\n", "");
+    let read = agents::read(&dir).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(read.tools["query"].kept);
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["look", "version"]);
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the
@@ -521,6 +549,22 @@ fn what_fills_a_place_is_not_filled_again_and_what_opens_no_place_is_kept() {
     );
 }
 
+// What fills a place of a text is read back from the text filled: before a piece sent as written, and at the end. A
+// text not made of the words, a place the words do not have, and a place right after another give none. Fails where a
+// value is read past the words that follow it, or read from a text the words did not make.
+#[test]
+fn what_fills_a_place_is_read_back_from_the_text_filled_and_none_where_the_text_is_not_so_made() {
+    let text = "The owner wrote message {message} in the talk of {item}.";
+    let filled = agents::fill(text, &[("message", "4"), ("item", "#721")]);
+    assert_eq!(agents::filled_place(text, &filled, "item"), Some("#721"));
+    assert_eq!(agents::filled_place(text, &filled, "message"), Some("4"));
+    assert_eq!(agents::filled_place("{item}", "#9", "item"), Some("#9"));
+    assert_eq!(agents::filled_place(text, &filled, "work"), None);
+    assert_eq!(agents::filled_place(text, "The owner wrote a message.", "item"), None);
+    assert_eq!(agents::filled_place(text, &format!("{filled} More."), "item"), None);
+    assert_eq!(agents::filled_place("{message}{item}", "4#721", "item"), None);
+}
+
 // What every agent may do is a closed list of words that name no program: a word it does not know, a word twice, a
 // key it does not know, and a refused entry with a slot other than the agents' program are each refused, said with the
 // path of the file. Reference: the file's own vocabulary (`Ability`). Milliseconds.
@@ -577,8 +621,9 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
     }
 }
 
-// The words of the results say how many bytes of tool results a round is given whole and the sentence that stands in
-// place of one that is not; a file without either, or with a key the words do not have, is refused with its path.
+// The words of the results say how many bytes of tool results a round is given whole and the sentences that stand in
+// place of one that is not, one naming the file that holds it and one telling it to be asked for again; a file without
+// any of them, or with a key the words do not have, is refused with its path.
 // Reference: the shape of the words (`Results`). Milliseconds.
 #[test]
 fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or_with_a_key_they_do_not_have() {
@@ -594,12 +639,18 @@ fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or
     };
     let file = raw("message/results.toml");
     let (bytes, left_out) = (file["bytes"].as_integer().unwrap(), file["left_out"].as_str().unwrap());
+    let not_given = file["not_given"].as_str().unwrap();
     for (from, to, said) in [
         (format!("bytes = {bytes}\n"), String::new(), "missing field `bytes`"),
         (
             format!("left_out = {left_out:?}\n"),
             String::new(),
             "missing field `left_out`",
+        ),
+        (
+            format!("not_given = {not_given:?}\n"),
+            String::new(),
+            "missing field `not_given`",
         ),
         (format!("bytes = {bytes}"), "bytes = \"many\"".to_string(), "bytes"),
         (
@@ -2144,4 +2195,40 @@ fn a_file_that_is_not_among_those_held_is_refused_with_its_path() {
     none.retain(|path, _| !path.starts_with("agents/tools/"));
     let refused = agents::from_files(&beside(), &none).unwrap_err();
     assert!(refused.contains("agents/tools"), "{refused}");
+}
+
+// A tool's file says how many requests of it one return holds, at least one, and the words of one `tell` are bounded
+// where the tool `act` takes them, and only there: a file asking none, the file of `act` with no bound of a `tell`,
+// and another tool's file with one, are each refused, said with the path of the file. Fails where any of them is read.
+#[test]
+fn a_tool_s_requests_and_the_bound_of_a_tell_are_refused_where_they_could_not_hold() {
+    let wrong = |file: &str, from: &str, to: &str, said: &str| {
+        let dir = copy("tool-bounds");
+        change(&dir, &format!("agents/tools/{file}"), from, to);
+        let refused = agents::read(&dir).unwrap_err();
+        let path = dir.join("agents/tools").join(file);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.contains(&path.display().to_string()), "{refused}");
+        assert!(refused.contains(said), "{refused}");
+    };
+    wrong("query.toml", "requests = 32", "requests = 0", "requests is 0");
+    wrong("act.toml", "tell_bytes = 4096\n", "", "gives no tell_bytes");
+    wrong(
+        "query.toml",
+        "requests = 32",
+        "requests = 32\ntell_bytes = 4096",
+        "gives tell_bytes",
+    );
+}
+
+// What the words of `act` say of the bound of a `tell` is the bound its file gives, so that the two cannot drift
+// apart. Fails where the words name another bound than the file's.
+#[test]
+fn the_words_of_act_name_the_bound_of_a_tell_its_file_gives() {
+    let read = agents::read(&beside()).unwrap();
+    let act = &read.tools["act"];
+    let most = act.tell_bytes.expect("the file of act bounds a tell");
+    assert_eq!(most % 1024, 0, "the bound is a whole number of KB");
+    let said = format!("your words to another project's architect, at most {} KB.", most / 1024);
+    assert!(act.words.contains(&said), "{}", act.words);
 }

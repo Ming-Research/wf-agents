@@ -31,7 +31,19 @@ fn said(settings: &Settings, beside: &Agents, declaration: &Declaration, flow: &
 
 /// The engineer's flow, compiled against what the engine has for it.
 fn engineer() -> Compiled {
-    let source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    compiled(&flow::read(&root().join("engineer")).expect("the engineer's flow is read"))
+}
+
+/// The engineer's flow with its line `engineer` taking the project's principles whole, compiled as [`engineer`] is.
+fn engineer_taking_principles() -> Compiled {
+    let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    let line = (source.files.get_mut("lines/engineer.toml")).expect("the line engineer has its file");
+    line.push_str("\nentry_kinds = [\"principle\"]\n");
+    compiled(&source)
+}
+
+/// A flow compiled against what the engine has for the engineer's flow.
+fn compiled(source: &flow::Source) -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
@@ -53,7 +65,7 @@ fn engineer() -> Compiled {
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
-    flow::compile(&source, &has).expect("the engineer's flow compiles")
+    flow::compile(source, &has).expect("the flow compiles")
 }
 
 /// The sample's settings on GitHub with a fast CI, whose checks by name the words of `run_tests` name.
@@ -73,6 +85,11 @@ fn project(path: &str) -> std::io::Result<String> {
         "design/constitution.md" => Ok("# The constitution\n\nArticle 1.\n".to_string()),
         _ => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     }
+}
+
+/// The files under a directory of the project: none, as for a project whose design tree has no such directory.
+fn nothing_under(_: &str) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
 
 /// The lines of the flow's agent cells, each once, in the order of their first cell.
@@ -105,9 +122,25 @@ fn of(line: &str) -> String {
         std::path::Path::new("/x/T"),
         &[],
     );
-    let your_line = permissions.told(&beside.your_line, protected, tests, declaration.expected());
+    let your_line = permissions.told(
+        &beside.your_line,
+        cell.follows_main,
+        protected,
+        tests,
+        declaration.expected(),
+    );
     let filling = filling(&settings, &beside, &declaration);
-    of_line(&beside, &declaration, &filling, &flow, cell, &your_line, project).expect("it is made")
+    of_line(
+        &beside,
+        &declaration,
+        &filling,
+        &flow,
+        cell,
+        &your_line,
+        project,
+        nothing_under,
+    )
+    .expect("it is made")
 }
 
 // The system prompt holds, in the order `session.toml` names them, the project's files each headed by its path, the
@@ -135,9 +168,9 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(engineer.starts_with(order[0]), "{engineer}");
     assert!(
         engineer.contains(
-            "worktree of the work's own branch. Make your changes there and commit them there. The project's expected \
-             values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects \
-             `AGENTS.md`, "
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. Make your changes there and commit them there. The project's expected values are \
+             `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects `AGENTS.md`, "
         ),
         "{engineer}"
     );
@@ -157,7 +190,7 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         "{engineer}"
     );
     assert!(
-        engineer.contains("and how the new words were tried. Never"),
+        engineer.contains("and how the new words were tried.\n"),
         "what the project has a work say stands last: {engineer}"
     );
     assert!(
@@ -181,7 +214,13 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         "{engineer}"
     );
     let reviewer = of("code_reviewer");
-    assert!(reviewer.contains("You only read it, and change no file."), "{reviewer}");
+    assert!(
+        reviewer.contains(
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+        ),
+        "{reviewer}"
+    );
     assert!(!reviewer.contains("Make your changes there"), "{reviewer}");
 }
 
@@ -309,6 +348,7 @@ fn a_session_begins_with_the_guide_the_worktree_has_as_it_begins() {
         cell(&flow, "engineer"),
         "",
         read,
+        nothing_under,
     )
     .expect("it is made");
     assert!(
@@ -360,7 +400,7 @@ fn a_session_cut_off_and_begun_again_keeps_its_prompt() {
     }
     let make = || {
         let read = |path: &str| read_within(&worktree, path);
-        of_line(&beside, &declaration, &filling, &flow, cell, "", read)
+        of_line(&beside, &declaration, &filling, &flow, cell, "", read, nothing_under)
     };
     let at = kept_at(&dir.path().join("data"), Uuid::nil(), Begun::System);
     // The first try begins the session, and is cut off before the program runs.
@@ -438,6 +478,51 @@ impl Line {
     }
 }
 
+// A round of a line begins its session with what its line says of the current directory: to a line whose work has a
+// branch of its own, the worktree of that branch, then what the line may do there and the paths the project protects;
+// to a line that follows main, main's latest commit on no branch, and, as it only reads main and judges no change, not
+// the paths the project protects. Fails where the round's system prompt is made without the line's `follows_main`.
+#[test]
+fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_not_the_protected_paths() {
+    let line = Line::new();
+    let directory = |cell: &CellSpec| {
+        let permissions = Permissions::of(
+            cell.reads_only,
+            &[],
+            std::path::Path::new("/x/W"),
+            std::path::Path::new("/x/T"),
+            &[],
+        );
+        let made = line
+            .of
+            .begins_with(&line.flow, cell, &permissions, &line.worktree(), Begun::System);
+        let prompt = made.expect("it is made");
+        let said = prompt
+            .lines()
+            .find(|l| l.starts_with("You work in the current directory."));
+        said.expect("the prompt says where the agent works").to_string()
+    };
+    let reviewer = cell(&line.flow, "code_reviewer");
+    assert!(reviewer.reads_only && !reviewer.follows_main);
+    let branch = directory(reviewer);
+    assert!(
+        branch.starts_with(
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+        ),
+        "{branch}"
+    );
+    let follows = CellSpec {
+        follows_main: true,
+        ..reviewer.clone()
+    };
+    assert_eq!(
+        directory(&follows),
+        "You work in the current directory. It holds the head of main as the engine knew it when it sent the message \
+         that began what you are working on now, and is on no branch. You only read it, and change no file."
+    );
+}
+
 // A session is given otherwise than a new one would begin with now where the system prompt or the form it began with,
 // either alone, is not what is made now, byte for byte, as a change of the project's files in the worktree makes it;
 // it is not where each is, as for a session just begun from the same worktree and flow, which two makings give alike;
@@ -504,6 +589,54 @@ fn a_session_whose_new_prompt_cannot_be_made_is_given_otherwise_and_one_whose_ke
     assert!(!line.changed(session));
 }
 
+// A line that takes the project's principles whole is given each Markdown file under the principles' directory of the
+// project's tree as the work's worktree has it, under its path, in the byte order of the paths, after the constitution
+// and before the tree's rules, read from the directory with no program started. A symbolic link among them makes no
+// system prompt, and is said with its path, as a link that is a file of the project is.
+#[test]
+fn a_line_that_takes_the_principles_is_given_them_from_the_worktree_and_a_link_among_them_is_refused() {
+    let (settings, beside, declaration) = (settings(), beside(), declaration());
+    let flow = engineer_taking_principles();
+    let filling = filling(&settings, &beside, &declaration);
+    let dir = tempfile::tempdir().expect("a directory");
+    let worktree = dir.path();
+    std::fs::create_dir_all(worktree.join("design/principles/frontend")).unwrap();
+    for path in ["AGENTS.md", "design/constitution.md"] {
+        std::fs::write(worktree.join(path), project(path).unwrap()).unwrap();
+    }
+    for (path, text) in [
+        ("design/principles/frontend/look.md", "# The look\n"),
+        ("design/principles/frontend.md", "# The page\n"),
+        ("design/principles/common.md", "# Common\n"),
+        ("design/principles/notes.txt", "Not an entry.\n"),
+    ] {
+        std::fs::write(worktree.join(path), text).unwrap();
+    }
+    let cell = cell(&flow, "engineer");
+    let made = || {
+        let read = |path: &str| read_within(worktree, path);
+        let under = |path: &str| files_within(worktree, path);
+        of_line(&beside, &declaration, &filling, &flow, cell, "", read, under)
+    };
+    let told = made().expect("it is made");
+    let at = |text: &str| (told.find(text)).unwrap_or_else(|| panic!("{text}:\n{}", test_support::cut(&told, 2_000)));
+    let order = [
+        "# `design/constitution.md`",
+        "# `design/principles/common.md`\n\n# Common\n\n# `design/principles/frontend.md`\n\n# The page\n\n\
+         # `design/principles/frontend/look.md`\n\n# The look",
+        "# The design tree",
+    ];
+    let places: Vec<usize> = order.iter().map(|text| at(text)).collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{places:?}");
+    assert!(!told.contains("Not an entry."), "only the Markdown files hold entries");
+    std::os::unix::fs::symlink(worktree.join("AGENTS.md"), worktree.join("design/principles/linked.md")).unwrap();
+    let why = made().expect_err("a link is refused");
+    assert!(
+        why.contains("design/principles/linked.md is a symbolic link, which no file of the project is read through"),
+        "{why}"
+    );
+}
+
 // A project's file that is not in the worktree makes no system prompt: it is said, with its path.
 #[test]
 fn a_projects_file_the_worktree_lacks_is_said() {
@@ -514,7 +647,8 @@ fn a_projects_file_the_worktree_lacks_is_said() {
     };
     let cell = cell(&flow, "engineer");
     let filling = filling(&settings(), &beside, &declaration);
-    let why = of_line(&beside, &declaration, &filling, &flow, cell, "", lacking).expect_err("no constitution");
+    let why =
+        of_line(&beside, &declaration, &filling, &flow, cell, "", lacking, nothing_under).expect_err("no constitution");
     assert!(
         why.starts_with("design/constitution.md cannot be read in the work's worktree"),
         "{why}"
@@ -594,7 +728,7 @@ fn the_checks_an_agent_may_name_are_said_as_the_project_declares_its_fast_workfl
         assert_eq!(faults(&settings(), &beside, declaration, &flow), Faults::default());
         let cell = cell(&flow, "engineer");
         let filling = filling(&settings(), &beside, declaration);
-        of_line(&beside, declaration, &filling, &flow, cell, "", project).expect("it is made")
+        of_line(&beside, declaration, &filling, &flow, cell, "", project, nothing_under).expect("it is made")
     };
     let declared = |checks: &[&str]| {
         let mut declared = whole.clone();
@@ -629,7 +763,7 @@ fn run_tests_is_told_of_measurements_only_where_the_project_declares_them_and_na
     let told = |declaration: &Declaration| {
         let cell = cell(&flow, "engineer");
         let filling = filling(&settings(), &beside, declaration);
-        of_line(&beside, declaration, &filling, &flow, cell, "", project).expect("it is made")
+        of_line(&beside, declaration, &filling, &flow, cell, "", project, nothing_under).expect("it is made")
     };
     let mut none = whole.clone();
     none.ci
@@ -835,8 +969,9 @@ async fn the_look_at_the_project_files_on_main_starts_git_this_often() {
 fn the_store_the_words_of_query_name_is_what_the_schema_says_of_it() {
     let (beside, declaration, flow) = (beside(), declaration(), engineer());
     let cell = cell(&flow, "engineer");
-    let prompt =
-        |filling: &Filling| of_line(&beside, &declaration, filling, &flow, cell, "", project).expect("it is made");
+    let prompt = |filling: &Filling| {
+        of_line(&beside, &declaration, filling, &flow, cell, "", project, nothing_under).expect("it is made")
+    };
     let settings = settings();
     let made = filling(&settings, &beside, &declaration);
     assert_eq!(made.store, crate::store(&beside));
@@ -869,7 +1004,7 @@ fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_
     assert_eq!(faults(&open, &beside, &declaration, &flow), Faults::default());
     let cell = cell(&flow, "engineer");
     let filling = filling(&open, &beside, &declaration);
-    let told = of_line(&beside, &declaration, &filling, &flow, cell, "", project).expect("it is made");
+    let told = of_line(&beside, &declaration, &filling, &flow, cell, "", project, nothing_under).expect("it is made");
     let listed = crate::store(&beside);
     assert!(told.contains(&listed), "{told}");
     assert!(!told.contains("{store}") && !listed.contains('{'), "{told}");

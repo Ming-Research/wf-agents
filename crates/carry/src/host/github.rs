@@ -589,11 +589,25 @@ impl<A: Api> GitHub<A> {
                 if listed.err.is_empty() { listed.out } else { listed.err }
             ));
         }
-        Ok((listed.out.lines())
-            .filter_map(|line| line.split_once('\t'))
-            .filter_map(|(_, reference)| reference.strip_prefix("refs/heads/"))
-            .map(str::to_string)
-            .collect())
+        Ok(heads(&listed.out).into_iter().map(|(name, _)| name).collect())
+    }
+
+    /// Every branch on GitHub, each by its name with the commit it is at, as one `git ls-remote --heads` lists them.
+    ///
+    /// It starts git once, for one request to GitHub that lists every branch in one answer. The list of the open pull
+    /// requests (`Api::open_pulls`) names only the branches that have one, so it cannot give those that have none;
+    /// GitHub's list of branches (`GET repos/{repository}/branches`) gives a hundred to a page, each page a start of
+    /// `gh` and a request counted against the App's limit that every project shares, where this counts against none.
+    async fn listed_branches(&self) -> Result<Vec<(String, String)>, String> {
+        let args = ["ls-remote", "--heads", &self.config.url];
+        let listed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
+        if !listed.ok {
+            return Err(format!(
+                "the branches could not be listed on GitHub: {}",
+                if listed.err.is_empty() { listed.out } else { listed.err }
+            ));
+        }
+        Ok(heads(&listed.out))
     }
 
     /// Closes the work's open pull request into main, saying its work ended. Only that one is the work's: one into
@@ -779,11 +793,42 @@ impl<A: Api> Host for GitHub<A> {
                     number: pull.number,
                     title: pull.title,
                     url: pull.url,
+                    branch: pull.branch,
                     draft: pull.draft,
                     updated: pull.updated,
                 })
                 .collect(),
         ))
+    }
+
+    /// The branches GitHub has but main and those calls of `run_tests` pushed to, which the engine deletes once their
+    /// runs are read ([`trial_branch`]).
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        let listed = self.listed_branches().await?;
+        let main = &self.project.main;
+        Ok(Some(
+            (listed.into_iter())
+                .filter(|(name, _)| name != main && !name.starts_with(TRIALS))
+                .collect(),
+        ))
+    }
+
+    /// One read of the pull request, so that one merged or closed already is left as it is and a close asked again
+    /// after a stop says nothing twice; then the words said on it and the close, as a work's own pull request is closed
+    /// ([`Api::close`]). What the architect wrote is published so that GitHub acts on nothing in it.
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        let Some(pull) = self.api.pull(number).await? else {
+            return Ok(service::PullClosed::NoSuch);
+        };
+        match pull.state {
+            State::Merged => return Ok(service::PullClosed::Merged),
+            State::Closed => return Ok(service::PullClosed::Closed),
+            State::Open => {}
+        }
+        let said = neutral(said, &self.config.withheld, &self.config.words.cut);
+        (self.api.close(number, &said).await)
+            .map_err(|why| format!("GitHub did not close the pull request {}: {why}", pull.url))?;
+        Ok(service::PullClosed::Closed)
     }
 
     async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
@@ -848,13 +893,26 @@ impl<A: Api> machines::Busy for GitHub<A> {
 /// The pattern of git's that takes the name of every branch a call of `run_tests` of the work pushes a commit to, a place
 /// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls.
 fn trial_pattern(branch: &Branch<'_>) -> String {
-    format!("wf-try/{}/*", branch.place.branch)
+    format!("{TRIALS}{}/*", branch.place.branch)
+}
+
+/// What the name of every branch a call of `run_tests` pushes to begins with ([`trial_branch`]).
+const TRIALS: &str = "wf-try/";
+
+/// The branches `git ls-remote --heads` listed, one to a line as `<commit>\t<reference>`: each by its name with the
+/// whole name of its commit, in the order listed, which is that of their names.
+fn heads(listed: &str) -> Vec<(String, String)> {
+    (listed.lines())
+        .filter_map(|line| line.split_once('\t'))
+        .filter_map(|(commit, reference)| Some((reference.strip_prefix("refs/heads/")?, commit)))
+        .map(|(name, commit)| (name.to_string(), commit.to_string()))
+        .collect()
 }
 
 /// The branch on GitHub that the commit a call of `run_tests` runs is pushed to, which the workflow checks out: one for
 /// each call, so that calls asked together do not take each other's branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
-    format!("wf-try/{}/{}", branch.place.branch, asking.name())
+    format!("{TRIALS}{}/{}", branch.place.branch, asking.name())
 }
 
 /// The pattern of git's that takes the name of every branch the check of the work pushes a commit to, a place no work's

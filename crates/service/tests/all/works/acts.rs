@@ -86,7 +86,7 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
 async fn at_its_limit() -> (Trial, store::WorkNumber, HaltId) {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let call = trial.until_the_owners_call(work).await;
     assert!(matches!(
         trial.work(work).halts.get(&call),
@@ -99,7 +99,7 @@ async fn at_its_limit() -> (Trial, store::WorkNumber, HaltId) {
 async fn a_run_at_its_limit_is_let_go_on_with_the_engines_own_result() {
     let (mut trial, work, call) = at_its_limit().await;
     trial.act(work, Act::GoOn { halt: call }).unwrap();
-    assert_eq!(trial.work(work).results[&call], GO_ON);
+    assert_eq!(*trial.work(work).results[&call], *GO_ON);
     // Let go on, its next round begins.
     assert!(matches!(trial.decision(work), Decision::Busy { .. }));
 }
@@ -108,7 +108,7 @@ async fn a_run_at_its_limit_is_let_go_on_with_the_engines_own_result() {
 async fn only_a_run_at_its_limit_is_let_go_on_by_its_call() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial
@@ -148,7 +148,7 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
         Err(Refusal::NotAtItsLimit(nowhere))
     );
     assert_eq!(trial.work(work).records.done.len(), done);
-    assert_eq!(trial.work(work).results[&call], GO_ON);
+    assert_eq!(*trial.work(work).results[&call], *GO_ON);
 }
 
 /// The trial's script with the review objecting to each of the first three builds: the build goes round twice, and the
@@ -195,7 +195,7 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
         trial.act(work, Act::LetGo { cell: "build".into() }).unwrap_err(),
         not_at_its_limit("build")
     );
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial
@@ -220,10 +220,10 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
 async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let records = trial.work(work).records.clone();
     assert_eq!(
-        trial.act(work, Act::Resume),
+        trial.act(work, Act::Resume { why: None }),
         Err(refusal(
             Refused::NotPaused,
             "the work is not paused, so letting it on changes nothing"
@@ -236,7 +236,7 @@ async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
 async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.together(true);
     let pause = decide::pause(&trial.work(work).records)
         .cloned()
@@ -255,7 +255,7 @@ async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
     );
     // The work a batch holds is let on by hand like any other.
     trial.together(true);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     assert!(decide::pause(&trial.work(work).records).is_none());
 }
 
@@ -279,7 +279,7 @@ async fn a_pause_of_a_cancelled_work_and_its_letting_on_are_refused_and_keep_not
     );
     // The pause the work had as it was added holds nothing back of it now, and letting it on changes nothing.
     assert_eq!(
-        trial.act(work, Act::Resume),
+        trial.act(work, Act::Resume { why: None }),
         Err(refusal(
             Refused::HasEnded(End::Cancelled),
             "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again",

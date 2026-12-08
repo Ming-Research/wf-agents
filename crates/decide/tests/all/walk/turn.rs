@@ -20,7 +20,7 @@ const NOT_OURS: Room = Room {
 
 /// A plan that a request runs, a check of it that takes the turn and runs again where main moved, and the merge that
 /// takes it too, which is the last cell: the work ends where it finishes.
-fn checking() -> World {
+pub(super) fn checking() -> World {
     let mut check = cell("check", &["plan", "main"], &["verdict"]);
     check.turn = true;
     let mut land = cell("land", &["verdict"], &["landed"]);
@@ -302,8 +302,14 @@ fn a_round_that_failed_and_paused_the_work_lets_go_of_the_turn_and_comes_to_it_a
 /// no slot, takes no turn and runs before the check), the check that takes the turn, and the merge that takes it too.
 /// The plan and the look are done, the check to begin.
 fn looked() -> World {
+    looked_as(false)
+}
+
+/// [`looked`], with the look carried out by an agent where `agent` says so, still taking no slot.
+fn looked_as(agent: bool) -> World {
     let mut look = cell("look", &["plan", "main"], &["found"]);
     look.slot = false;
+    look.agent = agent;
     let mut check = cell("check", &["plan"], &["verdict"]);
     check.turn = true;
     let mut land = cell("land", &["verdict"], &["landed"]);
@@ -344,6 +350,18 @@ fn a_check_that_passed_keeps_the_turn_through_an_act_of_the_engines_own_that_run
     assert_eq!(stands(&w), (true, true), "the merge is next, in the same hold");
     w.start("land");
     assert_eq!(stands(&w), (true, false));
+}
+
+// An agent's cell that takes no slot is no act of the engine's own: the walk going back to it after a check that passed
+// lets go of the turn, as it does at any agent's cell. Fails where taking no slot is read as being such an act.
+#[test]
+fn an_agents_cell_that_takes_no_slot_is_no_act_that_keeps_the_turn() {
+    let mut w = looked_as(true);
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    w.person_writes("main");
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "look"));
+    assert_eq!(stands(&w), (false, false));
 }
 
 #[test]
@@ -430,6 +448,7 @@ fn a_work_held_back_for_items_comes_to_no_turn_begins_no_check_and_lets_go_of_th
         kind: TestKind::All,
         reads: vec!["dependencies".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let mut plan = cell("plan", &["request"], &["plan"]);
     plan.requires = vec!["items merged".into()];
@@ -494,11 +513,13 @@ fn a_work_held_back_for_items_comes_to_no_turn_begins_no_check_and_lets_go_of_th
 }
 
 /// A plan that a request runs, an act of the engine's own that looks at whether the work merges as the plan or main moves
-/// (it takes no slot and no turn), a review by an agent, the check that takes the turn and runs again where main moved,
-/// and the merge. The work waits for the turn at its check, its latest round the review's, an agent cell.
+/// (no agent carries it out, and it takes no slot and no turn), a review by an agent, the check that takes the turn and
+/// runs again where main moved, and the merge. The work waits for the turn at its check, its latest round the review's,
+/// an agent cell.
 fn waiting() -> World {
     let mut look = cell("look", &["plan", "main"], &["found"]);
     look.slot = false;
+    look.agent = false;
     let mut check = cell("check", &["opinion", "main"], &["verdict"]);
     check.turn = true;
     let mut land = cell("land", &["verdict"], &["landed"]);

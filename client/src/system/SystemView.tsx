@@ -1,12 +1,15 @@
 // The System view: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
-// owner needs to step in: the engine, its slots, the wait every work shares, the copies of the database, the works by
-// where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
+// owner needs to step in: the engine, the slots of each project, the wait every work shares, the copies of the
+// database, the works by where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
 // for how long, how long CI took them and how many slots they held, Spent where the money and the time went, by project
 // too, Gone wrong what was wasted or failed, and Load how the engine itself ran, each over the span the owner picks in
-// the view's line, as links: the week under way, the four weeks to its end, or all time. Each part sums up first, in numbers that
+// the view's line, as links: the week under way, the four weeks to its end, or all time. All time is read once, as the
+// owner picks it, and again only as the owner picks it again, and the line says when it was read; meanwhile what the
+// Now part needs is read of the week under way. Each part sums up first, in numbers that
 // stand alone, over every project; a number that counts a list unfolds it under the numbers. Each thing is said once:
-// the engine's pause and its slots in Now, and the rounds under way in their list, not among the numbers of the works.
+// the engine's pause and each project's slots in Now, and the rounds under way in their list, not among the numbers of
+// the works.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -20,6 +23,7 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   andMoreWords,
+  asOf,
   atMostWords,
   CANCELLED_WHY,
   clock,
@@ -42,6 +46,7 @@ import {
   queuedMoreWords,
   queuedTitleWords,
   RAN_ON_WORDS,
+  READ_ALL_TIME_AGAIN,
   runGuardSays,
   SPAN_WORDS,
   SPENT_WORDS,
@@ -59,7 +64,17 @@ import {
   WAITED_WORDS,
   worksAverage,
 } from '../works/words';
-import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
+import {
+  type Counted,
+  type Figure,
+  type Going,
+  LISTED,
+  type RanOn,
+  type Rest,
+  type System,
+  type UnderWay,
+  useSystemSource,
+} from './api';
 import { copiesTone, copiesWords, isShown, type ShownCopies } from './copies';
 import { LoadPart } from './LoadPart';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
@@ -69,19 +84,16 @@ import { mainEntries } from './unreadableMain';
 import { endedWords, takingTitle, takingWords, took, waitedBy, weekCells, WAIT_REASONS } from './waited';
 import {
   cacheShare,
-  type Counted,
-  mergeAverages,
   percent,
-  sentBackByItem,
   type ShownStanding,
   STANDINGS,
   type Standing,
   standingOf,
   spentPerMerge,
-  summed,
   nextWeekStart,
   weekStarts,
 } from './standing';
+import { SPAN_EVERY_MS, useOnChange, usePaced } from './paced';
 
 const SPANS: { value: Period; name: string; href: string; title: string }[] = [
   {
@@ -104,8 +116,8 @@ const SPANS: { value: Period; name: string; href: string; title: string }[] = [
   },
 ];
 
-/// How many rows of a long list are drawn before the rest are counted.
-const ROWS = 50;
+/// How many rows of a long list are drawn before the rest are counted: as many as the engine gives of one.
+const ROWS = LISTED;
 
 export function SystemView({ period, active = true }: { period: Period; active?: boolean }) {
   const works = useSource();
@@ -118,23 +130,37 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   const engine = useReading(loadEngine);
   const loadCopies = useCallback(() => works.loadCopies(), [works]);
   const copies = useReading(loadCopies);
-  // All time is counted from the week the earliest item was added in, once the items are read. The weeks are cut anew
-  // from the time each read is made, so that a week begins at its Monday's midnight however long the view is open,
-  // and the span is read again then.
+  // All time is counted from the week the earliest item was added in, once the items are read, and from the week under
+  // way where there is no item. The earliest stays the same number as the items are read again, so that a read of them
+  // does not read All time again. The weeks are cut anew from the time each read is made, so that a week begins at its
+  // Monday's midnight however long the view is open, and the week and the four weeks are read again then.
+  const all = period === 'all';
   const earliest = useMemo(
     () =>
-      period !== 'all' || items.value === null
+      !all || items.value === null
         ? null
-        : Math.min(Date.now(), ...items.value.items.map((item) => item.added)),
-    [period, items.value],
+        : items.value.items.reduce<number | null>(
+            (first, item) => (first === null || item.added < first ? item.added : first),
+            null,
+          ),
+    [all, items.value],
   );
-  const waiting = period === 'all' && earliest === null;
+  const waiting = all && items.value === null;
   const loadSpan = useCallback(
     () =>
       waiting ? new Promise<System>(() => undefined) : system.loadSystem(weekStarts(period, Date.now(), earliest)),
     [system, period, earliest, waiting],
   );
   const span = useReading(loadSpan);
+  // While All time is shown, what the Now part says is read of the week under way: what stands now does not depend on
+  // the span, and a read of the week takes only what the week shows. For the other spans the span's reading serves the
+  // Now part, and this reads nothing.
+  const loadWeek = useCallback(
+    () => (all ? system.loadSystem(weekStarts('week', Date.now())) : new Promise<System>(() => undefined)),
+    [system, all],
+  );
+  const week = useReading(loadWeek);
+  const forNow = all ? week : span;
   // What the calls of the rounds under way have come to, read again each time the engine says it changed while the view
   // is shown, and once more when it is shown again, having been told nothing while hidden.
   const loadGoing = useCallback(() => system.loadUnderWay(), [system]);
@@ -142,24 +168,47 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   useGoings(going.read, active);
   // The span the view is over is the one the owner last picked, kept in the browser for an address that names none.
   useEffect(() => write(CHOICE_KEYS.systemPeriod, period), [period]);
-  const readSpan = span.read;
+  // The span, or the week under way while All time is shown, is read again at most once a minute as changes come
+  // (paced.ts); at once as the view is shown again, the page is seen again or the stream of changes opens again, at a
+  // week's start, and where what the Now part says may have changed: a nightly workflow was read, a main turned red or
+  // could not be read or came right, a stop stands or ends, or a round began or ended. While the view or the page is
+  // hidden it reads nothing, and reads once as both are shown where something changed meanwhile.
+  const paced = usePaced(forNow.read, SPAN_EVERY_MS, active);
+  useOnChange(
+    // default: an engine read that says no stop has none.
+    engine.value === null ? null : JSON.stringify(engine.value.stopping ?? null),
+    () => paced.runNow(),
+  );
+  useOnChange(
+    items.value === null
+      ? null
+      : items.value.items
+          .filter((item) => item.work.now.kind === 'round')
+          .map((item) => item.work.number)
+          .sort((a, b) => a - b)
+          .join(' '),
+    () => paced.runNow(),
+  );
   useEffect(() => {
     const now = Date.now();
-    const timer = window.setTimeout(readSpan, nextWeekStart(now) - now);
+    const timer = window.setTimeout(() => paced.runNow(), nextWeekStart(now) - now);
     return () => window.clearTimeout(timer);
-  }, [readSpan, span.value]);
+  }, [paced, forNow.value]);
   const readAll = useCallback(() => {
     engine.read();
     copies.read();
-    span.read();
-  }, [engine, copies, span]);
+    paced.runNow();
+  }, [engine, copies, paced]);
   useChanges((changed) => {
     if (changed.copies) copies.read();
+    // What the Now part says of the nightly workflows and the mains is read at once.
+    const now = changed.nightly === true || changed.main === true;
     if (changed.items || changed.works.length > 0) {
       engine.read();
-      span.read();
-    } else if (changed.nightly === true) {
-      span.read();
+      if (now) paced.runNow();
+      else paced.ask();
+    } else if (now) {
+      paced.runNow();
     }
   }, readAll);
 
@@ -174,15 +223,26 @@ export function SystemView({ period, active = true }: { period: Period; active?:
       <div className="view-line">
         <span className="view-name">{SYSTEM_WORDS.name}</span>
         <span className="view-end">
-          <SpanLinks<Period> label={SYSTEM_WORDS.spanLabel} value={period} choices={SPANS} />
+          {all && span.value !== null && (
+            <span className="muted small" title={fullTime(span.value.now)}>
+              {asOf(span.value.now, Date.now())}
+            </span>
+          )}
+          <SpanLinks<Period>
+            label={SYSTEM_WORDS.spanLabel}
+            value={period}
+            choices={all ? SPANS.map((c) => (c.value === 'all' ? { ...c, title: READ_ALL_TIME_AGAIN } : c)) : SPANS}
+            again={all ? span.read : undefined}
+          />
         </span>
       </div>
-      {[items.failed, engine.failed, span.failed, going.failed].some((f) => f !== null) && (
+      {[items.failed, engine.failed, span.failed, all ? week.failed : null, going.failed].some((f) => f !== null) && (
         <ReadFailed>
           {systemReadFailedWords([
             ...(items.failed ? [{ read: 'works' as const, why: items.failed }] : []),
             ...(engine.failed ? [{ read: 'engine' as const, why: engine.failed }] : []),
             ...(span.failed ? [{ read: 'span' as const, why: span.failed }] : []),
+            ...(all && week.failed ? [{ read: 'week' as const, why: week.failed }] : []),
             ...(going.failed ? [{ read: 'going' as const, why: going.failed }] : []),
           ])}
         </ReadFailed>
@@ -196,7 +256,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
             engine={engine.value}
             copies={copies.value}
             copiesFailed={copies.failed}
-            system={span.value}
+            system={forNow.value}
             going={going.value}
           />
         )}
@@ -274,8 +334,20 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
                   engine.pausedTogether.since,
                 )}
         </dd>
-        <dt title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</dt>
-        <dd>{engine === null ? NOW_WORDS.notGiven : NOW_WORDS.slotsTaken(engine.taken, engine.slots)}</dd>
+        {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
+        {engine === null || engine.slots.length === 0 ? (
+          <>
+            <dt title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</dt>
+            <dd>{engine === null ? NOW_WORDS.notGiven : NOW_WORDS.noProjectSlots}</dd>
+          </>
+        ) : (
+          engine.slots.map((s) => (
+            <Fragment key={s.project}>
+              <dt title={NOW_WORDS.slotsOfTitle(s.project)}>{NOW_WORDS.slotsOf(s.project)}</dt>
+              <dd>{NOW_WORDS.slotsTaken(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
+            </Fragment>
+          ))
+        )}
         <dt>{NOW_WORDS.shared}</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? NONE_WORD : <Coded text={shared} />}</dd>
         {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
@@ -523,35 +595,37 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const notBy = notByRows(mains);
   // How many rows the list unfolded holds, of those it draws at most `ROWS`.
   const lists = {
-    added: s.added.length,
+    merged: s.whole.counts.merged,
+    cancelled: s.whole.counts.cancelled,
+    added: s.whole.counts.added,
     outside: commits.length,
     unreachable: unreachable.length,
     notBy: notBy.length,
   };
   const listed =
-    open === 'added' || open === 'outside' || open === 'unreachable' || open === 'notBy' ? lists[open] : 0;
-  const avg = mergeAverages(s.merged);
-  const perMerge = spentPerMerge(s.spent, s.merged);
+    open === null ? 0 : lists[open];
+  const avg = s.whole.mergedAverage;
+  const perMerge = spentPerMerge(s.spent, s.whole.counts.merged);
   return (
     <PanelPart label={SYSTEM_WORDS.partProduced}>
       <Tiles>
         <Tile
-          value={s.merged.length}
+          value={lists.merged}
           label={PRODUCED_WORDS.merged}
           open={open === 'merged'}
-          onOpen={toggle('merged', s.merged.length)}
+          onOpen={toggle('merged', lists.merged)}
         />
         <Tile
-          value={s.cancelled.length}
+          value={lists.cancelled}
           label={PRODUCED_WORDS.cancelled}
           open={open === 'cancelled'}
-          onOpen={toggle('cancelled', s.cancelled.length)}
+          onOpen={toggle('cancelled', lists.cancelled)}
         />
         <Tile
-          value={s.added.length}
+          value={lists.added}
           label={PRODUCED_WORDS.added}
           open={open === 'added'}
-          onOpen={toggle('added', s.added.length)}
+          onOpen={toggle('added', lists.added)}
         />
         {mains.length > 0 && (
           <>
@@ -584,7 +658,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           </>
         )}
         <Tile
-          value={avg?.took == null ? NONE_WORD : duration(avg.took)}
+          value={avg?.tookMs == null ? NONE_WORD : duration(avg.tookMs)}
           label={PRODUCED_WORDS.toMerge}
           title={PRODUCED_WORDS.toMergeTitle}
         />
@@ -971,7 +1045,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
               </tr>
             ))}
           </ViewTable>
-          {s.byWork.length > 10 && <p className="small muted">{andMoreWords(s.byWork.length - 10)}</p>}
+          {s.whole.counts.byWork > 10 && <p className="small muted">{andMoreWords(s.whole.counts.byWork - 10)}</p>}
         </>
       )}
     </PanelPart>
@@ -1002,24 +1076,22 @@ const countedWords = (list: Counted[]) => list.map((c) => `${c.name} ×${c.round
 /// its cause.
 function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
   const [openSent, setOpenSent] = useState(false);
-  const sentBack = summed(s.sentBack);
-  const byItem = useMemo(() => sentBackByItem(s.sentBack), [s.sentBack]);
-  const failed = summed(s.failed);
+  const { counts, sentBackSpent: sentBack, failedSpent: failed, sentBackByItem: byItem } = s.whole;
   return (
     <PanelPart label={SYSTEM_WORDS.partGoneWrong}>
       <Tiles>
         <Tile
-          value={s.sentBack.length}
+          value={counts.sentBack}
           label={GONE_WRONG_WORDS.sentBack}
-          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
+          more={counts.sentBack > 0 ? costWords(sentBack) : undefined}
           title={GONE_WRONG_WORDS.sentBackTitle}
           open={openSent}
-          onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
+          onOpen={counts.sentBack > 0 ? () => setOpenSent(!openSent) : undefined}
         />
         <Tile
-          value={s.failed.length}
+          value={counts.failed}
           label={GONE_WRONG_WORDS.failed}
-          more={s.failed.length > 0 ? costWords(failed) : undefined}
+          more={counts.failed > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (
@@ -1053,7 +1125,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {openSent && (
-        <More shown={Math.min(ROWS, byItem.length)} of={byItem.length} which={GONE_WRONG_WORDS.leastSentBack} />
+        <More shown={Math.min(ROWS, byItem.length)} of={counts.sentBackItems} which={GONE_WRONG_WORDS.leastSentBack} />
       )}
       <h4 className="view-sub label">{GONE_WRONG_WORDS.latestFailed}</h4>
       {s.failed.length === 0 ? (
@@ -1078,7 +1150,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
               </tr>
             ))}
           </ViewTable>
-          <More shown={Math.min(ROWS, s.failed.length)} of={s.failed.length} />
+          <More shown={Math.min(ROWS, s.failed.length)} of={counts.failed} />
         </>
       )}
     </PanelPart>

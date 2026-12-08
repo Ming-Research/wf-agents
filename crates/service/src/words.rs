@@ -66,6 +66,11 @@ impl fmt::Display for Refusal {
                 f,
                 "{work} is held at fault: nothing more is decided of it, and what was asked was not kept."
             ),
+            Refusal::TooLong { bytes, most } => write!(
+                f,
+                "The words are {bytes} bytes, more than the {most} an architect is told at once: say what was done or \
+                 why not in fewer words."
+            ),
             // One change asked is refused in its own words; of several, each refused is named by its place, and none was
             // made, as the driver's refusals are.
             Refusal::PullNotMerged { asked: 1, refused } if refused.len() == 1 => {
@@ -111,7 +116,7 @@ fn pull_not_merged_words(refused: &PullNotMerged) -> String {
 }
 
 /// Why the driver did not do what it was asked, as a clause.
-fn failed_words(failed: &Failed) -> String {
+pub(crate) fn failed_words(failed: &Failed) -> String {
     match failed {
         Failed::NoSuchItem(item) => format!("there is no item {item}"),
         // One change asked is refused in its own words; of several, each refused is named by its place, and none was
@@ -151,6 +156,14 @@ fn failed_words(failed: &Failed) -> String {
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
+        Failed::NoArchitect(project) => {
+            format!(
+                "the project {project} has no architect to tell: none of its works keeps what its architect is told"
+            )
+        }
+        Failed::NotRead { after, latest } => format!(
+            "the words say the overseer read the project's messages up to message {after}, but the latest is {latest}"
+        ),
         Failed::Pinned { name, items } => {
             let items: Vec<String> = items.iter().map(ToString::to_string).collect();
             format!(
@@ -197,9 +210,10 @@ fn act_parts(failed: &Failed) -> Vec<String> {
                     None => "none, as no item would depend on it".to_string(),
                 };
                 format!(
-                    "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
-                     beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
-                     main one would be {instead}",
+                    "the dependency of {asked} on {of} would not be its main one: {asked} would no longer depend on \
+                     {of}; or, {of} not being cancelled, {asked} would be cancelled beside an item that depends on \
+                     {of} and is not; or, {of} being cancelled, {asked} would be of another project beside an item \
+                     of {of}'s own that depends on it; and the main one would be {instead}",
                     of = not.of,
                     asked = not.asked,
                 )
@@ -258,8 +272,8 @@ fn no_place(placing: &Placing) -> String {
             .to_string(),
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
-            "a root is an item that only delivers what the items it depends on make, and flow {flow} has a cell of an \
-             agent's: add the item under the item of its own project that waits for it (--under)"
+            "a root is an item on a flow whose items stand at a root (root = true in its flow.toml), and flow {flow} \
+             says no such thing: add the item under the item of its own project that waits for it (--under)"
         ),
     }
 }
@@ -482,6 +496,15 @@ fn driver_fault(fault: &driver::Fault) -> String {
                 works = works.join(", ")
             )
         }
+        F::Numbered { asked, kept } => format!(
+            "the store numbered an item a batch of acts added {kept_item} with its work {kept_work}, where the engine \
+             had them as {asked_item} and {asked_work}: the store holds items or works the engine does not, and nothing \
+             of the batch was kept",
+            kept_item = kept.0,
+            kept_work = kept.1,
+            asked_item = asked.0,
+            asked_work = asked.1
+        ),
     }
 }
 
@@ -717,9 +740,10 @@ mod tests {
         };
         assert_eq!(
             failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
-            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
-             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
-             so nothing was changed"
+            "the dependency of #9 on #7 would not be its main one: #9 would no longer depend on #7; or, #7 not being \
+             cancelled, #9 would be cancelled beside an item that depends on #7 and is not; or, #7 being cancelled, #9 \
+             would be of another project beside an item of #7's own that depends on it; and the main one would be the \
+             dependency of #4 on it; so nothing was changed"
         );
         let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
         assert!(
@@ -805,7 +829,10 @@ mod tests {
         let both = failed_words(&Failed::NoPlace(Placing::UnderAndRoot));
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
-        assert!(works.contains("flow engineer has a cell of an agent's"), "{works}");
+        assert!(
+            works.contains("root = true") && works.contains("flow engineer says no such thing"),
+            "{works}"
+        );
     }
 
     // Each reason a pull request is not taken as ending an item as merged outside the engine is said with the item and the

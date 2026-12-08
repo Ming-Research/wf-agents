@@ -3,7 +3,8 @@
 //! each once it is let go where it is told to hold them; merges by saying main is where it is; and keeps what it was
 //! asked, the title of each branch it was given, what asked for each verdict and each run of the tests, what the
 //! stop it was given told it of the head of main, and when each began. It runs no test for the agents' tool, and keeps
-//! what it was asked to run, giving the words it is set to. Its pull requests are at addresses of its own.
+//! what it was asked to run, giving the words it is set to. Its pull requests are at addresses of its own, and it says
+//! of each it is asked to close what it is set to say.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -52,6 +53,11 @@ pub(crate) struct Fake {
     /// The commits it leaves out of its answer of the pull requests commits came in by, as a host that does not say
     /// each commit it is asked of.
     pulls_left_out: Mutex<Vec<String>>,
+    /// The branches it keeps apart from the local repository, each by its name with its commit, where it is given any;
+    /// with none given it keeps none, as the local repository.
+    branches: Mutex<Option<Vec<(String, String)>>>,
+    /// What it says of closing a pull request; with none set, that it keeps no pull requests, as the local repository.
+    closing: Mutex<Option<service::PullClosedSaid>>,
 }
 
 /// What the stop a host was given told it of the head of main.
@@ -100,6 +106,8 @@ pub(crate) enum Asked {
     Continued(Continues),
     /// The pull requests these commits of main came in by.
     MainPulls(Vec<String>),
+    /// To close the pull request of this number, saying this on it.
+    ClosePull(u64, String),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -126,7 +134,20 @@ impl Fake {
             pulling: Mutex::new(None),
             pulls_held: None,
             pulls_left_out: Mutex::new(Vec::new()),
+            branches: Mutex::new(None),
+            closing: Mutex::new(None),
         }
+    }
+
+    /// Says this of each pull request it is asked to close from now on.
+    pub(crate) fn closes_saying(&self, said: service::PullClosedSaid) {
+        *lock(&self.closing) = Some(said);
+    }
+
+    /// Keeps these branches apart from the local repository, each by its name with its commit.
+    pub(crate) fn branches_are(&self, branches: &[(&str, &str)]) {
+        let branches = (branches.iter()).map(|(name, commit)| (name.to_string(), commit.to_string()));
+        *lock(&self.branches) = Some(branches.collect());
     }
 
     /// Holds each answer of the pull requests commits of main came in by until `until` lets it go, as a host that is slow.
@@ -316,6 +337,16 @@ impl Host for Fake {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         Ok(None)
+    }
+
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        Ok(lock(&self.branches).clone())
+    }
+
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        lock(&self.asked).push(Asked::ClosePull(number, said.to_string()));
+        // default: a fake host told nothing of closing keeps no pull requests, as the local repository.
+        lock(&self.closing).clone().unwrap_or(Ok(service::PullClosed::NoPulls))
     }
 
     async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {

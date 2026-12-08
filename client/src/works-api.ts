@@ -11,13 +11,29 @@
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
 //   Both say, where they left an item with more open children than the installation's warning, what they say of each.
-// - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
+// - `GET  /api/v1/items/{item}/talk[?before=…][&count=…]`: a page of the item's talk between the owner and the architect,
+//   its latest messages numbered below `before`, at most `count` of them (`TalkPage`).
 // - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
-// - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
+// - `GET  /api/v1/works/{work}`: one work, as it is now, with the latest part of its history (`WorkPage`): its latest
+//   50 runs and every other step from the oldest of them on, each run still open from before them, the versions its
+//   steps name and those the page reads beside them, and what comes before the part.
+// - `GET  /api/v1/works/{work}/did[?before=…|?since=…][&count=…]`: what the work did, its runs that did something,
+//   newest first: the first page back to the oldest the owner has not read, at most a hundred, and three before them; or
+//   the latest `count` (ten) before the place `before`, or at `since` and after (`DidPart`, read by the part `@did`).
+// - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
+//   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
+//   before a place; the versions its steps name; and what comes before the part, with what its rows read from before
+//   it. The page reads the part before the parts it holds as the owner asks for it; the command line reads it too.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
+// - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
+//   something, the latest numbered below `before`, ten or `count`, with how many come before them (`VersionsPart`).
+// - `GET  /api/v1/works/{work}/words/{block}[?before=…][&count=…]`: a page of a cell's words, its latest messages among
+//   the versions numbered below `before`, at most `count` of them, each with what it holds (`WordsPart`).
+// - `GET  /api/v1/works/{work}/runs/{run}`: one run in full, whatever its age: the run with its rounds in detail, the
+//   new sessions it began and the versions it wrote (`RunPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}/told`: what the round was told and what came back of it, as
 //   its carrier kept them (`ToldPage`); no try where it kept nothing.
@@ -30,19 +46,24 @@
 // - `GET  /api/v1/works/{work}/changes`: each file the work changed, as git in its project's repository says
 //   (`ChangesPage`).
 // - `GET  /api/v1/works/{work}/changes/diff?path=…`: the unified diff of one file the work changed (`DiffPage`).
+// - `GET  /api/v1/works/{work}/record[?before=…][&count=…]`: a page of the record of the work's item, the latest entries
+//   made before the time `before`, ten or `count`, and every other made at the time of the oldest of them
+//   (`RecordPart`).
+// - `GET  /api/v1/works/{work}/usage[?before=…][&count=…]`: what the work used, worked out by the engine from its
+//   records, with a page of its sessions, the latest ten or `count` of those before the place `before` (`UsagePage`).
 // - `GET  /api/v1/works/{work}/lines/{line}/sessions/{session}/system`: the system prompt the line's session of this
 //   number, the line's first being none, began with (`SystemPage`).
 // - `GET  /api/v1/works/{work}/halts/{halt}`: a halt with its result (`HaltPage`).
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, its slots and the works paused together (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the works paused together (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
 
 import { read } from './api';
-import type { Flow, GivenBlock, Read, SentPiece, Watch } from './api';
+import type { CardShown, Flow, GivenBlock, Read, SentPiece, Watch } from './api';
 
 /// A person a recorded call was put to: only the owner, as the engine no longer puts a call to anyone else.
 export type Person = 'owner';
@@ -58,6 +79,7 @@ export type StateOf =
   | 'calling'
   | 'items'
   | 'waiting'
+  | 'idle'
   | 'paused'
   | 'notStarted'
   | 'stuck'
@@ -181,8 +203,8 @@ export type Waited =
   | { kind: 'limit'; runs: number; by: string }
   /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing.
   | { kind: 'calls'; runs: number }
-  /// A free slot: as many rounds of agents are under way as the engine has slots, and it gives the next that comes free
-  /// in its order.
+  /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has slots,
+  /// and the engine gives it the next that comes free in its order.
   | { kind: 'slot' }
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
@@ -209,8 +231,8 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  /// It has ended: its last cell, the merge, finished, at this time; none where its records hold no finish, as of a work
-  /// that ended before the engine kept its versions and kept no run.
+  /// It has ended: a cell that ends it, the merge, finished, at this time; none where its records hold no finish, as of
+  /// a work that ended before the engine kept its versions and kept no run.
   | { kind: 'merged'; time: number | null }
   /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
   | { kind: 'cancelled'; time: number | null }
@@ -313,7 +335,10 @@ export type Region =
   /// number among the block's versions (`version`).
   | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
-  | { kind: 'talk'; n: number };
+  | { kind: 'talk'; n: number }
+  /// A part the page shows of every work that the card names and that is new: what the work did, by the word the card
+  /// names the part by after its mark (`did`).
+  | { kind: 'part'; part: string };
 
 /// A message of an item's conversation, as an act names it.
 export type MessageOf = { kind: 'reply'; block: string; at: number } | { kind: 'talk'; n: number };
@@ -359,10 +384,13 @@ export interface Summary {
   /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
   /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
   /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
-  /// that does not give it yet.
+  /// that does not give it yet. Of a work whose flow never ends, only its latest days, as `barSpan` says.
   bar?: string;
-  /// How many of its rounds were given back what the round before handed in; absent from an engine that does not give
-  /// it yet.
+  /// Where the bar begins and ends, where it lays out only the latest days of a work whose flow never ends, to the time
+  /// the engine worked it out; absent where it lays out the work's whole time.
+  barSpan?: { since: number; until: number };
+  /// How many of its rounds were given back what the round before handed in, over its whole life; the engine always
+  /// gives it, and made-up data may leave it out.
   sentBack?: number;
   /// Everything it waits on the owner for now, in the order it waits for them, as the engine defines it once: what the
   /// count, each item's mark, the cards and the notifications read, and nothing else. Absent from an engine that does
@@ -387,6 +415,13 @@ export interface Summary {
   /// card up to it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an
   /// engine that does not give it yet.
   seen?: number;
+  /// The number of the latest message of the item's talk, which is how many it holds; none, 0. The item's window reads
+  /// the talk again when it changes, and only then. Absent from made-up data, as none.
+  talked?: number;
+  /// The place of the latest change of what the work did, where its card names the part `@did`: a run's doing, or the
+  /// end of a run that did something. The item's window reads what the work did again when it changes, and only then.
+  /// Absent where the card does not name the part, or nothing was done yet.
+  didChanged?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -414,6 +449,41 @@ export interface Summary {
   /// Why git could not say what the work changed, where the engine's last look at its repository failed; none where the
   /// look ended well, or none has ended. Absent from made-up data, as none.
   lookFailed?: string | null;
+  /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what it
+  /// usually spends in 24 hours, which the project's root card shows. Absent of any other work, which its budget holds.
+  lately?: Lately | null;
+}
+
+/// What a work whose flow never ends spent over the last 24 hours: in millionths of a dollar, whether some of it is not
+/// known, the line of what it spent over each of its own past days where enough of them give one, and whether it is past
+/// that line, far above what it usually spends.
+export interface Lately {
+  usdMicros: number;
+  unpriced: boolean;
+  line: Line | null;
+  past: boolean;
+  /// How many of its own past days it was judged from, and how many a line needs; none where no policy judges it.
+  days: number;
+  least: number | null;
+  /// Its runs abandoned because the run guard stopped their round twice over the last 24 hours, which the root card's
+  /// mark says. Absent where there were none.
+  guarded?: GuardedLately | null;
+}
+
+/// A work's runs abandoned for the run guard over the last 24 hours: how many, the engine's words of why such a run is
+/// abandoned, and the latest few, the latest first.
+export interface GuardedLately {
+  count: number;
+  why: string;
+  runs: GuardedRun[];
+}
+
+/// A run abandoned for the run guard: when, its number, its last round (the second the guard stopped), and its cell.
+export interface GuardedRun {
+  time: number;
+  run: number;
+  round: number;
+  cell: string;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -518,23 +588,159 @@ export interface Item {
   /// Whether its work stops before the check that precedes the merge until the owner lets it merge; absent where it
   /// does not, and from an engine that does not give it yet.
   holdsBeforeMerge?: boolean;
-  /// What it was as it was added, and each change made to it since: what it said before, and when it changed.
-  history: ItemHistory;
   /// The one work done for it, which was added with it.
   work: Summary;
 }
 
+/// Who did a thing to an item or a work that a person does, as the engine keeps it: the owner, on the owner's page; a
+/// session, such as the assistant's, by the name it gave itself; or the architect of a project, which is the work of
+/// the project's root item, with the run of that work and the call of its round that asked for the thing.
+export type Actor =
+  | 'Owner'
+  | { Session: string }
+  | { Architect: { project: string; work: number; run: number; call: number } };
+
 /// An item as it was added, and each change made to it since, in the order they were made.
 export interface ItemHistory {
-  first: { title: string; level: string | null; dependsOn: number[]; tags?: string[]; continues?: Continues | null };
+  first: {
+    title: string;
+    level: string | null;
+    dependsOn: number[];
+    tags?: string[];
+    continues?: Continues | null;
+    /// Who added it, where that was kept; absent from an engine that does not give it.
+    by?: Actor | null;
+  };
   changes: ItemChange[];
 }
+
+/// A page of the record of an item, its adding, the changes made to it and what a person did to its work: the item as
+/// it was added; when
+/// it was added, where the page reaches its adding, else null; the changes made to it and the steps a person did to its
+/// work that the page holds, the latest entries made before the time asked for, as many as asked and every other made
+/// at the time of the oldest of them; how many entries the record holds, its adding one of them; and what comes before
+/// the page: the time the page before is read below, and how many entries it and those before hold.
+export interface RecordPart {
+  first: ItemHistory['first'];
+  added: number | null;
+  changes: { number: number; change: ItemChange }[];
+  steps: Step[];
+  entries: number;
+  earlier: { before: number; entries: number } | null;
+}
+
+/// The page of an item's record asked for: the latest entries made before the time `before`, the latest where none is
+/// given, `count` of them, `RECORD_PAGE` where none is given.
+export interface RecordAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many entries of an item's record a page holds where none is asked for, as the engine gives it.
+export const RECORD_PAGE = 10;
+
+/// The most entries of an item's record one page holds, as the engine gives it.
+export const RECORD_MOST = 100;
+
+/// What a work used, as the engine works it out from its records (`crates/web/src/usage.rs`): over its whole life, what
+/// it spent, its keep-warm pings and its forks apart, which count in what it spent as its rounds do; its rounds, those
+/// of agents' cells, those sent back and its compactions; its first round's begin and its last round's end, and how
+/// long its rounds and calls were under way; each model at the level and effort its rounds recorded, the costliest
+/// first, the cost by cell and each tool's time. Over the recent span, where its time went. And a page of its sessions,
+/// newest first, with how many it has and how many come before the page, below which the page before is asked.
+export interface UsagePage {
+  spent: Spent;
+  pinged: Spent;
+  forked: Spent;
+  rounds: number;
+  agentRounds: number;
+  sentBack: number;
+  compactions: number;
+  start: number;
+  end: number;
+  underWay: number;
+  models: { ran: RanOn | null; spent: Spent }[];
+  cells: { cell: string; rounds: number; usdMicros: number }[];
+  tools: { name: string; calls: number; ms: number }[];
+  recent: UsedRecent;
+  sessions: UsedSession[];
+  sessionCount: number;
+  earlier: number;
+}
+
+/// Where a work's time went over the recent span: from `start` to `end`, `since` where that is not the work's whole
+/// time, as of a work whose flow never ends, its latest days to now; how long models, the tools and the engine's acts
+/// ran in it, and how long nothing did; its stretches in order; and the context each round in it ended with, by
+/// session, each round by its place among the span's `rounds`.
+export interface UsedRecent {
+  start: number;
+  end: number;
+  since: number | null;
+  time: { model: number; tool: number; engine: number; notRunning: number };
+  stretches: UsedStretch[];
+  rounds: number;
+  context: { line: string; number: number; points: UsedPoint[] }[];
+}
+
+/// A stretch of a work's time: a model at work, the tools or the engine's acts, or nothing running; the round it is,
+/// for a model's or an engine act's, or the call, for a tool's.
+export interface UsedStretch {
+  kind: 'model' | 'tool' | 'gap';
+  start: number;
+  end: number;
+  round: UsedRound | null;
+  call: { halt: number; tool: string } | null;
+}
+
+/// A round, as the line of time and the chart say it: its cell, what it cost where it ended, and how many times its
+/// session was compacted in it.
+export interface UsedRound {
+  cell: string;
+  usdMicros: number | null;
+  compactions: number;
+}
+
+/// The context a round ended with, by its place among the span's rounds, and whether its session was compacted in it.
+export interface UsedPoint {
+  at: number;
+  context: number;
+  compacted: boolean;
+  round: UsedRound;
+}
+
+/// A session of a line: why it began (none for the line's first), what its rounds took together, the context its last
+/// round that knew it ended with, and its compactions.
+export interface UsedSession {
+  line: string;
+  number: number;
+  why: SessionWhy | null;
+  spent: Spent;
+  context: number | null;
+  compactions: number;
+}
+
+/// The page of a work's sessions its usage is asked with: the latest `count` of those before the place `before`, the
+/// number of sessions before a page as it gives it, or of all where none is given; `USAGE_SESSIONS` where no count is
+/// given.
+export interface UsageAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many sessions a page of a work's usage holds where none is asked for, as the engine gives it.
+export const USAGE_SESSIONS = 10;
+
+/// The most sessions a page of a work's usage holds, as the engine gives it.
+export const USAGE_MOST = 100;
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
 /// said why.
 export interface ItemChange {
   time: number;
   why: string | null;
+  /// Who made it; none for a change kept before who made it was kept, and absent from an engine that does not give
+  /// it.
+  by?: Actor | null;
   what: ItemChanged;
 }
 
@@ -638,7 +844,151 @@ export interface Version {
 
 export interface Block {
   name: string;
+  /// How many versions it has, those the page is not given among them. Absent from made-up data, which gives every
+  /// version; the page reads the versions it is given.
+  count?: number;
+  /// How many of its versions hold something, those the page is not given among them. Absent from made-up data, which
+  /// gives every version.
+  held?: number;
+  /// The cell whose runs wrote every version of it that holds something, where one cell alone did; none where the
+  /// owner or the outside wrote one, or two cells did. Absent from made-up data, which gives every version to tell it.
+  writer?: string | null;
+  /// How many lines its latest version that holds something has, as its file's `most_lines` counts them: what a folded
+  /// section of the card says of it. None where no version holds anything; absent from made-up data that says none.
+  lines?: number | null;
   versions: Version[];
+}
+
+/// A page of a block's versions that hold something: the latest numbered below the number asked for, or the latest of
+/// all, in the order they were written; and how many that hold something come before them.
+export interface VersionsPart {
+  versions: Version[];
+  earlier: number;
+}
+
+/// A text an agent or the owner wrote, cut at the engine's bound for it, and whether it was cut: the whole is on the
+/// Step tab.
+export interface Cut {
+  text: string;
+  cut: boolean;
+}
+
+/// What a version that woke a run said: an entry of a record of entries, as the engine wrote it; the owner's words in an
+/// item's talk, by the item and the message, with what they said where the talk holds the message; or, of a block that
+/// is no record of entries, the words the page says of a write of it where its file gives them, none where it gives none.
+export type DidSaid =
+  | { kind: 'entry'; text: Cut }
+  | { kind: 'talk'; item: number; message: number; text: Cut | null }
+  | { kind: 'datum'; words: string | null };
+
+/// A version that woke a run, by its block and number, and what it said.
+export interface DidWoke {
+  block: string;
+  version: number;
+  said: DidSaid;
+}
+
+/// An act of a batch, as the run asked for it: its name; what it names, as written; the item it reaches, none where it
+/// names none, or is an add whose item's number was not kept or that was not made; its own words; and what it set beside
+/// its item. An add's words for the item it makes are left out.
+export interface DidAct {
+  act: Cut;
+  names: Cut;
+  item: number | null;
+  own: DidOwn | null;
+  sets: DidSet[];
+}
+
+/// An act's own words, by the key that holds them: what its pause waits for (`until`), the words said on a pull request
+/// as it is closed (`comment`), or what it says (`text`).
+export interface DidOwn {
+  key: string;
+  text: Cut;
+}
+
+/// What an act set beside its item, by its key (`under`, `depends_on`, `no_longer_depends_on`, `waits_for`, `title`):
+/// the first items it names, by their numbers, with how many more it names or names by no number; or the title it gives.
+export interface DidSet {
+  key: string;
+  items: number[];
+  more: number;
+  text: Cut | null;
+}
+
+/// A batch of the tool `act` a run asked for, by its call: its reason, its first acts and how many more there were, the
+/// engine's answer, none while the call has none, and whether it was made, as the engine kept it with the batch, none
+/// while the call has no answer or where it was answered before the engine kept it.
+export interface DidBatch {
+  halt: number;
+  why: Cut;
+  acts: DidAct[];
+  actsMore: number;
+  answer: Cut | null;
+  made: boolean | null;
+}
+
+/// A version a run wrote that holds something, by its block and number, with what the owner's page says of the write
+/// where the block's file says it (`[page.written]`), and whether the write is big.
+export interface DidWrite {
+  block: string;
+  version: number;
+  words: string | null;
+  big: boolean;
+}
+
+/// A run that did something: the place of its latest doing, by which a later read is asked; the run, its cell, when it
+/// began and when it last did something; whether it is still open and whether it is new to the owner; what woke it,
+/// its first versions and how many more; its latest batch of acts, and how many it asked for before it; and each
+/// version it wrote that holds something.
+export interface DidBlock {
+  at: number;
+  run: number;
+  cell: string;
+  began: number;
+  time: number;
+  open: boolean;
+  new: boolean;
+  woke: DidWoke[];
+  wokeMore: number;
+  batches: DidBatch[];
+  batchesMore: number;
+  wrote: DidWrite[];
+}
+
+/// A page of what a work did: its runs that did something, newest first; how many of all of them are new to the owner;
+/// when the owner last read the item, where they have; and how many runs that did something come before the oldest
+/// given.
+export interface DidPart {
+  blocks: DidBlock[];
+  fresh: number;
+  read: number | null;
+  earlier: number;
+}
+
+/// Which page of what a work did is asked for: the latest `count` before the place `before`, or those at `since` and
+/// after; with neither, the first page, which reaches back to the oldest run the owner has not read.
+export type DidAsked = { before?: number; since?: number; count?: number };
+
+/// A version of a cell's words that is a message of the item's conversation, with what it holds.
+export interface WordsVersion {
+  version: Version;
+  content: string;
+}
+
+/// A page of a cell's words: its latest messages among the versions numbered below the number asked for, at most as
+/// many as asked, in the order written, each with what it holds; how many messages the words hold; and how many come
+/// before those given. A message is the owner's words that say something, or the cell's reply.
+export interface WordsPart {
+  versions: WordsVersion[];
+  messages: number;
+  earlier: number;
+}
+
+/// The page of a cell's words asked for: its latest messages among the versions numbered below `before`, the latest
+/// where none is given, at most `count` of them, `TALK_PAGE` where none is given.
+export interface WordsAsked {
+  before?: number;
+  count?: number;
 }
 
 /// Why what came back does not meet what the flow requires: the key its words have in `[faults]` of
@@ -720,8 +1070,8 @@ export interface Line {
 }
 
 /// What gave a line: the rounds of the cell, every agent's round of the flow, the calls of the tool, the flow's other
-/// works, the rounds of the line.
-export type Scope = 'cell' | 'flow' | 'tool' | 'works' | 'line';
+/// works, the rounds of the line, the work's own past days.
+export type Scope = 'cell' | 'flow' | 'tool' | 'works' | 'line' | 'days';
 
 /// How a round missed its session's prompt cache: it went on in its session within the cache's lifetime, and its first
 /// call read less than half of what the session held from the cache. `differs` names what comes before the session's
@@ -765,8 +1115,12 @@ export interface HaltRow {
   what: Halt;
   made: number;
   done: number | null;
-  /// How long its result is, in characters.
+  /// How long its result is, in characters; none while it has none, and none where the engine does not hold its
+  /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
   chars: number | null;
+  /// Where the call has its result and the engine does not hold it, the try of a round whose message gave the result;
+  /// left out where the engine holds it, or no try was given it yet.
+  sentIn?: TryOf | null;
   /// How long a call of a tool took, or has taken so far while it has no result, against the line of the calls of its
   /// tool as it stood when it was made.
   time: Against | null;
@@ -775,10 +1129,19 @@ export interface HaltRow {
   size: Against | null;
 }
 
+/// A try of a round of a run, the round's first being one and the try's first in its round being one.
+export interface TryOf {
+  run: number;
+  round: number;
+  attempt: number;
+}
+
 export type RunEnd =
   /// It finished and wrote these blocks: each is the version of its block written at `at`.
   | { kind: 'finished'; at: number; time: number; writes: Handed[] }
-  | { kind: 'abandoned'; at: number; time: number };
+  /// It was abandoned and wrote nothing; with why, where the engine says why it abandoned it, as of a run whose round the
+  /// run guard stopped twice. Absent where it says nothing.
+  | { kind: 'abandoned'; at: number; time: number; why?: string | null };
 
 /// One run of a cell.
 export interface Run {
@@ -797,6 +1160,8 @@ export interface Run {
 }
 
 /// One thing that happened to a work. A run stands where it started.
+/// Who of the people did a step, `actor`, is absent from an engine that does not give it, and none where a person did
+/// it before who did it was kept, or the engine or the outside did it.
 export type Step =
   | ({ kind: 'run' } & Run)
   | {
@@ -809,26 +1174,31 @@ export type Step =
       changed: boolean;
       value: string | null;
       chars: number;
+      actor?: Actor | null;
+      /// The reason the person gave for the text, where one was given.
+      why?: string | null;
     }
-  | { kind: 'letGo'; at: number; time: number; cell: string }
-  /// The work was paused: by the owner, or by the engine for this reason.
-  | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null }
-  | { kind: 'resumed'; at: number; time: number }
+  | { kind: 'letGo'; at: number; time: number; cell: string; actor?: Actor | null }
+  /// The work was paused: by a person, or by the engine for this reason.
+  | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
+  /// The work was let on again, for this reason where whoever let it on gave one.
+  | { kind: 'resumed'; at: number; time: number; actor?: Actor | null; why?: string | null }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
-  | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  | { kind: 'cancelled'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
   /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
-  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
-  | { kind: 'reopened'; at: number; time: number; why: string }
+  | { kind: 'reopened'; at: number; time: number; why: string; actor?: Actor | null }
   /// A new session of the line began, or begins with the line's next round.
   | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy };
 
-/// Why a line began a new session: its context was past the limit the engine held it to; its rounds run with another
-/// agents' program, on another model or under another account than its session's ran on; the system prompt or the form of return a new session
-/// would begin with is not what its session began with, the tokens of context of the session left with it where one was
-/// told; the owner asked; the service's safety check flagged the line's last round; the run guard stopped it; the
-/// agents' program had lost the one before; the agents' program compacted it during a round.
+/// Why a line began a new session: its context reached the installation's number, its line not being compacted; its
+/// rounds run with another agents' program, on another model or under another account than its session's ran on; the
+/// system prompt or the form of return a new session would begin with is not what its session began with, the tokens
+/// of context of the session left with it where one was told; the owner asked; the service's safety check flagged the
+/// line's last round; the run guard stopped it; the agents' program had lost the one before; the agents' program
+/// compacted it during a round.
 export type SessionWhy =
   | { kind: 'limit'; context: number; limit: number }
   | { kind: 'program'; was: string }
@@ -851,8 +1221,24 @@ export interface Outline {
   /// Each line with its cells in the order of the walk.
   lines: { name: string; cells: string[] }[];
   groups: { name: string; blocks: string[] }[];
-  /// What the item's card shows.
-  card: string[];
+  /// What the item's card shows, in its order: a datum, or a part the page shows of every work, whose name begins with
+  /// `@`, each by its name as the flow writes it; or a section (`cardEntries`). Of a work on no version kept, its data
+  /// alone.
+  card: CardShown[];
+  /// What the owner's page says of each block whose file says it in the version (`[page]`), in place of the words it
+  /// says of every block, by the block's name. Absent from made-up data that says none.
+  page?: Record<string, BlockPage>;
+}
+
+/// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it:
+/// of a run's write of it, the words and whether the write is big; the line of the version it shows in a section of the
+/// card, `{age}` how long ago it was written; the button of its earlier versions, `{n}` how many; and the title of the
+/// box that stands with it there, in which the owner writes to a cell. Each absent where the file says nothing of it.
+export interface BlockPage {
+  written?: { words: string; big: boolean };
+  version?: string;
+  earlier?: string;
+  box?: string;
 }
 
 /// A cell of the version a work runs on.
@@ -868,6 +1254,9 @@ export interface OutlineCell {
   reads: Read[];
   /// Its own words, where it has them: the datum, and what the engine writes of each version of it, by the text's name.
   words: { block: string; writes: [string, SentPiece[]][] } | null;
+  /// Its own questions, where it has them: the datum of which what it asks the owner and the owner's answers are
+  /// versions. Absent from an engine that does not give it yet, as none.
+  questions?: string | null;
 }
 
 /// One work: as it is now, and step by step from its start.
@@ -881,8 +1270,9 @@ export interface WorkPage {
   project: string | null;
   /// The tags of its item, as `Item` has them; absent from an engine that does not give them yet.
   tags?: string[];
-  /// What its item was as it was added, and each change made to it since, as `Item` has them.
-  history: ItemHistory;
+  /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
+  /// work, which is read a page at a time (`RecordPart`).
+  record: number;
   /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
   /// depended on.
   dependencies: Dependencies;
@@ -893,16 +1283,46 @@ export interface WorkPage {
   flow: Flow | null;
   /// In the order of the walk; none for a work that ended.
   cells: CellDetail[];
-  /// Every block that has a version, by name.
+  /// Every block that has a version, by name: of the latest part, the versions its steps name and those the page reads
+  /// beside them (each block's latest, its latest that holds something, the one the owner read of a section new to them,
+  /// and every version of a cell's words the card does not name).
   blocks: Block[];
-  /// In the order it happened.
+  /// In the order it happened, of the latest part of its history, or of the parts the page joined
+  /// (`works/history-parts.ts`); a write from outside the work is no step, but a version of its block.
   steps: Step[];
+  /// What comes before the steps given, where anything does. Absent from made-up data that gives the whole history.
+  earlier?: Earlier | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
   /// that stands; absent from an engine that does not give it.
   speaking?: Speaking[];
   /// Each question put to the owner, as it stands, in the order of their names; absent from an engine that does not
   /// give them.
   questions?: Question[];
+}
+
+/// What comes before a part of a work's history: the place where it begins, of the oldest of its 50 runs, or of its
+/// oldest step where it holds 200 steps first, never of a run still open the latest part holds from before them, before
+/// which the part before it is read; how many runs started before it, the runs still open the latest part holds from
+/// before it among them; and how many new sessions of a line began before it. With what the rows of the part read from
+/// before it, as the whole history gives it: `began`, of each cell with a run in the part, when the cell's latest run
+/// before its first run in the part began, by the cell's name, where it has one; and `halts`, the calls the results
+/// that started the part's runs came from that runs before the part made, in the order of their names, with no time or
+/// size against their lines.
+export interface Earlier {
+  before: number;
+  runs: number;
+  sessions: number;
+  began: Record<string, number>;
+  halts: HaltRow[];
+}
+
+/// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
+/// the latest part; of each block a step names, the versions they name, with what the block counts; and what comes
+/// before it, where anything does.
+export interface StepsPart {
+  steps: Step[];
+  blocks: Block[];
+  earlier: Earlier | null;
 }
 
 /// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on
@@ -947,8 +1367,9 @@ export interface Question {
   ask: string | null;
   options: { does: string; follows: string }[];
   recommends: number | null;
-  /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said.
-  answer: { option: number; at: number; why: string | null } | null;
+  /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said; and the
+  /// place of the version of the cell's questions the engine wrote with it, none where the cell has none of its own.
+  answer: { option: number; at: number; why: string | null; wrote: number | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
@@ -978,6 +1399,14 @@ export interface HaltPage {
   halt: number;
   what: Halt;
   result: string | null;
+}
+
+/// One run in full, as the Step tab draws it: the run with its rounds in detail; each new session it began, in the order
+/// they were recorded; and each block it wrote, with the versions of it the run wrote, in the order written.
+export interface RunPage {
+  run: Run;
+  sessions: (Step & { kind: 'session' })[];
+  blocks: { name: string; versions: Version[] }[];
 }
 
 /// One round in full: the results it was given, and the content of each block it handed in.
@@ -1135,14 +1564,38 @@ export interface Said {
 /// Who says something in an item's talk between the owner and the architect.
 export type TalkSide = 'owner' | 'architect';
 
-/// An item's talk between the owner and the architect, whole: its messages in the order they were said, none where
-/// nothing was said in it yet. No agent is given it.
+/// A page of an item's talk between the owner and the architect: the messages asked for, in the order they were said,
+/// none where nothing was said in it yet; the number of its latest message, which is how many it holds, the messages
+/// being numbered from one with no gap; and how far each side's messages are answered. No agent is given it.
 export interface TalkPage {
   item: number;
   title: string;
   project: string | null;
+  latest: number;
+  answered: TalkAnswered;
   messages: TalkMessage[];
 }
+
+/// How far each side's messages in a talk are answered: those numbered this or lower, as the other side had read the
+/// talk at the furthest; none, 0.
+export interface TalkAnswered {
+  owner: number;
+  architect: number;
+}
+
+/// The page of a talk asked for: its latest messages numbered below `before`, the latest where none is given, at most
+/// `count` of them, `TALK_PAGE` where none is given.
+export interface TalkAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many messages of a talk a page holds where none is asked for, as the engine gives it: four exchanges of the
+/// owner's and the architect's.
+export const TALK_PAGE = 8;
+
+/// The most messages of a talk one page holds, as the engine gives it.
+export const TALK_MOST = 100;
 
 /// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
 /// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
@@ -1191,11 +1644,11 @@ export interface NewItem {
   root?: boolean;
 }
 
-/// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
-/// waiting sessions warm.
+/// The engine as a whole: the slots of each project, how many works go on, the works that stand paused together, and
+/// whether it keeps waiting sessions warm.
 export interface Engine {
-  slots: number;
-  taken: number;
+  /// The slots of each project, in the order of the projects' names.
+  slots: ProjectSlots[];
   /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
   going: number;
   /// The works that stand paused in a batch, which Start all lets on.
@@ -1205,6 +1658,14 @@ export interface Engine {
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
+}
+
+/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
+/// than there are where its slots were made fewer while they were under way.
+export interface ProjectSlots {
+  project: string;
+  slots: number;
+  taken: number;
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.
@@ -1260,6 +1721,8 @@ export interface Changed {
   observations: boolean;
   going?: boolean;
   nightly?: boolean;
+  /// Which projects' mains are red or could not be read, or since when, changed.
+  main?: boolean;
 }
 
 /// Sends something to the interface; gives why where it is refused.
@@ -1309,8 +1772,35 @@ export const loadCopies = () => read<Copies>('/api/v1/backup');
 export const loadItems = (since?: string) =>
   read<ItemsRead>(since === undefined ? '/api/v1/items' : `/api/v1/items?since=${encodeURIComponent(since)}`);
 export const loadWork = (work: number) => read<WorkPage>(`/api/v1/works/${work}`);
+export const loadSteps = (work: number, before: number) =>
+  read<StepsPart>(`/api/v1/works/${work}/steps?before=${before}`);
+export const loadVersions = (work: number, block: string, before?: number, count?: number) => {
+  const query = [
+    ...(before === undefined ? [] : [`before=${before}`]),
+    ...(count === undefined ? [] : [`count=${count}`]),
+  ].join('&');
+  return read<VersionsPart>(
+    `/api/v1/works/${work}/blocks/${encodeURIComponent(block)}/versions${query === '' ? '' : `?${query}`}`,
+  );
+};
+export const loadDid = (work: number, asked: DidAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.since === undefined ? [] : [`since=${asked.since}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<DidPart>(`/api/v1/works/${work}/did${query === '' ? '' : `?${query}`}`);
+};
+export const loadWords = (work: number, block: string, asked: WordsAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<WordsPart>(`/api/v1/works/${work}/words/${encodeURIComponent(block)}${query === '' ? '' : `?${query}`}`);
+};
 export const loadVersion = (work: number, block: string, version: number) =>
   read<VersionPage>(`/api/v1/works/${work}/versions/${encodeURIComponent(block)}/${version}`);
+export const loadRun = (work: number, run: number) => read<RunPage>(`/api/v1/works/${work}/runs/${run}`);
 export const loadRound = (work: number, run: number, round: number) =>
   read<RoundPage>(`/api/v1/works/${work}/runs/${run}/rounds/${round}`);
 export const loadTold = (work: number, run: number, round: number) =>
@@ -1339,6 +1829,20 @@ export function followDoing(work: number, run: number, round: number, following:
   return () => events.close();
 }
 export const loadChanges = (work: number) => read<ChangesPage>(`/api/v1/works/${work}/changes`);
+export const loadRecord = (work: number, asked: RecordAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<RecordPart>(`/api/v1/works/${work}/record${query === '' ? '' : `?${query}`}`);
+};
+export const loadUsage = (work: number, asked: UsageAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<UsagePage>(`/api/v1/works/${work}/usage${query === '' ? '' : `?${query}`}`);
+};
 export const loadDiff = (work: number, path: string) =>
   read<DiffPage>(`/api/v1/works/${work}/changes/diff?path=${encodeURIComponent(path)}`);
 export const loadSystem = (work: number, line: string, session: number) =>
@@ -1346,7 +1850,13 @@ export const loadSystem = (work: number, line: string, session: number) =>
 export const loadHalt = (work: number, halt: number) => read<HaltPage>(`/api/v1/works/${work}/halts/${halt}`);
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
-export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);
+export const loadTalk = (item: number, asked: TalkAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<TalkPage>(`/api/v1/items/${item}/talk${query === '' ? '' : `?${query}`}`);
+};
 export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);

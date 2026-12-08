@@ -99,7 +99,7 @@ function settingsSource(page: SettingsPage = fixtureSettings()): SettingsSource 
       saveSettings: async (change: SettingsChange) => {
         sent.push(change);
         if (s.refuse !== null) throw new Error(s.refuse);
-        return { said: 'agents.slots = 4 instead of 3', committed: true };
+        return { said: 'projects.wf-agents.slots = 4 instead of 3', committed: true };
       },
       loadAccounts: async () => {
         s.accountReads += 1;
@@ -186,7 +186,7 @@ describe('the Settings view', () => {
     const page = draw(s.source);
     await settle();
     expect(page.querySelector('.view-facts')?.textContent).toBe('/data/install.toml');
-    expect(box(page, 'agents.slots').value).toBe('3');
+    expect(box(page, 'projects.wf-agents.slots').value).toBe('3');
     expect(box(page, 'owner.language').value).toBe('Chinese');
     expect(box(page, 'items.highest_level').value).toBe('3');
     // The highest level one round may run at, which the file leaves out, is a box all the same, with nothing picked.
@@ -195,8 +195,13 @@ describe('the Settings view', () => {
     expect(box(page, 'agents.highest_level').closest('tr')?.lastElementChild?.textContent).toBe(
       ' · left out of the file',
     );
-    const slots = box(page, 'agents.slots').closest('tr')!;
+    // A project's slots are in its section, beside the project, with what the engine runs with: a save gives them to
+    // it at once.
+    const slots = box(page, 'projects.wf-agents.slots').closest('tr')!;
     expect(slots.lastElementChild?.textContent).toBe('2');
+    expect(slots.lastElementChild?.getAttribute('title')).toBe('The engine runs with this now: a save here gives it at once');
+    expect(slots.closest('section.panel-part')?.querySelector('h3 .mono')?.textContent).toBe('wf-agents');
+    expect(part(page, 'Changed here').querySelector('[aria-label="projects.wf-agents.slots"]')).toBeNull();
     // Each level's context at which a session is compacted is a box of its own.
     expect(['1', '2', '3'].map((level) => box(page, `agents.programs.claude.compact_at.${level}`).value)).toEqual([
       '500000',
@@ -380,24 +385,24 @@ describe('the Settings view', () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.slots'), 'four');
+    type(box(page, 'projects.wf-agents.slots'), 'four');
     expect(save(page).disabled).toBe(true);
-    expect(page.querySelector('ul.failed')?.textContent).toBe('agents.slots is a whole number');
-    type(box(page, 'agents.slots'), '4');
+    expect(page.querySelector('ul.failed')?.textContent).toBe('projects.wf-agents.slots is a whole number');
+    type(box(page, 'projects.wf-agents.slots'), '4');
     expect(save(page).disabled).toBe(false);
     act(() => save(page).click());
     await settle();
-    expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'agents.slots', value: 4 }] }]);
+    expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'projects.wf-agents.slots', value: 4 }] }]);
     expect(page.querySelector('.said')?.textContent).toBe(
-      'Saved: agents.slots = 4 instead of 3, and committed. The engine runs with it now.',
+      'Saved: projects.wf-agents.slots = 4 instead of 3, and committed. The engine runs with it now.',
     );
     expect(s.reads).toBe(2);
   });
 
   it('checks only the keys changed, and leaves to the engine what only it refuses', async () => {
     const page0 = fixtureSettings();
-    const agents = page0.tables.find((t) => t.name === 'agents')!;
-    agents.keys = agents.keys.map((k) => (k.key === 'slots' ? { ...k, written: '0' } : k));
+    const own = page0.projects.find((p) => p.name === 'wf-agents')!.tables[0];
+    own.keys = own.keys.map((k) => (k.key === 'slots' ? { ...k, written: '0' } : k));
     const s = settingsSource(page0);
     const page = draw(s.source);
     await settle();
@@ -484,7 +489,7 @@ describe('the Settings view', () => {
     s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.slots'), '5');
+    type(box(page, 'projects.wf-agents.slots'), '5');
     s.source.loadSettings = async () => {
       throw new Error('the engine is not running');
     };
@@ -501,7 +506,7 @@ describe('the Settings view', () => {
     const page = draw(s.source);
     await settle();
     type(box(page, 'owner.language'), 'English');
-    type(box(page, 'agents.slots'), '5');
+    type(box(page, 'projects.wf-agents.slots'), '5');
     // Someone changed the file: the save is refused, the file read anew, and what was typed stays on it.
     const changed = fixtureSettings();
     changed.base = 'changed';
@@ -512,7 +517,7 @@ describe('the Settings view', () => {
     await settle();
     expect(page.querySelector('p.failed')?.textContent).toBe(`Refused: ${s.refuse}`);
     expect(box(page, 'owner.language').value).toBe('English');
-    expect(box(page, 'agents.slots').value).toBe('5');
+    expect(box(page, 'projects.wf-agents.slots').value).toBe('5');
     s.refuse = null;
     act(() => save(page).click());
     await settle();
@@ -520,22 +525,22 @@ describe('the Settings view', () => {
       base: 'changed',
       set: [
         { key: 'owner.language', value: 'English' },
-        { key: 'agents.slots', value: 5 },
+        { key: 'projects.wf-agents.slots', value: 5 },
       ],
     });
     // Typed again and the page drawn anew, as on a reload: what was typed comes back, but a key whose value the file
     // now has is no longer a change.
     type(box(page, 'owner.language'), 'French');
-    type(box(page, 'agents.slots'), '6');
+    type(box(page, 'projects.wf-agents.slots'), '6');
     const later = fixtureSettings();
     later.base = 'later';
-    const agents = later.tables.find((t) => t.name === 'agents')!;
-    agents.keys = agents.keys.map((k) => (k.key === 'slots' ? { ...k, written: '6' } : k));
+    const own = later.projects.find((p) => p.name === 'wf-agents')!.tables[0];
+    own.keys = own.keys.map((k) => (k.key === 'slots' ? { ...k, written: '6' } : k));
     s.page = later;
     const again = draw(s.source);
     await settle();
     expect(box(again, 'owner.language').value).toBe('French');
-    expect(box(again, 'agents.slots').value).toBe('6');
+    expect(box(again, 'projects.wf-agents.slots').value).toBe('6');
     expect(JSON.parse(localStorage.getItem('settings-draft') ?? '{}')).toEqual({ 'owner.language': 'French' });
   });
 
@@ -543,7 +548,7 @@ describe('the Settings view', () => {
     const s = settingsSource({ ...fixtureSettings(), git: { committed: false }, unreadable: 'items.unknown: no such key' });
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.slots'), '4');
+    type(box(page, 'projects.wf-agents.slots'), '4');
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toContain('has changes not committed');
     expect(page.querySelector('.read-failed')).toBeNull();
@@ -567,6 +572,7 @@ describe('the Settings view', () => {
     const own = part(page, 'Project wf-agents');
     expect(own.querySelector('h3 .mono')?.textContent).toBe('wf-agents');
     expect(heads(own)).toEqual([
+      'Changed here',
       'Changed in install.toml only',
       '[projects.wf-agents]',
       '[projects.wf-agents.github]',
@@ -583,7 +589,7 @@ describe('the Settings view', () => {
       '[heavy]',
       '[environment]',
     ]);
-    const declared = own.querySelectorAll('h4.label')[1] as HTMLElement;
+    const declared = own.querySelectorAll('h4.label')[2] as HTMLElement;
     expect(declared.title).toBe(
       'The engine read it from refs/remotes/origin/main:wf-agents.toml as it started or as main last moved, and runs with it until main gains one it can use',
     );
@@ -601,7 +607,10 @@ describe('the Settings view', () => {
     expect(pairs(tables[6])[0][1], 'the paths of the tests are written over lines in the file, and shown so').toContain('\n');
     expect(pairs(tables[9])).toEqual([written('pull_request', 'merge_method'), written('pull_request', 'delete_branch')]);
     expect(pairs(tables[10]), 'the paths the project protects are those of the file').toEqual([written('protected', 'paths')]);
-    expect(own.querySelector('input, select, button')).toBeNull();
+    // The one box of the project's section is its slots, beside the project; the rest only the files change.
+    expect([...own.querySelectorAll('input, select, button')].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'projects.wf-agents.slots',
+    ]);
   });
 
   it('says why the engine holds a project, in its words, and that it read no declaration of one the file named only since it started', async () => {
@@ -609,17 +618,27 @@ describe('the Settings view', () => {
     const page = draw(s.source);
     await settle();
     const notes = part(page, 'Project notes');
-    expect(heads(notes)).toEqual(['Changed in install.toml only', '[projects.notes]', 'Changed in wf-agents.toml only']);
+    expect(heads(notes)).toEqual([
+      'Changed here',
+      'Changed in install.toml only',
+      '[projects.notes]',
+      'Changed in wf-agents.toml only',
+    ]);
     const held = fixtureProjects().find((p) => p.name === 'notes')!.declaration;
     if (held.kind !== 'held') throw new Error('The fixtures hold the project notes');
     expect(notes.querySelector('p.failed')?.textContent).toBe(
       `Held, its works paused until the engine starts with its declaration mended: ${held.why}`,
     );
-    expect((notes.querySelectorAll('h4.label')[1] as HTMLElement).title).toBe(
+    expect((notes.querySelectorAll('h4.label')[2] as HTMLElement).title).toBe(
       "The engine reads it from the project's main as it starts and again as main moves, and runs with the last it could use",
     );
     const drafts = part(page, 'Project drafts');
-    expect(heads(drafts)).toEqual(['Changed in install.toml only', '[projects.drafts]', 'Changed in wf-agents.toml only']);
+    expect(heads(drafts)).toEqual([
+      'Changed here',
+      'Changed in install.toml only',
+      '[projects.drafts]',
+      'Changed in wf-agents.toml only',
+    ]);
     expect(pairs(drafts.querySelector('.file-table')!)).toEqual([
       ['repo', '"/path/to/drafts" · runs with none'],
       ['main', '"main" · runs with none'],

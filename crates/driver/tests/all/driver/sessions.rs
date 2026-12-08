@@ -1,6 +1,8 @@
 //! When a line of a work begins a new session: the driver records it with why, from the work's records and the
 //! installation's policy, and the work goes on where it stood: a new session runs no cell, and the next round of the
-//! line is filled in it with all its cell's data.
+//! line is filled in it with all its cell's data. A line that is not compacted begins one at the installation's number,
+//! and where a cell of the line watches the datum `session`, the driver writes it with the new session, which runs
+//! that cell first.
 
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -20,6 +22,22 @@ use super::*;
 /// The flow: `load` begins the engineer's line, `build` goes on in its session unless a person stops it, and `review`
 /// has a line of its own.
 fn flow() -> Compiled {
+    compiled_sessions(&flow_source())
+}
+
+/// The flow of [`flow`], whose merge ends no work: a flow that never ends, as a project's architect's.
+fn endless() -> Compiled {
+    let mut source = flow_source();
+    let merge = flow::act_file("merge");
+    let act = (source.files.get(&merge).expect("the merge act")).replacen("ends_work = true", "ends_work = false", 1);
+    source.files.insert(merge, act);
+    let endless = compiled_sessions(&source);
+    assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+    endless
+}
+
+/// The files of [`flow`].
+fn flow_source() -> flow::Source {
     let flow = r#"
         name = "sessions"
         order = ["load", "build", "review", "merge"]
@@ -61,7 +79,7 @@ fn flow() -> Compiled {
     let review = cell("review", r#"["code"]"#, r#"["verdict"]"#);
     let merge =
         "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"verdict\"]\noutputs = [\"merged\"]\n";
-    let source = flow::Source {
+    flow::Source {
         flow: flow.to_string(),
         cells: [
             ("load", load),
@@ -73,17 +91,25 @@ fn flow() -> Compiled {
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
         files: beside_with(&parts),
-    };
+    }
+}
+
+/// A flow of these files, compiled against the tree's source and the merge.
+fn compiled_sessions(source: &flow::Source) -> Compiled {
     let has = Has {
         sources: ["tree".to_string()].into(),
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
-    flow::compile(&source, &has).expect("the flow compiles")
+    flow::compile(source, &has).expect("the flow compiles")
 }
 
 /// The account the owner took in a test of keeping sessions warm, which a session is kept warm only under.
 const ACCOUNT: &str = "work";
+
+/// The installation's number of every level in the tests' policy, in tokens: where the agents' program compacts a
+/// line's session, and where a line that is not compacted begins a new one.
+const COMPACT_AT: u64 = 500;
 
 /// Two lines: the engineer's, which `load` begins and `build` goes on in, and the review's, which `look` begins and
 /// `review` goes on in.
@@ -218,8 +244,8 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let now = Time(s.clock);
     let (mut driver, mut todos) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone(), deliver()],
-        SLOTS,
+        support::with_homes(vec![s.flow.clone()]),
+        slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),
         now,
@@ -250,14 +276,15 @@ fn as_recorded(_: &str, model: &str) -> String {
     model.to_string()
 }
 
-/// The policy where every round runs with the program `claude` on this model, a history of one value giving a line,
-/// and no session kept warm.
+/// The policy where every round runs with the program `claude` on this model, the installation's number of every level
+/// being [`COMPACT_AT`], a history of one value giving a line, and no session kept warm.
 fn policy(model: &str) -> Policy {
     let model = model.to_string();
     Policy {
         samples: 1,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| Some(COMPACT_AT)),
         model: Box::new(move |_, _| Some(model.clone())),
         changed: None,
         warm: Default::default(),
@@ -314,8 +341,8 @@ impl S {
         let db = Db::new();
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
-            vec![flow.clone(), deliver()],
-            SLOTS,
+            support::with_homes(vec![flow.clone()]),
+            slots_of(SLOTS),
             Some(policy),
             driver::ToolWords::default(),
             Time(START),
@@ -326,7 +353,7 @@ impl S {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: PROJECT.to_string(),
-            flow: "deliver".to_string(),
+            flow: support::HOME.to_string(),
             why: Some("The works of the tests stand under it.".to_string()),
             root: true,
             ..NewItem::default()
@@ -608,9 +635,9 @@ fn a_line_goes_on_in_its_first_session_while_nothing_ends_it() {
     assert_eq!(s.engineer(build, 1), (0, false), "in the session the load began");
 }
 
-// However much context a round of a line ends with, the line goes on in its session: the agents' program compacts it
-// at the installation's number, which every round's command line gives it, and no size of a session has the engine
-// begin a new one (decision `a-session-is-compacted-at-the-installations-number`).
+// However much context a round of a line whose file says nothing of it ends with, the line goes on in its session: the
+// agents' program compacts it at the installation's number, which every round's command line gives it, and no size of
+// a session has the engine begin a new one (decision `a-session-is-compacted-at-the-installations-number`).
 #[test]
 fn a_round_ending_with_more_context_than_the_installations_number_has_its_line_go_on_in_its_session() {
     let mut s = S::new();
@@ -624,6 +651,448 @@ fn a_round_ending_with_more_context_than_the_installations_number_has_its_line_g
     assert_eq!(cell, "review", "the engineer's line handed in; the review goes on");
     assert_ne!(review, build);
     assert_eq!(runs(&s, "load"), 1);
+}
+
+/// The flow [`flow`] whose engineer's line is not compacted but begins a new session at the installation's number
+/// (`anew_at_limit`), and whose `load` watches the datum `session` as the repository's `flow/data/session.toml` defines
+/// it, which the driver writes as it begins a new session of the line. Its build runs whatever the owner says.
+fn at_limit() -> Compiled {
+    at_limit_with(r#"["request", "context"]"#, &[])
+}
+
+/// The flow [`at_limit`] whose build watches these data, the files of the blocks beside the flow's own.
+fn at_limit_with(build_watches: &str, blocks: &[(&str, &str)]) -> Compiled {
+    let flow = r#"
+        name = "sessions"
+        order = ["load", "build", "review", "merge"]
+        data = ["session"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/engineer.toml", "anew_at_limit = true\n"),
+        ("lines/review.toml", ""),
+        (
+            "../data/session.toml",
+            include_str!("../../../../../flow/data/session.toml"),
+        ),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
+    let parts: Vec<(&str, &str)> = parts.into_iter().chain(blocks.iter().copied()).collect();
+    let cell = |line: &str, watches: &str, outputs: &str| {
+        // Each datum it watches given as it last worked from it and as it is now.
+        let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
+            .map(|datum| format!("{datum} = \"last_and_latest\""))
+            .collect();
+        format!(
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            kinds.join(", ")
+        )
+    };
+    let merge =
+        "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"verdict\"]\noutputs = [\"merged\"]\n";
+    let source = flow::Source {
+        flow: flow.to_string(),
+        cells: [
+            ("load", cell("engineer", r#"["request", "session"]"#, r#"["context"]"#)),
+            ("build", cell("engineer", build_watches, r#"["code"]"#)),
+            ("review", cell("review", r#"["code"]"#, r#"["verdict"]"#)),
+            ("merge", merge.to_string()),
+        ]
+        .into_iter()
+        .map(|(id, text)| (id.to_string(), text))
+        .collect(),
+        files: beside_with(&parts),
+    };
+    // The engine's words of the datum, as every flow is compiled against them: the repository's file gives each.
+    let has = Has {
+        sources: [driver::SESSION.to_string()].into(),
+        texts: driver::texts(),
+        acts: ["merge".to_string()].into(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the flow compiles: {}", test_support::short(&faults)))
+}
+
+/// What the work's datum `session` says, each version in the order written.
+fn session_said(s: &S) -> Vec<String> {
+    let work = s.kept();
+    (work.records.written.iter())
+        .filter(|written| written.block.0 == driver::SESSION)
+        .map(|written| work.contents[&(written.block.clone(), written.at)].to_string())
+        .collect()
+}
+
+/// What the datum `session` says of a new session begun for this reason, in the words of the repository's file.
+fn new_session(why: &str) -> String {
+    format!("This session is new, and holds nothing of what earlier sessions read: {why}.")
+}
+
+// A line whose file says `anew_at_limit` is not compacted: once the context its session last told reaches the
+// installation's number, as its run ends, the line begins a new session, recorded with the context and the number, and
+// the datum `session` is written in the same step with why; the load, which watches it, runs in the new session before
+// the work goes on to the review, though the walk had the review next. The line's first session, which the request
+// began, wrote no `session`. Runs in memory in milliseconds; fails where the size of a session begins none, where the
+// datum is not written, or where the review runs first.
+#[test]
+fn a_line_that_is_not_compacted_begins_a_new_session_at_the_installations_number_and_its_loading_cell_runs_in_it_first()
+{
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    assert!(session_said(&s).is_empty(), "the first session writes none");
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    s.hands_in(COMPACT_AT, true);
+    let limit = Why::Limit {
+        context: COMPACT_AT,
+        limit: COMPACT_AT,
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), limit)]);
+    let words = new_session("the session before it reached 500 tokens of context, the limit of 500");
+    assert_eq!(session_said(&s), [words]);
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load", "the load runs before the review");
+    assert_ne!(load, build);
+    assert_eq!(s.engineer(load, 1), (1, true), "the load begins the new session");
+}
+
+// A line whose file says `anew_at_limit` goes round where a session begun anew at the limit reaches the limit too after
+// at most one turn of work after its load: that session is said in an observation of the engine's own project, with
+// what it held once its load ended, the limit and the system prompt's size, once; the next looped session is not said
+// while that one is not handled, and is said once it is. The line's first session, begun for no limit, is no loop.
+// Fails where a line that goes round passes unseen, is said again and again, or is said while the last stands.
+#[test]
+fn a_line_whose_new_sessions_reach_its_limit_at_once_is_said_once_while_not_handled_and_again_once_handled() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    // One session: the load, whose first try's last call held 100 tokens, and the build at the limit.
+    let session = |s: &mut S| {
+        let (load, cell) = s.round();
+        assert_eq!(cell, "load");
+        let measures = Measures {
+            model_calls: 2,
+            first_context: Some(40),
+            added: 60,
+            ..Measures::default()
+        };
+        s.on(Event::Measured {
+            run: load,
+            attempt: 1,
+            measures,
+        });
+        s.hands_in(100, true);
+        s.hands_in(COMPACT_AT, true);
+    };
+    let note = |s: &mut S| -> usize {
+        let looped = s.driver.looped(s.work);
+        let mut said = 0;
+        for looped in &looped {
+            said += (s.driver)
+                .note_looped(Time(s.clock), "wf-agents", s.work, looped, Some(12_345))
+                .expect("the driver says it");
+        }
+        said
+    };
+    // The first session was begun for no limit: its end at the limit is no loop.
+    session(&mut s);
+    assert!(s.driver.looped(s.work).is_empty());
+    // The second, begun at the limit, reaches it after the build alone: it is said, once.
+    session(&mut s);
+    let looped = s.driver.looped(s.work);
+    assert_eq!(
+        looped,
+        [driver::sessions::Looped {
+            line: "engineer".to_string(),
+            session: 1,
+            turns: 1,
+            loaded: Some(100),
+            limit: COMPACT_AT,
+        }]
+    );
+    assert_eq!(note(&mut s), 1);
+    assert_eq!(note(&mut s), 0, "said once");
+    // The third goes round too, while the first said is not handled: nothing more is said.
+    session(&mut s);
+    assert_eq!(note(&mut s), 0);
+    let db = rusqlite::Connection::open(&s.db.path).unwrap();
+    let said = |db: &rusqlite::Connection| -> Vec<(u64, String)> {
+        db.prepare("SELECT o.number, o.text FROM observations o JOIN reported_loops r ON r.observation = o.number")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let first = said(&db);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(
+        first[0].1.contains("The session 1 of the line engineer")
+            && first[0].1.contains("held 100 tokens once its load ended")
+            && first[0].1.contains("here 12345 bytes"),
+        "{}",
+        first[0].1
+    );
+    // Handled, the next looped session is said.
+    let observations = store::Observations::open(&s.db.path).expect("the observations open");
+    let handled = [(first[0].0, store::ObservationChange::Deleted)];
+    assert_eq!(
+        observations.change("Handled.", &handled, Time(s.clock)),
+        Ok(Ok(vec![true]))
+    );
+    session(&mut s);
+    assert_eq!(note(&mut s), 1);
+    assert_eq!(said(&db).len(), 2);
+}
+
+/// The line's first session, begun for no limit, ends at the limit after the load and the build: the session that
+/// follows is begun at the limit, and its load is under way.
+fn to_a_session_begun_at_the_limit(s: &mut S) {
+    s.hands_in(100, true);
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(s.round().1, "load");
+}
+
+// A build that asks a call and is given its result does one turn of work, though its result runs it again: a session
+// begun anew at the limit whose build does so and then reaches the limit is a loop. Fails where the run started for
+// the call's result counts as a second turn, so that the usual loop of a line whose cell asks calls passes unseen.
+#[test]
+fn a_session_begun_at_the_limit_whose_build_asks_a_call_and_reaches_the_limit_is_a_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.asks(200);
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(
+        s.engineer(again, 1),
+        (1, false),
+        "the build goes on in the session that asked"
+    );
+    s.hands_in(COMPACT_AT, true);
+    let looped = s.driver.looped(s.work);
+    let found: Vec<(u32, usize)> = looped.iter().map(|l| (l.session, l.turns)).collect();
+    assert_eq!(found, [(1, 1)]);
+}
+
+// A build given the results of its call together with a remark the owner wrote while it waited takes in new work: the
+// run given the results begins a turn of its own, so a session begun anew at the limit whose build asks a call, is
+// given its result with the remark and reaches the limit has done two turns and is no loop. Fails where every run
+// given results goes on with the turn that asked, so that a line whose cell keeps asking calls, each run given results
+// taking in what happened since, is said to go round after many turns of work.
+#[test]
+fn a_session_begun_at_the_limit_whose_build_is_given_its_call_results_with_a_new_remark_is_no_loop() {
+    let flow = at_limit_with(
+        r#"["request", "context", "remarks"]"#,
+        &[("blocks/remarks.toml", "from = \"owner\"\n")],
+    );
+    let mut s = S::on_flow(flow, policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.asks(200);
+    s.on(remark("Mind the edge."));
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(
+        s.engineer(again, 1),
+        (1, false),
+        "the build goes on in the session that asked"
+    );
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(
+        s.sessions().len(),
+        2,
+        "the session reached the limit: {:?}",
+        s.sessions()
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
+// A session begun anew at the limit that does two turns of work after its load before it reaches the limit is no loop:
+// the owner's new request runs the load and the build again in it. Fails where a session with room for more than one
+// turn is said.
+#[test]
+fn a_session_begun_at_the_limit_with_two_turns_of_work_after_its_load_is_no_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.on(Event::Wrote {
+        block: "request".into(),
+        by: Outsider::Person,
+        content: "Greet the owner.".to_string(),
+        matters: true,
+        value: None,
+    });
+    s.hands_in(200, true);
+    assert_eq!(s.round().1, "load", "the new request runs the load again");
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build", "and the build");
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(
+        s.sessions().len(),
+        2,
+        "the session reached the limit: {:?}",
+        s.sessions()
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
+// A session begun anew for another reason than the limit, here a round the safety check flagged, is no loop when it
+// reaches the limit after one turn of work: only a line whose sessions begun at the limit reach it again goes round.
+// Fails where a session begun for a flagged round is said.
+#[test]
+fn a_session_begun_for_a_flagged_round_that_reaches_the_limit_is_no_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.fails(decide::run::Failure::Flagged, 200);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build", "the build's round is given again");
+    s.hands_in(COMPACT_AT, true);
+    let whys: Vec<Why> = s.sessions().into_iter().map(|(_, why)| why).collect();
+    assert!(
+        matches!(whys.as_slice(), [Why::Limit { .. }, Why::Flagged, Why::Limit { .. }]),
+        "{whys:?}"
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
+// The limit waits while a cell of the line is owed the results of the calls its run asked for: the cell, entered
+// again for them, goes on in the session that holds what it asked, and the line begins a new session once that run has
+// ended. Fails where the limit ends the session of a cell that waits on its calls.
+#[test]
+fn a_line_that_is_not_compacted_goes_on_in_its_session_while_a_cell_of_it_waits_for_its_calls() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(COMPACT_AT + 100);
+    assert!(
+        s.sessions().is_empty(),
+        "the build waits on its call: {:?}",
+        s.sessions()
+    );
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(s.engineer(again, 1), (0, false), "it goes on in the session that asked");
+    s.hands_in(COMPACT_AT + 200, true);
+    let limit = Why::Limit {
+        context: COMPACT_AT + 200,
+        limit: COMPACT_AT,
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), limit)]);
+    assert_eq!(s.round().1, "load");
+}
+
+// A session its loading cell alone filled to the installation's number is gone on in: a new session for that size
+// would run the load again, which would fill it again, without end. The next cell of the line goes on in it, and once
+// that cell's run ends the line begins a new session. Fails where the load's own round ends its session.
+#[test]
+fn a_session_its_loading_cell_alone_filled_to_the_installations_number_is_gone_on_in() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(COMPACT_AT + 100, true);
+    assert!(s.sessions().is_empty(), "the load ended the line's last round");
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(s.engineer(build, 1), (0, false));
+    s.hands_in(COMPACT_AT + 150, true);
+    assert_eq!(s.sessions().len(), 1);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(COMPACT_AT + 100, true);
+    assert_eq!(
+        s.sessions().len(),
+        1,
+        "the load filled the new session alone: {:?}",
+        s.sessions()
+    );
+    assert_eq!(runs(&s, "load"), 2);
+}
+
+// A new session for another reason is told as well: the engine opens with another model while the build waits on its
+// call, the line begins a new session, and the datum says why, in the same step, so that the load runs in the new
+// session before the build is given its call's result. Kept with the session, the datum is not written again as the
+// engine opens once more (principle `effects-known-as-done`). Fails where only the limit writes the datum, or where an
+// opening writes it twice.
+#[test]
+fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_runs_in_it_first() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(100);
+    reopened(&mut s, policy("sonnet"));
+    s.model = "sonnet".to_string();
+    let was = Why::Model {
+        was: "opus".to_string(),
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), was)]);
+    let words = new_session("the rounds now run on another model than opus, which the session before it ran on");
+    assert_eq!(session_said(&s), std::slice::from_ref(&words));
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load");
+    assert_eq!(s.engineer(load, 1), (1, true));
+    reopened(&mut s, policy("sonnet"));
+    assert_eq!(s.sessions().len(), 1);
+    assert_eq!(session_said(&s), [words]);
+}
+
+// A round the service's safety check flagged is tried again in a new session, which the datum tells of, so that the
+// load runs in it before the build's round is given again. Fails where a failed round's new session writes nothing.
+#[test]
+fn a_new_session_of_a_line_after_a_flagged_round_is_told_and_its_loading_cell_runs_in_it_first() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    let (build, _) = s.round();
+    s.fails(decide::run::Failure::Flagged, 100);
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
+    let words = new_session("the service's safety check flagged the last round, which is tried again in this session");
+    assert_eq!(session_said(&s), [words]);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(100, true);
+    assert_eq!(s.round().0, build, "the build's round is given again");
+}
+
+// A session the agents' program began again under its id, as it had lost it, and one it compacted, within a round,
+// write no `session`: the round that found its session lost is given everything from the top, and a compacted session
+// holds a summary of what it read. Fails where the program's own sessions write the datum.
+#[test]
+fn a_session_the_program_began_again_or_compacted_within_a_round_is_not_told() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.began();
+    for why in [Why::Lost, Why::Compacted] {
+        s.on(Event::Anew {
+            line: "engineer".to_string(),
+            why,
+        });
+    }
+    s.hands_in(100, true);
+    assert_eq!(s.sessions().len(), 2);
+    assert!(session_said(&s).is_empty(), "{:?}", session_said(&s));
+    assert_eq!(s.round().1, "review");
 }
 
 // A new session of a line runs no cell: the work goes on at the cell whose turn it is, which begins the new session,
@@ -886,8 +1355,12 @@ fn a_session_is_kept_warm_as_the_program_its_item_runs_with_says_and_not_the_one
         });
         item
     };
+    // The work's rounds read whole, as whoever reads one work beside the driver reads them; no price is learned, and
+    // the work has spent nothing that a budget would hold.
+    let tally = driver::history::Tally::of_installed(held.flow, held.work);
+    let learned = driver::prices::Learned::default();
     let kept = |policy: &Policy, item: &store::Item| {
-        driver::warm::of_records(held.flow, s.work, held.work, item, policy).len()
+        driver::warm::of_records(held.flow, s.work, (held.work, &tally, &learned), item, policy, 0.0).len()
     };
     let in_use_keeps_none = Policy {
         program: "other".to_string(),
@@ -1317,6 +1790,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         samples: 1,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| None),
         changed: None,
         warm: Default::default(),
         model: Box::new(|item, _| {
@@ -1409,6 +1883,81 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
     assert!(
         decide::paused(&s.kept().records),
         "stopped again, the work waits for the owner"
+    );
+}
+
+// Of a work whose flow never ends, a run whose round the run guard stopped twice pauses nothing: the run is abandoned,
+// and its cell runs again from what it was given, the new run's first round beginning a session of its own; so twice.
+// The third run of the cell in a row stopped twice pauses the work with the run kept, and once the owner lets it on,
+// its next round is that run's. Fails where such a run pauses the work or is kept, or where the third goes round again.
+#[test]
+fn a_never_ending_works_run_the_guard_stops_twice_is_abandoned_and_the_third_in_a_row_pauses_the_work() {
+    let mut s = S::on_flow(endless(), policy("opus"), None);
+    s.hands_in(100, true);
+    // The round under way, of the build, is stopped by the run guard: its run.
+    let guarded = |s: &mut S| {
+        let (run, cell) = s.round();
+        assert_eq!(cell, "build");
+        s.began();
+        s.on(Event::Failed {
+            run,
+            why: "the run guard stopped the round".to_string(),
+            failure: decide::run::Failure::Guarded,
+            resets: None,
+            hindrance: None,
+            spent: Spent::NOTHING,
+        });
+        run
+    };
+    let paused = |s: &S| decide::paused(&s.kept().records);
+    let abandoned = |s: &S, run: RunId| (s.kept().records.abandoned.iter()).any(|a| a.run == run);
+    for time in 1..=2 {
+        let run = guarded(&mut s);
+        assert_eq!(guarded(&mut s), run, "the round is tried again in the same run");
+        assert!(!paused(&s), "stopped twice, the work goes on");
+        assert!(abandoned(&s, run), "the run is abandoned");
+        let (next, _) = s.round();
+        assert_ne!(next, run, "the cell runs again");
+        assert_eq!(
+            s.engineer(next, 1),
+            (2 * time, true),
+            "the new run's first round begins a session of its own"
+        );
+    }
+    let guarded_sessions = (s.sessions().iter()).filter(|(_, why)| *why == Why::Guarded).count();
+    assert_eq!(guarded_sessions, 4, "a new session after each stop");
+    let third = guarded(&mut s);
+    assert_eq!(guarded(&mut s), third);
+    assert!(paused(&s), "the third run in a row stopped twice waits for the owner");
+    assert!(!abandoned(&s, third), "the run is kept");
+    s.on(Event::Resumed);
+    assert_eq!(s.round().0, third, "let on, the work goes on with the run kept");
+    // Its next round runs past the guard: carry lets the round of a run run past what stopped the round before it where
+    // that round, the run's second, was stopped by the guard and the work was let on since it ended, which is what the
+    // records hold.
+    let kept = s.kept();
+    assert_eq!(
+        kept.records.rounds_of(third),
+        (3, 2),
+        "the run's third round is under way"
+    );
+    assert!(
+        matches!(
+            kept.back.get(&(third, 2)).map(|back| &**back),
+            Some(work::Back::Failed {
+                failure: decide::run::Failure::Guarded,
+                ..
+            })
+        ),
+        "the round before it was stopped by the guard"
+    );
+    let ended = (kept.records.returned.iter())
+        .filter(|r| r.run == third)
+        .nth(1)
+        .expect("its second round ended");
+    assert!(
+        decide::latest_letting_on(&kept.records).is_some_and(|p| p.at > ended.at),
+        "the work was let on since that round ended"
     );
 }
 
@@ -1507,8 +2056,8 @@ fn waiting(policy: Policy) -> (S, u64) {
 fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone(), deliver()],
-        SLOTS,
+        support::with_homes(vec![s.flow.clone()]),
+        slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),
         Time(s.clock),
@@ -2630,6 +3179,60 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
     s.on(Event::Resumed);
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// A work whose flow never ends is held to no budget: paused by the engine for another reason while it has spent past
+// what a work may, its sessions are pinged all the same, where a work of a flow that ends is not. Fails where the
+// budget holds such a work. Microseconds.
+#[test]
+fn a_session_of_a_work_whose_flow_never_ends_is_pinged_whatever_it_spent() {
+    let budget = Some(BUDGET);
+    let pinged_after_a_pause = |flow: Compiled| {
+        let mut s = S::warmed_on(flow, warm_within("opus", budget));
+        s.usd = 600_000;
+        s.hands_in(100, true);
+        s.asks(100);
+        let at = kept_warm_on(&s, &warm_within("opus", budget))
+            .first()
+            .expect("a session kept warm")
+            .at
+            .0;
+        // Its two rounds spent $1.20 of the $1.00 a work may spend, and the engine paused it, for the host not answering.
+        s.on(Event::Paused {
+            by: Pauser::Engine,
+            why: Some("the host did not answer".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        });
+        let todos = s.driver.tick(Time(at), None, None).unwrap();
+        pings(&s, &todos)
+    };
+    assert!(
+        pinged_after_a_pause(flow()).is_empty(),
+        "a work of a flow that ends is held to its budget"
+    );
+    assert_eq!(pinged_after_a_pause(endless()), [("engineer".to_string(), 0)]);
+}
+
+// What a work spent over the last 24 hours is given of a work whose flow never ends and of no other, judged by its own
+// past days since it was added: nine whole days after ten, the four weeks after forty. Fails where a work of a flow that
+// ends is given it, or the days are counted from another time than the work's adding. Microseconds.
+#[test]
+fn the_spend_of_the_last_24_hours_is_given_of_a_work_whose_flow_never_ends_from_the_days_since_it_was_added() {
+    let day = 24 * 60 * 60 * 1000;
+    let mut ends = S::warmed(warm("opus"));
+    ends.usd = 600_000;
+    ends.hands_in(100, true);
+    assert_eq!(ends.driver.spent_lately(ends.work, Time(ends.clock)), None);
+    let mut never = S::warmed_on(endless(), warm("opus"));
+    never.usd = 600_000;
+    never.hands_in(100, true);
+    let lately = (never.driver.spent_lately(never.work, Time(never.clock))).expect("a work that never ends");
+    assert_eq!((lately.usd_micros, lately.days), (600_000, 0));
+    let added = never.driver.work(never.work).expect("the work").head.added.0;
+    let after = |days: u64| (never.driver.spent_lately(never.work, Time(added + days * day))).expect("the work");
+    assert_eq!(after(10).days, 9, "whole days since it was added");
+    assert_eq!((after(40).days, after(40).usd_micros), (28, 0));
 }
 
 // A cost that is not known keeps no session from being pinged: the engine's pause of a work for a round whose cost is

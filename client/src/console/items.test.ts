@@ -64,7 +64,6 @@ const NOW: Record<'open' | 'done' | 'cancelled', Now> = {
 };
 
 function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn: number[] = []): Item {
-  const history = { first: { title: `t${number}`, level: '2', dependsOn }, changes: [] };
   return {
     number,
     title: `t${number}`,
@@ -73,7 +72,6 @@ function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn
     added: 0,
     dependsOn,
     mainDependent: null,
-    history,
     work: work(number, NOW[standing]),
   };
 }
@@ -137,6 +135,25 @@ describe('the tree the console shows', () => {
 
   it('puts each item under its main dependent and a shadow of it under each other, after the items there, and leaves out what is done or cancelled with nothing open under it', () => {
     expect(lines(markedTree(data))).toEqual(['1', '  2', '  3', '4', '  8', '    9', '  3 shadow']);
+  });
+
+  // The architect of a project is the work of the project's root item, which depends on the project's deliver items:
+  // nothing depends on it, so it stands at the left of the project's tree, and its card counts what its work waits on
+  // the owner for as every card does. Fails where the root stands under an item, or where what it waits on the owner
+  // for is not counted.
+  it("stands a project's root, its architect's item, at the left of the tree over the deliver items, counting what it waits on the owner for", () => {
+    const asked: Wait = {
+      key: 'answer-follow',
+      why: 'P1 waits for your answer.',
+      ends: { kind: 'answer', question: 'follow', version: 4 },
+    };
+    const root = item(90, 'open', [40, 41]);
+    const project: Items = {
+      items: [{ ...root, work: { ...root.work, waits: [asked] } }, item(40, 'open', [43]), item(41, 'open'), item(43, 'open')],
+    };
+    const tree = markedTree(project);
+    expect(lines(tree)).toEqual(['90', '  40', '    43', '  41']);
+    expect(tree[0].asks).toBe(1);
   });
 
   it('puts an item under the main dependent the store marks, not the first by number, and a shadow under each other', () => {
@@ -685,8 +702,16 @@ describe('what a card shows of an item', () => {
     expect(shown[0].work).toBeNull();
     const w = shown[0].children[0];
     expect(w.asks).toBe(3);
-    expect(w.work).toMatchObject({ number: 20, usdMicros: 1_500_000 });
+    expect(w.work).toMatchObject({ number: 20, usdMicros: 1_500_000, lately: null });
     expect(w.work?.cells.map((c) => c.state)).toEqual(['done', 'resting', 'notYet']);
+  });
+
+  it("carries what a work whose flow never ends spent over the last 24 hours, as the engine gives it of it alone", () => {
+    const lately = { usdMicros: 2_500_000, unpriced: false, line: null, past: false, days: 3, least: 19 };
+    const endless: Item = { ...item(1, 'open'), work: { ...work(1, NOW.open, ['done', 'resting', 'notYet']), lately } };
+    const [shown] = markedTree({ items: [endless] });
+    expect(shown.work?.lately).toEqual(lately);
+    expect(shown.went).toBeNull();
   });
 
   it("draws an item whose work's flow delivers, as the engine says, as a deliverable with no row of its work", () => {

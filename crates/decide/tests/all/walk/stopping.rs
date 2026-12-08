@@ -1,7 +1,7 @@
 //! The owner turning to a cell (design document `data-and-context`, 35): a round under way of an agent's cell after it
-//! is told to hand in what it has; an act of the engine's after it, or the flow's last cell, whose finish ends the work,
-//! is stopped, consuming nothing; the cell turned to runs, and the cell of the round runs again later, for what its
-//! round left undealt with.
+//! is told to hand in what it has, the last cell of a work that no cell ends among them; an act of the engine's after
+//! it, or a cell that ends the work, whose finish would end it, is stopped, consuming nothing; the cell turned to runs,
+//! and the cell of the round runs again later, for what its round left undealt with.
 
 use super::*;
 
@@ -89,7 +89,7 @@ fn only_a_round_given_the_telling_after_it_began_is_hurried() {
     // A later round of the same run was not given it.
     w.returns("implement");
     let at = w.tick();
-    w.records.rounds.push(Round { run, at });
+    w.records.push_rounds(Round { run, at });
     assert!(!decide::told(&w.flow, &w.records, run).expect("the run started").hurried);
 }
 
@@ -145,6 +145,7 @@ fn a_round_under_way_is_not_hurried_for_an_earlier_cell_that_could_not_run() {
 fn a_round_of_an_act_of_the_engine_cannot_be_told_and_is_stopped_for_the_owner_turning_to_an_earlier_cell() {
     let mut act = cell("check", &["plan"], &["checked"]);
     act.slot = false;
+    act.agent = false;
     let mut w = World::with_gate(vec![cell("research", &["brief", "spoken to research"], &["plan"]), act]);
     w.turning("spoken to research");
     w.person_writes("brief");
@@ -169,7 +170,7 @@ fn a_round_of_an_act_of_the_engine_cannot_be_told_and_is_stopped_for_the_owner_t
 }
 
 #[test]
-fn a_round_of_the_last_cell_cannot_be_told_to_hand_in_for_its_finish_ends_the_work_and_is_stopped() {
+fn a_round_of_a_cell_that_ends_the_work_cannot_be_told_to_hand_in_for_its_finish_would_end_it_and_is_stopped() {
     let mut w = World::new(vec![
         cell("research", &["brief", "spoken to research"], &["plan"]),
         cell("implement", &["plan"], &["code"]),
@@ -186,6 +187,52 @@ fn a_round_of_the_last_cell_cannot_be_told_to_hand_in_for_its_finish_ends_the_wo
         block: "spoken to research".into(),
     };
     assert_eq!(w.decide(), abandon("implement", run, stopped));
+}
+
+// The last cell of a work that no cell ends, as the keeping of a project's items is, has no finish that ends anything:
+// its round is an agent's like any other, and is told to hand in what it has when the owner turns to a cell before it,
+// once for a version, not stopped. The cell turned to runs once the round has ended, and the last cell runs again for
+// what it left. A cell that takes no slot is told as well: telling is for an agent's round, whatever its slot. Fails
+// where the round is stopped, its work lost, as the last cell's round was while every work ended at its last cell.
+#[test]
+fn a_round_of_the_last_cell_of_a_work_that_does_not_end_is_told_to_hand_in_when_the_owner_turns_to_a_cell_before_it() {
+    let mut keep = cell("keep", &["happened"], &["notes"]);
+    keep.slot = false;
+    let mut w = World::unending(vec![cell("learn", &["session", "spoken to learn"], &["notes"]), keep]);
+    w.written_outside("session", "session");
+    w.written_outside("happened", "happened");
+    w.turning("spoken to learn");
+    w.outside_writes("session");
+    w.run("learn", &[("notes", Matters)]);
+    w.outside_writes("happened");
+    let run = w.start("keep");
+    let words = w.outside_writes("spoken to learn");
+    assert_eq!(
+        w.decide(),
+        Decision::Hurry {
+            cell: "keep".into(),
+            run,
+            turned_to: "learn".into(),
+            block: "spoken to learn".into(),
+            version: words,
+        }
+    );
+    assert_eq!(w.hurry().as_str(), "learn");
+    assert_eq!(w.decide(), busy("keep", run));
+    // It hands in what it has, dealing with nothing; nothing is abandoned and the work goes on.
+    w.given_the_hurry("keep", "spoken to learn", words);
+    w.finish_dealing("keep", &[], &[]);
+    assert!(w.records.abandoned.is_empty());
+    let Decision::Run { cell, .. } = w.decide() else {
+        panic!("nothing runs: {:?}", w.decide())
+    };
+    assert_eq!(cell.as_str(), "learn");
+    w.run("learn", &[("notes", Matters)]);
+    let Decision::Run { cell, because, .. } = w.decide() else {
+        panic!("nothing runs: {:?}", w.decide())
+    };
+    assert_eq!(cell.as_str(), "keep");
+    assert!(because.contains(&changed("happened", None, false)), "{because:?}");
 }
 
 #[test]
@@ -291,7 +338,11 @@ fn the_owners_words_told_to_a_run_that_was_abandoned_enter_the_waiting_cell_agai
     let answering = w.start("research");
     // The run entered for the words is abandoned with its round under way, and nothing it returned is taken.
     let at = w.tick();
-    w.records.abandoned.push(decide::Abandoned { run: answering, at });
+    w.records.push_abandoned(decide::Abandoned {
+        run: answering,
+        at,
+        guarded: false,
+    });
     w.stopped(answering);
     let Decision::Run { because, .. } = w.decide() else {
         panic!("nothing runs: {:?}", w.decide())

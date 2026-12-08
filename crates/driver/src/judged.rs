@@ -2,8 +2,9 @@
 //! `judged-by-own-history`): what an agent's round cost and how long it took, how long a round of an act of the
 //! engine's own took, such as the check before the merge, which waits for the project's CI, and how long a call of a
 //! tool took and how large its result was, such as the one that runs the project's fast tests. None of it stops
-//! anything, and none of it is stored: what each work adds is worked out from its records each time the work grows,
-//! and the driver keeps it with the work ([`Part`]); the judgments are worked out from what the works keep whenever
+//! anything, and none of it is stored: what each work adds is worked out from its records when the judgments are first
+//! read after the work grew, and the driver keeps it with the work until it grows again ([`Part`]), so that no step of
+//! the work reads every round and call of it; the judgments are worked out from what the works keep whenever
 //! they are read (principle `state-from-records`), for the owner's page and the command line to say what went past its
 //! line. What stops a round is the run guard's alone ([`crate::history`]).
 //!
@@ -65,7 +66,7 @@ impl Part {
     /// What the work of this number adds: each cell's id, and whether an act of the engine's own carries it out, as the
     /// flow installed of its flow's name says, read through `reading` for a work on an earlier version, and none for a
     /// work on no version kept, whose cells no flow tells; its rounds that are history being `samples`, as the run
-    /// guard takes them ([`crate::history::samples`]).
+    /// guard takes them ([`crate::history::Tally::samples`]).
     pub fn of(
         number: WorkNumber,
         compiled: Option<&Compiled>,
@@ -337,10 +338,23 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
         .collect()
 }
 
+thread_local! {
+    /// How many calls this thread asked of whether they were withdrawn by reading the records whole ([`withdrawn`]):
+    /// what a test of a reading that must not read every call and result for each call counts.
+    static WITHDRAWN_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many calls this thread asked of whether they were withdrawn so far ([`WITHDRAWN_READ`]).
+#[doc(hidden)]
+pub fn withdrawn_read() -> u64 {
+    WITHDRAWN_READ.with(std::cell::Cell::get)
+}
+
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
 /// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
 /// Whatever it then had came of the withdrawal.
 pub fn withdrawn(work: &Work, call: HaltId) -> bool {
+    WITHDRAWN_READ.with(|read| read.set(read.get() + 1));
     let r = &work.records;
     let Some(called) = r.halted.iter().find(|called| called.halt == call) else {
         return false;
@@ -410,7 +424,7 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
             continue;
         };
         let handed = matches!(
-            work.back.get(&(run, number_in_run)),
+            work.back.get(&(run, number_in_run)).map(|back| &**back),
             Some(Back::HandedIn(_) | Back::Returned { .. })
         );
         if let (true, Some(took), Some(at)) = (handed, ms(began, ended), work.time_of(ended)) {

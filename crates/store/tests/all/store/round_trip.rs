@@ -32,7 +32,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         given.iter().any(|g| matches!(g, Given::SentBack(_))),
         "nothing sent back"
     );
-    let back: Vec<&Back> = w.back.values().collect();
+    let back: Vec<&Back> = w.back.values().map(|b| &**b).collect();
     assert!(
         back.iter()
             .any(|b| matches!(b, Back::Returned { asks, .. } if !asks.is_empty())),
@@ -115,7 +115,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no call on the owner"
     );
     assert_eq!(r.done.len(), w.results.len());
-    assert!(w.results.values().any(|v| v == "withdrawn"), "no call withdrawn");
+    assert!(w.results.values().any(|v| &**v == "withdrawn"), "no call withdrawn");
 
     let every = [
         (Outsider::Person, false),
@@ -267,8 +267,8 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
     let mut work = Work::default();
     for said_to in [Some("judge"), None] {
         let at = work.tick();
-        (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".to_string());
-        work.records.written.push(Written {
+        (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".into());
+        work.records.push_written(Written {
             block: "discussion".into(),
             by: Outsider::Outside,
             matters: true,
@@ -297,8 +297,10 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
 #[test]
 fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     let mut new = of_the_new_form();
-    let last = new.records.finished.last_mut().expect("a finished run");
-    last.waits_for = Some("main".into());
+    new.records.change_in_place(|r| {
+        let last = r.finished.last_mut().expect("a finished run");
+        last.waits_for = Some("main".into());
+    });
     let db = Db::new();
     let mut store = db.open();
     first_work(&mut store);
@@ -318,15 +320,50 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     assert_eq!(loaded, new);
 }
 
+// A work loaded from the store has its records built whole from its rows, with no index kept, whatever index the work
+// saved had: its first reading reads as records built whole from the same lists, building the whole index once and
+// reading every entry. Fails where the load leaves the loaded records an index kept, of these records or of others,
+// which their first reading would take again.
+#[test]
+fn a_work_loaded_is_read_first_as_records_with_no_index_kept() {
+    let new = of_the_new_form();
+    // The work saved is read, so that it has an index kept.
+    new.records.open_runs();
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            Dependents::default(),
+        )
+        .expect("the item is added");
+    store.save(work, &new).expect("the work is saved");
+    let loaded = db.open().load(work).expect("it loads");
+    let read_first = |records: &decide::Records| {
+        let (built, read) = (decide::indexes_built(), decide::entries_read());
+        let open = records.open_runs();
+        (open, decide::indexes_built() - built, decide::entries_read() - read)
+    };
+    let built_whole = read_first(&decide::Records::from((*new.records).clone()));
+    assert_eq!(built_whole.1, 1, "records built whole build their index once");
+    assert_eq!(read_first(&loaded.records), built_whole);
+}
+
 // The reasons a return gave for the files of the project's expected values, each with the change it was given for, are
 // kept with the return and load back as they were. Fails where the store drops them: a later return would then be sent
 // back for a reason already given.
 #[test]
 fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back() {
     let mut new = of_the_new_form();
+    // What came back of the round is taken out and put in again otherwise: a key is inserted once.
+    new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
-        Back::Returned {
+        std::sync::Arc::new(Back::Returned {
             dealt_with: vec![],
             handed: vec![],
             asks: vec![],
@@ -344,7 +381,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
                     told: "{\"lines\":\"1\"}".to_string(),
                 },
             )]),
-        },
+        }),
     );
     let db = Db::new();
     let mut store = db.open();
@@ -381,9 +418,11 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
         reasons: BTreeMap::new(),
     };
     let mut new = of_the_new_form();
+    // What came back of the round is taken out and put in again otherwise: a key is inserted once.
+    new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
-        Back::Returned {
+        std::sync::Arc::new(Back::Returned {
             dealt_with: vec![],
             handed: vec![],
             asks: vec![],
@@ -398,7 +437,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             seen: vec![],
             protected: BTreeMap::new(),
             expected: BTreeMap::new(),
-        },
+        }),
     );
     let db = Db::new();
     let mut store = db.open();
@@ -690,7 +729,7 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
     d.answer();
     assert!(
         d.work.back.values().any(|b| matches!(
-            b,
+            &**b,
             Back::Failed { failure: Failure::Held, hindrance: Some(h), .. } if *h == kept
         )),
         "the round kept from running keeps what kept it"
@@ -1027,7 +1066,7 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
         });
     }
     let at = d.work.tick();
-    d.work.records.follows.push(decide::Follow {
+    d.work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Said,
@@ -1035,7 +1074,7 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
     });
     d.check_saved();
     let at = d.work.tick();
-    d.work.records.clears.push(decide::Cleared {
+    d.work.records.push_clears(decide::Cleared {
         at,
         upto: Seq(at.0 - 1),
         reach: decide::Reach::Everything,

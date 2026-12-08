@@ -11,20 +11,21 @@ The engine has no kinds of item: an item is added on a flow, and one that only d
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
 
 ### decision an-item-needs-a-parent
-An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused on any flow; a new root is only added with `--root`, on a flow with no agent's cell.
+An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused unless the item's flow says `root = true`; only such an item is added with `--root`.
+- replaced: Adding a new root with `--root` on any flow with no agent's cell, as `deliver`, was on main; the owner changed it, because each project's architect is the work of the project's root item, and the deliver items that were its roots stand under that root.
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
 
 ### decision a-cancel-meeting-a-merge-under-way-is-refused
-A cancel is refused while a round of the work's last cell is under way or a merge request the engine sent has no answer; once all are answered as not landed it is judged as any other.
+A cancel is refused while a round of a cell that ends the work is under way or a merge request the engine sent has no answer; once all are answered as not landed it is judged as any other.
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
 - rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
 
 ### decision a-merge-outside-the-engine-is-taken-only-for-a-merged-pull-request-and-while-no-round-of-the-work-is-under-way
-A work is ended as merged outside the engine only where the host says its pull request merged into main, and while no round of its last cell is under way and it has not ended.
+A work is ended as merged outside the engine only where the host says its pull request merged into main, and while no round of a cell that ends it is under way and it has not ended.
 - replaced: Refusing it whenever the last cell had a run not abandoned was on main; the owner changed it, because that is wider than a merge under way: a work whose merge failed and waits for the owner could not be ended as merged outside the engine.
 - rejected: an agent proposed holding the request and asking GitHub again by itself for a few minutes; the owner rejected it, because the retries cannot be seen on the chart, the command may be cut by the command line's time limit, and it is a second way beside the engine's recorded waits.
 
 ### decision an-items-pinned-account-and-hold-before-its-merge-are-set-by-the-command-line-alone
-An item's pinned account and its hold before its merge are set by the command line, which the architect runs; the page shows them, and the owner lets a held work merge by answering its question.
+An item's pinned account and its hold before its merge are set by the command line, which the overseer runs; the page shows them, and the owner lets a held work merge by answering its question.
 - rejected: an agent proposed a control on the item's card to set and clear the account and the hold; the owner rejected it, because it costs a new control and a list of accounts on the card for something used only now and then.

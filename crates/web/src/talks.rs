@@ -5,7 +5,11 @@
 //!   stands, the items whose owner's words the architect has not answered first, the one that waited longest first,
 //!   then the others, the newest talk first; with `?project=`, those of that project ([`TalksPage`]). An item that is
 //!   not followed is left out of it, though it has a talk.
-//! - `GET /api/v1/items/{item}/talk`: one item's talk, whole ([`TalkPage`]); 404 where there is no such item.
+//! - `GET /api/v1/items/{item}/talk[?before=N][&count=K]`: a page of one item's talk ([`TalkPage`]): its latest
+//!   messages numbered below `before` (the latest where none is given), at most `count` of them ([`PAGE`] where none is
+//!   given, and refused past [`MOST`]), with how many the talk holds and how far each side's messages are answered; 404
+//!   where there is no such item. The talk of a project's root grows for as long as the project runs, so it is read a
+//!   page at a time and never whole.
 //! - `POST /api/v1/items/{item}/talk`: the owner or the architect says something in the item's talk, as having read it
 //!   up to a message ([`NewTalkMessage`]): answers with the message's number ([`TalkAdded`]); 404 where there is no
 //!   such item, and 422 where the message says nothing or says it read more than the talk holds.
@@ -21,7 +25,7 @@
 //! each time it is asked for ([`store::Talks`]), through connections of its own, beside the engine's loop, as the
 //! observations are read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -71,6 +75,20 @@ impl Talks {
         }
     }
 
+    /// What each of these messages says, by its item and its number in the item's talk, read off the loop's thread in
+    /// one read; a message the talk does not hold is left out. Why not where they cannot be read, the engine keeping no
+    /// talks among them, which holds no message: asked of none, it reads none.
+    pub async fn messages(&self, asked: Vec<(ItemNumber, u64)>) -> Result<BTreeMap<(ItemNumber, u64), String>, String> {
+        if asked.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let kept = self.file()?.clone();
+        match tokio::task::spawn_blocking(move || kept.messages(&asked)).await {
+            Ok(read) => read.map_err(|fault| service::store_fault_words(&fault)),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// The talks' file, where the engine has one.
     fn file(&self) -> Result<&store::Talks, String> {
         self.kept
@@ -95,11 +113,12 @@ impl Side {
         }
     }
 
-    /// The side of the talk a person who makes a request is on: the owner's own, or, for a session, the architect's.
+    /// The side of the talk a person who says something is on: the owner's own, or, for a session and for the architect
+    /// of a project, the architect's.
     fn of_actor(actor: &Actor) -> Side {
         match actor {
             Actor::Owner => Side::Owner,
-            Actor::Session(_) => Side::Architect,
+            Actor::Session(_) | Actor::Architect { .. } => Side::Architect,
         }
     }
 
@@ -175,15 +194,42 @@ impl TalkRow {
     }
 }
 
-/// An item's talk, whole.
+/// How many messages of a talk a page holds where none is asked for: four exchanges of the owner's and the architect's.
+pub const PAGE: u64 = 8;
+
+/// The most messages of a talk one page holds, so that no read of a talk grows with it.
+pub const MOST: u64 = 100;
+
+/// A page of an item's talk.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TalkPage {
     pub item: u64,
     pub title: String,
     pub project: Option<String>,
-    /// In the order they were said.
+    /// The number of the talk's latest message, which is how many it holds, the messages being numbered from one with
+    /// no gap; none, 0.
+    pub latest: u64,
+    /// How far each side's messages are answered, by number: what a page read earlier is marked by.
+    pub answered: Answered,
+    /// The messages of the page, in the order they were said.
     pub messages: Vec<TalkMessage>,
+}
+
+/// How far each side's messages in a talk are answered: those numbered this or lower, as the other side had read the
+/// talk at the furthest; none, 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub owner: u64,
+    pub architect: u64,
+}
+
+/// The page of a talk asked for: the messages numbered below `before`, at most `count` of them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Paged {
+    pub before: Option<u64>,
+    pub count: Option<u64>,
 }
 
 /// A message of a talk, with whether the other side has answered it.
@@ -330,23 +376,50 @@ fn named(path: Result<Path<String>, PathRejection>) -> Result<ItemNumber, Box<Re
     })
 }
 
-async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>) -> Response {
+async fn one(
+    State(inner): State<Inner>,
+    path: Result<Path<String>, PathRejection>,
+    asked: Result<Query<Paged>, QueryRejection>,
+) -> Response {
     let item = match named(path) {
         Ok(item) => item,
         Err(response) => return *response,
     };
-    let whole = on_file(&inner, move |talks| {
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The request cannot be read: {}.", rejection.body_text()),
+            );
+        }
+    };
+    // default: a page with no count asked for holds the page's number of messages.
+    let count = asked.count.unwrap_or(PAGE);
+    if count > MOST {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!("A page of a talk holds at most {MOST} messages, and {count} were asked for."),
+        );
+    }
+    let before = asked.before;
+    let page = on_file(&inner, move |talks| {
         talks
             .file()?
-            .whole(item)
+            .part(item, before, count)
             .map_err(|fault| service::store_fault_words(&fault))
     })
     .await;
-    match whole {
+    match page {
         Ok(Some(talk)) => Json(TalkPage {
             item: item.0,
             title: talk.title,
             project: talk.project,
+            latest: talk.latest,
+            answered: Answered {
+                owner: talk.answered.owner,
+                architect: talk.answered.architect,
+            },
             messages: (talk.messages.iter())
                 .map(|m| TalkMessage {
                     n: m.n,

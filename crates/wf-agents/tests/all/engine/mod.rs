@@ -58,10 +58,12 @@ pub fn trial() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
 }
 
-/// The deliver flow, which the engine runs beside the trial flow, so that an item has a home to stand under: an item that
-/// only delivers, a root of the tree, added with `--root`.
-pub fn deliver() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver")
+/// The flow the homes of the items run on, which the engine runs beside the trial flow, so that an item has a home to
+/// stand under: an item that only delivers, a root of the tree, added with `--root`, as only an item of a flow that
+/// says its items stand at a root (`root = true`) may be. It stands beside the trial flow (the service crate's
+/// `tests/trial/home`): the repository's flow whose items stand at a root, the architect's, runs agents and never ends.
+pub fn home_flow() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/home")
 }
 
 /// Why the home of an item is paused, as the home says it.
@@ -72,7 +74,7 @@ const HOME_WHY: &str = "The home of an item a test adds.";
 pub fn home_waits(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: waits at V1 for the items it \
+        "#{home} (project script) \"Home\" at level 1, W{home} on home, after #{item}: waits at V1 for the items it \
          depends on to merge: #{item}"
     )
 }
@@ -82,7 +84,7 @@ pub fn home_waits(item: u64) -> String {
 pub fn home_left(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1: \
+        "#{home} (project script) \"Home\" at level 1, W{home} on home, after #{item}: not started, paused at V1: \
          {HOME_WHY}"
     )
 }
@@ -148,8 +150,8 @@ pub fn run(data: &Path, script: &Path) -> Command {
     run_on(data, &trial(), script, 0)
 }
 
-/// `wf-agents run` on this flow, the deliver flow and this port, with no word of whether the data directory's store is
-/// made.
+/// `wf-agents run` on this flow, the flow of the homes and this port, with no word of whether the data directory's
+/// store is made.
 pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     command
@@ -159,7 +161,7 @@ pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Comma
         .arg("--flow")
         .arg(flow)
         .arg("--flow")
-        .arg(deliver())
+        .arg(home_flow())
         .arg("--script")
         .arg(script);
     command.args(["--port", &port.to_string()]);
@@ -299,7 +301,7 @@ impl Engine {
             "--title",
             "Home",
             "--flow",
-            "deliver",
+            "home",
             "--project",
             "script",
             "--root",

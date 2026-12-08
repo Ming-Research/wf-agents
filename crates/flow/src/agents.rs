@@ -9,7 +9,7 @@
 //! commands and how its host checks and merges) is not beside the flows but in the project's own declaration
 //! ([`Declaration`]), at the root of its repository.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -56,13 +56,74 @@ pub const PROGRAM_SLOT: &str = "{agents.commands}";
 /// The file, in `agents/`, of what every agent may do, in words that name no program.
 pub const ALLOWED_FILE: &str = "allowed.toml";
 
-/// The file, in `agents/`, of what the place `{your_line}` in the engine's words says: what the line may do in the
-/// worktree.
+/// The file, in `agents/`, of what the place `{your_line}` in the engine's words says: what the current directory is
+/// and what the line may do in it.
 pub const YOUR_LINE_FILE: &str = "your_line.toml";
 
 /// The texts the engine fills of a tool, by the tool: its file holds each of these and no other, since the engine says
 /// each of them in some answer and a misspelt name would leave an answer empty. A tool not named here has none.
 pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
+    (
+        "act",
+        &[
+            "unreadable",
+            "second",
+            "made",
+            "label",
+            "crowded",
+            "refused",
+            "at",
+            "whole",
+            "new_labelled",
+            "new_unlabelled",
+            "no_act",
+            "two_acts",
+            "not_taken",
+            "missing",
+            "not_a_value",
+            "no_item",
+            "bad_label",
+            "label_twice",
+            "level",
+            "title",
+            "continues",
+            "not_a_root",
+            "other_project",
+            "on_root",
+            "root_flow",
+            "main_of_other",
+            "held_by_engine",
+            "drawn_under",
+            "not_merged",
+            "not_split",
+            "no_such_add",
+            "add_refused",
+            "too_many",
+            "detour",
+            "not_main",
+            "main_instead",
+            "main_none",
+            "orphaned",
+            "no_observation",
+            "take_or_delete",
+            "own_project",
+            "no_architect",
+            "long_tell",
+            "pull_of_work",
+            "other_observation",
+            "taken_in",
+            "cancelled",
+            "pull_twice",
+            "observation_twice",
+            "comment",
+            "pull_closed",
+            "pull_merged",
+            "pull_none",
+            "no_pulls",
+            "pull_failed",
+            "pull_unknown",
+        ],
+    ),
     (
         "query",
         &[
@@ -92,6 +153,277 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "read",
             "missed",
             "unknown_cache",
+        ],
+    ),
+    (
+        "look",
+        &[
+            "unreadable",
+            "worked_out",
+            "view",
+            "past_count",
+            "past_total",
+            "refused",
+            "no_view",
+            "two_views",
+            "not_taken",
+            "from_without_part",
+            "before_not_course",
+            "no_part",
+            "not_a_value",
+            "no_block",
+            "no_item",
+            "cut",
+            "past_end",
+            "moment",
+            "unknown",
+            "none",
+            "named",
+            "other",
+            "no_project",
+            "owner",
+            "session",
+            "architect",
+            "engine",
+            "head",
+            "not_own",
+            "now",
+            "now_fault",
+            "now_broken",
+            "now_merged",
+            "now_merged_outside",
+            "now_cancelled",
+            "why",
+            "now_round",
+            "now_paused",
+            "now_not_begun",
+            "paused_waits",
+            "paused_over",
+            "now_waits",
+            "also",
+            "now_next",
+            "now_stalled",
+            "waited_call",
+            "call_held",
+            "call_machine",
+            "call_at",
+            "obstacle_limit",
+            "obstacle_fault",
+            "obstacle_no_runner",
+            "obstacle_network",
+            "waited_question",
+            "waited_at_limit",
+            "waited_wait",
+            "waited_precondition",
+            "waited_limit",
+            "waited_calls",
+            "waited_slot",
+            "waited_agents",
+            "waited_stopping",
+            "waited_outside",
+            "waited_turn",
+            "waited_items",
+            "waited_new",
+            "maker_source",
+            "maker_cell",
+            "or",
+            "waits_on_owner",
+            "wait_line",
+            "card",
+            "datum",
+            "card_empty",
+            "person",
+            "run_by",
+            "blocks",
+            "block_line",
+            "depends_on",
+            "depended_on_by",
+            "dependency",
+            "main_on",
+            "main_by",
+            "questions",
+            "question",
+            "question_waits",
+            "option",
+            "recommends",
+            "remark",
+            "talk",
+            "architect_side",
+            "message",
+            "earlier",
+            "course",
+            "entry",
+            "course_added",
+            "course_paused",
+            "course_resumed",
+            "course_wrote",
+            "course_cancelled",
+            "course_merged",
+            "course_merged_outside",
+            "course_reopened",
+            "course_let_go",
+            "course_title",
+            "course_level",
+            "course_depends_on",
+            "course_no_longer",
+            "course_main",
+            "course_tagged",
+            "course_untagged",
+            "course_continues",
+            "course_account",
+            "course_no_account",
+            "course_holds",
+            "course_holds_not",
+            "branch",
+            "pull",
+            "pull_request",
+            "no_pull",
+            "files",
+            "runs",
+            "run",
+            "run_open",
+            "run_finished",
+            "run_abandoned",
+            "run_abandoned_why",
+            "run_failed",
+            "run_past",
+            "cost",
+            "unpriced",
+            "tree_all",
+            "tree_under",
+            "tree_empty",
+            "tree_line",
+            "tree_still",
+            "tree_ended",
+            "tree_progress",
+            "tree_past",
+            "tree_pointer",
+            "tree_top",
+            "folded",
+            "tree_left",
+            "text_head",
+            "no_text",
+            "no_versions",
+            "not_with",
+            "no_words",
+            "no_project_named",
+            "left",
+            "recent_head",
+            "recent_none",
+            "recent_line",
+            "recent_added",
+            "recent_root",
+            "recent_changed",
+            "recent_outside",
+            "recent_ended",
+            "recent_cut",
+            "recent_lost",
+            "startable_head",
+            "startable_none",
+            "startable_line",
+            "startable_waiting",
+            "red",
+            "slots",
+            "slots_unknown",
+            "going",
+            "going_line",
+            "going_files",
+            "search_head",
+            "search_none",
+            "search_own",
+            "search_own_all",
+            "search_other",
+            "search_other_all",
+            "search_line",
+            "field_title",
+            "field_block",
+            "field_reason",
+            "field_talk",
+            "field_text",
+            "again",
+            "search_left",
+            "observation",
+            "observation_named",
+            "observations_head",
+            "observations_none",
+            "tagged",
+            "observation_line",
+            "reported_run",
+            "reported_project",
+            "text_line",
+            "more_lines",
+            "observations_cut",
+            "observation_head",
+            "taken_in",
+            "not_taken_in",
+            "no_observation",
+            "observations_unread",
+            "owner_head",
+            "owner_none",
+            "owner_line",
+            "owner_question",
+            "installation",
+            "installation_line",
+            "left_bound",
+            "left_alone",
+            "no_own_project",
+            "host_unread",
+            "pulls_head",
+            "pulls_unknown",
+            "pulls_without",
+            "pull_line",
+            "pull_draft",
+            "pull_by",
+            "pull_no_item",
+            "pull_item_ended",
+            "branches_head",
+            "branches_head_unknown_pulls",
+            "branches_unknown",
+            "branches_without",
+            "branch_line",
+            "main_head",
+            "main_commit",
+            "main_heads",
+            "main_no_head",
+            "main_unread",
+            "main_red",
+            "main_green",
+            "main_not_known",
+            "main_not_known_no_head",
+            "failing",
+            "failing_test",
+            "failing_check",
+            "failing_line",
+            "came",
+            "came_range",
+            "came_same",
+            "came_no_pass",
+            "came_unknown",
+            "line_not_read",
+            "line_without",
+            "line_unread",
+            "line_lacks",
+            "merge_line",
+            "merge_pulls",
+            "waiting",
+            "waiting_work",
+            "nightly",
+            "nightly_none",
+            "nightly_run",
+            "nightly_passed",
+            "nightly_failed",
+            "nightly_failed_read",
+            "nightly_found_unknown",
+            "nightly_jobs",
+            "nightly_jobs_unknown",
+            "nightly_tests",
+            "nightly_tests_unknown",
+            "nightly_more",
+            "nightly_unbuilt",
+            "nightly_unbuilt_unit",
+            "nightly_not_known",
+            "nightly_once",
+            "nightly_unread",
         ],
     ),
 ];
@@ -130,6 +462,15 @@ pub struct Waits {
     pub observed: ObservedWords,
     pub owner: OwnerWords,
     pub stalled: StalledWords,
+    pub abandoned: AbandonedWords,
+}
+
+/// Why the walk abandoned a run, which the page says beside the run's end.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct AbandonedWords {
+    /// The run guard stopped its round twice, with no round coming back between, in a work whose flow never ends
+    /// ([`decide::Abandoning::Guarded`]).
+    pub guarded: String,
 }
 
 /// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
@@ -298,6 +639,16 @@ pub struct ObservedWords {
     pub load_runners: String,
     /// What it says where it has listed none, which is not that none is busy.
     pub load_runners_unlisted: String,
+    /// The title of the one the engine adds where a line goes round: a session of a line whose file says
+    /// `anew_at_limit`, begun anew because the session before it reached the line's limit, reached the limit too after
+    /// at most one turn of work after its load; with `{line}`.
+    pub looped_title: String,
+    /// Its text, with `{work}`, `{line}`, `{session}` the looped session's number, `{turns}` its turns of work after its
+    /// load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the
+    /// bytes of the system prompt it began with.
+    pub looped_text: String,
+    /// What `{loaded}` or `{system}` says where it is not known.
+    pub looped_unknown: String,
     /// What it says where it listed them and could not read every list: `{busy}` of the `{online}` online ones of those
     /// read were busy, `{ago}` before, each at least that many, and `{why}` the lists not read as `load_layer_repository`
     /// and `load_layer_organisation` say them.
@@ -681,6 +1032,14 @@ impl Agents {
         // default: a root with no UTF-8 file name gives an empty prefix, which only labels a file in a message.
         let root = self.root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         format!("{root}/{path}")
+    }
+
+    /// The names of the tools whose files say their results are not kept ([`Tool::kept`]).
+    pub fn results_not_kept(&self) -> BTreeSet<String> {
+        (self.tools.iter())
+            .filter(|(_, tool)| !tool.kept)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 }
 
@@ -1696,6 +2055,10 @@ fn results() -> String {
     "test-results".to_string()
 }
 
+fn kept() -> bool {
+    true
+}
+
 /// `agents/installation.toml`: the installation's settings the words sent to the agents may name, whose values the
 /// engine fills in from the installation, read once for every project; and what a tool's result says where a work's item
 /// belongs to no project the installation names.
@@ -1795,6 +2158,9 @@ pub struct LinePart {
 pub enum OfTheLine {
     /// The sets of rules the line takes, in the order it names them.
     Rules,
+    /// The files of the project's design tree that hold the entries of each kind the line takes whole, in the order it
+    /// names the kinds (`entry_kinds` of its file).
+    EntryKinds,
 }
 
 /// A text of the engine's, by its file in `agents/`.
@@ -1827,10 +2193,15 @@ impl OfTheReturn {
     }
 }
 
-/// [`YOUR_LINE_FILE`]: what the place `{your_line}` in the engine's words says the line may do in the worktree, as its
-/// file says whether it only reads or changes only the project's tests.
+/// [`YOUR_LINE_FILE`]: what the place `{your_line}` in the engine's words says the current directory is and what the
+/// line may do in it, as its file says whether it follows main, only reads or changes only the project's tests. Each
+/// part after the first begins with a space.
 #[derive(Clone, Debug, Deserialize)]
 pub struct YourLine {
+    /// First, of a line whose work has a branch of its own: the directory is the worktree of that branch.
+    pub branch: String,
+    /// First, of a line that follows main, whose work has no branch: the directory holds main's latest commit.
+    pub follows_main: String,
     /// Of a line that only reads.
     pub reads_only: String,
     /// Of a line that writes.
@@ -1845,7 +2216,8 @@ pub struct YourLine {
     /// After `protected`, for each of those paths whose declaration has a work say more of a change there
     /// ([`Protected::say`]), in the order of the paths: `{path}` the path, between backticks, and `{say}` what to say.
     pub say: String,
-    /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
+    /// Of a line that only reads and does not follow main, where the project protects paths, after `reads_only`:
+    /// `{paths}` as in `protected`. A line that follows main judges no change, so it is not told the paths.
     pub protected_read: String,
     /// Of a line that writes, where the project declares expected values, last: `{paths}` those paths, as in
     /// `protected`.
@@ -1925,7 +2297,7 @@ pub struct AskProtected {
 }
 
 /// An option of a question the engine asks: what the work does by it, and what follows from it.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AskOption {
     pub does: String,
     pub follows: String,
@@ -2092,6 +2464,10 @@ pub struct SentBackFaults {
     pub asks_and_works: String,
     pub not_watched: String,
     pub not_a_tool: String,
+    /// `{name}` a tool the return asks `{count}` times, more than the `{most}` its file lets one return ask it.
+    pub too_many_requests: String,
+    /// `{block}` a text written in `{lines}` lines, `{over}` more than the `{most}` its file lets a version hold.
+    pub too_many_lines: String,
     pub unchanged_not_written: String,
     pub question_taken: String,
     pub no_such_question: String,
@@ -2178,10 +2554,28 @@ pub struct Tool {
     #[serde(default)]
     pub texts: BTreeMap<String, String>,
     /// How many bytes of a result of the tool `query` a message gives; a result longer is given cut and kept whole in
-    /// the records and in a file. Only `query` has its results cut. With none, a result is given whole.
+    /// a file, and in the records where the tool's results are kept. Only `query` has its results cut. With none, a
+    /// result is given whole.
     pub given_bytes: Option<usize>,
+    /// Whether the engine keeps the text of each result of the tool in the work's records (`kept`): a tool that brings
+    /// in what the store does not hold, as a run of the tests, keeps it; one whose result the engine works out from its
+    /// own records, as a query of them, says `kept = false`, and the records keep only that the call was answered and
+    /// when, the round given the result holding it in its message; but a call of it whose result brought in what the
+    /// store does not hold, as a view of the project's host, is kept all the same, as the engine says of that call. A
+    /// file that says nothing keeps it.
+    #[serde(default = "kept")]
+    pub kept: bool,
     /// The shape of a request of it.
     pub request: toml::Value,
+    /// The most requests of it one return holds (at least one): the form of a return holds the tool's list to as many,
+    /// and the engine sends back a return that asks it more often, so that what a round is given of the results of
+    /// one return stays bounded (principle what-grows-is-read-in-bounded-parts). One of `act` and of `look` by design;
+    /// each other tool's set above the most any return asked of it (data: `research/requests-per-return-measured.md`).
+    pub requests: usize,
+    /// Of the tool `act`, the most bytes of the words of one `tell`: a batch with a longer one is refused, since what
+    /// one architect says to another is given to the other's rounds, as many entries at once as its bound lets. Every
+    /// other tool says none.
+    pub tell_bytes: Option<usize>,
     /// What fills each place of its words that the engine fills by how the installation runs the tool, by the place's
     /// name: the words for each way, by the way's name, which the engine chooses.
     #[serde(default)]
@@ -2210,6 +2604,8 @@ pub struct Tool {
     pub run: Option<RunWords>,
     /// How the fast workflow is run for it, the same for every project.
     pub fast: Option<FastRun>,
+    /// How much a request of it gives, where it gives views of the engine's state: the tool `look`.
+    pub bounds: Option<ViewBounds>,
 }
 
 impl Tool {
@@ -2222,6 +2618,57 @@ impl Tool {
             None => std::borrow::Cow::Borrowed(result),
         }
     }
+}
+
+/// `[bounds]` of `agents/tools/look.toml`: how much one request of the views gives. Sizes are in bytes, as every tool's
+/// bounds are; the rest count what they name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ViewBounds {
+    /// The most views one request holds; those past it are not run, and are named.
+    pub views: usize,
+    /// The most bytes the views of one request come to; a view past it is not run, and is named.
+    pub total: usize,
+    /// The most bytes the view of one item gives.
+    pub item: usize,
+    /// The most bytes the tree of items gives, its deepest levels folded past it.
+    pub items: usize,
+    /// The most bytes a piece of one version of a block gives.
+    pub text: usize,
+    /// The most bytes the view of the project's open pull requests and branches on its host gives.
+    pub pulls: usize,
+    /// The most bytes the view of the project's main gives.
+    pub main: usize,
+    /// The most bytes of each datum of an item's card its view gives; the rest is asked from the byte it stopped at.
+    pub datum: usize,
+    /// How many of an item's latest talk messages its view gives.
+    pub talk: usize,
+    /// The most bytes of each talk message its item's view gives.
+    pub message: usize,
+    /// How many of the latest entries of an item's course its view gives.
+    pub course: usize,
+    /// How many of an item's latest runs its view gives.
+    pub runs: usize,
+    /// The most characters of a reason, or of any other text someone wrote, a line of the tree gives.
+    pub reason: usize,
+    /// The most bytes the view of what happened in a project gives; the rest is asked from a moment.
+    pub recent: usize,
+    /// How many days the view of what happened looks back where the request names none.
+    pub days: u64,
+    /// The most bytes the view of the items that could be let on now gives, with the slots and the works going on.
+    pub startable: usize,
+    /// The most bytes a search gives, with how many matches it found in all.
+    pub search: usize,
+    /// How many characters a match of a search gives on either side of the text it found.
+    pub around: usize,
+    /// The most bytes the view of the observations gives, a list of them or one whole.
+    pub observations: usize,
+    /// How many of the first lines of an observation's text its line in the list gives.
+    pub lines: usize,
+    /// The most bytes the view of what waits on the owner gives.
+    pub owner: usize,
+    /// The most characters of a reason, or of a line of an observation's text, a line of what happened, of the items
+    /// that could be let on now or of the observations gives.
+    pub line_chars: usize,
 }
 
 /// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
@@ -2745,7 +3192,8 @@ pub struct MessagePart {
     /// Of what is new to the cell: what a datum's line says of the one version that changed its meaning, `{changed}`
     /// its place; none is said where none did.
     pub changed_one: Option<String>,
-    /// And of several, `{changed}` their places, joined by `between`.
+    /// And of several, `{count}` how many, `{first}` the first and `{to}` the last, so that the line stays short however
+    /// many changed.
     pub changed_many: Option<String>,
     /// Of what is new to the cell: what a datum's line says the cell does, `{do}` its words.
     #[serde(rename = "do")]
@@ -2847,6 +3295,9 @@ pub struct Given {
     pub latest: GivenKind,
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
+    pub latest_entries: GivenKind,
+    pub new_entries: GivenKind,
+    pub open_and_newly_answered: GivenKind,
 }
 
 /// How the entries a block names are given: each file's entries under `file`, `{path}` the file's path, and an entry
@@ -2882,6 +3333,11 @@ pub struct GivenKind {
     /// Of a datum whose versions the engine compares itself, as the design tree, what is sent in place of `text` where
     /// the session holds none of its versions: its latest whole, saying so (design document `data-and-context`, 23).
     pub lacks_compared: Option<String>,
+    /// Of a kind that gives the entries new to the cell up to a bound, what is sent after what is given of the datum
+    /// where later entries new to the cell wait for a later run: `more_one` where one does, `more` where more do;
+    /// `{left}` how many.
+    pub more: Option<String>,
+    pub more_one: Option<String>,
 }
 
 /// `agents/message/results.toml`: what a round is told of the results of the calls it is given. In a text, `{name}` is
@@ -2899,13 +3355,18 @@ pub struct Results {
     pub unknown: String,
     /// What stands in place of a result where a call has none.
     pub none: String,
-    /// The most bytes of tool results a round is given whole, counted from the latest, which is always given whole.
-    pub bytes: usize,
-    /// What stands in place of the result of a tool that would pass `bytes`: `{size}` the bytes it is whole, `{file}` the
-    /// file that holds it whole.
-    pub left_out: String,
     /// What follows the results.
     pub after: String,
+    /// The most bytes of tool results a round is given whole, counted from the latest, which is always given whole, so
+    /// that a round, which after a new session is given every result of its run again, is given a bounded share
+    /// (principle what-grows-is-read-in-bounded-parts).
+    pub bytes: usize,
+    /// What stands in place of the result of a tool that would pass `bytes`, where its whole is written to a file:
+    /// `{size}` the bytes it is whole, `{file}` the file that holds it whole.
+    pub left_out: String,
+    /// What stands in place of such a result of a tool that keeps none, which is worked out again when asked again and
+    /// written to no file: `{most}` the bound.
+    pub not_given: String,
 }
 
 /// What the engine writes as it works: into the blocks its acts write, and in the commits it makes.
@@ -3003,6 +3464,8 @@ pub struct Acts {
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
+    pub adopt: Adopt,
+    pub place: Place,
     pub tree: Tree,
 }
 
@@ -3025,6 +3488,10 @@ pub struct Landable {
 /// `agents/acts/merge.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Merge {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
     pub text: String,
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
@@ -3041,6 +3508,10 @@ pub struct Merge {
 /// `agents/acts/deliver.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Deliver {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
     pub none: String,
     pub one: String,
     pub many: String,
@@ -3050,6 +3521,23 @@ pub struct Deliver {
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Conclude {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
+    pub text: String,
+}
+
+/// `agents/acts/adopt.toml`: what the act writes, the version it adopts and the owner's answer it follows.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Adopt {
+    pub text: String,
+}
+
+/// `agents/acts/place.toml`: what the act writes, where the directory of a work that follows main is and the commit of
+/// main it was made at.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Place {
     pub text: String,
 }
 
@@ -3243,6 +3731,33 @@ pub fn fill(text: &str, slots: &[(&str, &str)]) -> String {
         .collect()
 }
 
+/// What fills the place of this name in `filled`, a text that is `text` with its places filled ([`fill`]): each piece
+/// sent as written stands in `filled` where it stands in `text`, and a place runs to where the piece after it is first
+/// found, or to the end where none follows. None where `filled` is not so made of `text`, where `text` has no such
+/// place, or where a place stands right after another, as the two cannot be told apart.
+pub fn filled_place<'f>(text: &str, filled: &'f str, place: &str) -> Option<&'f str> {
+    let pieces = pieces(text);
+    let mut rest = filled;
+    let mut found = None;
+    for (at, piece) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Text(words) => rest = rest.strip_prefix(words)?,
+            Piece::Place(name) => {
+                let value = match pieces.get(at + 1) {
+                    None => rest,
+                    Some(Piece::Text(next)) => &rest[..rest.find(next)?],
+                    Some(Piece::Place(_)) => return None,
+                };
+                if *name == place {
+                    found = Some(value);
+                }
+                rest = &rest[value.len()..];
+            }
+        }
+    }
+    found.filter(|_| rest.is_empty())
+}
+
 /// The files beside the flows, in memory: each file of `agents/` whose name ends in `.toml` or `.md`, as deep as it is,
 /// by its path from the directory that holds the flows (`agents/rules/general.md`).
 pub type Held = BTreeMap<String, String>;
@@ -3426,6 +3941,19 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
     }
     for (name, tool) in &tools {
         let file = at.join("tools").join(format!("{name}.toml"));
+        if tool.requests == 0 {
+            return Err(format!("{}: requests is 0: a return could ask none", file.display()));
+        }
+        // The words of one `tell` are bounded where the tool takes them, the tool `act` as `TOOL_TEXTS` names it, and
+        // only there.
+        let acts = name == "act";
+        if acts != tool.tell_bytes.is_some() {
+            let what = match acts {
+                true => "gives no tell_bytes, the most bytes of the words of one `tell`",
+                false => "gives tell_bytes, which only the tool `act` takes",
+            };
+            return Err(format!("{}: {what}", file.display()));
+        }
         if let Some(fast) = &tool.fast
             && let Err(why) = budget_of(&fast.budget)
         {
@@ -3703,6 +4231,8 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
+        adopt: from.file(&at.join("adopt.toml"), unknown)?,
+        place: from.file(&at.join("place.toml"), unknown)?,
         tree,
     })
 }

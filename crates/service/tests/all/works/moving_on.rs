@@ -20,7 +20,7 @@ use crate::works::failing::failing_as;
 /// sessions as events of their own, so each stage is stepped to, not counted.
 async fn waiting(trial: &mut Trial) -> store::WorkNumber {
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     for _ in 0..10 {
         if trial.owners_call(work).is_some() {
             break;

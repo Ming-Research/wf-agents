@@ -101,16 +101,16 @@ part = "sent_back"
 part = "hands_in"
 
 # Each datum the cell watches that is new to it (design document `data-and-context`, 10 and 11): its name, the version
-# the cell last worked from (`since`, none where it worked from none), each version new to it that changed the datum's
-# meaning (`changed_one` or `changed_many`, joined by `between`; none where none did), and what the cell does for it
-# (`do`, from the cell's definition), the first time too; then `after`.
+# the cell last worked from (`since`, none where it worked from none), the versions new to it that changed the datum's
+# meaning (`changed_one` of one, or `changed_many` of more, by how many and the first and the last, so that the line
+# stays short however many came; none where none did), and what the cell does for it (`do`, from the cell's
+# definition), the first time too; then `after`.
 [[parts]]
 part = "new"
 text = "## Why you are run\n"
 each = "\n- `{datum}`{versions}{do}"
 since = ", new since version {last}"
 changed_one = ", version {changed} changed its meaning"
-changed_many = ", versions {changed} changed their meaning"
-between = ", "
+changed_many = ", {count} versions changed their meaning, from version {first} to version {to}"
 do = ": {do}"
 after = "\n\nOnly these ran this cell. In `dealt_with`, name each one you have dealt with, by the name between its backquotes, without the backquotes. Any you leave out runs this cell again."

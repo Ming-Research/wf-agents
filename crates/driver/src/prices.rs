@@ -24,6 +24,8 @@ use decide::{CellId, RunId};
 use flow::Compiled;
 use work::{Spent, Work};
 
+use crate::history::Tally;
+
 /// How the service the agents' program calls prices a model's tokens, each as a number of tokens sent fresh: a write
 /// to the prompt cache, kept as long as the program keeps its sessions there, and a token that comes back, where that
 /// is the same share on every model, none where it is not; and the most a token read from the cache costs on any of
@@ -123,6 +125,76 @@ pub fn learned_by(
         }
     }
     reports.prices()
+}
+
+/// What the reports of a work's rounds and pings tell of each model's prices, as [`learned_by`] reads them, caught up as
+/// the work grows ([`Learned::catch_up`]): each round's report once, as it comes back, and each ping's once, as it is
+/// recorded, so that a step reads only what was added since. A round's model and measures, and what a ping's session was
+/// begun on, are read where the work's tally keeps them.
+#[derive(Clone, Debug, Default)]
+pub struct Learned {
+    /// The key of the last round read, in the order the rounds came back with what they took ([`work::Keyed`]); none
+    /// where none was read.
+    rounds: Option<(RunId, usize)>,
+    /// How many pings were read.
+    pings: usize,
+    /// The reports of each model.
+    reports: BTreeMap<Priced, Reports>,
+}
+
+impl Learned {
+    /// Reads the reports the work added since it was last caught up, each in the shape of the service of the program
+    /// it ran with as `shape_of` gives it, one of a program it gives none for read as no report, each round's model by
+    /// the name `model_of` gives, as the work's tally, caught up with it first, keeps them; reads them all anew where
+    /// the last round read is no longer the work's.
+    pub fn catch_up(
+        &mut self,
+        work: &Work,
+        tally: &Tally,
+        model_of: ModelOf<'_>,
+        shape_of: &dyn Fn(&str) -> Option<Shape>,
+    ) {
+        let rounds: Vec<(&(RunId, usize), &Spent)> = match self.rounds {
+            None => work.spent.in_order().collect(),
+            Some(last) => match work.spent.after(&last) {
+                Some(after) => after.collect(),
+                None => {
+                    *self = Learned::default();
+                    work.spent.in_order().collect()
+                }
+            },
+        };
+        for (&(run, round), spent) in rounds {
+            self.rounds = Some((run, round));
+            // A round whose cost its program did not report is no report.
+            if !(tally.measures(work, run, round)).is_some_and(|m| !m.priced) {
+                continue;
+            }
+            if let Some(ran) = tally.last_try(work, run, round)
+                && let Some(shape) = shape_of(&ran.on.program)
+            {
+                let priced = (ran.on.program.clone(), model_of(&ran.on.program, &ran.on.model));
+                self.reports.entry(priced).or_default().add(spent, &shape);
+            }
+        }
+        for ping in work.pinged.after(self.pings) {
+            self.pings += 1;
+            if ping.failed.is_some() {
+                continue;
+            }
+            if let Some(on) = tally.began_on(work, &ping.line, ping.session)
+                && let Some(shape) = shape_of(&on.program)
+            {
+                let priced = (on.program.clone(), model_of(&on.program, &on.model));
+                self.reports.entry(priced).or_default().add(&ping.spent, &shape);
+            }
+        }
+    }
+
+    /// The prices of the model `model` of the program `program`, as the reports read tell them ([`learned_by`]).
+    pub fn prices(&self, program: &str, model: &str) -> Option<Prices> {
+        self.reports.get(&(program.to_string(), model.to_string()))?.prices()
+    }
 }
 
 /// The line of a cell of the compiled flow.

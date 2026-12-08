@@ -12,13 +12,17 @@
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
-//! slots free while items could be let on, as `wf-agents candidates` counts them; the items that are no deliverable and
-//! stand at a root, with no parent of their own project ([`driver::parentless`]), those that ended among them, in one
-//! line that holds at most [`ROOTS`] of them and says how many more there are; and a work the owner paused without
+//! slots of a project free while items of the project could be let on, as `wf-agents candidates` counts them, a line for
+//! each such project; the items that stand at a root, with no parent of their own project and on no flow whose items
+//! stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`] of them
+//! and says how many more there are; and a work the owner paused without
 //! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
 //! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
 //! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
 //! that came to wait for items none of which is going on.
+//! Beside them, what a project's architect asked the overseer and the overseer has not answered, from the overseer's
+//! messages ([`OverseerMessages`]): a line for each such project, which stands until the overseer answers or the
+//! architect's work ends.
 //!
 //! Everything else stands until it is handled. A thing is given when the mark does not hold its fingerprint: a hash of
 //! what the architect acts on in it ([`Line::fingerprint`]), so that a thing is given once as it comes, again where
@@ -61,9 +65,10 @@ use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
+use crate::overseer_messages::OverseerMessages;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
-use crate::works::{Broken, Halt, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -220,14 +225,16 @@ pub enum Line {
     },
     /// The owner paused the work, at this time, and said no reason.
     Unexplained { of: Of, since: u64, now: Now },
-    /// Of so many slots, so many are free, while so many items could be let on, the first of them since this time.
+    /// Of so many slots of the project, so many are free, while so many items of the project could be let on, the first
+    /// of them since this time.
     Slots {
         since: u64,
+        project: String,
         slots: u64,
         free: u64,
         items: usize,
     },
-    /// These items are no deliverable and stand at a root, with no parent of their own project
+    /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
     /// ended. The line is as new as the newest of them, and holds at
     /// most [`ROOTS`] of them whole, those that have not ended first, and then the newest to stand there; `more` are
@@ -240,15 +247,24 @@ pub enum Line {
         others: Vec<u64>,
     },
     /// The work waits for these items, none of which is going on.
-    Idle {
+    ItemsNotGoingOn {
         of: Of,
         since: u64,
         now: Now,
-        items: Vec<Idle>,
+        items: Vec<NotGoingOn>,
     },
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
+    /// The architect of the project, the work and item `of`, asked the overseer so many things it has not answered,
+    /// since this time, when the oldest was asked: the requests among the overseer's messages
+    /// ([`crate::overseer_messages`]).
+    Requests {
+        of: Of,
+        since: u64,
+        project: String,
+        requests: u64,
+    },
     /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their
     /// latest version, since the oldest of those versions was asked.
     Unremarked {
@@ -299,7 +315,7 @@ pub struct Unremarked {
 /// An item waited for that is not going on, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Idle {
+pub struct NotGoingOn {
     pub item: u64,
     pub why: Stuck,
 }
@@ -315,7 +331,7 @@ pub enum Stuck {
     /// Its work is stalled.
     Stalled,
     /// Its work waits in turn for items none of which is going on.
-    Idle,
+    ItemsNotGoingOn,
     /// Its work's records cannot be those of a work.
     Fault,
 }
@@ -326,18 +342,18 @@ impl Stuck {
             of::Stuck::Paused => Stuck::Paused,
             of::Stuck::ForAPerson => Stuck::ForAPerson,
             of::Stuck::Stalled => Stuck::Stalled,
-            of::Stuck::Idle => Stuck::Idle,
+            of::Stuck::ItemsNotGoingOn => Stuck::ItemsNotGoingOn,
             of::Stuck::Fault => Stuck::Fault,
         }
     }
 }
 
 /// A place in what was given: the time of the read an answer was made from, what came to be told once after which is
-/// new to the next answer; where an answer was cut before a work that ended or came to be idle, that one, by when it
-/// did and its number, else none, the next giving those after the read; and the fingerprints ([`Line::fingerprint`])
-/// of what stood at the read and was given then or before, which the next answer does not give again, and of the works
-/// that ended given in the very millisecond of the read, which are not new to the next answer though what comes in
-/// that millisecond after the read is.
+/// new to the next answer; where an answer was cut before a work that ended or came to wait for items none of which is
+/// going on, that one, by when it did and its number, else none, the next giving those after the read; and the
+/// fingerprints ([`Line::fingerprint`]) of what stood at the read and was given then or before, which the next answer
+/// does not give again, and of the works that ended given in the very millisecond of the read, which are not new to the
+/// next answer though what comes in that millisecond after the read is.
 /// Written as the letter m and the time of the read, the two numbers of the work only where there is one, joined by
 /// dots, then each fingerprint as eight hex digits after a dash: `m1800000000000`,
 /// `m1800000000000.1799999000000.7-0f3a29c1-7c01b2e4`.
@@ -404,9 +420,9 @@ impl Mark {
         self.seen.binary_search(&print).is_ok()
     }
 
-    /// Whether the work that ended or came to be idle is new to the answer to this mark: from where an answer was cut
-    /// before such works, where one was, else as it came to be told after the read; in the millisecond of the read, or
-    /// of the cut, only where the mark does not hold that it was given then.
+    /// Whether the work that ended or came to wait for items none of which is going on is new to the answer to this
+    /// mark: from where an answer was cut before such works, where one was, else as it came to be told after the read;
+    /// in the millisecond of the read, or of the cut, only where the mark does not hold that it was given then.
     fn gives_told(&self, thing: &Told) -> bool {
         match self.told {
             Some(from) => {
@@ -523,9 +539,9 @@ impl Line {
             Line::Ahead { of, .. } => (9, of.work, ""),
             Line::PauseOver { of, .. } => (10, of.work, ""),
             Line::Unexplained { of, .. } => (11, of.work, ""),
-            Line::Slots { .. } => (12, 0, ""),
+            Line::Slots { project, .. } => (12, 0, project.as_str()),
             Line::Roots { .. } => (13, 0, ""),
-            Line::Idle { of, .. } => (14, of.work, ""),
+            Line::ItemsNotGoingOn { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
@@ -540,6 +556,7 @@ impl Line {
                 };
                 (21, 0, joined.as_str())
             }
+            Line::Requests { of, project, .. } => (22, of.work, project.as_str()),
         };
         Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
     }
@@ -654,11 +671,15 @@ impl Line {
                     hash.num(*item);
                 }
             }
-            Line::Idle { items, .. } => {
+            Line::ItemsNotGoingOn { items, .. } => {
                 hash.num(items.len() as u64);
-                for idle in items {
-                    hash.num(idle.item).kind(&idle.why);
+                for waited in items {
+                    hash.num(waited.item).kind(&waited.why);
                 }
+            }
+            // A request made or answered changes how many stand, which is what the overseer acts on.
+            Line::Requests { project, requests, .. } => {
+                hash.text(project).num(*requests);
             }
             Line::Talk { messages, .. } => {
                 hash.num(*messages);
@@ -694,8 +715,9 @@ impl Line {
             | Line::Unexplained { since, .. }
             | Line::Slots { since, .. }
             | Line::Roots { since, .. }
-            | Line::Idle { since, .. }
+            | Line::ItemsNotGoingOn { since, .. }
             | Line::Talk { since, .. }
+            | Line::Requests { since, .. }
             | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
         }
@@ -788,13 +810,14 @@ pub(crate) enum Failed {
 }
 
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
-/// from the driver's own lines and records, and from how the items' talks stand, at this time, going by these times.
+/// from the driver's own lines and records, and from how the items' talks and the overseer's messages stand, at this
+/// time, going by these times.
 pub(crate) fn gather(
     cache: &Arc<ItemsCache>,
     driver: &Driver,
     now: Time,
     times: &Times,
-    talks: &[store::TalkStanding],
+    (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
 ) -> Result<Gathered, Failed> {
     let heeds = driver.attention().map_err(Failed::Stopped)?;
     cache.check(driver, now).map_err(Failed::Broken)?;
@@ -939,16 +962,16 @@ pub(crate) fn gather(
                 };
                 things.push(thing(line, 5, work.0));
             }
-            Heed::Idle { work, items } => {
+            Heed::ItemsNotGoingOn { work, items } => {
                 let item = item_of(&by_work, work.0)?;
-                let line = Line::Idle {
+                let line = Line::ItemsNotGoingOn {
                     of: of_item(item),
                     since: since.0,
                     now: item.work.now.clone(),
                     items: (items.iter())
-                        .map(|idle| Idle {
-                            item: idle.item.0,
-                            why: Stuck::of(idle.why),
+                        .map(|on| NotGoingOn {
+                            item: on.item.0,
+                            why: Stuck::of(on.why),
                         })
                         .collect(),
                 };
@@ -1094,21 +1117,38 @@ pub(crate) fn gather(
             things.push(thing(line, 3, work));
         }
     }
-    // The items that stand at a root, in one line: no parent of their own project, and no deliverable, which stands at
-    // one as a project's root does.
-    let nodes: Vec<(u64, Option<&str>, &[u64], bool)> = (items.iter())
+    // The items that stand at a root with no parent of their own project, in one line: an item on a flow whose items
+    // stand at a root, as a project's root is, stands there rightly and is none of them.
+    let nodes: Vec<driver::Node<'_, u64, Option<&str>>> = (items.iter())
         .map(|item| {
             let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
-            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
+            (
+                item.number,
+                item.project.as_deref(),
+                item.depends_on.as_slice(),
+                ended,
+                item.work.root,
+            )
         })
         .collect();
     let parentless = driver::parentless(&nodes);
+    let ends = (items.iter()).filter_map(|other| {
+        let at = *ended.get(&other.work.number)?;
+        Some((other.depends_on.as_slice(), other.project.as_deref(), at))
+    });
+    // Since when each item has stood at a root, read of one entry of the ends of the items that depend on it and one of
+    // what the driver keeps of the changes that stopped items depending on it.
+    let under = ended_under(ends);
     let roots: Vec<Rooted> = (items.iter())
-        .filter(|item| parentless.contains(&item.number) && !item.work.delivers)
-        .map(|item| Rooted {
-            of: of_item(item),
-            ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
-            since: root_since(item, &items, &ended).0,
+        .filter(|item| parentless.contains(&item.number))
+        .map(|item| {
+            let project = item.project.as_deref();
+            let released = driver.released_since(store::ItemNumber(item.number), project);
+            Rooted {
+                of: of_item(item),
+                ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
+                since: root_since((item.number, project, Time(item.added)), &under, released).0,
+            }
         })
         .collect();
     if let Some(line) = roots_line(roots) {
@@ -1133,6 +1173,11 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 2, item.work.number));
     }
+    things.extend(requests(overseer, |work| {
+        let item = item_of(&by_work, work)?;
+        let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+        Ok((of_item(item), ended))
+    })?);
     for (holder, waiting) in turns {
         let held = item_of(&by_work, holder)?;
         let Some(under_way) = under_way(&held.work.now) else {
@@ -1154,19 +1199,28 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 3, holder));
     }
-    let slots = driver.slots();
-    let free = slots.slots.saturating_sub(slots.taken);
+    // Each project's free slots against the items of that project that could be let on: a slot of one project is no
+    // room for another's items.
     let candidates = crate::plan::could_be_let_on(driver);
-    if free > 0 && !candidates.is_empty() {
-        let ready = (candidates.iter())
+    for slots in crate::works::ProjectSlots::of(driver) {
+        let free = slots.free();
+        let ours: Vec<u64> = (candidates.iter())
+            .filter(|(_, project)| project.as_deref() == Some(slots.project.as_str()))
+            .map(|(item, _)| *item)
+            .collect();
+        if free == 0 || ours.is_empty() {
+            continue;
+        }
+        let ready = (ours.iter())
             .map(|item| ready_since(driver, *item, &by_item, &ended))
             .collect::<Result<Vec<Time>, Failed>>()?;
         if let Some(first) = ready.iter().min() {
             let line = Line::Slots {
                 since: first.0,
-                slots: slots.slots as u64,
-                free: free as u64,
-                items: candidates.len(),
+                project: slots.project.clone(),
+                slots: slots.slots,
+                free,
+                items: ours.len(),
             };
             things.push(thing(line, 6, 0));
         }
@@ -1180,6 +1234,38 @@ fn item_of<'a>(by_work: &BTreeMap<u64, &'a Item>, work: u64) -> Result<&'a Item,
         let work = WorkNumber(work);
         Failed::Broken(Broken(format!("there is no item of work {work}")))
     })
+}
+
+/// The lines of the requests the overseer has not answered, one for each project whose architect made one, as the
+/// overseer's messages stand: each of the work that made the newest of them, as `asking` gives it with whether it has
+/// ended, standing in the rank of what the owner said in a talk, since the oldest was made, and new to a mark as the
+/// newest was made, so that a request made while others stand unanswered is new to a mark that has seen them. A
+/// project whose asking work has ended has none: no architect is there to be answered.
+pub(crate) fn requests(
+    overseer: &[store::OverseerStanding],
+    asking: impl Fn(u64) -> Result<(Of, bool), Failed>,
+) -> Result<Vec<Thing>, Failed> {
+    let mut things = Vec::new();
+    for standing in overseer {
+        let (Some(requests), Some(work)) = (standing.requests, standing.asking) else {
+            continue;
+        };
+        let (of, ended) = asking(work.0)?;
+        if ended {
+            continue;
+        }
+        things.push(Thing {
+            line: Line::Requests {
+                of,
+                since: requests.first.0,
+                project: standing.project.clone(),
+                requests: requests.count,
+            },
+            rank: 2,
+            work: work.0,
+        });
+    }
+    Ok(things)
 }
 
 /// The work of an item, as a line names it.
@@ -1301,23 +1387,52 @@ fn roots_line(mut roots: Vec<Rooted>) -> Option<Line> {
     })
 }
 
-/// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
-/// on it ended or stopped depending on it, those of other projects being no parent of it.
-fn root_since(item: &Item, items: &[Item], ended: &BTreeMap<u64, Time>) -> Time {
-    let mut since = Time(item.added);
-    for other in items.iter().filter(|other| other.project == item.project) {
-        if other.depends_on.contains(&item.number)
-            && let Some(at) = ended.get(&other.work.number)
-        {
-            since = since.max(*at);
-        }
-        for change in &other.history.changes {
-            if change.what == (ItemChanged::NoLongerDependsOn { item: item.number }) {
-                since = since.max(Time(change.time));
-            }
+/// Of each item and each project, the latest time an item of that project that depends on the item ended, by the item
+/// depended on and the project: worked out once a read, in one pass over the items that ended, each given by what it
+/// depends on, its project and when it ended.
+type EndedUnder<'i> = BTreeMap<(u64, Option<&'i str>), Time>;
+
+/// What says since when each item has stood at a root, of the items that ended ([`EndedUnder`]).
+fn ended_under<'i>(ends: impl Iterator<Item = (&'i [u64], Option<&'i str>, Time)>) -> EndedUnder<'i> {
+    let mut under = EndedUnder::new();
+    for (depends_on, project, at) in ends {
+        for on in depends_on {
+            let latest = under.entry((*on, project)).or_insert(at);
+            *latest = (*latest).max(at);
         }
     }
-    since
+    under
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries a reading of since when an item has stood at a root read on this thread ([`root_since`]): what
+    /// the test of that reading counts.
+    static ROOT_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts entries a reading of since when an item has stood at a root read ([`ROOT_READ`]).
+#[cfg(test)]
+fn count_root_read(entries: usize) {
+    ROOT_READ.with(|read| read.set(read.get() + entries));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_root_read(_: usize) {}
+
+/// Since when the item of this number and project, added at this time, has stood at a root: since it was added, or
+/// since the last item of its own project that depended on it ended (`ended_under`) or stopped depending on it
+/// (`released`, as the driver keeps it, [`Driver::released_since`]), those of other projects being no parent of it.
+/// One entry of each is read, however many items and changes there are.
+fn root_since<'p>(
+    (item, project, added): (u64, Option<&'p str>, Time),
+    ended_under: &EndedUnder<'p>,
+    released: Option<Time>,
+) -> Time {
+    count_root_read(1);
+    let ended = ended_under.get(&(item, project)).copied();
+    [ended, released].into_iter().flatten().fold(added, Time::max)
 }
 
 /// Since when the item could be let on: the latest of when its work came to be paused, as it is now, and when each item
@@ -1346,7 +1461,7 @@ fn ready_since(
 }
 
 /// Where the work came to be paused, as it is now, without a break: its first pause after it was last let on.
-fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
+pub(crate) fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
     let let_on = (records.pauses.iter()).filter(|p| !p.paused).map(|p| p.at).max();
     (records.pauses.iter())
         .filter(|p| p.paused && let_on.is_none_or(|on| p.at > on))
@@ -1368,7 +1483,7 @@ pub(crate) async fn attention(
     State(handle): State<Handle>,
     cache: Arc<ItemsCache>,
     times: Times,
-    talks: Talks,
+    (talks, overseer): (Talks, OverseerMessages),
     asked: Result<Query<Wanted>, QueryRejection>,
 ) -> Response {
     let asked = match asked {
@@ -1397,8 +1512,9 @@ pub(crate) async fn attention(
             );
         }
     };
-    // Listened to before the works and the talks are read, so that nothing that happens between is missed: a message said
-    // in a talk is an entry of its item's work, so its notice is the work's.
+    // Listened to before the works, the talks and the overseer's messages are read, so that nothing that happens
+    // between is missed: a message said in a talk is an entry of its item's work, so its notice is the work's, and a
+    // request of the overseer is kept with the batch of the work that asks, whose notice it is.
     let mut changes = handle.changes();
     // Whether it asks with no mark, so that what it is answered with, however long it is held, is all that stands.
     let whole = mark.is_none();
@@ -1412,6 +1528,15 @@ pub(crate) async fn attention(
                 );
             }
         };
+        let messages = match overseer.standing().await {
+            Ok(standing) => standing,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The overseer's messages cannot be read: {words}."),
+                );
+            }
+        };
         let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
@@ -1419,7 +1544,7 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, &times, &standing)?;
+            let gathered = gather(&cache, driver, now, &times, (&standing, &messages))?;
             Ok((
                 answer(gathered.things, gathered.told, since.as_ref(), now),
                 gathered.next,
@@ -1511,6 +1636,7 @@ mod tests {
             observations: false,
             going,
             nightly: false,
+            main: false,
         }
     }
 
@@ -1567,6 +1693,67 @@ mod tests {
                 other => panic!("no such line was made: {other:?}"),
             })
             .collect()
+    }
+
+    /// How a project's messages with the overseer stand: so many requests unanswered, made by this work, the oldest and
+    /// the newest at these times; none unanswered where the count is nought.
+    fn asked(project: &str, work: u64, count: u64, (first, last): (u64, u64)) -> store::OverseerStanding {
+        store::OverseerStanding {
+            project: project.to_string(),
+            messages: count + 1,
+            requests: (count > 0).then_some(store::Unanswered {
+                count,
+                first: Time(first),
+                last: Time(last),
+            }),
+            asking: (count > 0).then_some(WorkNumber(work)),
+        }
+    }
+
+    // A line of requests stands for each project whose architect asked the overseer things it has not answered: of the
+    // work that asked, in the rank of the owner's words in a talk, since the oldest request, and given again as a
+    // request is made or answered. A project with none unanswered has none, and so has one whose asking work has
+    // ended. Fails where a project with requests has no line, one with none or with its work ended has one, a line says
+    // the wrong work, count, project or time, or one more request leaves its fingerprint as it was.
+    #[test]
+    fn a_line_stands_for_each_project_whose_requests_the_overseer_has_not_answered() {
+        let standing = [
+            asked("alpha", 3, 2, (100, 200)),
+            asked("beta", 5, 0, (0, 0)),
+            asked("gamma", 7, 1, (50, 50)),
+        ];
+        let of = |work: u64| Of {
+            work,
+            item: work + 1,
+            title: format!("root {work}"),
+        };
+        let Ok(things) = requests(&standing, |work| Ok((of(work), work == 7))) else {
+            panic!("the lines are not made");
+        };
+        assert_eq!(
+            things.len(),
+            1,
+            "a line for beta, with none unanswered, or for gamma, whose work ended"
+        );
+        let thing = &things[0];
+        assert_eq!(
+            thing.line,
+            Line::Requests {
+                of: of(3),
+                since: 100,
+                project: "alpha".to_string(),
+                requests: 2,
+            }
+        );
+        assert_eq!((thing.rank, thing.work), (2, 3));
+        let Ok(more) = requests(&[asked("alpha", 3, 3, (100, 300))], |work| Ok((of(work), false))) else {
+            panic!("the lines are not made");
+        };
+        assert_ne!(
+            more[0].line.fingerprint(),
+            thing.line.fingerprint(),
+            "a request made while the others stand is new to a mark that has seen them"
+        );
     }
 
     // What stands is given with no mark, the works that ended being taken as read; from that answer's mark, nothing that
@@ -1675,6 +1862,7 @@ mod tests {
         let slots = |free: u64| Thing {
             line: Line::Slots {
                 since: 100,
+                project: "trial".to_string(),
                 slots: 3,
                 free,
                 items: 2,
@@ -2075,6 +2263,78 @@ mod tests {
 
         drop(send);
         assert_eq!(woken(&mut changes, wait(600)).await, Woken::Gone);
+    }
+
+    // Since when an item has stood at a root is read from one entry of what the ends of the items depending on it leave
+    // and one of what the driver keeps of the changes that stopped items depending on it, not from every item and
+    // change: on projects where items depend on a root, end, and stop depending on it, of the item's own project and of
+    // another, it is the time a pass over every item and change gives, and it reads as many entries with 2,000 items as
+    // with 20. Fails where an end or a change of another project counts, or the reading passes over the items.
+    #[test]
+    fn since_when_an_item_has_stood_at_a_root_reads_one_entry_of_each_whatever_the_number_of_items() {
+        // An item: its project, what it depends on, when its work ended, and its changes that stopped it depending on
+        // an item, each with that item and its time.
+        struct Other {
+            project: &'static str,
+            depends_on: Vec<u64>,
+            ended: Option<Time>,
+            released: Vec<(u64, Time)>,
+        }
+        let made = |count: u64| -> Vec<Other> {
+            (3..count + 3)
+                .map(|n| Other {
+                    project: if n % 3 == 0 { "w" } else { "f" },
+                    depends_on: vec![n % 2 + 1],
+                    ended: (n % 4 == 0).then_some(Time(1_000 + n * 7 % 50)),
+                    released: match n % 5 {
+                        0 => vec![(1, Time(900 + n % 37)), (2, Time(1_100 + n % 41))],
+                        _ => Vec::new(),
+                    },
+                })
+                .collect()
+        };
+        // Today's pass over every item and change of the root's project.
+        let every = |others: &[Other], root: u64, project: &str, added: Time| -> Time {
+            let mut since = added;
+            for other in others.iter().filter(|other| other.project == project) {
+                if let (true, Some(at)) = (other.depends_on.contains(&root), other.ended) {
+                    since = since.max(at);
+                }
+                for &(on, at) in &other.released {
+                    if on == root {
+                        since = since.max(at);
+                    }
+                }
+            }
+            since
+        };
+        let read = |count: u64| -> usize {
+            let others = made(count);
+            let ends = (others.iter()).filter_map(|o| Some((o.depends_on.as_slice(), Some(o.project), o.ended?)));
+            let under = ended_under(ends);
+            // What the driver keeps of the changes, by its rule: the latest of each item and project.
+            let mut released: BTreeMap<(u64, &str), Time> = BTreeMap::new();
+            for other in &others {
+                for &(on, at) in &other.released {
+                    let latest = released.entry((on, other.project)).or_insert(at);
+                    *latest = (*latest).max(at);
+                }
+            }
+            let before = ROOT_READ.with(std::cell::Cell::get);
+            for (root, project) in [(1, "f"), (2, "f"), (1, "w"), (2, "w")] {
+                let added = Time(950);
+                let kept = released.get(&(root, project)).copied();
+                let since = root_since((root, Some(project), added), &under, kept);
+                assert_eq!(
+                    since,
+                    every(&others, root, project, added),
+                    "{root} of {project} with {count} items"
+                );
+            }
+            ROOT_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(read(20), read(2_000));
+        assert_eq!(read(20), 4, "one reading for each root");
     }
 
     /// An item that stands at a root since this time, its work having ended or not.
@@ -2503,6 +2763,7 @@ mod tests {
                 "slots",
                 Line::Slots {
                     since: 100,
+                    project: "trial".to_string(),
                     slots: 3,
                     free: 1,
                     items: 2,
@@ -2510,6 +2771,7 @@ mod tests {
                 None,
                 Line::Slots {
                     since: 100,
+                    project: "trial".to_string(),
                     slots: 3,
                     free: 2,
                     items: 2,
@@ -2537,33 +2799,54 @@ mod tests {
                 },
             ),
             (
-                "idle",
-                Line::Idle {
+                "items not going on",
+                Line::ItemsNotGoingOn {
                     of: of(3, "Greet"),
                     since: 100,
                     now: merged(1),
-                    items: vec![Idle {
+                    items: vec![NotGoingOn {
                         item: 4,
                         why: Stuck::Paused,
                     }],
                 },
-                Some(Line::Idle {
+                Some(Line::ItemsNotGoingOn {
                     of: of(3, "Greeted"),
                     since: 100,
                     now: merged(2),
-                    items: vec![Idle {
+                    items: vec![NotGoingOn {
                         item: 4,
                         why: Stuck::Paused,
                     }],
                 }),
-                Line::Idle {
+                Line::ItemsNotGoingOn {
                     of: of(3, "Greet"),
                     since: 100,
                     now: merged(1),
-                    items: vec![Idle {
+                    items: vec![NotGoingOn {
                         item: 4,
                         why: Stuck::Fault,
                     }],
+                },
+            ),
+            (
+                "requests",
+                Line::Requests {
+                    of: of(3, "Root"),
+                    since: 100,
+                    project: "alpha".to_string(),
+                    requests: 2,
+                },
+                Some(Line::Requests {
+                    of: of(3, "Root of alpha"),
+                    since: 100,
+                    project: "alpha".to_string(),
+                    requests: 2,
+                }),
+                Line::Requests {
+                    of: of(3, "Root"),
+                    since: 100,
+                    project: "alpha".to_string(),
+                    requests: 3,
                 },
             ),
             (
@@ -2646,7 +2929,7 @@ mod tests {
         let kinds = each_kind();
         assert_eq!(
             kinds.len(),
-            22,
+            23,
             "a kind of line was added or taken away: say here what it takes"
         );
         for (name, line, ignored, acted) in kinds {

@@ -55,7 +55,7 @@ import {
   walkOrder,
   withFollows,
 } from './items';
-import { ItemPanel, type PageState } from './ItemWindow';
+import { type AsksTaken, ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
 import { useUnreadAsked } from './unread-asked';
 import { aheadCount, unreadTotal, waitingCount } from '../works/waiting';
@@ -263,6 +263,9 @@ export function ConsolePage({
   }, []);
   // An item picked as from the search, as the latest render picks it, for the scenes' handlers made once.
   const pickNow = useRef<(id: number) => void>(() => undefined);
+  // A round asked for by a click on a root card's mark of runs abandoned for the run guard, as the latest render takes
+  // it, for the scenes' handlers made once.
+  const openRoundNow = useRef<(id: number, run: number, round: number) => void>(() => undefined);
 
   // What happened, told to the reading of the work of the item selected.
   const heard = useRef<(h: Heard) => void>(() => undefined);
@@ -320,6 +323,11 @@ export function ConsolePage({
           s.onFold = (id, folded) => turnFoldNow.current(id, folded);
           // A click on the shadow of an item of another project shows that project's tree, and selects the item there.
           s.onAway = (id) => pickNow.current(id);
+          // A click on the mark of a root card's runs abandoned for the run guard opens the latest one's round in the
+          // item's window, the scene having selected the item.
+          s.onOpenRound = (id, run, round) => {
+            if (scene.current === s) openRoundNow.current(id, run, round);
+          };
           s.onMapSize = (width, height) => {
             if (scene.current === s) setMapSize({ width, height });
           };
@@ -678,6 +686,19 @@ export function ConsolePage({
   // and back. How many stops an item has is what its counts say, which the window draws only once it has read the work.
   const walk = useRef<{ item: number; at: number } | null>(null);
   const [stopAsked, setStopAsked] = useState<{ item: number; at: number; seq: number } | null>(null);
+  // The latest of each ask the item's window took, kept here, so that the window drawn anew as another item is selected
+  // and this one again does not take an ask it took before.
+  const asksTaken = useRef<AsksTaken>({ stop: 0, round: 0, area: 0 });
+  // The round the window is asked to open on its Step, by a click on a root card's mark of runs abandoned for the run
+  // guard: asked again each time `seq` changes.
+  const [roundAsked, setRoundAsked] = useState<{ item: number; run: number; round: number; seq: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    openRoundNow.current = (item, run, round) =>
+      // default: the first ask has no ask before it to number after.
+      setRoundAsked((was) => ({ item, run, round, seq: (was?.seq ?? 0) + 1 }));
+  });
   // The item selected, as the scene holds it at this moment, which the page's own state follows a render later.
   // default: no scene shown has no item selected.
   const selectedNow = () => scene.current?.selectedId() ?? null;
@@ -1068,7 +1089,9 @@ export function ConsolePage({
               scene.current?.flash(item.number);
             }}
             stop={stopAsked !== null && stopAsked.item === item.number ? stopAsked : undefined}
+            round={roundAsked !== null && roundAsked.item === item.number ? roundAsked : undefined}
             area={areaAsked !== null && areaAsked.item === item.number ? areaAsked : undefined}
+            taken={asksTaken}
             onArea={areasAsked}
             onFollow={(followed) => setFollows((was) => new Map(was).set(item.number, followed))}
             onStopChosen={(at) => {

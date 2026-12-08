@@ -45,12 +45,15 @@
 //! A check of the outside, and a look at the network, is no record: it is what the outside says at a moment, which the
 //! driver keeps only while its wait stands. Lost in a stop, it is taken again.
 //!
-//! What a wait reads of one work's rounds is worked out from the work's records each time the work grows, and the driver
+//! What a wait reads of one work's rounds is caught up with the entries the work adds each time it grows, and the driver
 //! keeps it with the work ([`Rounds`]): of the rounds that came back, only the latest to begin under each account, and
 //! every round that did not. The wait that stands is then worked out from what every work keeps so, without reading any
 //! work's records, and at a cost that does not grow with the rounds that came back.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
+use std::sync::Arc;
 
 use decide::run::Failure;
 use decide::{RunId, Seq};
@@ -59,7 +62,10 @@ use flow::Outline;
 use store::{Item, WorkNumber};
 use work::{Back, Time, Work};
 
+use crate::held_all::{self, HeldChanged};
+
 use crate::accounts::Accounts;
+use crate::history::ListRead;
 
 #[cfg(test)]
 thread_local! {
@@ -442,38 +448,90 @@ pub fn move_on(
         .map_or(Move::Stay, |(at, name)| Move::Check { name: name.clone(), at })
 }
 
-/// A work's rounds as the waits every work shares read them, of each service: worked out from the work's records each
-/// time the work grows, and kept with the work by the driver, so that a wait is worked out from every work without
-/// reading any work's records again.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A work's rounds as the waits every work shares read them, of each service: caught up with the entries the work added
+/// each time it grows ([`Rounds::catch_up`]), and kept with the work by the driver, so that a wait is worked out from
+/// every work without reading any work's records again, and a step reads only the entries it added. Two are equal where
+/// a wait reads the same of them, whatever they were read by.
+#[derive(Clone, Debug, Default)]
 pub struct Rounds {
     /// Of the cells an agent carries out.
     agents: Served,
     /// Of the engine's own acts.
     host: Served,
+    /// How far the work's records were read, and what of them a later entry adds to.
+    read: Read,
+    /// What the rounds took in that what holds every work has not yet taken from them ([`Outside::take`]).
+    fresh: RefCell<Fresh>,
 }
+
+/// What a work's rounds took in since what holds every work last took it from them ([`Outside`]): of each service, the
+/// agents' first, each round's begin and each round that failed for a cause every work shares, in the order they were
+/// read; and whether the rounds were read anew since, which leaves what was taken from them before theirs no longer.
+#[derive(Clone, Debug, Default)]
+struct Fresh {
+    begins: [Vec<Time>; 2],
+    failed: [Vec<Shared>; 2],
+    anew: bool,
+}
+
+/// A round that failed for a cause every work shares, as what holds every work keeps it: when it ended, the position of
+/// its run's start and its number in the run, the kind of its failure and what it said.
+#[derive(Clone, Debug)]
+struct Shared {
+    time: Time,
+    start: usize,
+    number: usize,
+    failure: Failure,
+    why: String,
+}
+
+/// The failure of a round that failed for a cause every work shares, as what came back says it: the kind and what it
+/// said; none of any other end.
+fn shared(back: Option<&Back>) -> Option<(Failure, &String)> {
+    match back {
+        Some(Back::Failed { why, failure, .. }) if failure.shared() => Some((*failure, why)),
+        _ => None,
+    }
+}
+
+/// The place of a service among what a work's rounds took in ([`Fresh`]): the agents' first.
+fn place_of(service: Service) -> usize {
+    match service {
+        Service::Agents => 0,
+        Service::Host => 1,
+    }
+}
+
+impl Fresh {
+    /// Takes in a round of the service at this place that began, and failed so where it did.
+    fn take(&mut self, place: usize, (began, failed): (Time, Option<Shared>)) {
+        self.begins[place].push(began);
+        self.failed[place].extend(failed);
+    }
+}
+
+impl PartialEq for Rounds {
+    fn eq(&self, other: &Rounds) -> bool {
+        self.agents == other.agents && self.host == other.host
+    }
+}
+
+impl Eq for Rounds {}
 
 /// A work's rounds of the cells one service serves.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Served {
-    /// Of the rounds that came back, the latest to begin under each account: all that a wait reads of them.
-    came: Vec<Latest>,
-    /// Each round that did not come back: under way, failed, or dropped as its run was abandoned. In the order of their
-    /// runs' starts, and in each run in the order of their numbers.
-    open: Vec<Taken>,
-    /// When each round began, whether or not it came back: what tells when a stretch in which a cause every work shares
-    /// held back was over ([`outside_spans`]).
+    /// Of the rounds that came back, the latest to begin under each account, by the account they ran under as their
+    /// last tries recorded it, none where they ran under none: when it began, and the place of the entry of its
+    /// beginning, each the latest of any of them. All that a wait reads of them.
+    came: BTreeMap<Option<String>, (Time, Seq)>,
+    /// Each round that did not come back: under way, failed, or dropped as its run was abandoned. By the position of the
+    /// start of its run in the list of starts and its number in the run: in the order of their runs' starts, and in
+    /// each run in the order of their numbers.
+    open: BTreeMap<(usize, usize), Taken>,
+    /// When each round began, whether or not it came back, in the order of the times: what tells when a stretch in
+    /// which a cause every work shares held back was over ([`outside_spans`]).
     began: Vec<Time>,
-}
-
-/// Of a work's rounds under one account that came back, the latest to begin: when it began, and the place of the entry
-/// of its beginning, each the latest of any of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Latest {
-    /// The account the rounds ran under, as their last tries recorded it; none where they ran under none.
-    account: Option<String>,
-    began: Time,
-    at: Seq,
 }
 
 /// A round of a cell that did not come back, as the outage reads it.
@@ -493,14 +551,64 @@ struct Taken {
     /// The place of the entry of its beginning, in its work.
     began_at: Seq,
     /// When it ended, and what came back; none while it is under way. What came back is none for a round whose run
-    /// was abandoned, when it was dropped, and else is its failure.
-    ended: Option<(Time, Seq, Option<Back>)>,
+    /// was abandoned, when it was dropped, and else is its failure, which the work holds and this shares.
+    ended: Option<(Time, Seq, Option<Arc<Back>>)>,
+}
+
+impl Taken {
+    /// When it ended, where, and what came back; none while it is under way.
+    fn end(&self) -> Option<(Time, Seq, Option<&Back>)> {
+        (self.ended.as_ref()).map(|(time, at, back)| (*time, *at, back.as_deref()))
+    }
+}
+
+/// How far a work's records were read for its rounds, and what of them a later entry adds to.
+#[derive(Clone, Debug, Default)]
+struct Read {
+    /// What they were read by: the version of its flow the work was on, none where none was kept, and how many
+    /// readings its records were read through; none where nothing was read.
+    by: Option<(Option<String>, usize)>,
+    started: ListRead,
+    rounds: ListRead,
+    returned: ListRead,
+    ran: ListRead,
+    /// The latest place of the entries read.
+    latest: Option<Seq>,
+    /// The account of each round, by its run and number, as the latest of its tries read recorded it.
+    accounts: BTreeMap<(RunId, usize), Option<String>>,
+    /// What was read of each run.
+    runs: BTreeMap<RunId, RunRead>,
+}
+
+/// What was read of a run: its starts, the places its rounds began at, and the places they ended at, with whether each
+/// came back.
+#[derive(Clone, Debug, Default)]
+struct RunRead {
+    /// Each start of the run whose cell the version of the work's flow has: its position in the list of starts, and
+    /// whether an agent carries its cell out.
+    starts: Vec<(usize, bool)>,
+    /// Where each round began, in the order of their numbers.
+    began: Vec<Seq>,
+    /// Where each round ended, in the order of their numbers, with whether it came back. What came back is read from
+    /// the work where a round is placed, so that what is kept of a failed round is the work's own.
+    ended: Vec<(Seq, bool)>,
+}
+
+/// Whether what came back says the round came back: it asked for something, or handed something in, and did not fail.
+fn came_back(back: Option<&Back>) -> bool {
+    matches!(back, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. }))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries of works' records the rounds kept of them read on this thread ([`Rounds::catch_up`]): what a
+    /// test of what a step reads reads.
+    pub(crate) static ENTRIES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Rounds {
-    /// The rounds of the work of this number, from its records, each served as the version the work is on has its cell,
-    /// with the account its last try ran under, and whether the work's `item` was pinned to that account as the round
-    /// began: none of a work on no version kept, of whose cells that version does not say which an agent carries out.
+    /// The rounds of the work of this number, read whole from its records ([`Rounds::catch_up`]), with whether the
+    /// work's `item` was pinned to the account each ran under as it began: none of a work on no version kept.
     pub fn of(
         number: WorkNumber,
         outline: Option<&Outline>,
@@ -508,72 +616,202 @@ impl Rounds {
         item: Option<&Item>,
     ) -> Result<Rounds, Refused> {
         let mut rounds = Rounds::default();
+        rounds.catch_up(number, None, outline, work, item)?;
+        Ok(rounds)
+    }
+
+    /// Catches the rounds up with the entries the work of this number added since they were last caught up, each served
+    /// as `outline`, the version the work is on, named `version`, has its cell, with the account its last try ran under
+    /// and whether the work's `item` was pinned to that account as the round began ([`Item::pin_at`]): none of a work
+    /// on no version kept, of whose cells that version does not say which an agent carries out. They are read again
+    /// from the first entry where the version or the readings the records were read through changed, where a list read
+    /// no longer goes on as it was read, where an entry was added at or before a place read, and where a try names a
+    /// round that already came back. Refused where the records give no time to a round of a cell the version has, which
+    /// leaves nothing read.
+    pub fn catch_up(
+        &mut self,
+        number: WorkNumber,
+        version: Option<&str>,
+        outline: Option<&Outline>,
+        work: &Work,
+        item: Option<&Item>,
+    ) -> Result<(), Refused> {
+        // Rounds that had read something and are read anew leave what was taken from them before theirs no longer.
+        let had = self.read.by.is_some();
         let Some(outline) = outline else {
-            return Ok(rounds);
+            self.anew(had);
+            return Ok(());
         };
+        let by = (version.map(str::to_string), work.readings.len());
+        if self.read.by.as_ref() != Some(&by) || !self.goes_on(work) {
+            self.anew(had);
+        }
+        let mut read = self.read_on(number, outline, work, item);
+        if matches!(read, Ok(false)) {
+            self.anew(had);
+            read = self.read_on(number, outline, work, item);
+            debug_assert!(
+                !matches!(read, Ok(false)),
+                "rounds read from the first entry have nothing read before to be out of order with"
+            );
+        }
+        match read {
+            Ok(_) => {
+                self.read.by = Some(by);
+                Ok(())
+            }
+            // A work whose records give a round no time is refused, and then held at fault, whose rounds are read whole
+            // again and come to none ([`crate::Held`]'s `hold_at_fault`): emptied at once, a wait reads none of them in
+            // between either.
+            Err(refused) => {
+                self.anew(had);
+                Err(refused)
+            }
+        }
+    }
+
+    /// Starts the rounds over, saying they were read anew where they had read something (`had`).
+    fn anew(&mut self, had: bool) {
+        *self = Rounds::default();
+        self.fresh.get_mut().anew = had;
+    }
+
+    /// Says the rounds were read anew, as where they were replaced by rounds read whole: what holds every work then
+    /// takes them anew ([`Outside::take`]).
+    pub fn read_anew(&mut self) {
+        self.fresh.get_mut().anew = true;
+    }
+
+    /// What the rounds took in since this was last asked, which they no longer hold as fresh ([`Fresh`]).
+    fn take_fresh(&self) -> Fresh {
+        std::mem::take(&mut *self.fresh.borrow_mut())
+    }
+
+    /// Whether each list read goes on from where it was read.
+    fn goes_on(&self, work: &Work) -> bool {
+        let (m, r) = (&self.read, &work.records);
+        m.started.goes_on(&r.started, |e| e.at)
+            && m.rounds.goes_on(&r.rounds, |e| e.at)
+            && m.returned.goes_on(&r.returned, |e| e.at)
+            && m.ran.goes_on(&work.ran, |e| e.at)
+    }
+
+    /// Reads the entries after those read: the starts first, then the tries, the rounds that began and those that
+    /// ended, so that each round is placed with what the entries read so far say of it. False, with nothing read,
+    /// where an entry is placed at or before the latest place read; false, part read, where a try names a round that
+    /// came back, whose account a wait has read already.
+    fn read_on(
+        &mut self,
+        number: WorkNumber,
+        outline: &Outline,
+        work: &Work,
+        item: Option<&Item>,
+    ) -> Result<bool, Refused> {
         let r = &work.records;
-        // The account of each round, by its run and number, as its last try recorded it: the tries in the order they
-        // began.
-        let mut accounts: BTreeMap<(RunId, usize), Option<&str>> = BTreeMap::new();
-        for ran in &work.ran {
-            accounts.insert((ran.run, ran.round), ran.on.account.as_deref());
+        let Rounds {
+            agents,
+            host,
+            read,
+            fresh,
+        } = self;
+        let fresh = fresh.get_mut();
+        let started = &r.started[read.started.len..];
+        let rounds = &r.rounds[read.rounds.len..];
+        let returned = &r.returned[read.returned.len..];
+        let ran = &work.ran[read.ran.len..];
+        let places: Vec<Seq> = (started.iter().map(|e| e.at))
+            .chain(rounds.iter().map(|e| e.at))
+            .chain(returned.iter().map(|e| e.at))
+            .chain(ran.iter().map(|e| e.at))
+            .collect();
+        if let Some(read_last) = read.latest
+            && places.iter().any(|at| *at <= read_last)
+        {
+            return Ok(false);
         }
-        // Where each round of each run began, and where each ended, in order: the round of each number ended at the end
-        // of that number, where the run has one.
-        let mut began: BTreeMap<RunId, Vec<Seq>> = BTreeMap::new();
-        for round in &r.rounds {
-            began.entry(round.run).or_default().push(round.at);
-        }
-        let mut ended: BTreeMap<RunId, Vec<Seq>> = BTreeMap::new();
-        for end in &r.returned {
-            ended.entry(end.run).or_default().push(end.at);
-        }
-        for started in &r.started {
-            let Some(cell) = outline.cell(&started.cell) else {
+        #[cfg(test)]
+        ENTRIES_READ.with(|read| read.set(read.get() + started.len() + rounds.len() + returned.len() + ran.len()));
+        let first = read.started.len;
+        for (k, s) in started.iter().enumerate() {
+            let run = read.runs.entry(s.run).or_default();
+            let Some(cell) = outline.cell(&s.cell) else {
                 continue;
             };
-            let served = match cell.agent {
-                true => &mut rounds.agents,
-                false => &mut rounds.host,
-            };
-            // default: a run with no recorded end has none to pair with its begins, and a round whose time the records
-            // lack is refused elsewhere.
-            let ends = ended.get(&started.run).map_or(&[][..], Vec::as_slice);
-            for (i, at) in began.get(&started.run).into_iter().flatten().enumerate() {
-                let key = (started.run, i + 1);
-                let account = accounts.get(&key).copied().flatten();
-                // The records time every entry: one that has no time is not the records of a work, and no round is
-                // placed at the start of 1970 for it.
-                let time_of = |place: Seq| {
-                    work.time_of(place).ok_or(Refused::RunLacks {
-                        run: started.run,
-                        what: "the time of one of its rounds",
-                    })
-                };
-                let time = time_of(*at)?;
-                served.began.push(time);
-                let end = match ends.get(i) {
-                    Some(end) => Some((time_of(*end)?, *end, work.back.get(&key))),
-                    None => None,
-                };
-                match end {
-                    Some((_, _, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. }))) => {
-                        served.came_back(account, time, *at);
+            let start = (first + k, cell.agent);
+            run.starts.push(start);
+            let served = if cell.agent { &mut *agents } else { &mut *host };
+            let took = usize::from(!cell.agent);
+            // The rounds of the run read before its start, as they stand: none in records the engine wrote.
+            for (i, began_at) in run.began.iter().enumerate() {
+                let account = read.accounts.get(&(s.run, i + 1)).cloned().flatten();
+                let round = (number, s.run, start.0, i + 1);
+                let ended = run.ended.get(i).map(|(at, _)| *at);
+                let added = served.add(work, round, (*began_at, account, item), ended)?;
+                fresh.take(took, added);
+            }
+        }
+        for t in ran {
+            let account = t.on.account.clone();
+            if let Some(run) = read.runs.get(&t.run) {
+                let ended = t.round.checked_sub(1).and_then(|i| run.ended.get(i));
+                if ended.is_some_and(|(_, came)| *came) {
+                    return Ok(false);
+                }
+                for &(start, agent) in &run.starts {
+                    let served = if agent { &mut *agents } else { &mut *host };
+                    if let Some(taken) = served.open.get_mut(&(start, t.round)) {
+                        taken.account.clone_from(&account);
+                        taken.pinned = pinned(item, account.as_deref(), taken.began);
                     }
-                    end => served.open.push(Taken {
-                        work: number,
-                        run: started.run,
-                        number: i + 1,
-                        account: account.map(str::to_string),
-                        pinned: account.is_some() && item.and_then(|item| item.pin_at(time)) == account,
-                        began: time,
-                        began_at: *at,
-                        ended: end.map(|(time, at, back)| (time, at, back.cloned())),
-                    }),
+                }
+            }
+            read.accounts.insert((t.run, t.round), account);
+        }
+        for b in rounds {
+            let run = read.runs.entry(b.run).or_default();
+            run.began.push(b.at);
+            let n = run.began.len();
+            let account = read.accounts.get(&(b.run, n)).cloned().flatten();
+            for &(start, agent) in &run.starts {
+                let served = if agent { &mut *agents } else { &mut *host };
+                let added = served.add(
+                    work,
+                    (number, b.run, start, n),
+                    (b.at, account.clone(), item),
+                    run.ended.get(n - 1).map(|(at, _)| *at),
+                )?;
+                fresh.take(usize::from(!agent), added);
+            }
+        }
+        for e in returned {
+            let run = read.runs.entry(e.run).or_default();
+            let n = run.ended.len() + 1;
+            run.ended
+                .push((e.at, came_back(work.back.get(&(e.run, n)).map(|back| &**back))));
+            if n > run.began.len() {
+                continue;
+            }
+            for &(start, agent) in &run.starts {
+                let served = if agent { &mut *agents } else { &mut *host };
+                if let Some(failed) = served.end(work, e.run, (start, n), e.at)? {
+                    fresh.failed[usize::from(!agent)].push(failed);
                 }
             }
         }
-        Ok(rounds)
+        read.started = ListRead::of(&r.started, |e| e.at);
+        read.rounds = ListRead::of(&r.rounds, |e| e.at);
+        read.returned = ListRead::of(&r.returned, |e| e.at);
+        read.ran = ListRead::of(&work.ran, |e| e.at);
+        read.latest = read.latest.max(places.into_iter().max());
+        Ok(true)
+    }
+
+    /// What came back of each round that failed, as the rounds keep it, by its run and its number in the run.
+    #[cfg(test)]
+    pub(crate) fn failed(&self) -> Vec<(RunId, usize, &Arc<Back>)> {
+        (self.agents.open.values().chain(self.host.open.values()))
+            .filter_map(|taken| Some((taken.run, taken.number, taken.ended.as_ref()?.2.as_ref()?)))
+            .collect()
     }
 
     /// The rounds of the cells the service serves.
@@ -585,20 +823,98 @@ impl Rounds {
     }
 }
 
+/// Whether the work's item was pinned to this account, the one a round ran under, as the round began at this time: none
+/// where the round ran under none, or the item is not given.
+fn pinned(item: Option<&Item>, account: Option<&str>, began: Time) -> bool {
+    account.is_some() && item.and_then(|item| item.pin_at(began)) == account
+}
+
+/// The time of the entry at this place, of a round of the run: the records time every entry, and one that has no time
+/// is not the records of a work, so no round is placed at the start of 1970 for it.
+fn time_of(work: &Work, run: RunId, place: Seq) -> Result<Time, Refused> {
+    work.time_of(place).ok_or(Refused::RunLacks {
+        run,
+        what: "the time of one of its rounds",
+    })
+}
+
 impl Served {
-    /// Takes a round that came back, under this account, that began at this time and place.
-    fn came_back(&mut self, account: Option<&str>, began: Time, at: Seq) {
-        match (self.came.iter_mut()).find(|latest| latest.account.as_deref() == account) {
-            Some(latest) => {
-                latest.began = latest.began.max(began);
-                latest.at = latest.at.max(at);
+    /// Places a round of the work, by its work's number, its run, the position of its run's start and its number in
+    /// the run, that began at this place, under this account, the work's item being this one, and ended at the place
+    /// `ended` says, where it ended, with what came back as the work holds it.
+    fn add(
+        &mut self,
+        work: &Work,
+        (number, run, start, n): (WorkNumber, RunId, usize, usize),
+        (began_at, account, item): (Seq, Option<String>, Option<&Item>),
+        ended: Option<Seq>,
+    ) -> Result<(Time, Option<Shared>), Refused> {
+        let began = time_of(work, run, began_at)?;
+        let i = self.began.partition_point(|time| *time <= began);
+        self.began.insert(i, began);
+        let ended = match ended {
+            Some(at) => Some((time_of(work, run, at)?, at, work.back.get(&(run, n)).cloned())),
+            None => None,
+        };
+        let failed = (ended.as_ref()).and_then(|(time, _, back)| {
+            shared(back.as_deref()).map(|(failure, why)| Shared {
+                time: *time,
+                start,
+                number: n,
+                failure,
+                why: why.clone(),
+            })
+        });
+        match ended {
+            Some((_, _, back)) if came_back(back.as_deref()) => self.came_back(account, began, began_at),
+            ended => {
+                self.open.insert(
+                    (start, n),
+                    Taken {
+                        work: number,
+                        run,
+                        number: n,
+                        pinned: pinned(item, account.as_deref(), began),
+                        account,
+                        began,
+                        began_at,
+                        ended,
+                    },
+                );
             }
-            None => self.came.push(Latest {
-                account: account.map(str::to_string),
-                began,
-                at,
-            }),
         }
+        Ok((began, failed))
+    }
+
+    /// Ends the round placed by the position of its run's start and its number in the run, at this place, with what
+    /// came back as the work holds it: one that came back leaves the rounds that did not. Gives the round where it failed
+    /// for a cause every work shares.
+    fn end(&mut self, work: &Work, run: RunId, (start, n): (usize, usize), at: Seq) -> Result<Option<Shared>, Refused> {
+        let time = time_of(work, run, at)?;
+        let back = work.back.get(&(run, n));
+        if came_back(back.map(|back| &**back)) {
+            if let Some(taken) = self.open.remove(&(start, n)) {
+                self.came_back(taken.account, taken.began, taken.began_at);
+            }
+        } else if let Some(taken) = self.open.get_mut(&(start, n)) {
+            taken.ended = Some((time, at, back.cloned()));
+            let failed = shared(back.map(|back| &**back)).map(|(failure, why)| Shared {
+                time,
+                start,
+                number: n,
+                failure,
+                why: why.clone(),
+            });
+            return Ok(failed);
+        }
+        Ok(None)
+    }
+
+    /// Takes a round that came back, under this account, that began at this time and place.
+    fn came_back(&mut self, account: Option<String>, began: Time, at: Seq) {
+        let latest = self.came.entry(account).or_insert((began, at));
+        latest.0 = latest.0.max(began);
+        latest.1 = latest.1.max(at);
     }
 
     /// Of the rounds that came back, or that the service answered while they were under way, each account with when one
@@ -608,8 +924,8 @@ impl Served {
         &'s self,
         answered: &'s BTreeSet<(WorkNumber, RunId, usize)>,
     ) -> impl Iterator<Item = (Option<&'s str>, Time, Seq)> + 's {
-        let came = (self.came.iter()).map(|latest| (latest.account.as_deref(), latest.began, latest.at));
-        let answered = (self.open.iter())
+        let came = (self.came.iter()).map(|(account, (began, at))| (account.as_deref(), *began, *at));
+        let answered = (self.open.values())
             .filter(move |r| answered.contains(&(r.work, r.run, r.number)))
             .map(|r| (r.account.as_deref(), r.began, r.began_at));
         came.chain(answered)
@@ -684,7 +1000,7 @@ fn outage_in<'a>(
     let first = causes.iter().copied().min_by_key(key)?;
     // A round under way that began after the latest: as a round that came back ends the wait, one of another work that
     // began at the same time may have begun before it ended.
-    let trying = (works.flat_map(|rounds| rounds.served(service).open.iter()))
+    let trying = (works.flat_map(|rounds| rounds.served(service).open.values()))
         .filter(|r| r.ended.is_none())
         .find(|r| r.began > latest.time || (r.work == latest.round.work && r.began_at > latest.at))
         .map(|r| r.work);
@@ -764,16 +1080,187 @@ impl OutsideSpan {
         self.from <= at && self.until.is_none_or(|until| at < until)
     }
 
-    /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said. None where
-    /// the stretch does not hold the time.
+    /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said, found by
+    /// halving the failures, which are in the order of their times. None where the stretch does not hold the time.
     pub fn cause_at(&self, at: Time) -> Option<(Failure, &str)> {
         if !self.holds(at) {
             return None;
         }
-        (self.failures.iter())
-            .rev()
-            .find(|(time, _, _)| *time <= at)
-            .map(|(_, failure, why)| (*failure, why.as_str()))
+        let latest = self
+            .failures
+            .partition_point(|(time, _, _)| *time <= at)
+            .checked_sub(1)?;
+        let (_, failure, why) = &self.failures[latest];
+        Some((*failure, why.as_str()))
+    }
+}
+
+/// Each stretch in which a cause every work shares held the rounds of a service, of the agents' and then of the acts',
+/// kept as the works' rounds take in rounds that begin and rounds that fail ([`Outside::take`]): the stretches
+/// [`outside_spans`] works out of every work's rounds at once, which a reading of them then reads none of. Each round's
+/// begin and each round that failed for a cause every work shares is kept once, in the order of their times; where one
+/// comes in, the stretches are worked out again from the first one it can reach, which is most often the last.
+#[derive(Clone, Debug, Default)]
+pub struct Outside {
+    agents: Kept,
+    host: Kept,
+    /// The agents' stretches, then the acts'.
+    spans: Vec<OutsideSpan>,
+}
+
+/// Of one service, what [`Outside`] keeps: when each round of every work began; each round that failed for a cause
+/// every work shares, by when it ended, its work, the position of its run's start and its number in the run, which is
+/// the order [`outside_spans`] reads them in; and the stretches worked out of them.
+#[derive(Clone, Debug, Default)]
+struct Kept {
+    begins: BTreeSet<Time>,
+    failed: BTreeMap<(Time, WorkNumber, usize, usize), (Failure, String)>,
+    spans: Vec<OutsideSpan>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many begins, failures and stretches keeping the outside stretches looked at on this thread ([`Outside`]):
+    /// what a test of what one more round costs counts.
+    pub(crate) static KEPT_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts what keeping the outside stretches looked at ([`KEPT_READ`]).
+#[cfg(test)]
+fn count_kept(n: usize) {
+    KEPT_READ.with(|read| read.set(read.get() + n));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_kept(_: usize) {}
+
+impl Outside {
+    /// The stretches worked out of every one of these works' rounds at once, as [`outside_spans`] works them out: what
+    /// is kept where a work's rounds were read anew, and as the driver opens. What each work's rounds took in before is
+    /// in this, and taken from them.
+    pub fn of<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Outside {
+        let mut outside = Outside::default();
+        for service in [Service::Agents, Service::Host] {
+            let kept = outside.kept_mut(service);
+            for rounds in works.clone() {
+                let served = rounds.served(service);
+                kept.begins.extend(served.began.iter().copied());
+                for ((start, number), taken) in &served.open {
+                    if let Some((time, _, back)) = taken.end()
+                        && let Some((failure, why)) = shared(back)
+                    {
+                        kept.failed
+                            .insert((time, taken.work, *start, *number), (failure, why.clone()));
+                    }
+                }
+            }
+            kept.work_out(service, None);
+        }
+        for rounds in works {
+            rounds.take_fresh();
+        }
+        outside.join();
+        outside
+    }
+
+    /// Takes in what the work of this number's rounds took in since it was last taken, working out again the stretches
+    /// it can reach, and the earliest time they then differ into `held_changed`. Gives whether the rounds were read anew since,
+    /// when what was taken from them before is theirs no longer, and every work's stretches are to be worked out again
+    /// whole ([`Outside::of`]).
+    pub fn take(&mut self, number: WorkNumber, rounds: &Rounds, held_changed: &mut HeldChanged) -> bool {
+        let fresh = rounds.take_fresh();
+        if fresh.anew {
+            return true;
+        }
+        let mut changed = false;
+        for service in [Service::Agents, Service::Host] {
+            let place = place_of(service);
+            let kept = self.kept_mut(service);
+            let mut from: Option<Time> = None;
+            for began in &fresh.begins[place] {
+                kept.begins.insert(*began);
+                // default: the first begin taken is where the change begins.
+                from = Some(from.map_or(*began, |from| from.min(*began)));
+            }
+            for failed in &fresh.failed[place] {
+                let key = (failed.time, number, failed.start, failed.number);
+                kept.failed.insert(key, (failed.failure, failed.why.clone()));
+                // default: the first failure taken where no begin was is where the change begins.
+                from = Some(from.map_or(failed.time, |from| from.min(failed.time)));
+            }
+            count_kept(fresh.begins[place].len() + fresh.failed[place].len());
+            if let Some(from) = from {
+                let differs = kept.work_out(service, Some(from));
+                held_changed.every_at(differs);
+                changed |= differs.is_some();
+            }
+        }
+        if changed {
+            self.join();
+        }
+        false
+    }
+
+    /// The stretches, the agents' and then the acts', each service's in the order of their starts.
+    pub fn spans(&self) -> &[OutsideSpan] {
+        &self.spans
+    }
+
+    fn kept_mut(&mut self, service: Service) -> &mut Kept {
+        match service {
+            Service::Agents => &mut self.agents,
+            Service::Host => &mut self.host,
+        }
+    }
+
+    /// Puts the agents' stretches and the acts' in one list again.
+    fn join(&mut self) {
+        self.spans = (self.agents.spans.iter().chain(&self.host.spans)).cloned().collect();
+    }
+}
+
+impl Kept {
+    /// Works the stretches out again from the first one a change at `from` can reach, all of them where none is given:
+    /// those that ended before it stay, as no round that began or failed at or after it changes them. Gives the earliest
+    /// time the stretches worked out again differ from those they replace, none where they are the same
+    /// ([`held_all::outside_differ`]). Each stretch is made as [`Failed::spans`] makes it.
+    fn work_out(&mut self, service: Service, from: Option<Time>) -> Option<Time> {
+        let k = match from {
+            Some(from) => (self.spans).partition_point(|span| span.until.is_some_and(|until| until < from)),
+            None => 0,
+        };
+        count_kept(1);
+        // The failures read again: from the first stretch reached, or from the change where it reaches none.
+        let start = match (self.spans.get(k), from) {
+            (Some(span), Some(from)) => span.from.min(from),
+            (Some(span), None) => span.from,
+            (None, Some(from)) => from,
+            (None, None) => Time(0),
+        };
+        let was = self.spans.split_off(k);
+        let failures = (self.failed).range((Bound::Included((start, WorkNumber(0), 0, 0)), Bound::Unbounded));
+        for ((time, ..), (failure, why)) in failures {
+            count_kept(1);
+            let until = (self.begins.range((Bound::Excluded(*time), Bound::Unbounded)).next()).copied();
+            match self.spans.last_mut() {
+                Some(last) if last.until.is_none_or(|over| *time <= over) => {
+                    last.until = match (last.until, until) {
+                        (Some(over), Some(until)) => Some(over.max(until)),
+                        _ => None,
+                    };
+                    last.failures.push((*time, *failure, why.clone()));
+                }
+                _ => self.spans.push(OutsideSpan {
+                    service,
+                    from: *time,
+                    until,
+                    failures: vec![(*time, *failure, why.clone())],
+                }),
+            }
+        }
+        count_kept(was.len());
+        held_all::outside_differ(&was, &self.spans[k..])
     }
 }
 
@@ -808,10 +1295,10 @@ impl<'a> Failed<'a> {
             .flat_map(|served| served.began.iter().copied())
             .collect();
         begins.sort();
-        let mut failed: Vec<(Time, &String, Failure)> = (served.flat_map(|served| served.open.iter()))
-            .filter_map(|r| match &r.ended {
+        let mut failed: Vec<(Time, &String, Failure)> = (served.flat_map(|served| served.open.values()))
+            .filter_map(|r| match r.end() {
                 Some((time, _, Some(Back::Failed { why, failure, .. }))) if failure.shared() => {
-                    Some((*time, why, *failure))
+                    Some((time, why, *failure))
                 }
                 _ => None,
             })
@@ -878,8 +1365,8 @@ fn standing<'r>(
         (latest.iter()).any(|(account, began)| same(*account) && *began > m.time)
             || (m.served.back(answered)).any(|(account, _, at)| same(account) && at > m.at)
     };
-    (served.flat_map(|served| served.open.iter().map(move |round| (served, round))))
-        .filter_map(|(served, round)| match &round.ended {
+    (served.flat_map(|served| served.open.values().map(move |round| (served, round))))
+        .filter_map(|(served, round)| match round.end() {
             Some((
                 time,
                 at,
@@ -889,8 +1376,8 @@ fn standing<'r>(
             )) if failure.shared() => Some(Met {
                 served,
                 round,
-                time: *time,
-                at: *at,
+                time,
+                at,
                 why,
                 failure: *failure,
                 resets: *resets,
@@ -1440,6 +1927,7 @@ mod tests {
             reads: Vec::new(),
             words: None,
             questions: None,
+            ends: None,
         };
         Outline {
             name: "small".to_string(),
@@ -1450,6 +1938,8 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
+            page: BTreeMap::new(),
         }
     }
 
@@ -1496,7 +1986,7 @@ mod tests {
         fn start(&mut self, cell: &str, at: u64) -> RunId {
             let run = RunId(self.work.records.started.len() as u64 + 1);
             let at = self.place(at);
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run,
                 cell: cell.into(),
                 at,
@@ -1509,7 +1999,7 @@ mod tests {
         /// The run's next round begins at this time, its tries under these accounts in turn; gives its number.
         fn begin(&mut self, run: RunId, tries: &[Option<&str>], at: u64) -> usize {
             let place = self.place(at);
-            self.work.records.rounds.push(decide::Round { run, at: place });
+            self.work.records.push_rounds(decide::Round { run, at: place });
             let round = (self.work.records.rounds.iter()).filter(|r| r.run == run).count();
             for (attempt, account) in tries.iter().enumerate() {
                 let at = self.place(at);
@@ -1534,13 +2024,14 @@ mod tests {
         /// The round of the run under way ends at this time, with what came back; none where its run was abandoned.
         fn end(&mut self, run: RunId, round: usize, back: Option<Back>, at: u64) {
             let place = self.place(at);
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at: place,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             if let Some(back) = back {
-                self.work.back.insert((run, round), back);
+                self.work.back.insert((run, round), back.into());
             }
         }
     }
@@ -1548,15 +2039,17 @@ mod tests {
     /// Works whose rounds began and ended at times of one clock, often at the same time as another's; of the agent's
     /// cell, of the act and of a cell their version does not have; each try under an account drawn, the last try of a
     /// round under another than the one before at times; each round come back, failed for a cause of any kind, dropped
-    /// with its run, or under way; and one work in five on no version kept.
+    /// with its run, or under way, a round of another run of the same work at times under way beside it; and one work
+    /// in five on no version kept.
     fn drawn(draw: &mut Draw) -> Vec<(WorkNumber, Option<Outline>, Work)> {
         let count = 1 + draw.below(4) as usize;
-        let mut works: Vec<(Growing, Option<(RunId, usize)>)> = (0..count).map(|_| Default::default()).collect();
+        let mut works: Vec<(Growing, Vec<(RunId, usize)>)> = (0..count).map(|_| Default::default()).collect();
         let mut clock = 1_000;
         for _ in 0..draw.below(60) {
             clock += draw.below(3);
             let (work, under_way) = &mut works[draw.below(count as u64) as usize];
-            match under_way.take() {
+            let ends = !under_way.is_empty() && draw.below(3) != 0;
+            match ends.then(|| under_way.remove(draw.below(under_way.len() as u64) as usize)) {
                 Some((run, round)) => {
                     let back = match draw.below(6) {
                         0 => Some(Back::HandedIn(Vec::new())),
@@ -1573,14 +2066,18 @@ mod tests {
                     work.end(run, round, back, clock);
                 }
                 None => {
-                    let runs: Vec<RunId> = work.work.records.started.iter().map(|s| s.run).collect();
+                    // A run has one round under way at a time.
+                    let runs: Vec<RunId> = (work.work.records.started.iter())
+                        .map(|s| s.run)
+                        .filter(|run| under_way.iter().all(|(busy, _)| busy != run))
+                        .collect();
                     let run = match runs.is_empty() || draw.below(3) == 0 {
                         true => work.start(draw.pick(&["a", "a", "e", "x"]), clock),
                         false => draw.pick(&runs),
                     };
                     let tries: Vec<Option<&str>> = (0..=draw.below(2)).map(|_| draw.pick(&ACCOUNTS)).collect();
                     let round = work.begin(run, &tries, clock);
-                    *under_way = Some((run, round));
+                    under_way.push((run, round));
                 }
             }
         }
@@ -1662,7 +2159,7 @@ mod tests {
                     let account = (work.ran.iter().rev())
                         .find(|ran| ran.run == started.run && ran.round == i + 1)
                         .and_then(|ran| ran.on.account.clone());
-                    let back = work.back.get(&(started.run, i + 1)).cloned();
+                    let back = work.back.get(&(started.run, i + 1)).map(|back| (**back).clone());
                     rounds.push(Plain {
                         work: *number,
                         run: started.run,
@@ -1948,20 +2445,13 @@ mod tests {
         growing.end(run, round, Some(failed.clone()), 3_001);
         let work = growing.work;
         let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work, None).expect("the rounds are timed");
-        let latest = |account: &str, nth: usize| Latest {
-            account: Some(account.to_string()),
-            began: when(&work, work.records.rounds[nth].at),
-            at: work.records.rounds[nth].at,
+        let latest = |account: &str, nth: usize| {
+            let at = work.records.rounds[nth].at;
+            (Some(account.to_string()), (when(&work, at), at))
         };
-        assert_eq!(rounds.agents.came, vec![latest("p", 198), latest("q", 199)]);
-        let open: Vec<(usize, Option<&str>, Option<&Back>)> = (rounds.agents.open.iter())
-            .map(|r| {
-                (
-                    r.number,
-                    r.account.as_deref(),
-                    r.ended.as_ref().and_then(|e| e.2.as_ref()),
-                )
-            })
+        assert_eq!(rounds.agents.came, BTreeMap::from([latest("p", 198), latest("q", 199)]));
+        let open: Vec<(usize, Option<&str>, Option<&Back>)> = (rounds.agents.open.values())
+            .map(|r| (r.number, r.account.as_deref(), r.end().and_then(|e| e.2)))
             .collect();
         assert_eq!(open, vec![(201, Some("p"), Some(&failed))]);
         assert_eq!(rounds.agents.began.len(), 201);
@@ -1992,5 +2482,295 @@ mod tests {
         );
         // A work on no version kept has no rounds to place, and is let be.
         assert_eq!(Rounds::of(WorkNumber(1), None, &work, None), Ok(Rounds::default()));
+    }
+
+    /// The work as its records stood once the entry at this place was added: each entry at or before it, and what came
+    /// back of each round whose end is among them.
+    fn upto(work: &Work, place: Seq) -> Work {
+        let r = &work.records;
+        let mut grown = Work::default();
+        grown
+            .records
+            .extend_started((r.started.iter()).filter(|e| e.at <= place).cloned());
+        grown
+            .records
+            .extend_rounds((r.rounds.iter()).filter(|e| e.at <= place).cloned());
+        grown
+            .records
+            .extend_returned((r.returned.iter()).filter(|e| e.at <= place).cloned());
+        grown.ran = (work.ran.iter()).filter(|e| e.at <= place).cloned().collect();
+        grown.moments = (work.moments.iter()).filter(|m| m.from <= place).cloned().collect();
+        let ends = |run: RunId| (grown.records.returned.iter()).filter(|e| e.run == run).count();
+        grown.back = (work.back.in_order())
+            .filter(|((run, n), _)| *n <= ends(*run))
+            .map(|(key, back)| (*key, back.clone()))
+            .collect();
+        grown
+    }
+
+    /// The place of the work's last entry.
+    fn last_place(work: &Work) -> u64 {
+        let r = &work.records;
+        (r.started.iter().map(|e| e.at))
+            .chain(r.rounds.iter().map(|e| e.at))
+            .chain(r.returned.iter().map(|e| e.at))
+            .chain(work.ran.iter().map(|e| e.at))
+            .map(|at| at.0)
+            .max()
+            .unwrap_or(0)
+    }
+
+    // Milliseconds in all, nothing run: in each of 25 drawn histories, the rounds of each work, caught up after each
+    // entry the work adds, are those read whole from its records as they stand then. Fails where a round is placed with
+    // less than what the entries read so far say of it: a try read before its round, the end of a round under way, a
+    // round that came back leaving those that did not.
+    #[test]
+    fn the_rounds_caught_up_after_each_entry_are_those_read_whole() {
+        for seed in 0..25 {
+            let mut draw = Draw::new(seed);
+            for (number, on, work) in drawn(&mut draw) {
+                let mut kept = Rounds::default();
+                for place in 0..=last_place(&work) {
+                    let grown = upto(&work, Seq(place));
+                    kept.catch_up(number, Some("1"), on.as_ref(), &grown, None)
+                        .expect("the rounds are timed");
+                    let whole = Rounds::of(number, on.as_ref(), &grown, None).expect("the rounds are timed");
+                    assert_eq!(kept, whole, "seed {seed}, work {}, place {place}", number.0);
+                }
+            }
+        }
+    }
+
+    // Tens of milliseconds in all (0.18 s with 40 installations in CI run 48011445433), nothing run: in each of 12 drawn
+    // installations of a few works, the outside stretches kept as each work's rounds take in its entries, one place at
+    // a time across the works, and again one work after another, so that a work's rounds come in at times before those
+    // already taken, are after every entry those worked out of every work's rounds at once. The first work moves to another version midway, which reads its rounds anew, and the
+    // stretches are then worked out again whole. Fails where a begin or a failure taken in leaves a stretch as it was, a
+    // stretch a later begin ends stays open, or rounds read anew leave what they gave before.
+    #[test]
+    fn the_outside_stretches_kept_as_rounds_come_in_are_those_worked_out_of_every_work_at_once() {
+        for seed in 0..12 {
+            let mut draw = Draw::new(seed);
+            let works = drawn(&mut draw);
+            // default: an installation of no entry has none last.
+            let last = works.iter().map(|(_, _, work)| last_place(work)).max().unwrap_or(0);
+            for by_work in [false, true] {
+                let steps: Vec<(usize, u64)> = match by_work {
+                    false => (0..=last)
+                        .flat_map(|place| (0..works.len()).map(move |i| (i, place)))
+                        .collect(),
+                    true => (0..works.len())
+                        .flat_map(|i| (0..=last).map(move |place| (i, place)))
+                        .collect(),
+                };
+                let mut kept: Vec<Rounds> = works.iter().map(|_| Rounds::default()).collect();
+                let mut outside = Outside::default();
+                for (i, place) in steps {
+                    let (number, on, work) = &works[i];
+                    let version = if i == 0 && place > last / 2 { "2" } else { "1" };
+                    (kept[i].catch_up(*number, Some(version), on.as_ref(), &upto(work, Seq(place)), None))
+                        .expect("the rounds are timed");
+                    let before = outside.spans().to_vec();
+                    let mut changed = HeldChanged::default();
+                    if outside.take(*number, &kept[i], &mut changed) {
+                        outside = Outside::of(kept.iter());
+                    } else {
+                        assert_eq!(
+                            changed.every,
+                            held_all::outside_differ(&before, outside.spans()),
+                            "seed {seed}, one work after another {by_work}, work {}, place {place}: when they changed",
+                            number.0
+                        );
+                    }
+                    assert_eq!(
+                        outside.spans(),
+                        outside_spans(kept.iter()).as_slice(),
+                        "seed {seed}, one work after another {by_work}, work {}, place {place}",
+                        number.0
+                    );
+                }
+            }
+        }
+    }
+
+    // Microseconds, nothing run: one more round that fails for a cause every work shares, which ends the stretch the
+    // round before it opened and opens one of its own, is taken in visiting as many begins, failures and stretches after
+    // a year of such stretches, one a day, as after a week. Fails where taking a round in works every stretch out again.
+    #[test]
+    fn one_more_stretch_is_kept_visiting_as_much_of_a_year_as_of_a_week() {
+        let visited = |days: u64| {
+            let mut growing = Growing::default();
+            let fail = |growing: &mut Growing, at: u64| {
+                let run = growing.start("a", at);
+                let round = growing.begin(run, &[None], at);
+                let failed = Back::Failed {
+                    why: format!("no network at {at}"),
+                    failure: Failure::Offline,
+                    resets: None,
+                    hindrance: None,
+                };
+                growing.end(run, round, Some(failed), at + 10);
+            };
+            for day in 0..days {
+                fail(&mut growing, 1_000 + day * 1_000);
+            }
+            let mut rounds = Rounds::default();
+            let mut outside = Outside::default();
+            let on = outline();
+            (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work, None)).expect("the rounds are timed");
+            assert!(
+                !outside.take(WorkNumber(1), &rounds, &mut HeldChanged::default()),
+                "the rounds were read for the first time"
+            );
+            assert_eq!(outside.spans().len(), days as usize);
+            fail(&mut growing, 1_000 + days * 1_000);
+            (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work, None)).expect("the rounds are timed");
+            let before = KEPT_READ.with(std::cell::Cell::get);
+            assert!(!outside.take(WorkNumber(1), &rounds, &mut HeldChanged::default()));
+            assert_eq!(outside.spans(), outside_spans(std::iter::once(&rounds)).as_slice());
+            KEPT_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(visited(7), visited(365));
+    }
+
+    // Microseconds, nothing run: the rounds are read again whole where a try names a round that came back, whose
+    // account a wait read already, where an entry is placed before the latest read, and where the work is put on
+    // another version, whose cells another service carries out. Fails where what was read so stays.
+    #[test]
+    fn the_rounds_are_read_again_where_what_was_read_no_longer_holds() {
+        let mut growing = Growing::default();
+        let run = growing.start("a", 1_000);
+        let round = growing.begin(run, &[Some("p")], 1_001);
+        growing.end(run, round, Some(Back::HandedIn(Vec::new())), 1_002);
+        let mut kept = Rounds::of(WorkNumber(1), Some(&outline()), &growing.work, None).expect("the rounds are timed");
+        // A try of the round that came back, under another account.
+        growing.begin(run, &[], 1_003);
+        let mut late = growing.work.ran[0].clone();
+        late.at = Seq(growing.next + 1);
+        late.on.account = Some("q".to_string());
+        growing.next += 1;
+        growing.work.ran.push(late);
+        let whole =
+            |work: &Work, outline: &Outline| Rounds::of(WorkNumber(1), Some(outline), work, None).expect("timed");
+        kept.catch_up(WorkNumber(1), None, Some(&outline()), &growing.work, None)
+            .expect("the rounds are timed");
+        assert_eq!(
+            kept,
+            whole(&growing.work, &outline()),
+            "a try of a round that came back"
+        );
+        assert_eq!(kept.agents.came.keys().collect::<Vec<_>>(), [&Some("q".to_string())]);
+        // An end placed before the latest entry read.
+        let mut early = growing.work.records.returned[0].clone();
+        early.at = Seq(growing.next - 1);
+        growing.work.records.push_returned(early);
+        kept.catch_up(WorkNumber(1), None, Some(&outline()), &growing.work, None)
+            .expect("the rounds are timed");
+        assert_eq!(
+            kept,
+            whole(&growing.work, &outline()),
+            "an entry placed before one read"
+        );
+        // Another version, on which an act carries the cell out.
+        let mut other = outline();
+        other.cells[0].agent = false;
+        kept.catch_up(WorkNumber(1), Some("2"), Some(&other), &growing.work, None)
+            .expect("the rounds are timed");
+        assert_eq!(kept, whole(&growing.work, &other), "another version");
+        assert_eq!(kept.agents, Served::default());
+        // The records read through one more reading, which names the cell otherwise: a cell the version does not have.
+        // The version is the same, and every list goes on as it was read.
+        let at = growing.place(1_004);
+        let reading = decide::Reading {
+            cells: BTreeMap::from([("a".into(), "x".into())]),
+            blocks: BTreeMap::new(),
+        };
+        growing.work.read(at, reading);
+        kept.catch_up(WorkNumber(1), Some("2"), Some(&other), &growing.work, None)
+            .expect("the rounds are timed");
+        assert_eq!(kept, whole(&growing.work, &other), "one more reading");
+        assert_eq!(kept, Rounds::default(), "no round is of a cell the version has");
+        // A list that no longer goes on as it was read: the round read last is now at a later place, of a later time.
+        let mut growing = Growing::default();
+        let run = growing.start("a", 1_000);
+        growing.begin(run, &[None], 1_001);
+        kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work, None)
+            .expect("the rounds are timed");
+        let at = growing.place(1_005);
+        growing
+            .work
+            .records
+            .change_in_place(|r| r.rounds.last_mut().expect("a round").at = at);
+        kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work, None)
+            .expect("the rounds are timed");
+        assert_eq!(kept, whole(&growing.work, &outline()), "a list that no longer goes on");
+        assert_eq!(kept.agents.began, [Time(1_005)]);
+    }
+
+    // Microseconds, nothing run: in records the engine does not write, a round read before its run's start and the end of
+    // a round read before the round began are each placed as a whole reading places them. Fails where a round read before
+    // its run's start is left out, or an end read before its round is lost.
+    #[test]
+    fn a_round_read_before_its_start_and_an_end_before_its_round_are_placed_as_read_whole() {
+        let mut growing = Growing::default();
+        let mut kept = Rounds::default();
+        let mut caught_up = |work: &Work, what: &str| {
+            kept.catch_up(WorkNumber(1), None, Some(&outline()), work, None)
+                .expect("the rounds are timed");
+            let whole = Rounds::of(WorkNumber(1), Some(&outline()), work, None).expect("the rounds are timed");
+            assert_eq!(kept, whole, "{what}");
+            kept.agents.clone()
+        };
+        let run = RunId(1);
+        let at = growing.place(1_000);
+        growing.work.records.push_rounds(decide::Round { run, at });
+        caught_up(&growing.work, "a round before its start");
+        growing.start("a", 1_001);
+        let placed = caught_up(&growing.work, "its start");
+        assert_eq!(placed.open.len(), 1, "the round read before its start is placed");
+        let at = growing.place(1_002);
+        growing.work.records.push_returned(decide::Returned {
+            run,
+            at,
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        let at = growing.place(1_003);
+        growing.work.records.push_returned(decide::Returned {
+            run,
+            at,
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        caught_up(&growing.work, "an end before its round began");
+        growing.begin(run, &[None], 1_004);
+        let placed = caught_up(&growing.work, "the round the end was read before");
+        let ended: Vec<Option<Seq>> = (placed.open.values()).map(|r| r.end().map(|(_, at, _)| at)).collect();
+        assert_eq!(ended, [Some(Seq(3)), Some(Seq(4))]);
+    }
+
+    // Microseconds, nothing run: one more round, its try and its end read as many entries of a work of a thousand rounds
+    // as of a work of ten, as the driver catches the rounds up after each step. Fails where catching up reads the
+    // work's records whole.
+    #[test]
+    fn one_more_round_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+        let read_for_one_more = |rounds: u64| {
+            let mut growing = Growing::default();
+            let run = growing.start("a", 1_000);
+            for i in 0..rounds {
+                let round = growing.begin(run, &[Some("p")], 1_000 + 2 * i);
+                growing.end(run, round, Some(Back::HandedIn(Vec::new())), 1_001 + 2 * i);
+            }
+            let mut kept =
+                Rounds::of(WorkNumber(1), Some(&outline()), &growing.work, None).expect("the rounds are timed");
+            let round = growing.begin(run, &[Some("q")], 5_000);
+            growing.end(run, round, Some(Back::HandedIn(Vec::new())), 5_001);
+            let before = ENTRIES_READ.with(std::cell::Cell::get);
+            kept.catch_up(WorkNumber(1), None, Some(&outline()), &growing.work, None)
+                .expect("the rounds are timed");
+            ENTRIES_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(read_for_one_more(10), 3, "a round, its try and its end");
+        assert_eq!(read_for_one_more(1_000), 3);
     }
 }

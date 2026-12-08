@@ -103,7 +103,7 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     );
     let kept = h.d().work(work).expect("the work").work;
     assert!(
-        kept.results.values().any(|r| r == &long),
+        kept.results.values().any(|r| **r == *long),
         "the whole result is kept in the work's records"
     );
 }

@@ -6,7 +6,7 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use context::message::NewVersions;
+use context::message::{NewVersions, Span};
 use context::text::as_written;
 use context::{Entered, Main, Stands, Values};
 use decide::Outsider;
@@ -174,20 +174,23 @@ fn task_held(title: &str) -> String {
 /// `data-and-context`, 11).
 fn ran_by(new: &[(&str, Option<u64>, &[u64])]) -> String {
     let part = part_of(Part::New);
-    let between = part.between.as_deref().unwrap_or_default();
     let each: String = (new.iter())
         .map(|(datum, last, changed)| {
             let since = last.map_or(String::new(), |last| {
                 let last = last.to_string();
                 fill(spoken(&part.since), &[("last", last.as_str())])
             });
-            let numbers: Vec<String> = changed.iter().map(u64::to_string).collect();
-            let changed = match changed.len() {
-                0 => String::new(),
-                1 => fill(spoken(&part.changed_one), &[("changed", numbers[0].as_str())]),
-                _ => {
-                    let all = numbers.join(between);
-                    fill(spoken(&part.changed_many), &[("changed", all.as_str())])
+            let changed = match changed {
+                [] => String::new(),
+                [one] => fill(spoken(&part.changed_one), &[("changed", one.to_string().as_str())]),
+                [first, .., to] => {
+                    let (count, first, to) = (changed.len().to_string(), first.to_string(), to.to_string());
+                    let places = [
+                        ("count", count.as_str()),
+                        ("first", first.as_str()),
+                        ("to", to.as_str()),
+                    ];
+                    fill(spoken(&part.changed_many), &places)
                 }
             };
             let versions = format!("{since}{changed}");
@@ -515,12 +518,12 @@ fn a_datum_s_second_version_is_told_as_version_2_whatever_was_written_between_it
     );
 }
 
-// The line of a datum new to the cell says the version the cell last consumed where it consumed one, and each version
-// new to it that changed its meaning, joined, as the words beside the flows say them; where none did it says no more
-// (design document `data-and-context`, 11). The same message is built from the numbers the cell is told, each way they
-// can stand.
+// The line of a datum new to the cell says the version the cell last consumed where it consumed one, and the versions
+// new to it that changed its meaning, one by its number and more by the first, the last and how many, as the words
+// beside the flows say them; where none did it says no more (design document `data-and-context`, 11). The same
+// message is built from the numbers the cell is told, each way they can stand.
 #[test]
-fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_where_none_did() {
+fn a_datum_s_line_names_the_versions_that_changed_the_meaning_and_no_clause_where_none_did() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     let round = sim.round().expect("the plan is entered");
@@ -529,7 +532,15 @@ fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_wher
         let mut run = entered.run.clone();
         let new = NewVersions {
             last,
-            changed: changed.to_vec(),
+            changed: match changed {
+                [] => None,
+                [first, ..] => Some(Span {
+                    first: *first,
+                    // default: a list that is not empty has a last.
+                    to: changed.last().copied().unwrap_or(*first),
+                    count: changed.len(),
+                }),
+            },
         };
         run.new.insert("request".to_string(), new);
         let cell = sim.cell(&round);
@@ -719,37 +730,12 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     assert_eq!(entered.situation.data["code"], Stands::HoldsLatest);
 }
 
-// A result the work holds no halt for is headed by its number, as the words of `results.toml` say, filled in the place
-// the words name.
-#[test]
-fn a_run_entered_for_the_result_of_a_halt_the_work_does_not_hold_is_headed_by_its_number() {
-    let mut sim = reviewed();
-    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    carry(&mut sim, &[("code", CODE, None)]);
-    let round = sim.round().expect("the review is entered again");
-    let entered = sim.enter(&round, false);
-    sim.tries(&round, 1, entered.fills);
-    let ask = Ask::Tool {
-        name: "query".to_string(),
-        input: "{\"sql\": \"select 1\"}".to_string(),
-    };
-    sim.returns(&round, Came::asks(vec![ask]), 0);
-    let halt = sim.calls()[0];
-    sim.done(halt, "1");
-    sim.work.halts.remove(&halt);
-    let round = sim.round().expect("the review is entered for the result");
-    let entered = sim.enter(&round, false);
-    let head = fill(&told().results.unknown, &[("halt", &halt.0.to_string())]);
-    assert!(
-        entered.text.contains(&format!("{head}\n\n1")),
-        "{}",
-        test_support::cut(&entered.text, 2_000)
-    );
-    assert!(
-        !entered.text.contains("{halt}"),
-        "{}",
-        test_support::cut(&entered.text, 2_000)
-    );
+/// A request of a tool, numbered.
+fn asked(name: &str, n: usize) -> Ask {
+    Ask::Tool {
+        name: name.to_string(),
+        input: format!("{{\"n\": {n}}}"),
+    }
 }
 
 /// The review asks for `n` calls of the tool `query` in one return, each on an input of its own, and is given each its
@@ -793,6 +779,16 @@ fn given_results(calls: &[HaltId], sizes: &[usize]) -> BTreeMap<HaltId, context:
 
 /// What the round is sent, its results given as `given` says.
 fn entered_with_results(sim: &Sim, round: &support::Given, given: &BTreeMap<HaltId, context::GivenResult>) -> Entered {
+    entered_anew_with_results(sim, round, given, false)
+}
+
+/// What the round is sent, its results given as `given` says, in a session begun anew where `anew` says so.
+fn entered_anew_with_results(
+    sim: &Sim,
+    round: &support::Given,
+    given: &BTreeMap<HaltId, context::GivenResult>,
+    anew: bool,
+) -> Entered {
     let changes = sim.changes(round);
     let carried = context::Carried {
         about: context::sim::FOR,
@@ -811,7 +807,7 @@ fn entered_with_results(sim: &Sim, round: &support::Given, given: &BTreeMap<Halt
         round.run,
         round.number,
         &carried,
-        false,
+        anew,
     )
     .expect("the round is entered")
 }
@@ -949,6 +945,177 @@ fn under_results<'a>(text: &'a str, heading: &str, after: &str) -> &'a str {
     let rest = &text[from..];
     let to = rest.rfind(after).expect("the words after the results are in it");
     &rest[..to]
+}
+
+/// The review asks three queries and a run of the tests, each query's result half of what a message gives of results
+/// whole and the tests' a quarter, together past it by a query's: gives the work, the round entered for the results, the
+/// four results in the order they were asked, and what the carrier gives of each, the queries told to be asked again
+/// where they are left out and the tests' named by the file that holds them.
+fn past_the_results_bound() -> (Sim, support::Given, [String; 4], BTreeMap<HaltId, context::GivenResult>) {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let asks = vec![
+        asked("query", 1),
+        asked("query", 2),
+        asked("query", 3),
+        asked("run_tests", 4),
+    ];
+    sim.returns(&round, Came::asks(asks), 0);
+    let words = &told().results;
+    let (half, quarter) = (words.bytes / 2, words.bytes / 4);
+    let results = [
+        "a".repeat(half),
+        "b".repeat(half),
+        "c".repeat(half),
+        "d".repeat(quarter),
+    ];
+    let calls = sim.calls();
+    for (call, result) in calls.iter().zip(&results) {
+        sim.done(*call, result);
+    }
+    let given = (calls.iter().zip(&results).enumerate())
+        .map(|(n, (call, result))| {
+            let left_out = match n {
+                3 => format!("(The tests' result is in the file of call {}.)", call.0),
+                _ => not_given(),
+            };
+            let given = context::GivenResult {
+                full: result.clone(),
+                left_out,
+            };
+            (*call, given)
+        })
+        .collect();
+    let round = sim.round().expect("the review is entered for the results");
+    (sim, round, results, given)
+}
+
+/// What stands in place of a result of a tool that keeps none, which the bound of a message's results leaves out.
+fn not_given() -> String {
+    let words = &told().results;
+    fill(&words.not_given, &[("most", &words.bytes.to_string())])
+}
+
+/// That the message gives the last query's result and the tests', and leaves out the first two queries', each told to
+/// be asked again.
+fn leaves_out_the_first_two(text: &str, results: &[String; 4]) {
+    assert_eq!(
+        text.matches(&not_given()).count(),
+        2,
+        "{}",
+        test_support::cut(text, 2_000)
+    );
+    assert!(
+        !text.contains(&results[0]) && !text.contains(&results[1]),
+        "the earliest two are left out"
+    );
+    assert!(
+        text.contains(&results[2]) && text.contains(&results[3]),
+        "the latest query and the tests are given"
+    );
+}
+
+// The results a round is given are given whole within what a message gives of them (`results.toml`), counted from the
+// latest: three queries and a run of the tests past it leave out the first two queries, each in the sentence the
+// carrier made of it, which tells a result of a tool that keeps none to be asked for again. Fails where the bound is
+// passed, where a later result is left out before an earlier one, or where a result left out is given whole.
+#[test]
+fn the_results_past_what_a_message_gives_leave_out_the_earliest_in_the_sentence_the_carrier_made_of_each() {
+    let (sim, round, results, given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
+    leaves_out_the_first_two(&entered.text, &results);
+}
+
+// The round after one whose return was sent back, in a session that holds nothing, as one begun again under it, is
+// given every result of its run again, which the bound holds as it held the first: the earliest left out, each said.
+// Fails where results given again pass the bound, or where a session that holds nothing is given none.
+#[test]
+fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_first_time() {
+    let (mut sim, round, results, given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
+    sim.tries(&round, 1, entered.fills);
+    let mut came = Came::hands_in(Vec::new());
+    came.found = vec![Unmet::NotATool {
+        name: "browse".to_string(),
+    }];
+    sim.returns(&round, came, 0);
+    let again = sim.round().expect("the review is entered again after it was sent back");
+    let entered = entered_anew_with_results(&sim, &again, &given, true);
+    assert!(
+        entered.situation.sent_back,
+        "{}",
+        test_support::short(&entered.situation)
+    );
+    leaves_out_the_first_two(&entered.text, &results);
+}
+
+// A result left out is asked for again as any call is, and the round entered for it is given it, as it fits now.
+// Fails where a call asked again is answered as left out, or where its result is not given.
+#[test]
+fn a_result_left_out_and_asked_for_again_is_given_in_the_next_round() {
+    let (mut sim, round, results, mut given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
+    leaves_out_the_first_two(&entered.text, &results);
+    sim.tries(&round, 1, entered.fills);
+    sim.returns(&round, Came::asks(vec![asked("query", 1)]), 0);
+    let call = *sim.calls().last().expect("the query is asked again");
+    sim.done(call, &results[0]);
+    given.insert(
+        call,
+        context::GivenResult {
+            full: results[0].clone(),
+            left_out: not_given(),
+        },
+    );
+    let round = sim.round().expect("the review is entered for the result asked again");
+    let entered = entered_with_results(&sim, &round, &given);
+    assert!(
+        entered.text.contains(&results[0]),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(&not_given()),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+}
+
+// A result the work holds no halt for is headed by its number, as the words of `results.toml` say, filled in the place
+// the words name.
+#[test]
+fn a_run_entered_for_the_result_of_a_halt_the_work_does_not_hold_is_headed_by_its_number() {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let ask = Ask::Tool {
+        name: "query".to_string(),
+        input: "{\"sql\": \"select 1\"}".to_string(),
+    };
+    sim.returns(&round, Came::asks(vec![ask]), 0);
+    let halt = sim.calls()[0];
+    sim.done(halt, "1");
+    sim.work.halts.remove(&halt);
+    let round = sim.round().expect("the review is entered for the result");
+    let entered = sim.enter(&round, false);
+    let head = fill(&told().results.unknown, &[("halt", &halt.0.to_string())]);
+    assert!(
+        entered.text.contains(&format!("{head}\n\n1")),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains("{halt}"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 #[test]
@@ -1095,6 +1262,8 @@ reasons! {
     AsksAndWorks => "asks_and_works",
     NotWatched { name: "x".into() } => "not_watched",
     NotATool { name: "x".into() } => "not_a_tool",
+    TooManyRequests { name: "x".into(), count: 2, most: 1 } => "too_many_requests",
+    TooManyLines { block: BlockId::from("b"), lines: 21, most: 20 } => "too_many_lines",
     UnchangedNotWritten { block: BlockId::from("b") } => "unchanged_not_written",
     QuestionTaken { name: "x".into() } => "question_taken",
     NoSuchQuestion { name: "x".into() } => "no_such_question",

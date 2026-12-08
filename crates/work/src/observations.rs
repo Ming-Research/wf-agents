@@ -22,7 +22,7 @@ pub struct Observed {
 /// its order.
 pub fn kept(work: &Work, run: RunId) -> Vec<Observed> {
     (work.back.range((run, 0)..=(run, usize::MAX)))
-        .filter_map(|(&(_, round), back)| match back {
+        .filter_map(|(&(_, round), back)| match &**back {
             Back::Returned { said, .. } => Some((round, said.observations.len())),
             _ => None,
         })

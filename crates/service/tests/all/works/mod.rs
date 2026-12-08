@@ -8,6 +8,7 @@
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
 mod accounts;
+mod acting;
 mod acts;
 mod asking_forks;
 mod cancelling;
@@ -20,9 +21,11 @@ mod figures;
 mod forking;
 mod going;
 mod launches;
+mod looking;
 mod main_line;
 mod main_unreadable;
 mod moving_on;
+mod naming;
 mod pausing;
 mod pinging;
 mod sampling;
@@ -126,18 +129,22 @@ pub fn home() -> NewItem {
         title: "Home".to_string(),
         level: "1".to_string(),
         project: "trial".to_string(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The home of the items a test adds with no place.".to_string()),
         root: true,
         ..NewItem::default()
     }
 }
 
-/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the root of the tree the items
-/// of the tests stand under runs on.
-pub fn deliver_flow() -> Compiled {
-    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+/// The flow the root of the tree the items of the tests stand under runs on: the flow of a deliverable item as the
+/// repository defines it (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`), which no
+/// flow of the repository says yet.
+pub fn home_flow() -> Compiled {
+    let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
         .expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -152,6 +159,16 @@ pub const START: Time = Time(1_794_268_800_000);
 
 /// The slots of the loops of the tests that do not count them: more than any of them has works.
 pub const SLOTS: usize = 1000;
+
+/// The slots of the project of the tests' items, `trial`, in the loops of the tests that do not count them: [`SLOTS`].
+pub fn slots() -> std::collections::BTreeMap<String, usize> {
+    [("trial".to_string(), SLOTS)].into()
+}
+
+/// The projects of the tests' items: `trial`, which the scripted carriers give their slots.
+pub fn projects() -> service::Projects {
+    service::Projects::one("trial")
+}
 
 /// The directory of the trial flow, `flow`, and its script, `script.toml`.
 pub fn trial_dir() -> PathBuf {
@@ -172,6 +189,26 @@ static TRIAL_FLOW: LazyLock<Compiled> = LazyLock::new(|| {
 /// The trial flow, compiled.
 pub fn trial_flow() -> Compiled {
     TRIAL_FLOW.clone()
+}
+
+/// The name of the flow of a project's root in the tests ([`keeper_flow`]).
+pub const KEEPER: &str = "keeper";
+
+/// The flow of a project's root in the tests: the trial flow, named [`KEEPER`], whose items stand at a root
+/// (`root = true`), so that its work is a project's architect, and its build may ask for the tool `act`.
+pub fn keeper_flow() -> Compiled {
+    let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+    let named = "name = \"trial\"";
+    assert!(source.flow.contains(named), "the trial flow names itself so");
+    source.flow = source
+        .flow
+        .replacen(named, &format!("name = \"{KEEPER}\"\nroot = true"), 1);
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        acts: BTreeSet::from(["merge".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the keeper's flow compiles")
 }
 
 /// The text of the trial flow's script, read once for the test program.
@@ -235,6 +272,14 @@ struct Forks {
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
     script: Arc<Mutex<ForkScript>>,
+    /// What works out the views of the tool `look`, which the loop answers a call of itself, where a cell may ask it.
+    views: Option<Arc<dyn service::Views>>,
+    /// The host the acts ask for the views of `look` that read it, where a cell's views read one.
+    host: Option<Arc<looking::HostAsked>>,
+    /// The tools whose results the trial's store does not keep, as their files say; none where this is empty.
+    not_kept: BTreeSet<String>,
+    /// The tool `act`, whose batches the loop makes itself, where a cell may ask it.
+    acting: Option<Arc<service::Acting>>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -483,27 +528,40 @@ impl Trial {
     /// Takes the next thing that comes, once it comes, and checks what must always hold; says what it was, or none
     /// where nothing more comes.
     pub async fn step(&mut self) -> Option<Event> {
+        let message = self.next_message().await?;
+        Some(self.taken(message))
+    }
+
+    /// The next thing that comes, once it comes, not yet taken by the loop; none where nothing more comes.
+    pub async fn next_message(&mut self) -> Option<Message> {
         // An hour of the paused clock passes at once where nothing is under way.
-        let message = tokio::time::timeout(Duration::from_secs(3600), self.inbox.recv())
+        tokio::time::timeout(Duration::from_secs(3600), self.inbox.recv())
             .await
-            .ok()??;
+            .ok()?
+    }
+
+    /// The loop takes what came, as [`Trial::step`] takes it, and what must always hold is checked; says what it was.
+    pub fn taken(&mut self, message: Message) -> Event {
         let (work, event) = match message {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
-            // So is what a look or a call said of an account's usage.
+            // So is what a look or a call said of an account's usage, what the host said for a call's views, and what
+            // it said of closing a batch's pull requests.
             message @ (Message::Due { .. }
             | Message::Tick { .. }
             | Message::Looked { .. }
             | Message::Usage { .. }
-            | Message::ForkBegins { .. }) => {
+            | Message::ForkBegins { .. }
+            | Message::HostRead { .. }
+            | Message::PullsClosed { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
-                return Some(Event::Look);
+                return Event::Look;
             }
             _ => panic!("only the carriers and the timers send to the loop in these tests"),
         };
-        Some(self.happened(work, event))
+        self.happened(work, event)
     }
 
     /// The loop takes what a carrier said happened to the work, the unit it answers counted as answered, and what must
@@ -717,6 +775,11 @@ impl Unit {
     }
 }
 
+/// Whether the loop answers a call of the tool of this name itself, handing it to no carrier.
+fn loops(name: &str) -> bool {
+    name == driver::timed::FORK || name == service::LOOK || name == driver::batch::ACT
+}
+
 /// The unit a todo is, where a carrier carries it out.
 fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
     let work = todo.work;
@@ -730,11 +793,13 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
                 kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
             ))
         }
-        // The loop carries out a call of the tool `fork` itself, so that no carrier is handed it, or its withdrawing.
+        // The loop carries out a call of the tool `fork` itself, answers one of `look`, and makes the batch of one of
+        // `act`, whose call waits for the host where the batch closes pull requests, so that no carrier is handed any
+        // of them, or its withdrawing.
         Effect::Halt {
             what: Halt::Asked(Ask::Tool { name, .. }),
             ..
-        } if name == driver::timed::FORK => None,
+        } if loops(name) => None,
         Effect::Halt {
             halt: call,
             what: Halt::Asked(Ask::Tool { .. }),
@@ -742,7 +807,7 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
         } => Some(Unit::Call(work, *call)),
         Effect::Halt { .. } => None,
         Effect::Withdraw { halt: call } => match driver.work(work)?.work.halts.get(call) {
-            Some(Halt::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
+            Some(Halt::Asked(Ask::Tool { name, .. })) if loops(name) => None,
             _ => Some(Unit::Call(work, *call)),
         },
         Effect::Release { .. } => Some(Unit::Release(work)),
@@ -765,11 +830,12 @@ fn open(
     halts: &flow::agents::Halts,
     program: &str,
 ) -> (Service, Inbox) {
-    let store = Store::open(path).expect("the store opens");
+    let store = (Store::open(path).expect("the store opens")).not_keeping_results_of(forks.not_kept.clone());
     let recording = Arc::new(Recording {
         scripted: Scripted::new(script.clone()),
         handed: handed.clone(),
         reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
+        not_kept: forks.not_kept.clone(),
     });
     let agents: Arc<dyn Rounds> = match pings {
         Some(pings) => Arc::new(Warm {
@@ -779,24 +845,38 @@ fn open(
         }),
         None => recording.clone(),
     };
+    let acts: Arc<dyn Rounds> = match &forks.host {
+        Some(host) => Arc::new(looking::Hosting {
+            acts: recording.clone(),
+            host: host.clone(),
+        }),
+        None => recording.clone(),
+    };
     let carriers = Carriers {
         agents,
-        acts: recording.clone(),
+        acts,
         tools: recording.clone(),
         outside: (outside.cloned()).unwrap_or_else(|| Arc::new(recording.scripted.clone())),
         host: Some(Arc::new(recording.scripted.clone())),
-        slots: SLOTS,
+        slots: slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
+        views: forks.views.clone(),
+        acting: forks.acting.clone(),
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
+    // A project's root that keeps the items, where the loop has the tool it keeps them by.
+    let mut flows = vec![trial_flow(), home_flow()];
+    if forks.acting.is_some() {
+        flows.push(keeper_flow());
+    }
     Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        flows,
         carriers,
         clock,
         driver::Launch::new("test", program),
@@ -850,6 +930,7 @@ impl Rounds for Warm {
             samples: 19,
             program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some(MODEL.to_string())),
             changed: None,
             // Both programs the tests name keep a session an hour in their cache.
@@ -946,15 +1027,33 @@ struct Recording {
     /// A store opened beside the loop's on the same file, through which what is handed out is read as the file holds
     /// it.
     reader: Mutex<Store>,
+    /// The tools whose results the loop's store does not keep the text of, as the trial's store is told.
+    not_kept: BTreeSet<String>,
 }
 
 impl Recording {
     /// Checks that the store holds the effect as to be done, and records the unit as handed out. A round given and then
     /// stopped, or a call made and then withdrawn, is one unit, answered once; anything else is handed out once.
-    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit) {
-        let kept = (self.reader.lock().expect("the store beside the loop's"))
+    ///
+    /// The store keeps no text of a result of a tool whose file says its results are not kept, unless the result
+    /// brought in what the records do not hold: the work holds the texts not kept in memory alone, for the rounds given
+    /// them.
+    /// So what is to be done is read from the work as the store holds it, with each such text the store does not hold
+    /// taken from `held`, the work as the loop held it when it handed this out; any other text missing from the store
+    /// is missing still.
+    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit, held: &Work) {
+        let mut kept = (self.reader.lock().expect("the store beside the loop's"))
             .load(work)
             .expect("the store has the work");
+        for (call, result) in &held.results {
+            let not_kept = matches!(
+                held.halts.get(call),
+                Some(Halt::Asked(Ask::Tool { name, .. })) if self.not_kept.contains(name)
+            );
+            if not_kept && !held.brought.contains_key(call) && !kept.results.contains_key(call) {
+                kept.results.insert(*call, result.clone());
+            }
+        }
         assert!(
             engine::pending(&TRIAL_FLOW, &kept).contains(&effect),
             "{effect:?} of work {} is handed out, and the store does not hold it as to be done",
@@ -974,19 +1073,20 @@ impl Rounds for Recording {
             number: round.number,
             given: round.given.clone(),
         };
-        self.hand(round.work, effect, Unit::Round(round.work, round.run, round.number));
+        let unit = Unit::Round(round.work, round.run, round.number);
+        self.hand(round.work, effect, unit, &round.kept);
         self.scripted.give(round, reply);
     }
 
     fn stop(&self, round: Round, reply: RoundReply) {
         let unit = Unit::Round(round.work, round.run, round.number);
-        self.hand(round.work, Effect::Stop { run: round.run }, unit);
+        self.hand(round.work, Effect::Stop { run: round.run }, unit, &round.kept);
         self.scripted.stop(round, reply);
     }
 
     fn release(&self, release: Release, reply: ReleaseReply) {
         let effect = Effect::Release { end: release.end };
-        self.hand(release.work, effect, Unit::Release(release.work));
+        self.hand(release.work, effect, Unit::Release(release.work), &release.kept);
         self.scripted.release(release, reply);
     }
 }
@@ -1001,13 +1101,13 @@ impl Tools for Recording {
                 input: call.input.clone(),
             }),
         };
-        self.hand(call.work, effect, Unit::Call(call.work, call.call));
+        self.hand(call.work, effect, Unit::Call(call.work, call.call), &call.kept);
         self.scripted.call(call, reply);
     }
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         let unit = Unit::Call(call.work, call.call);
-        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit);
+        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit, &call.kept);
         self.scripted.withdraw(call, reply);
     }
 }
@@ -1020,22 +1120,24 @@ pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
     let mut left_out = Vec::new();
-    kept.records.pauses = (work.records.pauses.iter())
-        .filter(|pause| {
-            if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
-                letting_on_follows = true;
-                left_out.push(pause.at);
-                false
-            } else if !pause.paused && letting_on_follows {
-                letting_on_follows = false;
-                left_out.push(pause.at);
-                false
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
+    kept.records.change_in_place(|r| {
+        r.pauses = (work.records.pauses.iter())
+            .filter(|pause| {
+                if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
+                    letting_on_follows = true;
+                    left_out.push(pause.at);
+                    false
+                } else if !pause.paused && letting_on_follows {
+                    letting_on_follows = false;
+                    left_out.push(pause.at);
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect()
+    });
     // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
     let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
         .filter_map(|at| {
@@ -1045,7 +1147,7 @@ pub fn as_kept_by_time(work: &Work) -> String {
         .collect();
     kept.acted.retain(|from, _| !moments_left_out.contains(from));
     // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
-    kept.moments = Vec::new();
+    kept.moments = Vec::new().into();
     test_support::by_rank(&format!("{kept:?}"), |place| {
         format!("{:?}", work.time_of(decide::Seq(place)))
     })

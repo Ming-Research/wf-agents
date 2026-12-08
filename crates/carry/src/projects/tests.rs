@@ -139,6 +139,7 @@ fn round(item: Item) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -423,6 +424,7 @@ impl Rounds for Hosted {
                 number: 7,
                 title,
                 url: "https://host.example/pull/7".to_string(),
+                branch: "greet".to_string(),
                 draft: false,
                 updated: 0,
             }]))
@@ -501,6 +503,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
     let own = Project {
         repo: PathBuf::from("."),
         main: "main".to_string(),
+        slots: 1,
         allowed_config: Vec::new(),
         github: None,
         commits: flow::agents::Commits::default(),

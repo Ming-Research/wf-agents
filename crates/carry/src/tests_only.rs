@@ -407,12 +407,13 @@ mod tests {
                 began(8, 7, 2, Some("bbb")),
                 began(9, 7, 3, Some("ccc")),
                 began(4, 8, 1, None),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
-        kept.back.insert((RunId(7), 1), returned(&["x.rs"]));
-        kept.back.insert((RunId(7), 2), returned(&["y.rs"]));
-        kept.back.insert((RunId(9), 1), returned(&["other.rs"]));
+        kept.back.insert((RunId(7), 1), returned(&["x.rs"]).into());
+        kept.back.insert((RunId(7), 2), returned(&["y.rs"]).into());
+        kept.back.insert((RunId(9), 1), returned(&["other.rs"]).into());
         let of = |run: u64, number: usize, head: Option<&str>| {
             Counted::of(&kept, (RunId(run), number), head.map(str::to_string))
         };
@@ -438,7 +439,7 @@ mod tests {
         let mut kept = Work::default();
         for round in 1..=20 {
             kept.back
-                .insert((RunId(7), round), returned(&["Cargo.toml", "clippy.toml"]));
+                .insert((RunId(7), round), returned(&["Cargo.toml", "clippy.toml"]).into());
         }
         let some = |head: &str| Some(head.to_string());
         // The round after the twenty has no entry before it and none for the run: it is its own start.
@@ -449,7 +450,7 @@ mod tests {
         // The round after that begins on the head after another run came between, and holds the run to what it was sent
         // back for since its start only.
         kept.began_on.push(began(40, 7, 21, Some("h21")));
-        kept.back.insert((RunId(7), 21), returned(&["own.rs"]));
+        kept.back.insert((RunId(7), 21), returned(&["own.rs"]).into());
         assert_eq!(
             Counted::of(&kept, (RunId(7), 22), some("h22")),
             counted(&some("h22"), &some("h21"), &["own.rs"])
@@ -473,12 +474,14 @@ mod tests {
         let (repo, place) = started().await;
         let mut kept = Work::default();
         for round in 1..=3u64 {
-            kept.records.rounds.push(decide::records::Round {
+            kept.records.push_rounds(decide::records::Round {
                 run: RunId(7),
                 at: decide::Seq(round),
             });
-            kept.back
-                .insert((RunId(7), round as usize), returned(&["Cargo.toml", "clippy.toml"]));
+            kept.back.insert(
+                (RunId(7), round as usize),
+                returned(&["Cargo.toml", "clippy.toml"]).into(),
+            );
         }
         commits(&place.dir, "Cargo.toml", "# Another cell's.\n");
         commits(&place.dir, "clippy.toml", "# Another cell's.\n");

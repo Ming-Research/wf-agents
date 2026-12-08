@@ -56,7 +56,7 @@ pub const COMMIT: &str = env!("WF_COMMIT");
 /// Runs coding agents through a defined flow.
 ///
 /// A command that changes an item or a work is made by a session, which names itself in the environment variable
-/// `WF_AGENTS_SESSION` (such as `architect`). The engine keeps who made it with it, and refuses the command of a session
+/// `WF_AGENTS_SESSION` (such as `overseer`). The engine keeps who made it with it, and refuses the command of a session
 /// that has not named itself.
 #[derive(Parser)]
 #[command(version = VERSION, disable_help_subcommand = true)]
@@ -162,8 +162,8 @@ enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as a new root of the tree, which is named with the owner: only an item whose flow has no cell of an
-        /// agent's may be one, and none else may stand with no item of its own project that depends on it.
+        /// Adds it as a new root of the tree: only an item whose flow says its items stand at a root (`root = true` in
+        /// its `flow.toml`) may be one, and none else may stand with no item of its own project that depends on it.
         #[arg(long)]
         root: bool,
         /// A tag it carries, which classifies it; given once for each.
@@ -256,9 +256,11 @@ enum Command {
     /// Makes an item's dependency on another that other's main one, in place of the one before, until the item's work
     /// ends: the owner's page draws the other whole under the item, and a shadow of it under each other item that
     /// depends on it. Every item some item depends on has exactly one main dependency. The store keeps it: the first
-    /// dependency on an item is its main one, and where the main one is taken away, or its item is cancelled, the
-    /// earliest made of those left, of an item not cancelled and of the same project first, takes its place.
-    /// `wf-agents show` and `graph` say which dependency is the main one.
+    /// dependency on an item is its main one. Where the main one is taken away, or, of an item not cancelled, is of a
+    /// cancelled item while an item not cancelled depends on it, or, of a cancelled item, is of another project while
+    /// an item of its own depends on it, the earliest made of those left takes its place: of an item not cancelled, of
+    /// an item not cancelled and then of its own project first; of a cancelled item, of its own project and then of an
+    /// item not cancelled first. `wf-agents show` and `graph` say which dependency is the main one.
     SetMain {
         item: u64,
         /// The item it depends on whose main dependency its own becomes.
@@ -307,9 +309,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says how many works are paused together and how many slots are taken, how many items of each project are in each
-    /// state, and lists the items that have not ended, each with what its work does now, at most a hundred from the first
-    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
+    /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
+    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
@@ -456,14 +458,18 @@ enum Command {
     /// the architect has not answered first, the one that waited longest first, then the others, the newest talk first;
     /// an item that is not followed is left out. Each is a line with the item, its title, how many messages its talk
     /// holds, who spoke last and when, and what is unanswered; the architect's first step in a session is to read it and
-    /// answer what the owner said. At most twenty are given; the line after them says how many more there are and the
-    /// command that gives them.
+    /// answer what the owner said. Twenty are given, or as many as asked up to a hundred; the line after them says how
+    /// many more there are and the command that gives them.
     Talks {
         /// The number in the list to give from, the first being one; the first where none is given.
         #[arg(long, value_name = "NUMBER")]
         from: Option<usize>,
-        /// The most items to give.
-        #[arg(long, default_value_t = 20)]
+        /// The most items to give, at most a hundred.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=talk::LISTED as u64)
+        )]
         limit: usize,
         /// Only the items of this project.
         #[arg(long)]
@@ -473,15 +479,20 @@ enum Command {
     },
     /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
     /// the talk its speaker had read, whether the other side has answered it, and its text, the first 2,000 characters
-    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given; the line
-    /// before them says how many earlier there are and the command that gives them.
+    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given, or as many
+    /// as asked up to a hundred, read from the engine a page at a time; the line before them says how many earlier there
+    /// are and the command that gives them.
     Talk {
         item: u64,
         /// The number of the message to give from, going on to the latest.
         #[arg(long, value_name = "NUMBER")]
         from: Option<u64>,
-        /// The most messages to give.
-        #[arg(long, default_value_t = 20)]
+        /// The most messages to give, at most a hundred, as one page of a talk holds.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=web::talks::MOST)
+        )]
         limit: usize,
         /// Each message whole, however long.
         #[arg(long)]
@@ -497,6 +508,52 @@ enum Command {
     TalkSay {
         item: u64,
         /// The number of the latest message of the talk the architect has read, none (0) where it has read none.
+        #[arg(long)]
+        after: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The messages between the overseer and the architect of a project: the architect's requests, which it makes of
+    /// the overseer with the act `tell`, and the overseer's words to it, oldest first, each with its number, who said
+    /// it (the architect's work, run and call, or who said the overseer's words and how far it had read), when, whether
+    /// a request is answered, and its text, the first 2,000 characters of it where it is longer, with the command that
+    /// gives it whole. The latest twenty are given, or as many as asked up to a hundred, read from the engine a page at
+    /// a time; the line before them says how many earlier there are and the command that gives them. `wf-agents wait`
+    /// names each project whose architect asked what the overseer has not answered.
+    OverseerMessages {
+        /// The project, by the name the installation gives it.
+        project: String,
+        /// The number of the message to give from, going on to the latest.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        /// The most messages to give, at most a hundred, as one page of them holds.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=web::overseer_messages::MOST)
+        )]
+        limit: usize,
+        /// Each message whole, however long.
+        #[arg(long)]
+        whole: bool,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The overseer tells the architect of a project something: an entry of what the architect is told, "The overseer:"
+    /// and the words, which its next round is given. What it answers is what the words say they read, up to the
+    /// message numbered `--after`, the latest the overseer has read with `wf-agents overseer-messages`; a request the
+    /// architect made after that stays unanswered, as `wf-agents wait` says. The words take their number among the
+    /// project's messages, and are held to the bound of what one `tell` of an architect takes.
+    Tell {
+        /// The project, by the name the installation gives it.
+        project: String,
+        /// The number of the latest of the project's messages the overseer has read, none (0) where it has read none.
         #[arg(long)]
         after: u64,
         /// What it says.
@@ -528,29 +585,42 @@ enum Command {
     /// one of the item depended on said to be, its cells and its blocks, and the latest ten of what happened to its
     /// item, of its runs and of its sessions, and ten of its questions, those not answered first, saying how many more
     /// there are. Each free text of it (a reason, a fault, a question, the input of a tool's call) is given up to 2,000
-    /// characters, saying how many were left out; with --whole, each is given whole.
-    /// With a part, that part alone, a hundred at a time.
+    /// characters, saying how many were left out; with --whole, each is given whole. Its history and its item's record
+    /// are read from the engine a part at a time.
+    /// With a part, that part alone, a hundred at a time: its questions from the first; what happened to its item, its
+    /// runs and its sessions the latest first, back from a time or a place of its history.
     Show {
         work: u64,
         /// The part to give alone.
         part: Option<talk::Part>,
-        /// The place in the part to give it from, the first being one.
+        /// The place in the questions to give them from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
+        /// The place of the work's history to give its runs or its sessions back from, those before it; the latest
+        /// where none is given. Each answer says the place to give the earlier ones from.
+        #[arg(long, requires = "part", conflicts_with = "from", value_name = "PLACE")]
+        before: Option<u64>,
+        /// The time, in milliseconds since the start of 1970, to give what happened to its item back from, what came
+        /// before it; the latest where none is given. Each answer says the time to give the earlier ones from.
+        #[arg(long, requires = "part", conflicts_with_all = ["from", "before"], value_name = "TIME")]
+        before_time: Option<u64>,
         /// Give each free text of the work whole.
         #[arg(long, conflicts_with = "part")]
         whole: bool,
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
-    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
-    /// by hand since stays as it is.
+    /// Lets a work on: its rounds begin again. The letting on may say why: `wf-agents show` says it with who let the
+    /// work on. With --all, lets on every work whose latest pause is one of a batch's, the one `pause --all` wrote or
+    /// the engine's as it started with works going on, instead; a work paused or let on by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
         #[arg(long, conflicts_with = "work")]
         all: bool,
+        /// Why the work is let on, in a sentence, such as the item its pause waited for that has merged.
+        #[arg(long, conflicts_with = "all")]
+        why: Option<String>,
         #[command(flatten)]
         at: At,
     },
@@ -720,8 +790,8 @@ enum Command {
     /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
-    /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root of its
-    /// project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
+    /// longer than `wait.queued_minutes`, slots of a project free while items of it could be let on, an item that
+    /// stands at a root of its project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
     /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
@@ -1122,6 +1192,34 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::OverseerMessages {
+            project,
+            from,
+            limit,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::OverseerMessages {
+                project,
+                from,
+                limit,
+                whole,
+            },
+        ),
+        Command::Tell {
+            project,
+            after,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "What the overseer tells") {
+            Ok(text) => talk::ask(at.port, Asked::Tell { project, after, text }),
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Graph {
             item,
             down,
@@ -1142,6 +1240,8 @@ fn main() -> ExitCode {
             work,
             part,
             from,
+            before,
+            before_time,
             whole,
             at,
         } => talk::ask(
@@ -1150,11 +1250,13 @@ fn main() -> ExitCode {
                 work,
                 part,
                 from,
+                before,
+                before_time,
                 whole,
             },
         ),
-        Command::Resume { work, all, at } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
+        Command::Resume { work, all, why, at } => match (work, all) {
+            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why })),
             _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
@@ -1307,7 +1409,8 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 }
 
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
-/// `dependencies` and `start`, written by the engine's driver, the last as the owner starts the work;
+/// `dependencies`, `start` and `session`, written by the engine's driver, `start` as the owner starts the work and
+/// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
 /// `handed_in`, written by the engine's loop as the first run of a cell that dealt with something finishes; `main`,
@@ -1318,17 +1421,23 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
-/// cell's own words.
-const SOURCES: [&str; 13] = [
+/// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
+/// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
+/// items; and `architects`, what the architects of other projects said to it.
+const SOURCES: [&str; 17] = [
     "answer",
+    "architects",
     "asked",
     "dependencies",
     "expected_files",
     "handed_in",
+    "happened",
     "head",
     "main",
+    "session",
     "start",
     "fork_runs",
+    "talks",
     "test_runs",
     "test_times",
     "tree",
@@ -1338,9 +1447,10 @@ const SOURCES: [&str; 13] = [
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
 /// work merges, `landable` looks at whether the commit the check passed lands as it is, `merge` merges it, `deliver`
-/// says that a deliverable item, made of the items it depends on, is delivered, and `conclude` says that a study is
-/// concluded.
-const ACTS: [&str; 7] = [
+/// says that a deliverable item, made of the items it depends on, is delivered, `conclude` says that a study is
+/// concluded, `adopt` writes a version the owner answered that the work is to follow as the cell's output, and `place`
+/// makes the directory of a work that follows main, at main's head on no branch.
+const ACTS: [&str; 9] = [
     "start",
     "check",
     "mergeable",
@@ -1348,15 +1458,17 @@ const ACTS: [&str; 7] = [
     "merge",
     "deliver",
     "conclude",
+    "adopt",
+    "place",
 ];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
-/// which gives a version of a datum the cell is given, and `fork`, which asks a fork of a round of a work that has
-/// ended a question. A cell
-/// may name them; the system prompt of its line tells of those its flow names, with their words beside the flows
-/// (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 4] = ["fork", "query", "run_tests", "version"];
+/// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work that has ended a
+/// question, `look`, which gives views of the items as the engine works them out, and `act`, which changes a project's
+/// items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
+/// their words beside the flows (`agents/tools/`), and the form of the return holds them.
+const TOOLS: [&str; 6] = ["act", "fork", "look", "query", "run_tests", "version"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.
@@ -1492,6 +1604,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EnginePart { name } => {
             format!("the engine places {name} in every system prompt itself: a line names only its own sets of rules")
         }
+        F::NoSuchEntryKind { name } => {
+            format!("the line names the kind of entries {name}, but tree.toml beside the flows has no kind {name}")
+        }
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()
@@ -1501,6 +1616,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::NoteIsAChoice { block } => format!("{block} is a note, but it is a choice, and a note is words to a cell"),
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
+        }
+        F::KeyWithoutSource { block, key } => {
+            format!("{block} says {key}, how what its source writes is read, but no source outside the work writes it")
         }
         F::NoSuchBlock { block } => format!(
             "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
@@ -1542,9 +1660,53 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EntriesNotLatest { block } => {
             format!("{block} names entries of the design tree, and is given only as its latest version")
         }
+        F::NotARecord { block } => {
+            format!("{block} is given as entries of a record, but is no record of entries, as a cell's words are")
+        }
+        F::CannotQueue { block } => format!(
+            "{block} is given as the entries new to the cell, of which a run is told of the earliest so many, so the \
+             cell must watch it, not write it, and no version of it may reach a round under way"
+        ),
+        F::LinesNotChecked { block } => format!(
+            "{block} says the most lines a version holds, but no return is held to it: it is a choice, has a shape of \
+             its own, or no agent's cell writes it"
+        ),
+        F::PageWordsEmpty { block } => {
+            format!("{block} gives words the owner's page says of it, but they are empty")
+        }
+        F::PageWordsUnshown { block } => {
+            format!("{block} gives words for a section of the card, but no section of the card draws it")
+        }
+        F::PageWordsPlace { block, place } => {
+            format!(
+                "{block} gives words the owner's page says of it that hold {{{place}}}, a place their key does not fill"
+            )
+        }
+        F::WrittenByNoCell { block } => {
+            format!("{block} gives words for the owner's page to show of a run's write of it, but no cell writes it")
+        }
+        F::NotQuestions { block } => {
+            format!("{block} is given as its open and newly answered questions, but is no cell's questions")
+        }
         F::CannotBeAskedIn { cell } => format!(
             "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, with words of its own"
         ),
+        F::CannotAskHowToSplit { question } => format!(
+            "the cell names {question} as the question in which it asks how its work is to be split, but only an \
+             agent's cell that writes questions of its own can ask it"
+        ),
+        F::SectionUntitled => "a section of the card has no title".to_string(),
+        F::EmptySection { title } => format!("the section {title} of the card names no datum"),
+        F::PartInSection { name } => {
+            format!("a section of the card names {name}, a part the page shows of every work, and draws only data")
+        }
+        F::NoSuchCardPart { name } => {
+            let parts: Vec<&str> = flow::CardPart::ALL.iter().map(|part| part.name()).collect();
+            format!(
+                "the card names {name}, which is no part the page shows of every work: those are {}",
+                parts.join(", ")
+            )
+        }
         F::NeverNew {
             watched,
             block,
@@ -1610,8 +1772,8 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ConditionNotWrittenBefore { block } => {
             format!("the condition reads {block}, which neither a cell before this one, people nor the outside write")
         }
-        F::LastHasCondition => {
-            "the last cell has a condition, but a work ends when its last cell has a record, so it always runs"
+        F::EndHasCondition => {
+            "the cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs"
                 .to_string()
         }
         F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),
@@ -1620,6 +1782,50 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ContentTestNamesValue { test } => {
             format!("the test {test} looks for content, and names a value to look for, which it does not read")
         }
+        F::AnswerNamesValue { test } => format!(
+            "the test {test} looks for an answer, and names a value to look for in what it reads: what it looks for is \
+             the option of its question"
+        ),
+        F::AnswerNamesNoQuestion { test } => {
+            format!(
+                "the test {test} looks for an answer and names no question: it has no question, or one with no name"
+            )
+        }
+        F::QuestionOfAnotherKind { test } => {
+            format!("the test {test} names a question, which only a test of the kind answered reads")
+        }
+        F::NoCellToAskIn { test, cell } => format!(
+            "the test {test} has its question asked in {cell}, which is no cell of the order with questions of its own"
+        ),
+        F::NoSuchOption { test, option } => {
+            format!("the test {test} looks for option {option}, which is none of its question's, counted from one")
+        }
+        F::QuestionUnworded { test } => format!(
+            "the test {test} looks for an answer and leaves a word of its question out: its ask, its options, or an \
+             option's does or follows is missing or empty"
+        ),
+        F::TooFewOptions { test, options } => {
+            format!("the test {test} gives its question {options} options, and a question is a choice of two or more")
+        }
+        F::NotWrittenByCellAskedIn { test, block, cell } => format!(
+            "the test {test} reads {block}, which {cell}, the cell its question is asked in, does not write: the \
+             answer that asks for a change would run a cell that could not make it"
+        ),
+        F::AnswerReadsOutside { test, block } => format!(
+            "the test {test} reads {block}, which a person or a source outside the work writes: no run finishes having \
+             written it, so its question would not be asked"
+        ),
+        F::QuestionNamedTwice { test, question, also } => {
+            format!("the test {test} names the question {question}, which the test {also} names as well")
+        }
+        F::ProtectedQuestion { test, question } => format!(
+            "the test {test} names the question {question}, which is the name of the question the engine asks of a \
+             change to the paths a project protects"
+        ),
+        F::AnswerRequired { test } => format!(
+            "the cell requires the test {test}, of an answer: its question does not wait, so a precondition on it \
+             would hold the work while the question says the work goes on"
+        ),
         F::UnusedTest { test } => format!("no cell uses the test {test}"),
         F::TestOnOwnOutput { test, block } => format!(
             "the test {test} reads {block}, which the cell itself writes: the cell would decide by what it writes itself \

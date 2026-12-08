@@ -1,7 +1,8 @@
 //! The settings as the page shows them and changes them, over a file of their own in a directory of its own, read by
-//! a reading that stands in for the engine's: it refuses no slots, a key it does not know and a program it does not
-//! know ([`PROGRAMS`]), and gives each program's context limit and a budget where the file leaves them out. The engine
-//! holds the slots the file gives as it starts ([`RUNNING`]), but where a test says it holds others.
+//! a reading that stands in for the engine's: it refuses a project with no slots, a key it does not know and a program
+//! it does not know ([`PROGRAMS`]), and gives each program's context limit and a budget where the file leaves them out.
+//! The engine holds the slots of each project the file gives as it starts ([`as_written`]), but where a test says it
+//! holds others.
 
 use std::process::Command;
 
@@ -15,7 +16,6 @@ language = "Chinese" # as the owner asked
 
 [agents]
 program = "claude"
-slots = 2
 env = [
   "HTTPS_PROXY",
 ]
@@ -55,25 +55,42 @@ default_level = "1"
 title_max = 40
 children_warn = 10
 children_max = 15
+
+[projects.trial]
+repo = "/path/to/trial"
+main = "main"
+slots = 2
+
+[projects.other]
+repo = "/path/to/other"
+main = "main"
+slots = 1
 "#;
 
-/// The slots the engine holds, as [`FILE`] gives them.
-const RUNNING: usize = 2;
+/// The slots of each project the engine holds as [`FILE`] gives them: two of `trial` and one of `other`.
+const RUNNING: [(&str, usize); 2] = [("trial", 2), ("other", 1)];
+
+/// The slots of each project the engine holds as [`FILE`] gives them.
+fn as_written() -> BTreeMap<String, usize> {
+    RUNNING.map(|(project, slots)| (project.to_string(), slots)).into()
+}
+
+/// The slots the engine holds of each project, `trial` holding these, `other` as [`FILE`] gives them.
+fn running_slots(trial: usize) -> BTreeMap<String, usize> {
+    let mut slots = as_written();
+    slots.insert("trial".to_string(), trial);
+    slots
+}
+
+/// The keys the stand-in reading knows of a project's table.
+const PROJECT_KEYS: [&str; 3] = ["repo", "main", "slots"];
 
 /// The keys the stand-in reading knows, by table.
 const KNOWN: [(&str, &[&str]); 3] = [
     ("owner", &["language"]),
     (
         "agents",
-        &[
-            "program",
-            "programs",
-            "slots",
-            "env",
-            "subagents",
-            "levels",
-            "highest_level",
-        ],
+        &["program", "programs", "env", "subagents", "levels", "highest_level"],
     ),
     (
         "items",
@@ -95,6 +112,20 @@ fn read(text: &str) -> Result<JsonValue, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let mut json = serde_json::to_value(&table).map_err(|e| e.to_string())?;
     for (name, keys) in json.as_object().unwrap().clone() {
+        if name == "projects" {
+            // Each project's table, by the project's name: its keys known, and its slots one or more.
+            for (project, table) in keys.as_object().unwrap() {
+                for key in table.as_object().unwrap().keys() {
+                    if !PROJECT_KEYS.contains(&key.as_str()) {
+                        return Err(format!("projects.{project}.{key}: no such key"));
+                    }
+                }
+                if !table["slots"].as_u64().is_some_and(|slots| slots > 0) {
+                    return Err(format!("projects.{project}.slots: missing or 0"));
+                }
+            }
+            continue;
+        }
         let known = KNOWN
             .iter()
             .find(|(table, _)| *table == name)
@@ -104,9 +135,6 @@ fn read(text: &str) -> Result<JsonValue, String> {
                 return Err(format!("{name}.{key}: no such key"));
             }
         }
-    }
-    if json["agents"]["slots"] == 0 {
-        return Err("agents.slots: at least one round must be able to run".to_string());
     }
     let programs = json["agents"]["programs"]
         .as_object_mut()
@@ -234,6 +262,21 @@ fn key<'a>(page: &'a SettingsPage, name: &str, key: &str) -> &'a SettingsKey {
         .unwrap_or_else(|| panic!("no key {name}.{key}: {}", test_support::short(&page)))
 }
 
+/// The key of the project's own table of the file, `[projects.<project>]`, as the page shows it with the project.
+fn project_key<'a>(page: &'a SettingsPage, project: &str, key: &str) -> &'a SettingsKey {
+    let name = format!("projects.{project}");
+    (page.projects.iter())
+        .find(|p| p.name == project)
+        .and_then(|p| p.tables.iter().find(|t| t.name == name))
+        .and_then(|t| t.keys.iter().find(|k| k.key == key))
+        .unwrap_or_else(|| panic!("no key {name}.{key}: {}", test_support::short(&page)))
+}
+
+/// No slots for the engine to take at once.
+fn no_slots() -> Vec<(String, usize)> {
+    Vec::new()
+}
+
 fn set(base: &str, sets: &[(&str, JsonValue)]) -> SettingsChange {
     SettingsChange {
         base: base.to_string(),
@@ -246,7 +289,7 @@ fn set(base: &str, sets: &[(&str, JsonValue)]) -> SettingsChange {
     }
 }
 
-fn refusal(result: Result<(Saved, Option<usize>), Refused>) -> (StatusCode, String) {
+fn refusal(result: Result<(Saved, Vec<(String, usize)>), Refused>) -> (StatusCode, String) {
     match result {
         Ok(saved) => panic!("it was saved: {saved:?}"),
         Err(Refused(status, why)) => (status, why),
@@ -257,7 +300,7 @@ fn refusal(result: Result<(Saved, Option<usize>), Refused>) -> (StatusCode, Stri
 fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let names: Vec<&str> = page.tables.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
@@ -352,14 +395,14 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
 fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     let (saved, slots) = changed(
         &install,
         &set(
             &base,
             &[
                 ("owner.language", serde_json::json!("English")),
-                ("agents.slots", serde_json::json!(3)),
+                ("projects.trial.slots", serde_json::json!(3)),
                 ("agents.programs.claude.models.2", serde_json::json!("claude-opus-5-5")),
                 ("items.highest_level", serde_json::json!("2")),
                 ("agents.programs.claude.compact_at.1", serde_json::json!(400000)),
@@ -370,7 +413,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     .unwrap();
     assert_eq!(
         saved.said,
-        "owner.language = \"English\" instead of \"Chinese\"; agents.slots = 3 instead of 2; \
+        "owner.language = \"English\" instead of \"Chinese\"; projects.trial.slots = 3 instead of 2; \
          agents.programs.claude.models.2 = \"claude-opus-5-5\" instead of \"claude-sonnet-5-5\"; \
          items.highest_level = \"2\"; agents.programs.claude.compact_at.1 = 400000"
     );
@@ -393,10 +436,10 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
         text.contains("[agents.programs.claude.compact_at]\n1 = 400000\n"),
         "{text}"
     );
-    // The engine takes the slots at once, as the file gives them, and the rest as it starts again.
-    assert_eq!(slots, Some(3));
-    let page = shown(&install, 3).map_err(|r| r.1).unwrap();
-    assert_eq!(key(&page, "agents", "slots").running, None);
+    // The engine takes the project's slots at once, as the file gives them, and the rest as it starts again.
+    assert_eq!(slots, [("trial".to_string(), 3)]);
+    let page = shown(&install, &running_slots(3)).map_err(|r| r.1).unwrap();
+    assert_eq!(project_key(&page, "trial", "slots").running, None);
     assert_eq!(key(&page, "owner", "language").running.as_deref(), Some("\"Chinese\""));
     assert_eq!(
         key(&page, "agents.programs.claude.compact_at", "1").running.as_deref(),
@@ -412,7 +455,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
 fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     let priced = |input: JsonValue| {
         set(
             &base,
@@ -456,7 +499,7 @@ fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
 fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_into_use_in_one_change() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let change = set(
         &page.base,
         &[
@@ -503,7 +546,7 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
         "{}",
         saved.said
     );
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(page.unreadable, None);
     assert_eq!(
         key(&page, "agents.programs.third.prices.\"big-1.5\"", "input")
@@ -528,7 +571,7 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
 fn the_highest_level_one_round_may_run_at_is_changed_on_the_page_though_the_file_leaves_it_out() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let left_out = key(&page, "agents", "highest_level");
     assert_eq!(
         (
@@ -546,10 +589,13 @@ fn the_highest_level_one_round_may_run_at_is_changed_on_the_page_though_the_file
     )
     .map_err(|r| r.1)
     .unwrap();
-    assert_eq!((saved.said.as_str(), slots), ("agents.highest_level = \"2\"", None));
+    assert_eq!(
+        (saved.said.as_str(), slots),
+        ("agents.highest_level = \"2\"", no_slots())
+    );
     let text = std::fs::read_to_string(&install.file).unwrap();
     assert!(text.contains("highest_level = \"2\"\n"), "{text}");
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let row = key(&page, "agents", "highest_level");
     assert_eq!(
         (row.written.as_deref(), row.running.as_deref()),
@@ -558,14 +604,14 @@ fn the_highest_level_one_round_may_run_at_is_changed_on_the_page_though_the_file
     );
 }
 
-// Only a change that sets the slots and is written gives the engine slots to take: one of other keys gives none, and
-// so does one that sets them to what the file already gives. The page shows beside the file's slots those the engine
-// holds, whatever it started with.
+// Only a change that sets a project's slots and is written gives the engine slots to take: one of other keys gives none,
+// and so does one that sets them to what the file already gives. The page shows beside the file's slots of a project
+// those the engine holds, whatever it started with.
 #[test]
 fn the_engine_takes_slots_only_from_a_change_of_them_that_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     let (saved, slots) = changed(
         &install,
         &set(&base, &[("owner.language", serde_json::json!("English"))]),
@@ -574,23 +620,75 @@ fn the_engine_takes_slots_only_from_a_change_of_them_that_is_written() {
     .unwrap();
     assert_eq!(
         (saved.said.as_str(), slots),
-        ("owner.language = \"English\" instead of \"Chinese\"", None)
+        ("owner.language = \"English\" instead of \"Chinese\"", no_slots())
     );
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
-    let (saved, slots) = changed(&install, &set(&base, &[("agents.slots", serde_json::json!(2))]))
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (saved, slots) = changed(&install, &set(&base, &[("projects.trial.slots", serde_json::json!(2))]))
         .map_err(|r| r.1)
         .unwrap();
-    assert_eq!((saved.said.as_str(), slots), ("nothing changed", None));
-    let page = shown(&install, 5).map_err(|r| r.1).unwrap();
-    let row = key(&page, "agents", "slots");
+    assert_eq!((saved.said.as_str(), slots), ("nothing changed", no_slots()));
+    let page = shown(&install, &running_slots(5)).map_err(|r| r.1).unwrap();
+    let row = project_key(&page, "trial", "slots");
     assert_eq!((row.written.as_deref(), row.running.as_deref()), (Some("2"), Some("5")));
+}
+
+// Reference: the design `the-architect-in-the-flow`, "The settings": the Settings view gives each project's number of
+// slots beside the project. Each project's slots are a key of its own table, shown with the project and changed on the
+// page, with the number the engine holds beside them where it holds another; a change of one project's slots gives the
+// engine that project's alone to take at once. Fails where the slots are shown or changed for every project at once, or
+// a change of one project's gives the engine another's.
+#[test]
+fn each_projects_slots_are_shown_beside_the_project_and_a_change_gives_the_engine_that_projects_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let mut held = as_written();
+    held.insert("other".to_string(), 3);
+    let page = shown(&install, &held).map_err(|r| r.1).unwrap();
+    assert_eq!(
+        page.projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        ["trial", "other"]
+    );
+    assert!(
+        page.tables.iter().all(|t| !t.name.starts_with("projects")),
+        "a project's tables are shown with the project"
+    );
+    for (project, written, running) in [("trial", "2", None), ("other", "1", Some("3"))] {
+        let row = project_key(&page, project, "slots");
+        assert_eq!(
+            (row.written.as_deref(), row.running.as_deref(), &row.change),
+            (Some(written), running, &Some(Change::Count)),
+            "{project}"
+        );
+    }
+    assert_eq!(
+        project_key(&page, "other", "repo").change,
+        None,
+        "only the file changes it"
+    );
+    let (saved, slots) = changed(
+        &install,
+        &set(&page.base, &[("projects.other.slots", serde_json::json!(4))]),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert_eq!(saved.said, "projects.other.slots = 4 instead of 1");
+    assert_eq!(slots, [("other".to_string(), 4)]);
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    assert!(
+        text.contains("[projects.trial]\nrepo = \"/path/to/trial\"\nmain = \"main\"\nslots = 2\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[projects.other]\nrepo = \"/path/to/other\"\nmain = \"main\"\nslots = 4\n"),
+        "{text}"
+    );
 }
 
 #[test]
 fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     for (sets, why) in [
         (
             vec![("agents.programs.claude.warm_minutes", serde_json::json!(30))],
@@ -602,16 +700,20 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
-            vec![("agents.slots", serde_json::json!(0))],
-            "the settings would not read: agents.slots: at least one round must be able to run",
+            vec![("projects.trial.slots", serde_json::json!(0))],
+            "the settings would not read: projects.trial.slots: missing or 0",
         ),
         (
-            vec![("agents.slots", serde_json::json!(-1))],
-            "agents.slots is a whole number",
+            vec![("projects.trial.slots", serde_json::json!(-1))],
+            "projects.trial.slots is a whole number",
         ),
         (
-            vec![("agents.slots", serde_json::json!("3"))],
-            "agents.slots is a whole number",
+            vec![("projects.trial.slots", serde_json::json!("3"))],
+            "projects.trial.slots is a whole number",
+        ),
+        (
+            vec![("projects.trial.repo", serde_json::json!("/elsewhere"))],
+            "projects.trial.repo is changed only in the file",
         ),
         (
             vec![("owner.language", serde_json::json!("Eng\nlish"))],
@@ -639,17 +741,17 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
 fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     let (saved, slots) = changed(&install, &set(&base, &[("agents.program", serde_json::json!("other"))]))
         .map_err(|r| r.1)
         .unwrap();
     assert_eq!(
         (saved.said.as_str(), slots),
-        ("agents.program = \"other\" instead of \"claude\"", None)
+        ("agents.program = \"other\" instead of \"claude\"", no_slots())
     );
     let text = std::fs::read_to_string(&install.file).unwrap();
     assert!(text.contains("[agents]\nprogram = \"other\"\n"), "{text}");
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let row = key(&page, "agents", "program");
     assert_eq!(
         (row.written.as_deref(), row.running.as_deref()),
@@ -658,7 +760,7 @@ fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not
     );
     let unknown = format!("{FILE}\n[agents.programs.gone]\ncommand = \"gone\"\n");
     std::fs::write(&install.file, &unknown).unwrap();
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(
         page.unreadable.as_deref(),
         Some("agents.programs.gone: there is no agents' program named so")
@@ -681,22 +783,22 @@ fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not
 fn a_change_against_a_file_changed_since_or_one_that_would_not_read_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     let edited = FILE.replace("slots = 2", "slots = 4");
     std::fs::write(&install.file, &edited).unwrap();
     let (status, said) = refusal(changed(
         &install,
-        &set(&base, &[("agents.slots", serde_json::json!(3))]),
+        &set(&base, &[("projects.trial.slots", serde_json::json!(3))]),
     ));
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(said.contains("changed since the page read it"), "{said}");
     let wrong = FILE.replace("[items]", "[items]\nunknown = 1");
     std::fs::write(&install.file, &wrong).unwrap();
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(page.unreadable.as_deref(), Some("items.unknown: no such key"));
     let (status, said) = refusal(changed(
         &install,
-        &set(&page.base, &[("agents.slots", serde_json::json!(3))]),
+        &set(&page.base, &[("projects.trial.slots", serde_json::json!(3))]),
     ));
     assert_eq!(
         (status, said.as_str()),
@@ -717,16 +819,19 @@ fn where_git_keeps_the_file_a_change_is_committed_and_none_goes_onto_changes_not
     git_in(dir.path(), &["config", "user.email", "t@t"]);
     git_in(dir.path(), &["add", "install.toml"]);
     git_in(dir.path(), &["commit", "-q", "-m", "The settings"]);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(page.git, Some(Kept { committed: true }));
-    let (saved, slots) = changed(&install, &set(&page.base, &[("agents.slots", serde_json::json!(3))]))
-        .map_err(|r| r.1)
-        .unwrap();
+    let (saved, slots) = changed(
+        &install,
+        &set(&page.base, &[("projects.trial.slots", serde_json::json!(3))]),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
     assert!(saved.committed);
-    assert_eq!(slots, Some(3));
+    assert_eq!(slots, [("trial".to_string(), 3)]);
     assert_eq!(
         git_in(dir.path(), &["log", "-1", "--format=%s"]).trim(),
-        "The owner changed the settings on the page: agents.slots = 3 instead of 2"
+        "The owner changed the settings on the page: projects.trial.slots = 3 instead of 2"
     );
     assert_eq!(git_in(dir.path(), &["status", "--porcelain"]).trim(), "");
     std::fs::write(
@@ -734,11 +839,11 @@ fn where_git_keeps_the_file_a_change_is_committed_and_none_goes_onto_changes_not
         FILE.replace("command = \"claude\"", "command = \"claude2\""),
     )
     .unwrap();
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     assert_eq!(page.git, Some(Kept { committed: false }));
     let (status, said) = refusal(changed(
         &install,
-        &set(&page.base, &[("agents.slots", serde_json::json!(4))]),
+        &set(&page.base, &[("projects.trial.slots", serde_json::json!(4))]),
     ));
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(said.contains("has changes not committed"), "{said}");
@@ -821,7 +926,7 @@ fn a_key_with_a_quoted_part_is_split_into_the_parts_the_toml_parser_reads() {
 fn a_model_named_with_characters_toml_quotes_is_saved_with_its_prices_under_that_name() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
-    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let model = "big 1.5's #1 [x]=y";
     let quoted = serde_json::to_string(model).unwrap();
     let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
@@ -859,7 +964,7 @@ fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused
         let dir = tempfile::tempdir().unwrap();
         let install = install(dir.path(), FILE);
         let before = std::fs::read_to_string(&install.file).unwrap();
-        let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+        let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
         let quoted = serde_json::to_string(model).unwrap();
         let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
         let change = set(

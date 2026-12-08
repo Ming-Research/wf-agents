@@ -451,20 +451,21 @@ pub(crate) mod tests {
         let mut work = Work::default();
         for (run, (question, answer)) in (1..).map(RunId).zip(questions) {
             let at = |n: u64| Seq(run.0 * 4 + n);
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run,
                 cell: "build".into(),
                 at: at(0),
                 because: Vec::new(),
                 basis: Default::default(),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run,
                 at: at(1),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             let withdrawn = matches!(question, Question::Withdrawn { .. });
-            work.records.questions.push(Questioned {
+            work.records.push_questions(Questioned {
                 name: question.name().to_string(),
                 cell: "build".into(),
                 run,
@@ -474,7 +475,7 @@ pub(crate) mod tests {
                 at: at(2),
             });
             if let Some(option) = *answer {
-                work.records.answers.push(Answered {
+                work.records.push_answers(Answered {
                     question: question.name().to_string(),
                     version: at(2),
                     option,
@@ -495,7 +496,7 @@ pub(crate) mod tests {
                 protected: Default::default(),
                 expected: Default::default(),
             };
-            work.back.insert((run, 1), back);
+            work.back.insert((run, 1), back.into());
         }
         work
     }

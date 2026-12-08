@@ -29,14 +29,16 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work, cell: &CellId) {
     let Some(block) = own(flow, cell) else {
         return;
     };
-    let says = (work.records.written.iter()).any(|w| &w.block == block && w.value.as_deref() == Some(YES));
+    // Only the engine writes the block, and only so: its latest version, as the index kept of the records finds it,
+    // says whether it was written.
+    let says = (work.records.latest_write(block)).is_some_and(|w| w.value.as_deref() == Some(YES));
     if says {
         return;
     }
     let content = flow.blocks[block].writes.must(crate::TEXT).to_string();
     let at = work.tick();
-    work.contents.insert((block.clone(), at), content);
-    work.records.written.push(Written {
+    work.contents.insert((block.clone(), at), content.into());
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters: true,

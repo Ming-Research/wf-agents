@@ -1,0 +1,1576 @@
+//! The batch of the tool `act`, by which a project's architect, the work of the project's root, keeps the project's
+//! items (module `batch`): its acts work on copies and are made all of them or none, every refusal said at once; a
+//! batch made is kept with the call's result in one scope of the store, each act with the architect of the project, the
+//! run and the call; an add names its item for the later acts by its place among the batch's adds; and an act reaches
+//! only the project's own items, on the root only a talk and the items the root depends on. Beside the items, a batch
+//! tells another project's architect, adds and changes observations, kept in its write, and closes pull requests, its
+//! call then waiting for the host.
+
+use std::collections::BTreeMap;
+
+use decide::{BlockId, CellId};
+use driver::NewItem;
+use driver::batch::{
+    Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Refusal, Twice,
+};
+use driver::entries::ARCHITECTS;
+use engine::{Ask, Question, Way};
+use flow::{Compiled, Source, compile};
+use store::{BatchOutcome, ItemChange, NewObservation, ObservationChange, Observations, PullClose, Selection, Storage};
+use work::{Actor, Work};
+
+use super::entries::entries;
+
+use super::*;
+
+/// The flow of a project's root: one agent's cell, which keeps the items and asks for calls, on a flow whose items
+/// stand at a root and that has no cell that ends its work.
+fn keeper() -> Compiled {
+    let flow = r#"
+        name = "keeper"
+        root = true
+        order = ["keep"]
+        [limits]
+        runs = 3
+        returns = 8
+        calls = 8
+    "#;
+    let parts = [("lines/main.toml", ""), ("blocks/notes.toml", ""), START_BLOCK];
+    let keep = r#"
+        title = "Keep"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Keep the project's items."
+        watches = ["start"]
+        reads = ["notes"]
+        outputs = ["notes"]
+
+        [kinds]
+        start = "last_and_latest"
+        notes = "latest"
+    "#;
+    compiled(flow, &parts, &[("keep", keep)])
+}
+
+/// The questions block of a cell's own, written by the engine's source of answers.
+const QUESTIONS: &str = r#"
+from = "answer"
+shown = true
+
+[writes]
+text = "{question}, {version}: {option}, {does}."
+asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
+asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
+option = " [{option}. {does}]"
+recommends = " Recommends {option}."
+waits = " Waits."
+goes_on = " Goes on."
+withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
+why = " Why: {why}"
+"#;
+
+/// The words block of a cell's own, written by the engine's source of the owner's words.
+const WORDS: &str = r#"
+from = "words"
+
+[writes]
+owner = "The owner: {words}"
+reply = "{reply}"
+"#;
+
+/// A flow of one agent's cell that plans the work and asks the owner questions of its own, one of which, `split`, its
+/// file names as the question in which it asks how its work is to be split.
+fn splitting() -> Compiled {
+    let flow = r#"
+        name = "splitting"
+        order = ["plan"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/plan_questions.toml", QUESTIONS),
+        ("blocks/plan_words.toml", WORDS),
+        START_BLOCK,
+    ];
+    let plan = r#"
+        title = "Plan"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Plan the work, and ask how it is to be split."
+        split_question = "split"
+        watches = ["start", "plan_questions", "plan_words"]
+        reads = ["text"]
+        outputs = ["text", "plan_questions", "plan_words"]
+
+        [kinds]
+        start = "last_and_latest"
+        plan_questions = "all"
+        plan_words = "all"
+        text = "latest"
+    "#;
+    compiled(flow, &parts, &[("plan", plan)])
+}
+
+/// The tests' harness with the flows of a root and of a work that asks how it is split, beside the others.
+fn harness() -> H {
+    H::with(vec![plain(), deliver(), keeper(), splitting()])
+}
+
+/// The project's root, let on: its keeper's round is under way.
+fn root(h: &mut H) -> (ItemNumber, WorkNumber) {
+    let (item, work) = h.add(NewItem {
+        root: true,
+        why: Some("The root of the project.".to_string()),
+        ..new_item("Keep the project", &[], "keeper")
+    });
+    h.let_on(work);
+    (item, work)
+}
+
+/// The root's round asks for a batch: its call.
+fn asks(h: &mut H, root: WorkNumber) -> HaltId {
+    asks_many(h, root, 1)[0]
+}
+
+/// The root's round asks for this many batches in one return: their calls, in the order asked.
+fn asks_many(h: &mut H, root: WorkNumber, many: usize) -> Vec<HaltId> {
+    let ask = Ask::Tool {
+        name: driver::batch::ACT.to_string(),
+        input: "{\"why\": \"the test's\", \"acts\": []}".to_string(),
+    };
+    h.returns(root, Came::asks(vec![ask; many]));
+    let halted = &h.d().work(root).expect("the root").work.records.halted;
+    halted[halted.len() - many..].iter().map(|halted| halted.halt).collect()
+}
+
+/// An item of the project, standing under the item `under`, added paused by the owner.
+fn under(h: &mut H, title: &str, under: ItemNumber) -> (ItemNumber, WorkNumber) {
+    h.add(NewItem {
+        under: vec![under],
+        ..new_item(title, &[], "plain")
+    })
+}
+
+/// An item of another project, under a home of that project.
+fn of_another_project(h: &mut H, title: &str) -> (ItemNumber, WorkNumber) {
+    h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item(title, &[], "plain")
+    })
+}
+
+/// The item as the driver holds it.
+fn item(h: &H, number: ItemNumber) -> store::Item {
+    (h.d().works())
+        .find(|kept| kept.head.item == number)
+        .expect("the item is there")
+        .item
+        .clone()
+}
+
+/// The work of the item.
+fn work_of(h: &H, number: ItemNumber) -> WorkNumber {
+    (h.d().works())
+        .find(|kept| kept.head.item == number)
+        .expect("the item is there")
+        .head
+        .number
+}
+
+/// The number the next item added is given.
+fn next_item(h: &H) -> ItemNumber {
+    let last = h.d().works().map(|kept| kept.head.item).max().expect("an item");
+    ItemNumber(last.0 + 1)
+}
+
+/// An add of the batch, of this title on this flow, under these items.
+fn adding(title: &str, flow: &str, under: Vec<Named>) -> BatchAct {
+    BatchAct::Add(Adding {
+        title: title.to_string(),
+        level: "1".to_string(),
+        flow: flow.to_string(),
+        under,
+        follow: true,
+        ..Adding::default()
+    })
+}
+
+/// The refusals of a batch, each by the place of the act it refuses, none for the whole batch.
+fn refusals(batched: &Batched) -> Vec<(Option<usize>, BatchRefused)> {
+    (batched.refused.iter())
+        .map(|refusal| (refusal.at, refusal.why.clone()))
+        .collect()
+}
+
+/// The refusal of the act at this place for what it may not reach.
+fn out(at: usize, why: OutOfReach) -> (Option<usize>, BatchRefused) {
+    (Some(at), BatchRefused::OutOfReach(why))
+}
+
+/// The run of the root's call.
+fn run_of(h: &H, root: WorkNumber, call: HaltId) -> RunId {
+    let records = &h.d().work(root).expect("the root").work.records;
+    (records.halted.iter())
+        .find(|halted| halted.halt == call)
+        .expect("the call")
+        .run
+}
+
+// An add names its item by its place among the batch's adds (`as` in the request), and a later act of the batch names
+// the item by it: here a deliver item under the root, a work under the deliver item, and the deliver item let on, all
+// in one batch. The result says the number each add got, which is the number the store gave; the call's result is kept
+// with the work that asked, and each change the batch made is kept as the architect's, with the run and the call.
+#[test]
+fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+        BatchAct::Resume { item: Named::Added(0) },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting is the next thing to deliver.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let (deliver, greet) = (first, ItemNumber(first.0 + 1));
+    assert_eq!(batched.added, [deliver, greet]);
+    assert!(item(&h, root).depends_on.contains(&deliver));
+    assert_eq!(item(&h, deliver).depends_on, [greet]);
+    assert_eq!(item(&h, greet).project.as_deref(), Some(PROJECT));
+    let delivering = h.d().work(work_of(&h, deliver)).expect("the deliver item's work");
+    assert!(!decide::paused(&delivering.work.records), "the deliver item is let on");
+    assert_eq!(
+        batched.resumed,
+        [work_of(&h, deliver)],
+        "the batch says which work it let on"
+    );
+    let greeting = h.d().work(work_of(&h, greet)).expect("the work's");
+    let pause = decide::pause(&greeting.work.records).expect("a work added is paused");
+    assert_eq!(
+        pause.why.as_deref(),
+        Some("The greeting is the next thing to deliver."),
+        "an add with no words of its pause is paused for the batch's reason"
+    );
+    let architect = Actor::Architect {
+        project: PROJECT.to_string(),
+        work: keeper.0,
+        run: run_of(&h, keeper, call),
+        call,
+    };
+    let root_item = item(&h, root);
+    let added_under = (root_item.changes().iter())
+        .find(|change| change.what == ItemChange::DependsOn(deliver))
+        .expect("the root came to depend on the deliver item");
+    assert_eq!(added_under.by.as_ref(), Some(&architect));
+    let resumed = (delivering.work.acted.values())
+        .find(|acted| acted.why.as_deref() == Some("The greeting is the next thing to deliver."))
+        .expect("the letting on keeps the batch's reason");
+    assert_eq!(resumed.by, architect);
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
+}
+
+// A batch made keeps, under the call that asked for it, that it was made and the number each of its adds gave its item,
+// in the order of the adds, so that an add is named by its item later, one given no `as` among them; after a stop they
+// read the same. The tests of a batch the store refuses as it is kept, and of a stop in its write, hold that the one
+// keeps that it was refused and no number, and the other nothing. Fails where an add's number is lost, kept out of order
+// or lost at a stop, or where the batch is not kept as made.
+#[test]
+fn a_batch_made_keeps_the_number_each_add_gave_its_item_under_its_call() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let added = vec![first, ItemNumber(first.0 + 1)];
+    assert_eq!(batched.added, added);
+    let outcome = BTreeMap::from([(
+        call,
+        BatchOutcome {
+            made: true,
+            adds: added,
+        },
+    )]);
+    assert_eq!(h.d().batch_outcomes(keeper, &[call]).expect("the store reads"), outcome);
+    h.restart();
+    assert_eq!(h.d().batch_outcomes(keeper, &[call]).expect("the store reads"), outcome);
+}
+
+// A batch with an act that is refused makes nothing: not even the acts before it. Every act refused is said at once,
+// each by its place, the acts after a refused one being judged as well; the only thing kept is the call's result.
+#[test]
+fn a_refused_batch_makes_nothing_and_says_every_refusal() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let call = asks(&mut h, keeper);
+    let before: Vec<store::Item> = h.d().works().map(|kept| kept.item.clone()).collect();
+    let others_before: Vec<Work> = (h.d().works())
+        .filter(|kept| kept.head.number != keeper)
+        .map(|kept| kept.work.clone())
+        .collect();
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::Title("Greet the user by name".to_string()),
+        },
+        adding(" ", "plain", vec![Named::Item(root)]),
+        BatchAct::Change {
+            item: Named::Item(ItemNumber(999)),
+            change: Changing::Title("Nothing".to_string()),
+        },
+        BatchAct::Pause {
+            item: Named::Item(other),
+            why: "Wait.".to_string(),
+            waits_for: Vec::new(),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Tidy the items.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            (Some(1), BatchRefused::Failed(Failed::BlankTitle)),
+            (Some(2), BatchRefused::Failed(Failed::NoSuchItem(ItemNumber(999)))),
+            out(3, OutOfReach::OtherProject(other)),
+        ]
+    );
+    let after: Vec<store::Item> = h.d().works().map(|kept| kept.item.clone()).collect();
+    assert_eq!(after, before, "the change before the refusals was not made");
+    let others_after: Vec<Work> = (h.d().works())
+        .filter(|kept| kept.head.number != keeper)
+        .map(|kept| kept.work.clone())
+        .collect();
+    assert_eq!(others_after, others_before);
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
+}
+
+// A call whose batch was made is answered in the same write as the batch: after a stop it is not given again, its
+// result stands as it was, and the items it added are there once. Given to the driver again, it is refused, and changes
+// nothing.
+#[test]
+fn a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_twice() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let acts = vec![adding("Greet the user", "plain", vec![Named::Item(root)])];
+    let batched = h.act_batch(keeper, call, "The greeting comes first.", acts.clone());
+    assert!(batched.made(), "{batched:?}");
+    let items = h.d().works().count();
+    h.restart();
+    let pending = h.d().pending();
+    assert!(
+        !pending
+            .iter()
+            .any(|todo| matches!(todo.effect, Effect::Halt { halt, .. } if halt == call)),
+        "the call answered is given again: {pending:?}"
+    );
+    assert_eq!(h.d().works().count(), items);
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
+    let refused = h.refused(|driver, now| {
+        driver
+            .act_batch(now, (keeper, call), "again", acts, |_| String::new())
+            .map(drop)
+    });
+    assert_eq!(refusal(refused), engine::Refused::AlreadyDone(call));
+}
+
+// An act reaches only the items of the project whose root asks: a change, a talk and an add under an item of another
+// project are each refused, and so is an act on an item there is none of.
+#[test]
+fn an_act_reaches_only_the_projects_own_items() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(other),
+            change: Changing::Title("Say goodbye politely".to_string()),
+        },
+        BatchAct::Talk {
+            item: Named::Item(other),
+            after: 0,
+            text: "Is this needed?".to_string(),
+        },
+        adding("Wave", "plain", vec![Named::Item(other)]),
+        BatchAct::Follow {
+            item: Named::Item(ItemNumber(999)),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Look after the items.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(0, OutOfReach::OtherProject(other)),
+            out(1, OutOfReach::OtherProject(other)),
+            out(2, OutOfReach::OtherProject(other)),
+            (Some(3), BatchRefused::Failed(Failed::NoSuchItem(ItemNumber(999)))),
+        ]
+    );
+}
+
+// On the project's root the architect only says something in its talk and changes which items it depends on: a pause,
+// a letting on, a cancel, a change of its title, a text written and a follow are each refused, all said at once; a
+// talk and a dependency are made.
+#[test]
+fn on_the_root_only_a_talk_and_its_dependencies_are_taken() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (elsewhere, _) = h.add(new_item("Greet the user", &[], "plain"));
+    let call = asks(&mut h, keeper);
+    let on_root = Named::Item(root);
+    let acts = vec![
+        BatchAct::Pause {
+            item: on_root,
+            why: "Wait.".to_string(),
+            waits_for: Vec::new(),
+        },
+        BatchAct::Resume { item: on_root },
+        BatchAct::Change {
+            item: on_root,
+            change: Changing::Cancel,
+        },
+        BatchAct::Change {
+            item: on_root,
+            change: Changing::Title("Keep it all".to_string()),
+        },
+        BatchAct::Write {
+            item: on_root,
+            block: BlockId::from("notes"),
+            content: "Notes.".to_string(),
+        },
+        BatchAct::Follow { item: on_root },
+    ];
+    let batched = h.act_batch(keeper, call, "Change the root.", acts);
+    let refused: Vec<_> = (0..6).map(|at| out(at, OutOfReach::OnRoot(root))).collect();
+    assert_eq!(refusals(&batched), refused);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Talk {
+            item: on_root,
+            after: 0,
+            text: "The greeting stands under the root now.".to_string(),
+        },
+        BatchAct::Change {
+            item: on_root,
+            change: Changing::DependsOn(Named::Item(elsewhere)),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting is the project's.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, root).depends_on.contains(&elsewhere));
+    let talked = &h.d().work(keeper).expect("the root").work.talked;
+    assert_eq!(talked.len(), 1);
+}
+
+// An item of the project may depend on another project's item, and that item is drawn under none of the project's:
+// making the dependency the main one is refused.
+#[test]
+fn another_projects_item_is_depended_on_and_never_drawn_under_an_item_of_the_project() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting needs the goodbye.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, own).depends_on.contains(&other));
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::Main(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "Draw the goodbye under the greeting.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::MainOfOther(other))]);
+}
+
+// No item is added on a flow whose items stand at a root: a project's root is the owner's to add.
+#[test]
+fn no_item_is_added_on_a_flow_whose_items_stand_at_a_root() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        adding("Keep another", "keeper", vec![Named::Item(root)]),
+        adding("Another home", HOME, vec![Named::Item(root)]),
+    ];
+    let batched = h.act_batch(keeper, call, "Add roots.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(0, OutOfReach::RootFlow("keeper".to_string())),
+            out(1, OutOfReach::RootFlow(HOME.to_string())),
+        ]
+    );
+}
+
+// A work the engine paused, as it does each work going on as it starts again, is let on by the owner alone: the
+// architect's letting on is refused.
+#[test]
+fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    let call = asks(&mut h, keeper);
+    h.reopen();
+    let held = decide::pause(&h.d().work(work).expect("the work").work.records).expect("the work is paused");
+    assert_eq!(held.by, Pauser::Engine);
+    let given = (h.d().pending().into_iter())
+        .any(|todo| todo.work == keeper && matches!(todo.effect, Effect::Halt { halt, .. } if halt == call));
+    assert!(given, "the root's call is given again");
+    let acts = vec![BatchAct::Resume { item: Named::Item(own) }];
+    let batched = h.act_batch(keeper, call, "Go on.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+}
+
+// A work the engine paused stays the owner's to let on whatever pause the architect makes over the engine's: a pause
+// and a letting on in one batch, a pause in one batch and a letting on in the next, and a cancel then a reopen, are
+// each refused at the letting on or at the reopen. Fails where only the latest pause is read, which let the architect
+// lift the engine's hold by pausing the work first, or by cancelling and reopening it.
+#[test]
+fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
+    let mut h = harness();
+    // The calls that make the items and the engine's pause are checked after each by other tests: the root, the item
+    // under it and its letting on by the test of a work the engine paused let on by the owner alone, the engine's pause
+    // by the attention's test of a work the engine paused while it waits for a tool, and the root's call for a batch by
+    // every test of a batch. Here the batches are.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("A round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    h.checking = true;
+    let pause = || BatchAct::Pause {
+        item: Named::Item(own),
+        why: "Wait for the goodbye.".to_string(),
+        waits_for: Vec::new(),
+    };
+    let resume = || BatchAct::Resume { item: Named::Item(own) };
+    // The root's call for a batch, made with the checks off.
+    let call_for_a_batch = |h: &mut H| {
+        h.checking = false;
+        let call = asks(h, keeper);
+        h.checking = true;
+        call
+    };
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![pause(), resume()]);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause()]);
+    assert!(batched.made(), "{batched:?}");
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+    let change = |change: Changing| BatchAct::Change {
+        item: Named::Item(own),
+        change,
+    };
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Drop it.", vec![change(Changing::Cancel)]);
+    assert!(batched.made(), "{batched:?}");
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Take it up again.", vec![change(Changing::Reopen)]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+    let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");
+    assert_eq!(held.why.as_deref(), Some("A round failed."));
+}
+
+// An item of another project that no item of its own project depends on, as that project's root, would be drawn under
+// the item of this project that came to depend on it, as the store makes the first dependency on an item its main one:
+// the dependency is refused, saying which item would stand under which, and nothing is made. Fails where only a
+// dependency asked as the main one is refused.
+#[test]
+fn a_dependency_that_would_draw_another_projects_item_under_the_projects_is_refused() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let theirs = root_of_two(&mut h);
+    let other = h.d().work(theirs).expect("the root of two").head.item;
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting waits for the project two.", acts);
+    let drawn = OutOfReach::DrawnUnder {
+        item: other,
+        under: own,
+    };
+    assert_eq!(refusals(&batched), [(None, BatchRefused::OutOfReach(drawn))]);
+    assert!(!item(&h, own).depends_on.contains(&other), "the dependency was made");
+}
+
+// A cancelled item of another project stays under the cancelled item of its own project that depends on it, its home
+// here, though an open item of this project comes to depend on it: the dependency is made, and draws nothing under the
+// project's item. Fails where the store moves the cancelled item under the open one, which the batch then refuses as
+// drawing another project's item under the project's.
+#[test]
+fn a_dependency_on_another_projects_cancelled_item_under_a_cancelled_item_of_its_own_is_made() {
+    let mut h = harness();
+    // The calls that make the items are checked by other tests: the batch checks all the store holds, once.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let home = h.homes[&other];
+    let cancels = vec![(other, driver::Asked::Cancel), (home, driver::Asked::Cancel)];
+    h.changes(cancels)
+        .expect("the item of the other project and its home are cancelled");
+    let call = asks(&mut h, keeper);
+    h.checking = true;
+    assert_eq!(h.d().main_dependent(other), Some(home));
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting waits for the goodbye.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, own).depends_on.contains(&other));
+    assert_eq!(h.d().main_dependent(other), Some(home));
+}
+
+// An item ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into
+// it: before the watch read main, and for a pull request no commit of main came in by, the end is refused; once a
+// commit of main came in by it, the end is made. Fails where any number is taken, which ended an item for good by a
+// pull request that never merged.
+#[test]
+fn merged_outside_is_refused_for_a_pull_request_the_watch_of_main_has_not_seen_merged() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let merged = || {
+        vec![BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::MergedOutside(12),
+        }]
+    };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
+    let commit = |sha: &str, pulls: Vec<u64>| driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time: 1,
+        author: "a".to_string(),
+        subject: "s".to_string(),
+        pulls,
+    };
+    let line = |commits: Vec<driver::main_line::MainCommit>| -> Result<Option<driver::main_line::Read>, String> {
+        Ok(Some(driver::main_line::Read {
+            commits,
+            not_by: Vec::new(),
+        }))
+    };
+    let now = h.now();
+    h.dm().main_line(now, PROJECT, line(vec![commit("a", vec![11])]));
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
+    let now = h.now();
+    h.dm()
+        .main_line(now, PROJECT, line(vec![commit("a", vec![11]), commit("b", vec![12])]));
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert!(batched.made(), "{batched:?}");
+}
+
+/// A question the cell asks, with two options, waiting for the answer.
+fn asked(name: &str) -> Question {
+    Question::Asked {
+        name: name.to_string(),
+        waits: true,
+        recommends: Some(1),
+        ask: format!("Which way for {name}?"),
+        options: vec![
+            Way {
+                does: "the short way".to_string(),
+                follows: "less to read".to_string(),
+            },
+            Way {
+                does: "the long way".to_string(),
+                follows: "more to read".to_string(),
+            },
+        ],
+        about: None,
+        reasons: Default::default(),
+    }
+}
+
+// Of the questions to the owner, the architect answers only the one in which a cell asks how its work is to be split,
+// told apart by the name the cell's file gives it: an answer to another question of the same cell is refused, and the
+// answer to that one is made.
+#[test]
+fn answer_split_answers_the_question_a_cell_names_for_splitting_and_no_other() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (planned, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Plan the greeting", &[], "splitting")
+    });
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![asked("split"), asked("other")];
+    h.returns(work, came);
+    let kept = h.d().work(work).expect("the work");
+    let version = |name: &str| {
+        let at = (kept.work.records.questions.iter())
+            .rfind(|q| q.name == name)
+            .expect("the question is asked")
+            .at;
+        kept.question_version(&CellId::from("plan"), at).expect("its version")
+    };
+    let (split, other) = (version("split"), version("other"));
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::AnswerSplit {
+        item: Named::Item(planned),
+        question: "other".to_string(),
+        version: other,
+        option: 1,
+    }];
+    let batched = h.act_batch(keeper, call, "Answer the other.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::NotSplit("other".to_string()))]);
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::AnswerSplit {
+        item: Named::Item(planned),
+        question: "split".to_string(),
+        version: split,
+        option: 2,
+    }];
+    let batched = h.act_batch(keeper, call, "Split it the long way.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let answers = &h.d().work(work).expect("the work").work.records.answers;
+    assert_eq!(answers.len(), 1);
+}
+
+// The calls of one return are told apart from those of another: a second call of the tool in a return is one the
+// return asked after its first, which a return holds one of; a call of the next return is a first again.
+#[test]
+fn a_call_after_another_of_the_same_return_is_a_second_batch() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let calls = asks_many(&mut h, keeper, 2);
+    assert!(!h.d().batch_asked_before(keeper, calls[0]));
+    assert!(h.d().batch_asked_before(keeper, calls[1]));
+    for call in &calls {
+        h.act_batch(keeper, *call, "Nothing yet.", Vec::new());
+    }
+    let next = asks(&mut h, keeper);
+    assert!(!h.d().batch_asked_before(keeper, next));
+}
+
+// A call the loop refuses before reading a batch of it, a second batch of one return here, is answered with the words
+// it is given and kept as a refused batch, so that the owner's page draws it as refused; after a stop it reads the same.
+// Fails where such a call keeps no outcome, which the page would draw as not known, or loses its answer.
+#[test]
+fn a_call_refused_before_its_batch_is_read_is_answered_and_kept_as_refused() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let calls = asks_many(&mut h, keeper, 2);
+    h.act_batch(keeper, calls[0], "Nothing yet.", Vec::new());
+    let words = "Nothing was done: one return holds one batch of `act`, and this is a second.".to_string();
+    h.refuse_batch_call(keeper, calls[1], &words);
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(kept.results.get(&calls[1]).map(|r| r.to_string()), Some(words));
+    let refused = BatchOutcome {
+        made: false,
+        adds: Vec::new(),
+    };
+    let outcomes = |h: &H| h.d().batch_outcomes(keeper, &calls).expect("the store reads");
+    let made = BatchOutcome {
+        made: true,
+        adds: Vec::new(),
+    };
+    let both = BTreeMap::from([(calls[0], made), (calls[1], refused)]);
+    assert_eq!(outcomes(&h), both);
+    h.restart();
+    assert_eq!(outcomes(&h), both);
+}
+
+// A batch is held to how many open children it leaves an item with, as an act is, judged by what the whole batch
+// leaves: past the most it is refused as a whole, naming the items the adds would have made by their numbers.
+#[test]
+fn a_batch_that_leaves_an_item_with_too_many_open_children_is_refused_as_a_whole() {
+    let mut h = harness();
+    h.dm().hold_children(driver::Children { warn: 1, most: 2 });
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = (0..3)
+        .map(|n| adding(&format!("Part {n}"), "plain", vec![Named::Item(root)]))
+        .collect();
+    let batched = h.act_batch(keeper, call, "Three parts.", acts);
+    let [Refusal { at: None, why }] = batched.refused.as_slice() else {
+        panic!("the batch is refused as a whole: {batched:?}");
+    };
+    let BatchRefused::Failed(Failed::Crowded(crowded)) = why else {
+        panic!("the batch is refused for the children it leaves: {why:?}");
+    };
+    assert_eq!(crowded[0].item, Some(root));
+    assert_eq!(batched.added, [first, ItemNumber(first.0 + 1), ItemNumber(first.0 + 2)]);
+    assert!(
+        h.d().works().all(|kept| kept.head.item < first),
+        "no item of the batch was added"
+    );
+}
+
+/// The flow of a project's root that keeps what other projects' architects say to its architect, as the repository's
+/// file of that record defines it: one agent's cell, which runs as the root is let on and may ask for calls.
+fn telling_keeper() -> Compiled {
+    let flow = r#"
+        name = "keeper"
+        root = true
+        order = ["keep"]
+        data = ["architects"]
+        [limits]
+        runs = 3
+        returns = 8
+        calls = 8
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/notes.toml", ""),
+        START_BLOCK,
+        (
+            "../data/architects.toml",
+            include_str!("../../../../../flow/data/architects.toml"),
+        ),
+    ];
+    let keep = r#"
+        title = "Keep"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Keep the project's items."
+        watches = ["start", "architects"]
+        reads = ["notes"]
+        outputs = ["notes"]
+
+        [kinds]
+        start = "last_and_latest"
+        architects = { latest_entries = 20 }
+        notes = "latest"
+    "#;
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("keep", keep)]),
+        files: beside_with(&parts),
+    };
+    let mut has = has();
+    has.sources.insert(ARCHITECTS.to_string());
+    has.texts = driver::texts();
+    compile(&source, &has).expect("the flow of the architect that is told compiles")
+}
+
+/// The root of the project `two`, on the flow of its architect, added by the owner and left paused.
+fn root_of_two(h: &mut H) -> WorkNumber {
+    let (_, work) = h.add(NewItem {
+        root: true,
+        project: "two".to_string(),
+        why: Some("The root of the project two.".to_string()),
+        ..new_item("Keep the project two", &[], "keeper")
+    });
+    work
+}
+
+/// Whether the root's call is given to be answered.
+fn given(h: &H, root: WorkNumber, call: HaltId) -> bool {
+    (h.d().pending().iter())
+        .any(|todo| todo.work == root && matches!(todo.effect, Effect::Halt { halt, .. } if halt == call))
+}
+
+// A batch tells the architect of another project something: one entry of what other projects' architects said, in the
+// words of the record's file, is added to that project's root and kept with the batch, and none to the project's own
+// root. Fails where the entry is not added or kept, is added twice, or is added to the project's own root.
+#[test]
+fn tell_adds_one_entry_to_the_other_projects_root_and_none_to_its_own() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (_, ours) = root(&mut h);
+    let theirs = root_of_two(&mut h);
+    let call = asks(&mut h, ours);
+    let acts = vec![BatchAct::Tell {
+        to: Hearer::Architect("two".to_string()),
+        words: "Our greeting needs your goodbye first.".to_string(),
+    }];
+    let batched = h.act_batch(ours, call, "The greeting waits for the goodbye.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let told = format!("The architect of {PROJECT}:\n\nOur greeting needs your goodbye first.");
+    assert_eq!(entries(&h, theirs, ARCHITECTS), [told]);
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+    let kept = h.reader.load(theirs).expect("the work loads");
+    let written = (kept.records.written.iter())
+        .filter(|written| written.block.as_str() == ARCHITECTS)
+        .count();
+    assert_eq!(written, 1, "the entry is kept with the batch");
+}
+
+// Telling the architect of the project's own project, or of a project none of whose works keeps what other architects
+// say, is refused, each said at once, and the batch makes nothing: not the add before them, nor an entry anywhere.
+#[test]
+fn tell_to_its_own_project_or_to_one_with_no_architect_is_refused_and_the_batch_makes_nothing() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (root, ours) = root(&mut h);
+    let theirs = root_of_two(&mut h);
+    let call = asks(&mut h, ours);
+    let first = next_item(&h);
+    let hello = |project: &str| BatchAct::Tell {
+        to: Hearer::Architect(project.to_string()),
+        words: "Hello.".to_string(),
+    };
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        hello("two"),
+        hello(PROJECT),
+        hello("three"),
+    ];
+    let batched = h.act_batch(ours, call, "Say hello.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(2, OutOfReach::OwnProject),
+            out(3, OutOfReach::NoArchitect("three".to_string())),
+        ]
+    );
+    assert!(h.d().works().all(|kept| kept.head.item < first), "the add was made");
+    assert_eq!(entries(&h, theirs, ARCHITECTS), Vec::<String>::new());
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+}
+
+/// The messages between the overseer and the project's architect, the latest first, as the store keeps them.
+fn overseer_messages(h: &H) -> Vec<store::OverseerMessage> {
+    let messages = store::OverseerMessages::open(&h.db.path).expect("the overseer's messages open");
+    let page = messages.page(PROJECT, u64::MAX, 10);
+    page.expect("the overseer's messages are read").messages
+}
+
+/// Tells the overseer these words.
+fn to_the_overseer(words: &str) -> BatchAct {
+    BatchAct::Tell {
+        to: Hearer::Overseer,
+        words: words.to_string(),
+    }
+}
+
+// A batch that tells the overseer something keeps one request among the overseer's messages, made by the project's
+// architect with its call, and writes it as no entry of what architects said, while a tell to another project's
+// architect in the same batch writes its entry there. Fails where the request is not kept, is kept twice, names another
+// maker or other words, or where it is written as an entry.
+#[test]
+fn tell_to_the_overseer_keeps_one_request_and_writes_no_entry() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (_, ours) = root(&mut h);
+    let theirs = root_of_two(&mut h);
+    let call = asks(&mut h, ours);
+    let acts = vec![
+        to_the_overseer("Install the linker on the CI machine."),
+        BatchAct::Tell {
+            to: Hearer::Architect("two".to_string()),
+            words: "Hello.".to_string(),
+        },
+    ];
+    let batched = h.act_batch(ours, call, "The build needs the linker.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let kept = overseer_messages(&h);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let request = &kept[0];
+    assert_eq!(
+        (request.n, request.side, request.after, request.answered),
+        (1, store::OverseerSide::Architect, None, false)
+    );
+    assert_eq!(request.text, "Install the linker on the CI machine.");
+    assert!(
+        matches!(&request.by, Actor::Architect { project, work, call: asked, .. }
+            if project == PROJECT && *work == ours.0 && *asked == call),
+        "{:?}",
+        request.by
+    );
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+    assert_eq!(
+        entries(&h, theirs, ARCHITECTS),
+        [format!("The architect of {PROJECT}:\n\nHello.")]
+    );
+}
+
+// A batch refused for any of its acts keeps no request of the overseer it makes: a batch keeps all of it or none.
+// Fails where the request is kept.
+#[test]
+fn a_refused_batch_keeps_no_request_of_the_overseer() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (_, ours) = root(&mut h);
+    let call = asks(&mut h, ours);
+    let acts = vec![
+        to_the_overseer("Start the engine again."),
+        BatchAct::Tell {
+            to: Hearer::Architect(PROJECT.to_string()),
+            words: "Hello.".to_string(),
+        },
+    ];
+    let batched = h.act_batch(ours, call, "Say hello.", acts);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::OwnProject)]);
+    assert_eq!(overseer_messages(&h), Vec::new());
+}
+
+// A stop as the store keeps the request keeps nothing of the batch: not the item it adds before it, nor the request.
+// Opened again, the call is given again, to make the batch whole. Fails where the add or the request outlives the
+// stop, or where the call is not given again. That a call given again makes its batch once is held for every batch by
+// `a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_twice`.
+#[test]
+fn a_stop_as_the_request_is_kept_keeps_nothing_of_the_batch_and_the_call_is_given_again() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let works = h.reader.works().expect("the works are read").len();
+    h.arm(Plan::Fail {
+        op: Some(Op::OverseerRequest),
+        n: 1,
+        on: false,
+    });
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        to_the_overseer("Raise the limit of GitHub's API."),
+    ];
+    let now = h.now();
+    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts, |b| format!("{b:?}"));
+    assert!(
+        matches!(done, Err(Failed::Stopped { kept: false, .. })),
+        "the driver did not stop having kept nothing: {done:?}"
+    );
+    assert_eq!(h.ops(), [Op::Add, Op::Change, Op::OverseerRequest]);
+    assert_eq!(
+        h.reader.works().expect("the works are read").len(),
+        works,
+        "the add is kept"
+    );
+    assert_eq!(overseer_messages(&h), Vec::new());
+    h.restart();
+    assert!(given(&h, keeper, call), "the call is given again");
+}
+
+/// An observation as the tests read it: its title, the project it is of, the project that reported it, its tags and
+/// its text.
+type Observed = (Option<String>, Option<String>, Option<String>, Vec<String>, String);
+
+/// Each observation not deleted, as the store holds it, the newest first.
+fn observed(h: &H) -> Vec<Observed> {
+    let all = Observations::open(&h.db.path).expect("the observations open").all();
+    (all.expect("the observations are read").into_iter())
+        .map(|o| (o.title, o.project, o.reported_by, o.tags, o.text))
+        .collect()
+}
+
+// An observation the architect adds is of its project and reported by it; one of a fault of the flow or the engine is
+// of the engine's project, still reported by the architect's. Both are kept with the batch, and no work is named. An
+// observation with no title or with a tag none may carry is refused, nothing of its batch being kept.
+#[test]
+fn observe_adds_the_projects_observation_and_a_fault_of_the_flow_to_the_engines_project() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Observe(Observing {
+            title: "The greeting is slow".to_string(),
+            tags: vec!["speed".to_string()],
+            text: "The greeting takes a second.".to_string(),
+            of: None,
+        }),
+        BatchAct::Observe(Observing {
+            title: "The act says too little".to_string(),
+            tags: Vec::new(),
+            text: "A refusal names no act.".to_string(),
+            of: Some("engine".to_string()),
+        }),
+    ];
+    let batched = h.act_batch(keeper, call, "Keep what was seen.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let ours = Some(PROJECT.to_string());
+    let wanted = vec![
+        (
+            Some("The act says too little".to_string()),
+            Some("engine".to_string()),
+            ours.clone(),
+            Vec::new(),
+            "A refusal names no act.".to_string(),
+        ),
+        (
+            Some("The greeting is slow".to_string()),
+            ours.clone(),
+            ours,
+            vec!["speed".to_string()],
+            "The greeting takes a second.".to_string(),
+        ),
+    ];
+    assert_eq!(observed(&h), wanted);
+    let all = Observations::open(&h.db.path).expect("the observations open").all();
+    assert!(
+        all.expect("the observations are read")
+            .iter()
+            .all(|o| o.engine_work.is_none() && o.round.is_none()),
+        "an observation the architect adds names no work"
+    );
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Observe(Observing {
+            title: " ".to_string(),
+            text: "Something.".to_string(),
+            ..Observing::default()
+        }),
+        BatchAct::Observe(Observing {
+            title: "Something".to_string(),
+            tags: vec!["a tag".to_string()],
+            text: "Something.".to_string(),
+            of: None,
+        }),
+    ];
+    let batched = h.act_batch(keeper, call, "Keep more.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            (Some(0), BatchRefused::Failed(Failed::BlankTitle)),
+            (Some(1), BatchRefused::Failed(Failed::BadTag("a tag".to_string()))),
+        ]
+    );
+    assert_eq!(observed(&h), wanted, "a refused batch adds an observation");
+}
+
+/// Adds an observation of this project, reported by it, with this title; gives its number.
+fn an_observation(h: &mut H, project: &str, title: &str) -> u64 {
+    let observations = Observations::open(&h.db.path).expect("the observations open");
+    let new = NewObservation {
+        text: format!("{title}."),
+        title: Some(title.to_string()),
+        tags: Vec::new(),
+        project: project.to_string(),
+        reported_by: project.to_string(),
+        engine_work: None,
+    };
+    let now = h.now();
+    observations.add(&new, now).expect("the observation is added")
+}
+
+/// The numbers of the project's observations no item has taken in, the newest first.
+fn untaken(h: &H) -> Vec<u64> {
+    let selection = Selection {
+        project: Some(PROJECT.to_string()),
+        ..Selection::default()
+    };
+    let observations = Observations::open(&h.db.path).expect("the observations open");
+    let listed = observations.list(&selection).expect("the observations are read");
+    listed.shown.iter().map(|o| o.number).collect()
+}
+
+// The architect takes an observation of its project that no item has taken in into an item, one the same batch adds
+// among them, and deletes another, for the batch's reason. It reaches no observation of another project, none taken
+// in by an item not cancelled, none that is not there, and no item the batch cancels; it changes no observation twice
+// in a batch. Each refusal is said at once, and the batch then changes no observation.
+#[test]
+fn observations_are_taken_in_or_deleted_and_only_the_projects_own_that_no_item_took_in() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (dropped, _) = under(&mut h, "Greet the user", root);
+    let (kept, _) = under(&mut h, "Say goodbye", root);
+    let a = an_observation(&mut h, PROJECT, "a");
+    let b = an_observation(&mut h, PROJECT, "b");
+    let theirs = an_observation(&mut h, "two", "c");
+    let taken = an_observation(&mut h, PROJECT, "d");
+    let observations = Observations::open(&h.db.path).expect("the observations open");
+    let took = observations.change(
+        "It is the goodbye's.",
+        &[(taken, ObservationChange::TakenIn(kept))],
+        h.now(),
+    );
+    assert_eq!(took.expect("the store answers"), Ok(vec![true]));
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(dropped),
+            change: Changing::Cancel,
+        },
+        BatchAct::TakeIn {
+            observation: a,
+            item: Named::Item(dropped),
+        },
+        BatchAct::TakeIn {
+            observation: theirs,
+            item: Named::Item(kept),
+        },
+        BatchAct::Delete { observation: taken },
+        BatchAct::Delete { observation: 999 },
+        BatchAct::Delete { observation: b },
+        BatchAct::TakeIn {
+            observation: b,
+            item: Named::Item(kept),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Tidy the observations.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(1, OutOfReach::Cancelled(dropped)),
+            out(2, OutOfReach::OtherObservation(theirs)),
+            out(
+                3,
+                OutOfReach::TakenIn {
+                    observation: taken,
+                    item: kept,
+                }
+            ),
+            out(4, OutOfReach::OtherObservation(999)),
+            (Some(6), BatchRefused::Twice(Twice::Observation(b))),
+        ]
+    );
+    assert_eq!(untaken(&h), [b, a], "a refused batch changed an observation");
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        adding("Speed up the greeting", "plain", vec![Named::Item(root)]),
+        BatchAct::TakeIn {
+            observation: a,
+            item: Named::Added(0),
+        },
+        BatchAct::Delete { observation: b },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting is slow.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(untaken(&h), Vec::<u64>::new());
+    let all = Observations::open(&h.db.path).expect("the observations open").all();
+    let all = all.expect("the observations are read");
+    let of = |number: u64| all.iter().find(|o| o.number == number);
+    assert_eq!(of(a).and_then(|o| o.taken_in_by), Some(batched.added[0]));
+    assert!(of(b).is_none(), "the observation deleted is listed");
+}
+
+// An observation taken into an item that a later act of the same batch cancels is refused at the take-in, as one taken
+// into an item an earlier act cancels is: the store judges the take-in by what the whole batch leaves. Nothing is kept,
+// the call is answered with the refusal, and the driver goes on. Fails where a take-in is judged only against the acts
+// before it, which let the store refuse the batch as it was kept and stop the driver, and at every start after.
+#[test]
+fn an_observation_taken_into_an_item_a_later_act_cancels_is_refused_and_the_driver_goes_on() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (dropped, _) = under(&mut h, "Greet the user", root);
+    let a = an_observation(&mut h, PROJECT, "a");
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::TakeIn {
+            observation: a,
+            item: Named::Item(dropped),
+        },
+        BatchAct::Change {
+            item: Named::Item(dropped),
+            change: Changing::Cancel,
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting goes into the goodbye.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Cancelled(dropped))]);
+    assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
+    assert_eq!(untaken(&h), [a], "a refused batch took the observation in");
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
+}
+
+// A change of an observation the store still refuses as the batch is kept refuses the batch: nothing of it is kept,
+// not the add before it, the call is answered with the refusal at its act, and the driver goes on, so that the call
+// given again after a stop stops nothing. Fails where the store's refusal stops the driver, which then stopped again at
+// every start, the call being given again each time.
+#[test]
+fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the_batch_and_stops_nothing() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let a = an_observation(&mut h, PROJECT, "a");
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    h.arm(Plan::RefuseObservations);
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        BatchAct::Delete { observation: a },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting replaces it.", acts);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::OtherObservation(a))]);
+    assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
+    assert!(h.d().works().all(|kept| kept.head.item < first), "the add was kept");
+    // That the batch was refused is kept with its answer, and no add's number.
+    let refused = BatchOutcome {
+        made: false,
+        adds: Vec::new(),
+    };
+    assert_eq!(
+        h.d().batch_outcomes(keeper, &[call]).expect("the store reads"),
+        BTreeMap::from([(call, refused)])
+    );
+    assert_eq!(untaken(&h), [a], "the observation was deleted");
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
+}
+
+// A stop in the batch's write keeps nothing of it: the store fails as it keeps the pull requests the batch closes, the
+// last of its writes, after the item, the observation added and the observation deleted were written in its scope. The
+// driver says it kept nothing, and the store holds none of them; opened again, the call is given again.
+#[test]
+fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let old = an_observation(&mut h, PROJECT, "old");
+    let call = asks(&mut h, keeper);
+    let works = h.reader.works().expect("the works are read").len();
+    h.arm(Plan::Fail {
+        op: Some(Op::PullClosing),
+        n: 1,
+        on: false,
+    });
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        BatchAct::Observe(Observing {
+            title: "Seen".to_string(),
+            text: "Seen.".to_string(),
+            ..Observing::default()
+        }),
+        BatchAct::Delete { observation: old },
+        BatchAct::ClosePull {
+            pull: 12,
+            said: "Closed: replaced.".to_string(),
+        },
+    ];
+    let now = h.now();
+    let done = (h.dm()).act_batch(now, (keeper, call), "Tidy.", acts, |batched| format!("{batched:?}"));
+    assert!(
+        matches!(done, Err(Failed::Stopped { kept: false, .. })),
+        "the driver did not stop having kept nothing: {done:?}"
+    );
+    assert_eq!(h.ops(), [Op::Add, Op::Change, Op::PullClosing]);
+    assert_eq!(
+        h.reader.works().expect("the works are read").len(),
+        works,
+        "the add is kept"
+    );
+    let all = Observations::open(&h.db.path).expect("the observations open").all();
+    let numbers: Vec<u64> = all
+        .expect("the observations are read")
+        .iter()
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(numbers, [old], "an observation the batch added or deleted is kept");
+    assert_eq!(h.reader.pull_closings().expect("the closes are read"), Vec::new());
+    let kept = h
+        .reader
+        .batch_outcomes(keeper, &[call])
+        .expect("what came of the batch is read");
+    assert!(kept.is_empty(), "what came of the batch was kept: {kept:?}");
+    h.restart();
+    assert!(given(&h, keeper, call), "the call is given again");
+}
+
+// A batch that closes a pull request is kept with what its result says of it, and its call waits, unanswered, for the
+// host: through a stop the batch still waits and the call is given again; the call given again makes nothing again;
+// and once the call has its result, nothing waits. Fails where the call is answered before the host said, where the
+// batch is lost or made twice in a stop, or where it waits once answered.
+#[test]
+fn a_batch_that_closes_a_pull_request_waits_for_the_host_through_a_stop_and_is_made_once() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        BatchAct::ClosePull {
+            pull: 12,
+            said: "Closed: replaced.".to_string(),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The old greeting is replaced.", acts.clone());
+    assert!(batched.made() && batched.closing, "{batched:?}");
+    let waiting = |h: &H| h.d().pull_closings().expect("the closes are read");
+    let kept = waiting(&h);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let close = PullClose {
+        pull: 12,
+        said: "Closed: replaced.".to_string(),
+    };
+    let (asking, made) = ((kept[0].work, kept[0].call), kept[0].made.clone());
+    assert_eq!((asking, kept[0].project.as_str()), ((keeper, call), PROJECT));
+    assert_eq!(
+        (made.as_str(), kept[0].closes.as_slice()),
+        (format!("{batched:?}").as_str(), [close].as_slice())
+    );
+    let root_work = h.d().work(keeper).expect("the root").work;
+    assert_eq!(
+        root_work.results.get(&call),
+        None,
+        "the call is answered before the host said"
+    );
+    h.restart();
+    assert_eq!(waiting(&h), kept, "the batch does not wait through the stop");
+    assert!(given(&h, keeper, call), "the call is given again");
+    let refused = h.refused(|driver, now| {
+        driver
+            .act_batch(now, (keeper, call), "again", acts, |_| String::new())
+            .map(drop)
+    });
+    assert_eq!(refusal(refused), engine::Refused::AlreadyDone(call));
+    let added = h.d().works().filter(|kept| kept.head.item >= first).count();
+    assert_eq!(added, 1, "the batch's item is added once");
+    h.on(
+        keeper,
+        Event::Done {
+            halt: call,
+            result: format!("{made}\nPR12 is closed."),
+        },
+    );
+    assert_eq!(waiting(&h), Vec::new(), "a batch whose call has its result waits");
+}
+
+// A pull request that is the own pull request of a work of the project that has not ended is the engine's to close as
+// the work ends, and so is one an item not ended continues: closing either is refused, and so is a second close of one
+// pull request in a batch. Nothing waits for the host then.
+#[test]
+fn close_pull_is_refused_for_a_works_own_pull_request_and_for_one_closed_twice() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.on(
+        work,
+        Event::Pulled {
+            number: 7,
+            url: "https://host.example/pull/7".to_string(),
+        },
+    );
+    let call = asks(&mut h, keeper);
+    let closing = |pull: u64| BatchAct::ClosePull {
+        pull,
+        said: "Closed.".to_string(),
+    };
+    let acts = vec![closing(7), closing(9), closing(9)];
+    let batched = h.act_batch(keeper, call, "Close the old ones.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(0, OutOfReach::PullOfWork { pull: 7, item: own }),
+            (Some(2), BatchRefused::Twice(Twice::Pull(9))),
+        ]
+    );
+    assert!(!batched.closing);
+    assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
+}
+
+// A pull request that an item of the project that has not ended continues is that item's work's, which the engine
+// closes as the work ends: closing it is refused, naming the item, though no work has opened it as its own. Once a
+// change earlier in a batch cancels the item, the pull request is the architect's to close, and the batch waits for the
+// host. Fails where what an item continues is not looked at, or is looked at for an item that has ended.
+#[test]
+fn close_pull_is_refused_for_a_pull_request_an_item_not_ended_continues() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), placing()]);
+    let (root, keeper) = root(&mut h);
+    let (continuing, _) = h.add(NewItem {
+        under: vec![root],
+        continues: Some(store::Continues::Pull(7)),
+        ..new_item("Finish the greeting", &[], "placing")
+    });
+    let closing = BatchAct::ClosePull {
+        pull: 7,
+        said: "Closed.".to_string(),
+    };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Close the old one.", vec![closing.clone()]);
+    assert_eq!(
+        refusals(&batched),
+        [out(
+            0,
+            OutOfReach::PullOfWork {
+                pull: 7,
+                item: continuing
+            }
+        )]
+    );
+    assert!(!batched.closing);
+    assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
+    let call = asks(&mut h, keeper);
+    let cancel = BatchAct::Change {
+        item: Named::Item(continuing),
+        change: Changing::Cancel,
+    };
+    let batched = h.act_batch(keeper, call, "The greeting is done another way.", vec![cancel, closing]);
+    assert!(batched.made() && batched.closing, "{batched:?}");
+    let waiting = h.d().pull_closings().expect("the closes are read");
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(
+        waiting[0].closes,
+        [PullClose {
+            pull: 7,
+            said: "Closed.".to_string(),
+        }]
+    );
+}
+
+// A pull request that a later add of the same batch continues is the engine's to close as that item's work ends, as one
+// an item not ended continues already is: closing it is refused at the close, whatever the order of the two acts, and
+// nothing waits for the host. Fails where a close is judged only against the acts before it, which closed the pull
+// request the new item's work starts from.
+#[test]
+fn close_pull_is_refused_for_a_pull_request_a_later_add_of_the_batch_continues() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), placing()]);
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let added = next_item(&h);
+    let acts = vec![
+        BatchAct::ClosePull {
+            pull: 12,
+            said: "Closed: replaced.".to_string(),
+        },
+        BatchAct::Add(Adding {
+            title: "Finish the greeting".to_string(),
+            level: "1".to_string(),
+            flow: "placing".to_string(),
+            under: vec![Named::Item(root)],
+            continues: Some(store::Continues::Pull(12)),
+            follow: true,
+            ..Adding::default()
+        }),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting goes on from its pull request.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::PullOfWork { pull: 12, item: added })]
+    );
+    assert!(!batched.closing);
+    assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
+}

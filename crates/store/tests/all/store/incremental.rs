@@ -56,3 +56,32 @@ fn two_works_are_kept_apart() {
     assert_eq!(store.load(earlier), Ok(d.work.clone()));
     assert_eq!(store.load(second), Ok(short.work.clone()));
 }
+
+// Keys that come out of their order across saves are each kept, the work being saved after each thing that happens and
+// loaded back each time: two calls are answered in the reverse of the order they were made, so that the result of the
+// first comes after a greater key. A save writes what came after the key the store kept last, in the order the keys
+// came. Fails where a save takes what comes after the greatest key the store holds, which leaves out a key that came
+// after a greater one.
+#[test]
+fn keys_that_come_out_of_their_order_across_saves_are_each_kept() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(hands_in(&[("text", None)]));
+    // The judge asks for two calls, which are answered the last first.
+    d.end(Came::asks(vec![tool("a"), tool("b")]));
+    let calls: Vec<HaltId> = (pending(&d.flow, &d.work).into_iter())
+        .filter_map(|e| match e {
+            Effect::Halt { halt, .. } => Some(halt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 2, "both calls are made");
+    for call in calls.iter().rev() {
+        let result = format!("the result of {}", call.0);
+        d.on(Event::Done { halt: *call, result });
+    }
+    let answered: Vec<HaltId> = d.work.results.in_order().map(|(call, _)| *call).collect();
+    assert_eq!(answered, [calls[1], calls[0]], "the results, in the order they came");
+    let saving = d.saving.as_ref().expect("saved after each event");
+    assert_eq!(saving.db.open().load(saving.work), Ok(d.work.clone()));
+}

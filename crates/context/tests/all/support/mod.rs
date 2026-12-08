@@ -288,12 +288,16 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
     let has = Has {
         sources: names(&[
             "answer",
+            "architects",
             "asked",
             "dependencies",
             "handed_in",
+            "happened",
             "main",
+            "session",
             "start",
             "head",
+            "talks",
             "test_times",
             "expected_files",
             "fork_runs",
@@ -309,8 +313,10 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "merge",
             "deliver",
             "conclude",
+            "adopt",
+            "place",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["act", "fork", "look", "query", "run_tests", "version"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
         ..Default::default()
     };

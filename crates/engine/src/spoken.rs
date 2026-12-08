@@ -132,7 +132,7 @@ pub(crate) fn follow_by_words(work: &mut Work, cause: FollowCause) {
         return;
     }
     let at = work.tick();
-    work.records.follows.push(Follow {
+    work.records.push_follows(Follow {
         at,
         followed: true,
         cause,
@@ -184,7 +184,7 @@ pub(crate) fn said(
 /// ([`Effect::Tell`]). The round is put the version only once its carrier says it was given it ([`heard`]).
 pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, effects: &mut Vec<Effect>) {
     let at = work.tick();
-    work.records.hurried.push(Hurried {
+    work.records.push_hurried(Hurried {
         run,
         block: block.clone(),
         version,
@@ -192,7 +192,7 @@ pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, e
     });
     // The version is one the walk read among the writes of the block, so its content and its number are kept.
     let entry = (work.contents.get(&(block.clone(), version)))
-        .cloned()
+        .map(|c| c.to_string())
         .expect("the content of a version written is kept");
     let number = (work.records.number([&block], version)).expect("a version written has a number among its block's");
     let telling = Telling {
@@ -222,26 +222,27 @@ pub(crate) fn heard(
     run: RunId,
     versions: Vec<(BlockId, Seq)>,
 ) -> Result<(), Refused> {
+    // The run's rounds, its finish, the versions and what was put in to it, each as the index kept of the records finds
+    // it.
     let r = &work.records;
-    let began = r.rounds.iter().filter(|x| x.run == run).count();
-    let ended = r.returned.iter().filter(|x| x.run == run).count();
-    if began == ended || r.finished.iter().any(|f| f.run == run) {
+    let (began, ended) = r.rounds_of(run);
+    if began == ended || r.run_finished(run) {
         return Err(Refused::NoRoundUnderWay(run));
     }
     for (block, version) in &versions {
         let turning = flow.flow.interrupts(block);
-        let written = r.written.iter().any(|w| w.block == *block && w.at == *version);
+        let written = r.written_at(block, *version).is_some();
         if !turning || !written {
             return Err(Refused::NoSuchBlock(block.clone()));
         }
     }
     for (block, version) in versions {
-        let put = |p: &PutIn| p.run == run && p.block == block && p.version == version;
-        if work.records.put_in.iter().any(put) {
+        let put = |p: &&PutIn| p.block == block && p.version == version;
+        if work.records.put_in_of(run).iter().any(put) {
             continue;
         }
         let at = work.tick();
-        work.records.put_in.push(PutIn {
+        work.records.push_put_in(PutIn {
             run,
             block,
             version,
@@ -255,8 +256,8 @@ pub(crate) fn heard(
 fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
-    work.contents.insert((block.clone(), at), content);
-    work.records.written.push(Written {
+    work.contents.insert((block.clone(), at), content.into());
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters: true,

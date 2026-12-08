@@ -3,7 +3,7 @@
 //! each since the time it came to stand so; never a work going on; the same lines, a restart between or not. The
 //! interface gives a line as new where it came to stand at or after the time it last read them, as these tests read it.
 
-use driver::attention::{Heed, Idle, Line, Stuck};
+use driver::attention::{Heed, Line, NotGoingOn, Stuck};
 use driver::{Asked, NewItem};
 use rusqlite::{Connection, params};
 use store::ItemChange;
@@ -29,7 +29,7 @@ fn since(h: &H, mark: Option<&Time>) -> Answer {
     let lines = h.d().attention().expect("the driver answers");
     let lines = (lines.into_iter())
         // The home of an item that a test adds with no place stands over an item that nobody lets on: not what the test reads.
-        .filter(|line| !matches!(&line.heed, Heed::Idle { work, .. } if h.home_works.contains(work)))
+        .filter(|line| !matches!(&line.heed, Heed::ItemsNotGoingOn { work, .. } if h.home_works.contains(work)))
         .filter(|line| match mark {
             None => !matches!(line.heed, Heed::Ended { .. }),
             Some(mark) => line.since >= *mark,
@@ -239,11 +239,11 @@ fn a_run_at_its_limit_is_a_line() {
 }
 
 // An item depends on items added after it as well as before it: it stands under the items that wait for it as they are
-// added. A work that waits for one added after its own is idle as one that waits for an item added before it is, which
-// is read first. Fails where the work that waits for the later item is left out of the lines, for its item was read
-// before the one it waits for.
+// added. A work that waits for one added after its own is a line as one that waits for an item added before it is,
+// which is read first. Fails where the work that waits for the later item is left out of the lines, for its item was
+// read before the one it waits for.
 #[test]
-fn a_work_waiting_for_an_item_added_after_its_own_is_idle_as_one_waiting_for_an_item_added_before_it_is() {
+fn a_work_waiting_for_an_item_added_after_its_own_is_a_line_as_one_waiting_for_an_item_added_before_it_is() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (b, _) = h.add(new_item("b", &[], "short"));
@@ -253,9 +253,9 @@ fn a_work_waiting_for_an_item_added_after_its_own_is_idle_as_one_waiting_for_an_
     assert_eq!(h.decision(wa), waits_for_dependencies("draft"));
     assert_eq!(
         since(&h, None).lines.first().map(|line| line.heed.clone()),
-        Some(Heed::Idle {
+        Some(Heed::ItemsNotGoingOn {
             work: wa,
-            items: vec![Idle {
+            items: vec![NotGoingOn {
                 item: b,
                 why: Stuck::Paused
             }],
@@ -264,7 +264,7 @@ fn a_work_waiting_for_an_item_added_after_its_own_is_idle_as_one_waiting_for_an_
 }
 
 #[test]
-fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_stops_again() {
+fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_stops_again() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     // Added paused, the work waits for the item from the start: the walk reaches the precondition before the pause.
@@ -276,9 +276,9 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
     assert_eq!(
         first.lines,
         vec![Line {
-            heed: Heed::Idle {
+            heed: Heed::ItemsNotGoingOn {
                 work: wb,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: a,
                     why: Stuck::Paused
                 }],
@@ -288,7 +288,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
     );
     h.let_on(wa);
     let going = since(&h, Some(&first.mark));
-    assert_eq!(heeds(&going), vec![], "a work waiting for an item going on is idle");
+    assert_eq!(heeds(&going), vec![], "a work waiting for an item going on is no line");
     h.on(
         wa,
         Event::Paused {
@@ -306,9 +306,9 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
     assert_eq!(
         again.lines,
         vec![Line {
-            heed: Heed::Idle {
+            heed: Heed::ItemsNotGoingOn {
                 work: wb,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: a,
                     why: Stuck::Paused
                 }],
@@ -320,7 +320,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
 }
 
 #[test]
-fn a_started_work_waiting_where_it_stands_for_an_item_it_came_to_depend_on_is_idle_as_one_not_begun_is() {
+fn a_started_work_waiting_where_it_stands_for_an_item_it_came_to_depend_on_is_a_line_as_one_not_begun_is() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (b, wb) = h.add(new_item("b", &[], "judged"));
@@ -334,21 +334,21 @@ fn a_started_work_waiting_where_it_stands_for_an_item_it_came_to_depend_on_is_id
     assert_eq!(h.decision(wb), waits_for_dependencies("judge"));
     assert_eq!(
         heeds(&since(&h, None)),
-        vec![Heed::Idle {
+        vec![Heed::ItemsNotGoingOn {
             work: wb,
-            items: vec![Idle {
+            items: vec![NotGoingOn {
                 item: a,
                 why: Stuck::Paused
             }],
         }]
     );
-    // The item goes on, and the work waiting for it is idle no more.
+    // The item goes on, and the work waiting for it is a line no more.
     h.let_on(wa);
     assert_eq!(heeds(&since(&h, None)), vec![]);
 }
 
 #[test]
-fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_nobody_lets_on_is_idle_too() {
+fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_nobody_lets_on_is_a_line_too() {
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "short"));
     let (b, wb) = h.add(new_item("b", &[a], "short"));
@@ -359,18 +359,18 @@ fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_nobody_lets_on_is_idle_
     assert_eq!(
         heeds(&answer),
         vec![
-            Heed::Idle {
+            Heed::ItemsNotGoingOn {
                 work: wb,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: a,
                     why: Stuck::Paused
                 }],
             },
-            Heed::Idle {
+            Heed::ItemsNotGoingOn {
                 work: wc,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: b,
-                    why: Stuck::Idle
+                    why: Stuck::ItemsNotGoingOn
                 }],
             },
         ]
@@ -410,14 +410,18 @@ fn an_item_cancelled_lets_the_work_waiting_for_it_go_on_and_is_a_line_as_it_ends
 }
 
 #[test]
-fn a_work_left_idle_by_the_merge_of_one_item_it_waited_for_is_a_line_since_that_merge() {
+fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_since_that_merge() {
     let mut h = H::new();
+    // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
+    // an item nobody lets on; here what follows is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
     // Added paused and never let on, so that it stands still from before the mark.
     let (b, _) = h.add(new_item("b", &[], "short"));
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
+    h.checking = true;
     let mark = since(&h, None).mark;
     h.through(wa);
     // The merge is the call before the last: the last let go of what the merged work held.
@@ -426,9 +430,9 @@ fn a_work_left_idle_by_the_merge_of_one_item_it_waited_for_is_a_line_since_that_
         since(&h, Some(&mark)).lines,
         vec![
             Line {
-                heed: Heed::Idle {
+                heed: Heed::ItemsNotGoingOn {
                     work: ww,
-                    items: vec![Idle {
+                    items: vec![NotGoingOn {
                         item: b,
                         why: Stuck::Paused
                     }],
@@ -447,14 +451,18 @@ fn a_work_left_idle_by_the_merge_of_one_item_it_waited_for_is_a_line_since_that_
 }
 
 #[test]
-fn a_work_left_idle_by_the_cancel_of_one_item_it_waited_for_is_a_line_since_that_cancel() {
+fn a_work_left_waiting_for_items_not_going_on_by_the_cancel_of_one_is_a_line_since_that_cancel() {
     let mut h = H::new();
+    // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
+    // an item nobody lets on; here what follows is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
     // Added paused and never let on, so that it stands still from before the mark.
     let (b, _) = h.add(new_item("b", &[], "short"));
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
+    h.checking = true;
     let mark = since(&h, None).mark;
     // a is cancelled with its round under way: its run is abandoned as it is cancelled, and the work has ended then,
     // though the round it stops ends after.
@@ -465,14 +473,14 @@ fn a_work_left_idle_by_the_cancel_of_one_item_it_waited_for_is_a_line_since_that
     let came = hands_in(&[("plan", None)]);
     let todos = h.on(wa, Event::Returned { run, came, spent });
     h.released(todos);
-    // Left waiting for b alone, which stands still, w is idle since a was cancelled, not since b stood still.
+    // Left waiting for b alone, which stands still, w is a line since a was cancelled, not since b stood still.
     let lines = since(&h, Some(&mark)).lines;
     assert_eq!(
         lines[0],
         Line {
-            heed: Heed::Idle {
+            heed: Heed::ItemsNotGoingOn {
                 work: ww,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: b,
                     why: Stuck::Paused
                 }],
@@ -551,7 +559,7 @@ fn a_work_whose_records_are_at_fault_is_a_line_first() {
 }
 
 #[test]
-fn a_work_waiting_for_an_item_whose_records_are_at_fault_is_idle() {
+fn a_work_waiting_for_an_item_whose_records_are_at_fault_is_a_line() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
@@ -561,9 +569,9 @@ fn a_work_waiting_for_an_item_whose_records_are_at_fault_is_idle() {
         heeds(&since(&h, None)),
         vec![
             Heed::Fault { work: wa },
-            Heed::Idle {
+            Heed::ItemsNotGoingOn {
                 work: wb,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: a,
                     why: Stuck::Fault
                 }],
@@ -573,7 +581,7 @@ fn a_work_waiting_for_an_item_whose_records_are_at_fault_is_idle() {
 }
 
 #[test]
-fn a_work_waiting_for_an_item_that_rests_for_a_person_is_idle() {
+fn a_work_waiting_for_an_item_that_rests_for_a_person_is_a_line() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
@@ -584,9 +592,9 @@ fn a_work_waiting_for_an_item_that_rests_for_a_person_is_idle() {
         heeds(&since(&h, None)),
         vec![
             Heed::ForAPerson { work: wa },
-            Heed::Idle {
+            Heed::ItemsNotGoingOn {
                 work: wb,
-                items: vec![Idle {
+                items: vec![NotGoingOn {
                     item: a,
                     why: Stuck::ForAPerson
                 }],
@@ -915,17 +923,21 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
     );
 }
 
-// A work that depends on one that waits for main is not idle: the work it waits for is going on, whoever is to mend
+// A work that depends on one that waits for main is no line: the work it waits for is going on, whoever is to mend
 // main, and a red main changes no work's standing. Well under a second alone; no other test holds a work that depends
 // on one waiting for main.
 #[test]
-fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
+fn a_work_that_depends_on_one_waiting_for_main_is_no_line() {
     let mut h = H::with(vec![checked_flow(true)]);
+    // The calls that add the items and take main red are checked after each by the test of a red main that is a line
+    // once for each time it came to be; here the letting on of the work that depends on one waiting for main is.
+    h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "checked"));
     let (_, wb) = h.add(new_item("b", &[a], "checked"));
     h.outside("main", "Main is at m1.");
     comes_to_its_check(&mut h, wa);
     finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
+    h.checking = true;
     h.let_on(wb);
     assert!(
         matches!(h.decision(wb), Decision::Wait { .. }),
@@ -941,7 +953,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
             works: vec![wa],
             nightly: Vec::new(),
         }],
-        "no line says the work {wb:?} is idle, and it does not wait for main"
+        "no line says the work {wb:?} waits for items not going on, and it does not wait for main"
     );
 }
 
@@ -1077,7 +1089,7 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
 }
 
 #[test]
-fn the_owners_pause_all_is_one_line_about_no_work_and_leaves_no_work_idle_for_another() {
+fn the_owners_pause_all_is_one_line_about_no_work_and_no_line_of_a_work_waiting_for_another() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
@@ -1488,6 +1500,7 @@ fn a_model() -> driver::Policy {
         samples: 2,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| None),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: None,
         warm: Default::default(),

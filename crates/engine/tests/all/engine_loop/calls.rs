@@ -38,7 +38,7 @@ fn a_return_that_asks_for_a_person_fails_its_round_and_pauses_its_work_with_the_
     assert!(w.work.halts.is_empty());
     assert!(r.finished.is_empty());
     assert!(matches!(
-        w.work.back.get(&(write, 1)),
+        w.work.back.get(&(write, 1)).map(|b| &**b),
         Some(engine::Back::Failed {
             failure: decide::run::Failure::Other,
             ..
@@ -112,7 +112,10 @@ fn a_calls_result_is_kept() {
         halt: call,
         result: "found it".to_string(),
     });
-    assert_eq!(w.work.results, BTreeMap::from([(call, "found it".to_string())]));
+    assert_eq!(
+        w.work.results,
+        BTreeMap::from([(call, std::sync::Arc::<str>::from("found it"))])
+    );
     assert_eq!(
         w.work.records.done.iter().map(|d| d.halt).collect::<Vec<_>>(),
         vec![call]
@@ -129,8 +132,11 @@ fn a_run_kept_resting_at_its_calls_from_before_a_return_that_asks_ended_its_run_
         .collect();
     // The work as an engine kept it before: the return that asked was taken without ending its run, its calls made
     // after its round ended, and the run rests at them.
-    w.work.records.finished.retain(|f| f.run != write);
-    w.work.back.insert((write, 1), engine::Back::Asked(asks));
+    w.work
+        .records
+        .change_in_place(|r| r.finished.retain(|f| f.run != write));
+    w.work.back.remove(&(write, 1));
+    w.work.back.insert((write, 1), engine::Back::Asked(asks).into());
     assert_eq!(w.done(calls[0]), vec![]);
     let effects = w.done(calls[1]);
     // The run finishes with no call made again, and the cell is entered for the results of the calls it made.
@@ -157,14 +163,16 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
     w.returns(write, Came::asks(asks.clone()));
     // The work as an engine kept it before: the return that asked was taken without ending its run, and the owner's
     // word at the limit of calls was asked for before any of its calls was made.
-    let r = &mut w.work.records;
-    r.finished.retain(|f| f.run != write);
-    r.halted.retain(|c| c.run != write);
+    w.work.records.change_in_place(|r| {
+        r.finished.retain(|f| f.run != write);
+        r.halted.retain(|c| c.run != write);
+    });
     w.work.halts.clear();
-    w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()));
+    w.work.back.remove(&(write, 1));
+    w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()).into());
     let limit = HaltId(w.work.name());
     let at = w.work.tick();
-    w.work.records.halted.push(decide::Halted {
+    w.work.records.push_halted(decide::Halted {
         halt: limit,
         run: write,
         on: Some(Who::Owner),

@@ -49,8 +49,9 @@ export interface Named {
 export interface HistoryRow {
   /// Unique among the rows: the step's kind and place.
   key: string;
-  /// The step's place among the steps.
-  index: number;
+  /// The step's place in the order of what happened to the work (`Step.at`): what a row is chosen by, which a part read
+  /// above it does not move.
+  at: number;
   step: Step;
   /// What woke the run, named at its left; none of a line between runs.
   names: Named[];
@@ -198,33 +199,6 @@ function runRow(
   };
 }
 
-/// The new sessions each run began, by the run's number. A session with an id of its own is begun by the run whose
-/// round is the first of its line in it, the line's sessions with ids of their own up to it numbering it; one begun
-/// again under its id, or compacted, by the run whose round of its line was under way as it was recorded, the latest to
-/// begin by then. A session whose first round has not begun is with no run yet.
-export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
-  const runs = steps.filter((s): s is Step & { kind: 'run' } => s.kind === 'run');
-  const rounds = runs.flatMap((run) => run.rounds.map((round) => ({ run: run.run, round })));
-  const begun = new Map<number, SessionStep[]>();
-  const counted = new Map<string, number>();
-  for (const step of steps) {
-    if (step.kind !== 'session') continue;
-    const onLine = rounds.filter((r) => r.round.session?.line === step.line);
-    let by: number | undefined;
-    if (step.why.kind === 'lost' || step.why.kind === 'compacted') {
-      by = onLine.filter((r) => r.round.began <= step.time).sort((a, b) => b.round.began - a.round.began)[0]?.run;
-    } else {
-      // default: the first session of a line is the first, number 1.
-      const number = (counted.get(step.line) ?? 0) + 1;
-      counted.set(step.line, number);
-      by = onLine.find((r) => r.round.session?.number === number)?.run;
-    }
-    // default: the first session a run begins has none before it.
-    if (by !== undefined) begun.set(by, [...(begun.get(by) ?? []), step]);
-  }
-  return begun;
-}
-
 /// How a run ended or stands, in the console's strip's states: it finished; it was abandoned, and its cell runs again;
 /// the work is stopped at its cell; a round of it runs, or it waits for a call or an act carried out for it; its next
 /// round is its last again, that round having failed or what it returned being sent back, as the engine says of its
@@ -254,16 +228,16 @@ export function standingRun(page: Pick<WorkPage, 'summary' | 'steps'>): number |
 }
 
 /// The question each answer of the owner's was written for, by the place of the write: the owner's latest answer to
-/// each question that has one, which the engine writes into the questions of the question's cell as it takes it, the
-/// first write after it. An earlier answer the page is not given, and its write is named as any other.
-function answers(page: Pick<WorkPage, 'steps' | 'questions'>): Map<number, { question: string; option: number }> {
+/// each question that has one, which the engine writes into the questions of the question's cell as it takes it, at the
+/// place the engine gives (`wrote`), whether the part read holds that write or not. An earlier answer the page is not
+/// given, and its write is named as any other.
+function answers(page: Pick<WorkPage, 'questions'>): Map<number, { question: string; option: number }> {
   const out = new Map<number, { question: string; option: number }>();
   // default: `questions` is a field the wire leaves out where the engine gives none.
   for (const q of page.questions ?? []) {
     const answer = q.answer;
-    if (answer === null) continue;
-    const write = page.steps.find((s) => s.kind === 'wrote' && s.at > answer.at);
-    if (write !== undefined) out.set(write.at, { question: q.name, option: answer.option });
+    if (answer === null || answer.wrote === null) continue;
+    out.set(answer.wrote, { question: q.name, option: answer.option });
   }
   return out;
 }
@@ -275,14 +249,23 @@ const divide = (
   did: Part[],
 ): Pick<HistoryRow, 'names' | 'divider' | 'run' | 'from' | 'did'> => ({ names: [], divider, run: null, from: null, did });
 
-/// The rows of the history, in the order the steps happened.
-export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' | 'summary' | 'questions'>): HistoryRow[] {
+/// The rows of the history, in the order the steps happened. Of a part of the history, what its rows read from before
+/// it comes with it (`earlier`): when each cell ran before the part, and the calls made before it whose results started
+/// a run of it; so a part's rows are those the whole history gives.
+export function placeSteps(
+  page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' | 'summary' | 'questions' | 'earlier'>,
+): HistoryRow[] {
   const { steps, outline } = page;
+  // default: a page of the whole history, or of a part nothing comes before, has nothing before it.
+  const before = page.earlier ?? null;
   const column = new Map(outline.cells.map((c, i) => [c.id, i]));
-  const halts = new Map(steps.flatMap((s) => (s.kind === 'run' ? s.halts.map((h) => [h.halt, h] as const) : [])));
+  const halts = new Map([
+    ...(before === null ? [] : before.halts.map((h) => [h.halt, h] as const)),
+    ...steps.flatMap((s) => (s.kind === 'run' ? s.halts.map((h) => [h.halt, h] as const) : [])),
+  ]);
   const answered = answers(page);
-  // When each cell's latest run so far began.
-  const began = new Map<string, number>();
+  // When each cell's latest run so far began, those before the part as what comes before it says.
+  const began = new Map<string, number>(before === null ? [] : Object.entries(before.began));
   // A step's row, or none where it is no row.
   const rowOf = (step: Step): Pick<HistoryRow, 'names' | 'divider' | 'run' | 'from' | 'did'> | null => {
     switch (step.kind) {
@@ -314,16 +297,19 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
         return null;
     }
   };
+  // Whether a run came before the steps given: one that came before a part.
+  const ranBefore = before !== null && before.runs > 0;
   const rows: HistoryRow[] = [];
-  steps.forEach((step, index) => {
+  for (const step of steps) {
     const row = rowOf(step);
-    if (row === null) return;
+    if (row === null) continue;
     // A line before the first run divides nothing: a work is added paused, and let on to begin. The end as merged
     // outside the engine is the exception: it is the one record of how an item done in a session ended, as such an item
     // may never have run, and no later line takes it back.
-    if (row.divider !== null && row.divider !== 'merged outside' && !rows.some((r) => r.divider === null)) return;
-    rows.push({ key: `${step.kind}:${step.at}`, index, step, ...row });
-  });
+    const first = !ranBefore && !rows.some((r) => r.divider === null);
+    if (row.divider !== null && row.divider !== 'merged outside' && first) continue;
+    rows.push({ key: `${step.kind}:${step.at}`, at: step.at, step, ...row });
+  }
   return rows;
 }
 
@@ -367,7 +353,7 @@ export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
 /// Where a work's state stands in the order of states: waiting for the owner, stuck, running, waiting for another,
-/// paused, not started, merged, cancelled (`LISTED_STATES`).
+/// idle, paused, not started, merged, cancelled (`LISTED_STATES`).
 const stateRank = (work: Summary): number => LISTED_STATES.indexOf(listedState(work));
 
 /// A level as the engine orders the levels: by number where it is one, by name otherwise, a name below every number;

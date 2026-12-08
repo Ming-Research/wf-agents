@@ -1,0 +1,838 @@
+//! The tool `look`: a cell reads views of the items, their works, questions and talks as the engine works them out at
+//! that moment, by the same code as the owner's page (`agents/tools/look.toml`). The engine's loop answers a call of it
+//! itself, through [`service::Views`], which [`Looking`] is: it reads the driver as the loop holds it, changes nothing,
+//! and gives the views in the words of the tool's file, each within its bound and all of them within the bound of one
+//! request. Every result begins with the moment it was worked out; a time is written as a moment with how long ago it
+//! was, and what the engine does not know is said as not known.
+//!
+//! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
+//! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
+//! `pulls` ([`pulls`]) and `main` ([`main`]). `pulls` reads the host of the asking work's project, which the loop reads
+//! once for the request, off the loop, before the views are worked out ([`service::HostRead`]).
+
+mod item;
+mod items;
+mod main;
+mod observations;
+mod owner;
+mod pulls;
+mod recent;
+mod search;
+mod startable;
+mod text;
+
+use driver::{Driver, Kept};
+use flow::agents::{Tool, ViewBounds, fill};
+use serde_json::{Map, Value};
+use service::{HostRead, Levels};
+use store::{ItemNumber, WorkNumber};
+use work::{Actor, Time};
+
+use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of};
+
+/// The least room a view is run in: enough for the view of an item to say, for each of its parts, that it is cut and
+/// how to ask for the rest. A view that would have less is not run, and is named as past the bound of the request.
+const LEAST_ROOM: usize = 2048;
+
+/// The views a request may name, each by its key.
+const VIEWS: [&str; 10] = [
+    "item",
+    "items",
+    "text",
+    "recent",
+    "startable",
+    "search",
+    "observations",
+    "owner",
+    "pulls",
+    "main",
+];
+
+/// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
+pub struct Looking {
+    tool: Tool,
+    bounds: ViewBounds,
+    levels: Levels,
+}
+
+impl Looking {
+    /// The views in the words of this file of the tool, the rounds of the works at these levels; refused where the file
+    /// gives no bounds, as a view could then give anything.
+    pub fn new(tool: Tool, levels: Levels) -> Result<Looking, String> {
+        let bounds =
+            (tool.bounds.clone()).ok_or_else(|| "the file of the tool `look` gives no `[bounds]`".to_string())?;
+        Ok(Looking { tool, bounds, levels })
+    }
+}
+
+/// A view as a request names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum View {
+    /// The item of this number, whole, or one of its parts from a byte of it on, the course read before a time where
+    /// one is asked.
+    Item { item: u64, part: Option<item::Asked> },
+    /// The tree of the asking work's project, or the tree under the item of this number.
+    Items { under: Option<u64> },
+    /// A version of a block of an item, the latest where none is named, from a byte of it on.
+    Text {
+        item: u64,
+        block: String,
+        version: Option<u64>,
+        from: usize,
+    },
+    /// What happened to the project's items in the last days of this number, none naming the bound's, up to a moment,
+    /// in milliseconds since 1970, where one is named.
+    Recent { days: u64, to: Option<u64> },
+    /// The project's items that could be let on now, its slots and its works going on.
+    Startable,
+    /// Where a text is mentioned: in the asking work's project, or in another project's titles and backgrounds; in
+    /// every item where `ended` says, else in those not ended.
+    Search {
+        text: String,
+        ended: bool,
+        project: Option<String>,
+    },
+    /// The project's observations no item has taken in, of the tag where one is named, numbered at most `to` where
+    /// that is named.
+    Observations { tag: Option<String>, to: Option<u64> },
+    /// One observation whole, from a byte of its text on.
+    Observation { number: u64, from: usize },
+    /// What in the project waits on the owner.
+    Owner,
+    /// The open pull requests and the branches of the asking work's project on its host.
+    Pulls,
+    /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
+    Main,
+}
+
+impl service::Views for Looking {
+    // Only `pulls` reads the host. A request that cannot be read reads nothing, and says why at once; a view past the
+    // most views of a request is not run, and reads nothing either.
+    fn reads_host(&self, input: &str) -> bool {
+        match serde_json::from_str::<Value>(input) {
+            Ok(Value::Array(views)) => (views.iter().take(self.bounds.views)).any(|view| view.get("pulls").is_some()),
+            Ok(view @ Value::Object(_)) => view.get("pulls").is_some(),
+            // default: a request that is no list of views is answered at once with why, and reads nothing.
+            _ => false,
+        }
+    }
+
+    fn look(
+        &self,
+        driver: &Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String {
+        let said = Said {
+            tool: &self.tool,
+            bounds: &self.bounds,
+            now,
+            project: asking.1,
+            host,
+        };
+        let asked = match serde_json::from_str::<Value>(input) {
+            Ok(Value::Array(views)) => views,
+            Ok(view @ Value::Object(_)) => vec![view],
+            Ok(other) => return said.text("unreadable", &[("error", &shortened(&other.to_string(), 200))]),
+            Err(e) => return said.text("unreadable", &[("error", &e.to_string())]),
+        };
+        let names: Vec<String> = asked.iter().map(Value::to_string).collect();
+        let most = self.bounds.views.min(names.len());
+        let past_count = (names.len() > most).then(|| {
+            let views = names[most..].join(", ");
+            said.text(
+                "past_count",
+                &[("most", &self.bounds.views.to_string()), ("views", &views)],
+            )
+        });
+        let total = self.bounds.total.to_string();
+        let past_total = |views: &[String]| said.text("past_total", &[("bytes", &total), ("views", &views.join(", "))]);
+        let mut out = said.text("worked_out", &[("at", &engine_log::utc(now.0))]);
+        let mut not_run: Vec<String> = Vec::new();
+        for (at, view) in asked[..most].iter().enumerate() {
+            let heading = said.text("view", &[("view", &names[at])]);
+            // What the result would still need were this view and every one after it not run: the line that names them,
+            // and the line of those past the most views of a request.
+            // default: where no view is past the most a request holds, no line says so.
+            let counted = past_count.as_ref().map_or(0, |line| line.len() + 2);
+            let tail = past_total(&names[at..most]).len() + 2 + counted;
+            let left = (self.bounds.total).saturating_sub(out.len() + 2 + heading.len() + 1 + tail);
+            if !not_run.is_empty() || left < LEAST_ROOM {
+                not_run.push(names[at].clone());
+                continue;
+            }
+            let given = self.view(driver, &said, view, left);
+            out.push_str("\n\n");
+            out.push_str(&heading);
+            out.push('\n');
+            out.push_str(given.trim_end());
+        }
+        if !not_run.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(&past_total(&not_run));
+        }
+        if let Some(line) = past_count {
+            out.push_str("\n\n");
+            out.push_str(&line);
+        }
+        out
+    }
+
+    // The request of the view `item` alone, as a cell would ask it: the result begins with the moment it was worked
+    // out, and the view keeps its bound and its notes of what is cut.
+    fn item(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
+        let request = serde_json::json!([{ "item": item.0 }]);
+        service::Views::look(self, driver, now, asking, &request.to_string(), None)
+    }
+}
+
+impl Looking {
+    /// What the view gives, in at most `left` bytes and at most its own bound: or why it is not given.
+    fn view(&self, driver: &Driver, said: &Said<'_>, view: &Value, left: usize) -> String {
+        match read(said, view) {
+            Err(why) => said.text("refused", &[("why", &why)]),
+            Ok(View::Item { item, part }) => {
+                item::view(driver, &self.levels, said, (item, part), left.min(self.bounds.item))
+            }
+            Ok(View::Items { under }) => items::view(driver, &self.levels, said, under, left.min(self.bounds.items)),
+            Ok(View::Text {
+                item,
+                block,
+                version,
+                from,
+            }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
+            Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
+            Ok(View::Startable) => startable::view(driver, &self.levels, said, left.min(self.bounds.startable)),
+            Ok(View::Search { text, ended, project }) => search::view(
+                driver,
+                said,
+                (&text, ended, project.as_deref()),
+                left.min(self.bounds.search),
+            ),
+            Ok(View::Observations { tag, to }) => {
+                observations::list(driver, said, (tag.as_deref(), to), left.min(self.bounds.observations))
+            }
+            Ok(View::Observation { number, from }) => {
+                observations::one(driver, said, (number, from), left.min(self.bounds.observations))
+            }
+            Ok(View::Owner) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
+            Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
+            Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
+        }
+    }
+}
+
+/// The view a request names, or why it cannot be read, in the words of the tool's file.
+fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
+    let no_view = || said.text("no_view", &[("views", &ticked(&VIEWS))]);
+    let Some(object) = view.as_object() else {
+        return Err(no_view());
+    };
+    let named: Vec<&str> = VIEWS.into_iter().filter(|name| object.contains_key(*name)).collect();
+    let name = match named.as_slice() {
+        [] => return Err(no_view()),
+        [one] => *one,
+        more => return Err(said.text("two_views", &[("views", &ticked(more))])),
+    };
+    let takes: &[&str] = match name {
+        "item" => &["part", "from", "before"],
+        "text" => &["block", "version", "from"],
+        "recent" => &["to"],
+        "search" => &["ended", "project"],
+        "observations" => &["tag", "to", "from"],
+        _ => &[],
+    };
+    let more: Vec<&str> = (object.keys().map(String::as_str))
+        .filter(|key| *key != name && !takes.contains(key))
+        .collect();
+    if !more.is_empty() {
+        return Err(said.text("not_taken", &[("view", name), ("keys", &ticked(&more))]));
+    }
+    let whole = |key: &str| number(said, object, key);
+    let named_by = |key: &str| -> Result<Option<String>, String> {
+        match object.get(key) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(other) => Err(not_a_value(said, key, other)),
+        }
+    };
+    // A byte a part or a text is read from: past what a machine's memory can hold is past the end of any.
+    let from = |key: &str| -> Result<usize, String> {
+        // default: with no `from` a part or a text is read from its start; a byte no text reaches is read as the
+        // largest, which is past the end of any.
+        Ok(whole(key)?.map_or(0, |from| usize::try_from(from).unwrap_or(usize::MAX)))
+    };
+    // A key the view takes only with another value of its own key than the one it holds.
+    let not_with = |key: &str| {
+        let value = shortened(&object[name].to_string(), 200);
+        said.text("not_with", &[("key", key), ("view", name), ("value", &value)])
+    };
+    // The number the view's own key holds: only `search` holds a text, and reads it below.
+    let own = match name {
+        "search" => 0,
+        // default: the view's own key is there, as `named` found it, so its number is read from it.
+        _ => whole(name)?.unwrap_or_default(),
+    };
+    match name {
+        "item" => match (named_by("part")?, object.contains_key("from"), whole("before")?) {
+            (None, true, _) => {
+                let keys = said.text("from_without_part", &[]);
+                Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+            }
+            (None, false, None) => Ok(View::Item { item: own, part: None }),
+            (Some(part), ..) if !item::PARTS.contains(&part.as_str()) => {
+                Err(said.text("no_part", &[("part", &part), ("parts", &ticked(&item::PARTS))]))
+            }
+            // Only the course is read a page at a time before a time.
+            (None, _, Some(_)) => {
+                let keys = said.text("before_not_course", &[]);
+                Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+            }
+            (Some(part), _, Some(_)) if part != "course" => {
+                let keys = said.text("before_not_course", &[]);
+                Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+            }
+            (Some(part), _, before) => Ok(View::Item {
+                item: own,
+                part: Some(item::Asked {
+                    name: part,
+                    from: from("from")?,
+                    before,
+                }),
+            }),
+        },
+        "items" => Ok(View::Items {
+            under: (own != 0).then_some(own),
+        }),
+        "recent" => Ok(View::Recent {
+            days: own,
+            to: whole("to")?,
+        }),
+        // A view of the asking work's own project takes no number but 0, which names none.
+        "startable" | "owner" | "pulls" | "main" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        "startable" => Ok(View::Startable),
+        "owner" => Ok(View::Owner),
+        "pulls" => Ok(View::Pulls),
+        "main" => Ok(View::Main),
+        "search" => {
+            // default: the view's own key is there, as `named` found it.
+            let text = named_by(name)?.unwrap_or_default();
+            if text.trim().is_empty() {
+                return Err(said.text("no_words", &[]));
+            }
+            let ended = match object.get("ended") {
+                None => false,
+                Some(Value::Bool(ended)) => *ended,
+                Some(other) => return Err(not_a_value(said, "ended", other)),
+            };
+            Ok(View::Search {
+                text,
+                ended,
+                project: named_by("project")?,
+            })
+        }
+        "observations" => match own {
+            0 if object.contains_key("from") => Err(not_with("from")),
+            0 => Ok(View::Observations {
+                tag: named_by("tag")?,
+                to: whole("to")?,
+            }),
+            _ => match ["tag", "to"].into_iter().find(|key| object.contains_key(*key)) {
+                Some(key) => Err(not_with(key)),
+                None => Ok(View::Observation {
+                    number: own,
+                    from: from("from")?,
+                }),
+            },
+        },
+        _ => match named_by("block")? {
+            None => Err(said.text("no_block", &[])),
+            Some(block) => Ok(View::Text {
+                item: own,
+                block,
+                version: whole("version")?,
+                from: from("from")?,
+            }),
+        },
+    }
+}
+
+/// The whole number a key of the view holds, none where it holds none, or why what it holds is not one.
+fn number(said: &Said<'_>, object: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(value) => value.as_u64().map(Some).ok_or_else(|| not_a_value(said, key, value)),
+    }
+}
+
+/// Why the key holds a value of a kind it does not take.
+fn not_a_value(said: &Said<'_>, key: &str, value: &Value) -> String {
+    said.text(
+        "not_a_value",
+        &[("key", key), ("value", &shortened(&value.to_string(), 200))],
+    )
+}
+
+/// Names, each between backticks, joined by commas.
+fn ticked(names: &[&str]) -> String {
+    let ticked: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    ticked.join(", ")
+}
+
+/// At most `most` characters of a text, as a line of the tree gives a text someone wrote, ended by `…` where it was
+/// cut; and on one line.
+fn shortened(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(most) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
+/// A duration in its two largest units, as the owner's page writes one: 2d 03h, 2h 05m, 3m 07s, 41s.
+fn ago(ms: u64) -> String {
+    let s = ms / 1000;
+    let (d, h, m, sec) = (s / 86_400, s % 86_400 / 3_600, s % 3_600 / 60, s % 60);
+    if d > 0 {
+        format!("{d}d {h:02}h")
+    } else if h > 0 {
+        format!("{h}h {m:02}m")
+    } else if m > 0 {
+        format!("{m}m {sec:02}s")
+    } else {
+        format!("{sec}s")
+    }
+}
+
+/// A head and as many of the lines after it as fit in `room` bytes, each ending in a line's end. Where some do not fit,
+/// those given end before the first that does not, and the note `left` makes of that line's place follows them: room
+/// for the note is kept after each line given that has lines after it, so the note always fits where the head and the
+/// first note do.
+fn fit(head: &str, lines: &[String], room: usize, left: impl Fn(usize) -> String) -> String {
+    let mut out = format!("{head}\n");
+    for (at, line) in lines.iter().enumerate() {
+        let after = match at + 1 < lines.len() {
+            true => left(at + 1).len() + 1,
+            false => 0,
+        };
+        if out.len() + line.len() + 1 + after > room {
+            out.push_str(&left(at));
+            out.push('\n');
+            return out;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Where a text of at most `room` bytes cut from `text` ends: at the last line's end within the room, where that keeps
+/// at least half of it, and otherwise at the last whole character within it.
+fn cut_at(text: &str, room: usize) -> usize {
+    if text.len() <= room {
+        return text.len();
+    }
+    let mut at = room;
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    match text[..at].rfind('\n') {
+        Some(line) if line + 1 >= at / 2 => line + 1,
+        _ => at,
+    }
+}
+
+/// Lines given whole where they fit in `room` bytes, and else as many as fit before a line that says how many are left:
+/// of a view that has no part to ask for, whose rest is given by asking it alone in a request where the request's
+/// other views left it less than its `bound`, and by no view where they did not.
+fn fitted(said: &Said<'_>, lines: &[String], (room, bound): (usize, usize)) -> String {
+    let whole = lines.join("\n");
+    if whole.len() <= room {
+        return whole;
+    }
+    let name = match room < bound {
+        true => "left_alone",
+        false => "left_bound",
+    };
+    let mut out = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        let (count, bytes) = ((lines.len() - at).to_string(), room.to_string());
+        let left = said.text(name, &[("count", &count), ("bytes", &bytes)]);
+        if out.len() + line.len() + 1 + left.len() > room {
+            out.push_str(&left);
+            return out;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// At most the first twelve characters of a commit's whole name, which name it among a repository's commits.
+fn short(commit: &str) -> &str {
+    // default: a name of twelve characters or fewer is given whole.
+    commit.char_indices().nth(12).map_or(commit, |(at, _)| &commit[..at])
+}
+
+/// The byte of `text` a read from `from` begins at: the start of the character it falls in.
+fn char_start(text: &str, from: usize) -> usize {
+    let mut at = from.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// What the views say, in the words of the tool's file, as they stand at the moment they are worked out, for a work of
+/// this project.
+pub(crate) struct Said<'a> {
+    tool: &'a Tool,
+    bounds: &'a ViewBounds,
+    now: Time,
+    /// The project of the asking work's item; none where it is of none.
+    project: Option<&'a str>,
+    /// What the host of that project said, where the loop read it for the request.
+    host: Option<&'a HostRead>,
+}
+
+impl Said<'_> {
+    /// A text of the tool's file, its places filled.
+    fn text(&self, name: &str, places: &[(&str, &str)]) -> String {
+        // default: the texts the file must hold are required by `TOOL_TEXTS` as it is read, so a missing one is a file
+        // the engine refused.
+        let text = self.tool.texts.get(name).map(String::as_str).unwrap_or_default();
+        fill(text, places)
+    }
+
+    /// A time, in milliseconds since 1970, as a moment with how long ago it was.
+    fn moment(&self, ms: u64) -> String {
+        let ago = ago(self.now.0.saturating_sub(ms));
+        self.text("moment", &[("at", &engine_log::utc(ms)), ("ago", &ago)])
+    }
+
+    /// A time as [`Said::moment`] writes it, or not known.
+    fn moment_of(&self, ms: Option<u64>) -> String {
+        // default: a time not known is said as not known.
+        ms.map_or_else(|| self.text("unknown", &[]), |ms| self.moment(ms))
+    }
+
+    /// Who did a thing a person does: not known where that was not kept.
+    fn actor(&self, actor: Option<&Actor>) -> String {
+        match actor {
+            Some(Actor::Owner) => self.text("owner", &[]),
+            Some(Actor::Session(name)) => self.text("session", &[("name", name)]),
+            Some(Actor::Architect { project, .. }) => self.text("architect", &[("project", project)]),
+            None => self.text("unknown", &[]),
+        }
+    }
+
+    /// Whether an item of this project is of the asking work's own.
+    fn own(&self, project: Option<&str>) -> bool {
+        project == self.project
+    }
+
+    /// An item as a view writes it: its number and title, with its project where it is not the asking work's.
+    fn named(&self, item: u64, title: &str, project: Option<&str>) -> String {
+        let named = self.text(
+            "named",
+            &[("item", &store::ItemNumber(item).to_string()), ("title", title)],
+        );
+        if self.own(project) {
+            return named;
+        }
+        // default: an item added before items had projects is said to be of none.
+        let project = project.map_or_else(|| self.text("no_project", &[]), str::to_string);
+        self.text("other", &[("named", &named), ("project", &project)])
+    }
+
+    /// The item of this number as [`Said::named`] writes it, as the driver holds it; its title not known where the
+    /// driver holds no such item.
+    fn item_named(&self, driver: &Driver, item: u64) -> String {
+        match driver.works().find(|kept| kept.item.number.0 == item) {
+            Some(kept) => self.named(item, &kept.item.title, kept.item.project.as_deref()),
+            None => {
+                let unknown = self.text("unknown", &[]);
+                self.text(
+                    "named",
+                    &[("item", &store::ItemNumber(item).to_string()), ("title", &unknown)],
+                )
+            }
+        }
+    }
+
+    /// Items by their numbers, as items' numbers are written.
+    fn items(&self, items: &[u64]) -> String {
+        match items {
+            [] => self.text("none", &[]),
+            _ => (items
+                .iter()
+                .map(|item| store::ItemNumber(*item).to_string())
+                .collect::<Vec<_>>())
+            .join(", "),
+        }
+    }
+
+    /// The note that says a part or a text is cut: how much is left, and the view that gives the rest.
+    fn cut(&self, left: usize, ask: &Value) -> String {
+        self.text("cut", &[("left", &left.to_string()), ("ask", &ask.to_string())])
+    }
+
+    /// A text someone wrote, whole, or shortened where `short` says, as a line of the tree gives it.
+    fn free(&self, text: &str, short: bool) -> String {
+        match short {
+            true => shortened(text, self.bounds.reason),
+            false => text.to_string(),
+        }
+    }
+
+    /// A reason given, after its colon, cut at the characters a line of a list gives where it is longer; nothing where
+    /// none was given.
+    fn reason(&self, why: Option<&str>) -> String {
+        match why {
+            Some(why) if !why.trim().is_empty() => {
+                self.text("why", &[("why", &shortened(why, self.bounds.line_chars))])
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// An observation as a view writes it: its number, with its title where it has one.
+    fn observation(&self, number: u64, title: Option<&str>) -> String {
+        let observation = self.text("observation", &[("number", &number.to_string())]);
+        match title {
+            Some(title) => self.text("observation_named", &[("observation", &observation), ("title", title)]),
+            None => observation,
+        }
+    }
+
+    /// Tags, joined by commas, or none.
+    fn tags(&self, tags: &[String]) -> String {
+        match tags.is_empty() {
+            true => self.text("none", &[]),
+            false => tags.join(", "),
+        }
+    }
+
+    /// The asking work's project as a view names it: by its name, or as no project.
+    fn project_name(&self) -> String {
+        match self.project {
+            Some(project) => project.to_string(),
+            // A work of an item of no project reads the items of none, as the tree does.
+            None => self.text("no_project", &[]),
+        }
+    }
+
+    /// A reason given, after its colon, where it says something; nothing where none was given.
+    fn why(&self, why: Option<&str>, short: bool) -> String {
+        match why {
+            Some(why) if !why.trim().is_empty() => self.text("why", &[("why", &self.free(why, short))]),
+            _ => String::new(),
+        }
+    }
+
+    /// What the work does now, as a clause; texts someone wrote in it shortened where `short` says, as in a line of the
+    /// tree.
+    fn doing(&self, kept: Kept<'_>, summary: &Summary, short: bool) -> String {
+        let work = kept.work;
+        match &summary.now {
+            Now::Fault { words } => self.text("now_fault", &[("words", &self.free(words, short))]),
+            Now::Broken { words } => self.text("now_broken", &[("words", &self.free(words, short))]),
+            Now::Merged { time } => match work.records.outside_merges.last() {
+                Some(merge) => self.text(
+                    "now_merged_outside",
+                    &[
+                        ("by", &self.actor(actor_of(work, merge.at).as_ref())),
+                        ("at", &self.moment_of(*time)),
+                        ("why", &self.why(merge.why.as_deref(), short)),
+                    ],
+                ),
+                None => self.text("now_merged", &[("at", &self.moment_of(*time))]),
+            },
+            Now::Cancelled { time } => {
+                let cancel = work.records.cancels.last();
+                let why = cancel.and_then(|at| work.why_cancelled.get(at)).map(String::as_str);
+                let by = cancel.and_then(|at| actor_of(work, *at));
+                self.text(
+                    "now_cancelled",
+                    &[
+                        ("by", &self.actor(by.as_ref())),
+                        ("at", &self.moment_of(*time)),
+                        ("why", &self.why(why, short)),
+                    ],
+                )
+            }
+            Now::Round { cell, since, .. } => {
+                self.text("now_round", &[("cell", cell), ("since", &self.moment(*since))])
+            }
+            Now::Paused {
+                at,
+                by,
+                ran,
+                why,
+                waits_for,
+                open,
+            } => {
+                let by = match by {
+                    Pauser::Engine => self.text("engine", &[]),
+                    Pauser::Owner => self.actor(summary.paused_by.as_ref()),
+                };
+                let since = (crate::attention::paused_since(&work.records))
+                    .and_then(|at| work.time_of(at))
+                    .map(|time| time.0);
+                let waits = match (waits_for.is_empty(), open.is_empty()) {
+                    (true, _) => String::new(),
+                    (false, false) => self.text("paused_waits", &[("items", &self.items(open))]),
+                    (false, true) => self.text("paused_over", &[("items", &self.items(waits_for))]),
+                };
+                let name = if *ran { "now_paused" } else { "now_not_begun" };
+                self.text(
+                    name,
+                    &[
+                        ("cell", at),
+                        ("by", &by),
+                        ("since", &self.moment_of(since)),
+                        ("why", &self.why(why.as_deref(), short)),
+                        ("waits", &waits),
+                    ],
+                )
+            }
+            Now::Waits { at, on } => {
+                let what: Vec<String> = on.iter().map(|waited| self.waited(waited, short)).collect();
+                self.text(
+                    "now_waits",
+                    &[("cell", at), ("what", &what.join(&self.text("also", &[])))],
+                )
+            }
+            Now::Next { cell } => self.text("now_next", &[("cell", cell)]),
+            Now::Stalled { at, why, .. } => self.text("now_stalled", &[("cell", at), ("why", &self.free(why, short))]),
+        }
+    }
+
+    /// What a work waits for, as a clause.
+    fn waited(&self, waited: &Waited, short: bool) -> String {
+        match waited {
+            Waited::Halt {
+                halt,
+                what,
+                made,
+                at,
+                machine,
+                held,
+                ..
+            } => match what {
+                Halt::Tool { name, .. } => {
+                    let how = match (held, machine, at) {
+                        (Some(held), _, _) => self.text(
+                            "call_held",
+                            &[
+                                ("until", &self.moment(held.until)),
+                                ("obstacle", &self.obstacle(held.obstacle)),
+                            ],
+                        ),
+                        (None, Some(machine), _) => self.text(
+                            "call_machine",
+                            &[("since", &self.moment(machine.since)), ("machine", &machine.machine)],
+                        ),
+                        (None, None, Some(link)) => self.text("call_at", &[("link", link)]),
+                        (None, None, None) => String::new(),
+                    };
+                    self.text(
+                        "waited_call",
+                        &[
+                            ("halt", &halt.to_string()),
+                            ("tool", name),
+                            ("at", &self.moment(*made)),
+                            ("how", &how),
+                        ],
+                    )
+                }
+                Halt::Question { question, .. } => self.text("waited_question", &[("question", question)]),
+                Halt::AtLimit { .. } => self.text("waited_at_limit", &[]),
+                Halt::Wait { until, .. } => self.text("waited_wait", &[("until", &self.moment(*until))]),
+            },
+            Waited::Precondition { words, by, .. } => self.text(
+                "waited_precondition",
+                &[("by", &self.makers(by)), ("words", &self.free(words, short))],
+            ),
+            Waited::Limit { runs, by } => self.text("waited_limit", &[("cell", by), ("runs", &runs.to_string())]),
+            Waited::Calls { runs } => self.text("waited_calls", &[("runs", &runs.to_string())]),
+            Waited::Slot {} => self.text("waited_slot", &[]),
+            Waited::Agents { outage } => self.text(
+                "waited_agents",
+                &[
+                    ("since", &self.moment(outage.since)),
+                    ("why", &self.free(&outage.why, short)),
+                ],
+            ),
+            Waited::Stopping { since } => self.text("waited_stopping", &[("since", &self.moment(*since))]),
+            Waited::Answer { question } => self.text("waited_question", &[("question", question)]),
+            Waited::Outside { source, cell, why } => self.text(
+                "waited_outside",
+                &[("source", source), ("cell", cell), ("why", &self.free(why, short))],
+            ),
+            Waited::Turn { holder, .. } => self.text("waited_turn", &[("work", &WorkNumber(*holder).to_string())]),
+            Waited::Items { items } => self.text("waited_items", &[("items", &self.items(items))]),
+            Waited::New { block, by } => self.text("waited_new", &[("by", &self.makers(by)), ("block", block)]),
+        }
+    }
+
+    /// Who can make a precondition hold, or write a new version, each joined by `or`; not known where the flow names
+    /// none.
+    fn makers(&self, by: &[Maker]) -> String {
+        if by.is_empty() {
+            return self.text("unknown", &[]);
+        }
+        let each: Vec<String> = (by.iter())
+            .map(|maker| match maker {
+                Maker::Owner => self.text("owner", &[]),
+                Maker::Outside { source } => self.text("maker_source", &[("source", source)]),
+                Maker::Cell { cell } => self.text("maker_cell", &[("cell", cell)]),
+            })
+            .collect();
+        each.join(&self.text("or", &[]))
+    }
+
+    /// What kept the host from carrying a call out.
+    fn obstacle(&self, obstacle: Obstacle) -> String {
+        let name = match obstacle {
+            Obstacle::Limit => "obstacle_limit",
+            Obstacle::Fault => "obstacle_fault",
+            Obstacle::NoRunner => "obstacle_no_runner",
+            Obstacle::Network => "obstacle_network",
+        };
+        self.text(name, &[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A cut keeps whole lines where the last line's end leaves at least half the room, and whole characters always.
+    // Fails where a cut splits a character, which would make the result no text.
+    #[test]
+    fn a_cut_ends_at_a_line_where_it_keeps_half_the_room_and_never_inside_a_character() {
+        assert_eq!(cut_at("abc", 10), 3);
+        assert_eq!(cut_at("ab\ncdef\ngh", 9), 8);
+        assert_eq!(
+            cut_at("a\nbcdefghij", 9),
+            9,
+            "a line's end before half the room is not cut at"
+        );
+        let text = "aé";
+        assert_eq!(cut_at(text, 2), 1, "é takes two bytes, and is not split");
+        assert_eq!(char_start(text, 2), 1);
+        assert_eq!(char_start(text, 9), 3);
+    }
+
+    // A text someone wrote is given on one line and cut at its number of characters, ending in `…` where it was cut.
+    #[test]
+    fn a_text_shortened_is_on_one_line_and_cut_at_its_characters() {
+        assert_eq!(shortened("a  b\nc", 10), "a b c");
+        assert_eq!(shortened("abcdef", 3), "abc…");
+        assert_eq!(ago(3_723_000), "1h 02m");
+        assert_eq!(ago(90_061_000), "1d 01h");
+    }
+}

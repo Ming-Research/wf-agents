@@ -32,7 +32,7 @@ fn latest(real: &Real, work: WorkNumber, block: &str) -> String {
         .map(|f| f.at)
         .max()
         .expect("the block was written");
-    kept.contents[&(block, at)].clone()
+    kept.contents[&(block, at)].to_string()
 }
 
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_
     let of_one = real.add_made_of(&[real.item_of(alone)]).await;
     let of_two = real.add_made_of(&[real.item_of(alone), real.item_of(of_one)]).await;
     for work in [of_two, of_one, alone] {
-        real.act(work, Act::Resume);
+        real.act(work, Act::Resume { why: None });
     }
     real.until(|real| ended(&real.decision(of_two))).await;
     for work in [alone, of_one, of_two] {

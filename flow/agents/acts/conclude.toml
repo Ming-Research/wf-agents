@@ -1,3 +1,6 @@
 # What the engine's act `conclude` writes into the block its cell writes, once the study's conclusion is in and every
 # question of the work has the owner's answer.
 text = "The study is concluded."
+
+# A cell this act carries out ends its work as its run finishes: the study is concluded once it has.
+ends_work = true

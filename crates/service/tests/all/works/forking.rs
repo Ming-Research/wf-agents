@@ -113,7 +113,7 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
     );
     trial.take_account(ACCOUNT);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     while !trial.service.driver().limits().contains_key(ACCOUNT) {
@@ -147,7 +147,7 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
 async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of_and_what_it_took() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     assert!(trial.work(work).forked.is_empty());
     trial.will_answer(Ok(answered(took())));
@@ -181,7 +181,7 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
 async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_why_it_failed() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.will_answer(Err(ForkFailed {
         why: "The fork wrote no answer.".to_string(),
@@ -211,7 +211,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
 async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_is_kept_alone() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.will_answer(Err(ForkFailed::from("No account is in use.")));
     let refused = trial.fork(work, run, "Which words can be read two ways?").await;
@@ -241,7 +241,7 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
 async fn a_fork_of_a_work_that_has_ended_is_kept_with_it_too() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.drive(work).await;
     trial.will_answer(Ok(answered(took())));
@@ -259,7 +259,7 @@ async fn a_fork_of_a_work_that_has_ended_is_kept_with_it_too() {
 async fn a_fork_is_kept_as_begun_before_what_it_took_and_is_unended_until_that_is_kept() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.will_answer(Ok(answered(took())));
     trial
@@ -285,7 +285,7 @@ async fn a_fork_is_kept_as_begun_before_what_it_took_and_is_unended_until_that_i
 async fn a_fork_asked_once_the_engine_is_to_stop_is_refused_and_kept_nowhere() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     let (reply, _) = tokio::sync::oneshot::channel();
     trial.take(Message::Stop { at_once: false, reply });
@@ -306,7 +306,7 @@ async fn a_fork_asked_once_the_engine_is_to_stop_is_refused_and_kept_nowhere() {
 async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let handle = trial.service.handle();
@@ -352,7 +352,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
 async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_starts_again_and_once() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     let (reply, answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
@@ -395,7 +395,7 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
 async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known_and_the_next_fork_by_its_own() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     trial.forks.script.lock().expect("the forks").panics = true;
     let broken = trial.fork(work, run, "Which words can be read two ways?").await;
@@ -441,7 +441,7 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
 async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_nowhere() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
@@ -466,7 +466,7 @@ async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_now
 async fn a_fork_asked_once_the_engine_is_to_stop_at_once_is_refused_too() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     let (stop_reply, _) = tokio::sync::oneshot::channel();
     trial.take(Message::Stop {
@@ -494,8 +494,8 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
     let mut trial = Trial::warm();
     let (_, ended) = trial.add("Greet the user", &[]);
     let (_, going) = trial.add("Greet the user again", &[]);
-    trial.act(ended, Act::Resume).unwrap();
-    trial.act(going, Act::Resume).unwrap();
+    trial.act(ended, Act::Resume { why: None }).unwrap();
+    trial.act(going, Act::Resume { why: None }).unwrap();
     let ended_run = trial.first_run(ended).await;
     let going_run = trial.first_run(going).await;
     trial.drive(ended).await;

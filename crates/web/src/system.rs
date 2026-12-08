@@ -9,7 +9,7 @@
 //! time went to by (the owner, the items its item depends on, a slot, the turn to check and merge, a pause), how often
 //! and how long over the span and in each week; how long the calls and rounds that waited for a run of the project's CI
 //! took, and how long its jobs waited for a runner; and how many works held a slot and how many ran, against how many
-//! slots there were. A work that ended is read from what it kept as it ended, one going on from the flow it runs on,
+//! slots of every project together there were. A work that ended is read from what it kept as it ended, one going on from the flow it runs on,
 //! with what holds every work at once. No threshold is applied: what is past its own line is for the judgments to say.
 //!
 //! `GET /api/v1/system/under-way` gives, apart from it and light to read, what the calls of each agent's round under way
@@ -32,6 +32,7 @@ mod span;
 
 pub use part::Parts;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::rejection::{ExtensionRejection, QueryRejection};
@@ -152,6 +153,203 @@ pub struct System {
     /// way are worked out of the works' records here, and what the samples say is put in by the route that reads them.
     #[serde(default)]
     pub load: crate::load::Load,
+    /// What the page shows of the long lists above as wholes, worked out from them before each is cut to its first
+    /// [`LISTED`]. An engine from before the lists were cut gives none, and the lists whole.
+    #[serde(default)]
+    pub whole: Whole,
+}
+
+/// How many rows of each long list of the span the answer gives: the first, in the list's order, which is all the
+/// System view draws of one; the rest are counted (`Whole::counts`). A list grows with the works' lives, and a read of
+/// the whole span answered 2.6 MB, most of it these lists (research/system-span-read-rate-measured.md).
+pub const LISTED: usize = 50;
+
+/// What the page shows of the span's long lists as wholes: how many rows each has, and what is worked out from all of
+/// them, so that a list cut to its first [`LISTED`] says what the whole says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Whole {
+    pub counts: Counts,
+    /// What a merged work took on average, over every work merged in the span; none where none merged.
+    pub merged_average: Option<MergedAverage>,
+    /// What the rounds sent back took together; a round still under way adds nothing.
+    pub sent_back_spent: Spent,
+    /// What the rounds that failed took together.
+    pub failed_spent: Spent,
+    /// The rounds sent back, by item: the items most sent back first, and of as many the one sent back latest first,
+    /// the first [`LISTED`] of them (`Counts::sent_back_items` counts them all).
+    pub sent_back_by_item: Vec<ItemSentBack>,
+}
+
+/// How many rows each long list of the span has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    pub merged: usize,
+    pub cancelled: usize,
+    pub added: usize,
+    pub sent_back: usize,
+    pub failed: usize,
+    pub by_work: usize,
+    pub past: usize,
+    pub left_behind: usize,
+    /// The items whose rounds were sent back.
+    pub sent_back_items: usize,
+}
+
+/// What a work merged in the span took on average: from its first round to its merge, in milliseconds, of the works
+/// whose first round is known (none where none is), and its cost over its whole life, in millionths of a dollar; each
+/// rounded to the nearest whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedAverage {
+    pub took_ms: Option<u64>,
+    pub usd_micros: u64,
+}
+
+/// What one item's rounds sent back in the span come to: how many there were; each reason they were told, by its key
+/// and what it is about, with how many of them were told it; each cell they ran, with how many ran it; what they took,
+/// the rounds still under way counted in `under_way` and not in `spent`; when the latest began; and the work of the
+/// latest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSentBack {
+    pub item: u64,
+    pub work: u64,
+    pub rounds: usize,
+    pub reasons: Vec<Counted>,
+    pub cells: Vec<Counted>,
+    pub spent: Spent,
+    pub under_way: usize,
+    pub latest: u64,
+}
+
+/// A name with how many of an item's rounds sent back it holds of: a reason by its key and the block or the name it is
+/// about, or a cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub name: String,
+    pub rounds: usize,
+}
+
+impl System {
+    /// Works out what the page shows of the long lists as wholes, and cuts each to its first [`LISTED`].
+    pub(crate) fn cut(&mut self) {
+        let by_item = sent_back_by_item(&self.sent_back);
+        self.whole = Whole {
+            counts: Counts {
+                merged: self.merged.len(),
+                cancelled: self.cancelled.len(),
+                added: self.added.len(),
+                sent_back: self.sent_back.len(),
+                failed: self.failed.len(),
+                by_work: self.by_work.len(),
+                past: self.past.len(),
+                left_behind: self.left_behind.len(),
+                sent_back_items: by_item.len(),
+            },
+            merged_average: merged_average(&self.merged),
+            sent_back_spent: summed(self.sent_back.iter().filter_map(|r| r.spent)),
+            failed_spent: summed(self.failed.iter().map(|r| r.spent)),
+            sent_back_by_item: by_item.into_iter().take(LISTED).collect(),
+        };
+        self.merged.truncate(LISTED);
+        self.cancelled.truncate(LISTED);
+        self.added.truncate(LISTED);
+        self.sent_back.truncate(LISTED);
+        self.failed.truncate(LISTED);
+        self.by_work.truncate(LISTED);
+        self.past.truncate(LISTED);
+        self.left_behind.truncate(LISTED);
+    }
+}
+
+/// What these took together.
+fn summed(spent: impl Iterator<Item = Spent>) -> Spent {
+    spent.fold(Spent::default(), Spent::with)
+}
+
+/// The whole divided by how many, to the nearest whole; none of none.
+fn average(whole: u64, count: usize) -> Option<u64> {
+    // default: a count past what a `u64` holds is not a count of rows held in memory, and averages nothing.
+    let count = u64::try_from(count).ok().filter(|&count| count > 0)?;
+    Some((whole + count / 2) / count)
+}
+
+/// What a work merged took on average ([`MergedAverage`]); none where none merged.
+fn merged_average(merged: &[Merged]) -> Option<MergedAverage> {
+    let usd_micros = average(merged.iter().map(|m| m.spent.usd_micros).sum(), merged.len())?;
+    let took: Vec<u64> = (merged.iter())
+        .filter_map(|m| m.from.map(|from| m.at.saturating_sub(from)))
+        .collect();
+    Some(MergedAverage {
+        took_ms: average(took.iter().sum(), took.len()),
+        usd_micros,
+    })
+}
+
+/// A reason as it is counted: its key, and the block or the name it is about where it has one, as
+/// `not_handed_in code`.
+fn reason_of(unmet: &Unmet) -> String {
+    let about =
+        (unmet.values.iter().find(|v| v.name == "block")).or_else(|| unmet.values.iter().find(|v| v.name == "name"));
+    match about {
+        Some(about) => format!("{} {}", unmet.key, about.value),
+        None => unmet.key.clone(),
+    }
+}
+
+/// The names counted, the most first, and of as many the first by name.
+fn counted_of(counts: BTreeMap<String, usize>) -> Vec<Counted> {
+    let mut counted: Vec<Counted> = (counts.into_iter())
+        .map(|(name, rounds)| Counted { name, rounds })
+        .collect();
+    counted.sort_by(|a, b| b.rounds.cmp(&a.rounds).then_with(|| a.name.cmp(&b.name)));
+    counted
+}
+
+/// The rounds sent back, by item ([`Whole::sent_back_by_item`]), every item. A reason a round was told more than once,
+/// of one block, counts that round once.
+fn sent_back_by_item(rounds: &[SentBack]) -> Vec<ItemSentBack> {
+    // The items in the order the list first names them, so that items alike keep that order.
+    let mut order: Vec<u64> = Vec::new();
+    let mut by: BTreeMap<u64, Vec<&SentBack>> = BTreeMap::new();
+    for round in rounds {
+        by.entry(round.item)
+            .or_insert_with(|| {
+                order.push(round.item);
+                Vec::new()
+            })
+            .push(round);
+    }
+    let mut items: Vec<ItemSentBack> = (order.into_iter())
+        .filter_map(|item| by.remove(&item).map(|rounds| (item, rounds)))
+        .map(|(item, rounds)| {
+            // The latest round: the first that began latest, as the list holds them.
+            let latest = (rounds.iter().copied()).fold(rounds[0], |a, b| if b.began > a.began { b } else { a });
+            let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+            let mut cells: BTreeMap<String, usize> = BTreeMap::new();
+            for round in &rounds {
+                let told: BTreeSet<String> = round.unmet.iter().map(reason_of).collect();
+                for reason in told {
+                    *reasons.entry(reason).or_default() += 1;
+                }
+                *cells.entry(round.cell.clone()).or_default() += 1;
+            }
+            ItemSentBack {
+                item,
+                work: latest.work,
+                rounds: rounds.len(),
+                reasons: counted_of(reasons),
+                cells: counted_of(cells),
+                spent: summed(rounds.iter().filter_map(|r| r.spent)),
+                under_way: rounds.iter().filter(|r| r.spent.is_none()).count(),
+                latest: latest.began,
+            }
+        })
+        .collect();
+    items.sort_by(|a, b| b.rounds.cmp(&a.rounds).then_with(|| b.latest.cmp(&a.latest)));
+    items
 }
 
 /// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
@@ -648,8 +846,9 @@ pub struct WaitedFor {
     pub ci: CiWaited,
     /// How many works held a slot and how many ran, on average and at most, against how many slots there were.
     pub occupancy: Occupancy,
-    /// How many works the waits and the slots are not known of: those that ended on a version of their flow that is no
-    /// longer installed and kept nothing of what they waited for, or that are on no version kept.
+    /// How many of the works the span reaches the waits and the slots are not known of: those that ended on a version
+    /// of their flow that is no longer installed and kept nothing of what they waited for, or that are on no version
+    /// kept.
     pub uncounted: usize,
 }
 
@@ -689,7 +888,7 @@ pub struct CiWaited {
 }
 
 /// How many works held a slot and how many ran, over a stretch of time: the average, in thousandths of a work, weighted
-/// by time, and the most at once; against the slots there were.
+/// by time, and the most at once; against the slots of every project together there were.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Occupancy {
@@ -697,7 +896,8 @@ pub struct Occupancy {
     pub taking_peak: usize,
     pub running_avg: u64,
     pub running_peak: usize,
-    /// The most slots there were in the stretch, as the engine kept them; none where it kept none in the stretch.
+    /// The most slots of every project together there were in the stretch, as the engine kept them, a number kept while
+    /// every project shared one being that number; none where it kept none in the stretch.
     pub slots: Option<usize>,
     /// Whether the engine kept the slots from before the stretch began: where it did not, `slots` is what is known of it.
     pub recorded: bool,
@@ -1103,7 +1303,173 @@ mod tests {
     use decide::End;
     use work::Work;
 
+    use crate::works::UnmetValue;
     use crate::works::tests::{Stored, earlier, flow};
+
+    /// A span with nothing in it but these lists.
+    fn span_of(merged: Vec<Merged>, sent_back: Vec<SentBack>, failed: Vec<FailedRound>) -> System {
+        System {
+            now: 0,
+            from: None,
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged,
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back,
+            failed,
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unreadable_main: Vec::new(),
+            waited: WaitedFor::default(),
+            outside_main: Vec::new(),
+            load: crate::load::Load::default(),
+            whole: Whole::default(),
+        }
+    }
+
+    /// What cost this many millionths of a dollar, in one round.
+    fn cost(usd_micros: u64) -> Spent {
+        Spent {
+            usd_micros,
+            rounds: 1,
+            ..Spent::default()
+        }
+    }
+
+    // A span of 300 merges gives the first 50, the latest first, its count, and what a merged work took on average over
+    // all 300: from its first round to its merge of the works whose first round is known, and what it cost. Fails where
+    // the cut list is given whole, or the averages are of the 50 rows given.
+    #[test]
+    fn a_span_of_300_merges_gives_50_rows_the_count_300_and_the_averages_over_all_300() {
+        let merged = (0..300u64)
+            .rev()
+            .map(|n| Merged {
+                work: n,
+                item: n,
+                at: 1_000 * n + 500,
+                from: (n % 2 == 0).then_some(1_000 * n),
+                spent: cost(n),
+            })
+            .collect();
+        let mut span = span_of(merged, Vec::new(), Vec::new());
+        span.cut();
+        assert_eq!(span.merged.len(), LISTED);
+        assert_eq!(span.merged[0].work, 299, "the latest first");
+        assert_eq!(span.whole.counts.merged, 300);
+        // (0 + 1 + ... + 299) / 300 = 149.5, to the nearest whole.
+        assert_eq!(
+            span.whole.merged_average,
+            Some(MergedAverage {
+                took_ms: Some(500),
+                usd_micros: 150
+            })
+        );
+        assert_eq!(span_of(Vec::new(), Vec::new(), Vec::new()).whole.merged_average, None);
+    }
+
+    // The rounds sent back are counted by item over the whole span: how many each item had, each reason once for a
+    // round that was told it more than once, each cell, what they took with a round under way adding nothing, and the
+    // work of the latest; the items most sent back first, and of as many the one sent back latest; the first 50 given
+    // and all counted. The rounds that failed are summed whole. Fails where an item's rounds are counted from the rows
+    // given, or a reason told twice counts twice.
+    #[test]
+    fn the_rounds_sent_back_are_counted_by_item_and_summed_over_the_whole_span() {
+        let reason = |key: &str, block: &str| Unmet {
+            key: key.to_string(),
+            values: vec![UnmetValue {
+                name: "block".to_string(),
+                value: block.to_string(),
+            }],
+        };
+        let round = |item: u64, work: u64, began: u64, cell: &str, spent: Option<Spent>, unmet: Vec<Unmet>| SentBack {
+            work,
+            item,
+            cell: cell.to_string(),
+            run: 1,
+            round: 1,
+            began,
+            spent,
+            unmet,
+        };
+        let mut sent_back = vec![
+            round(
+                7,
+                70,
+                30,
+                "I1",
+                None,
+                vec![reason("not_handed_in", "code"), reason("not_handed_in", "code")],
+            ),
+            round(7, 71, 20, "I2", Some(cost(5)), vec![reason("not_handed_in", "code")]),
+            round(8, 80, 400, "I1", Some(cost(3)), vec![reason("unexplained", "path")]),
+        ];
+        // Sixty items sent back once each, before them.
+        sent_back.extend((100..160).map(|item| round(item, item, item - 100, "I1", Some(cost(1)), Vec::new())));
+        let failed = (0..80)
+            .map(|n| FailedRound {
+                work: n,
+                item: n,
+                cell: "I1".to_string(),
+                run: 1,
+                round: 1,
+                ended: n,
+                failure: Failure::Passing,
+                why: "it failed".to_string(),
+                spent: cost(2),
+            })
+            .collect();
+        let mut span = span_of(Vec::new(), sent_back, failed);
+        span.cut();
+        assert_eq!(span.whole.counts.sent_back, 63);
+        assert_eq!(span.whole.counts.sent_back_items, 62);
+        assert_eq!(span.whole.sent_back_by_item.len(), LISTED);
+        assert_eq!(span.sent_back.len(), LISTED);
+        let first = &span.whole.sent_back_by_item[0];
+        assert_eq!(
+            (first.item, first.work, first.rounds, first.under_way, first.latest),
+            (7, 70, 2, 1, 30)
+        );
+        assert_eq!(
+            first.reasons,
+            [Counted {
+                name: "not_handed_in code".to_string(),
+                rounds: 2
+            }]
+        );
+        assert_eq!(
+            first.cells,
+            [
+                Counted {
+                    name: "I1".to_string(),
+                    rounds: 1
+                },
+                Counted {
+                    name: "I2".to_string(),
+                    rounds: 1
+                }
+            ]
+        );
+        assert_eq!(first.spent, cost(5));
+        // Of the items sent back once, the one sent back latest comes first, and the latest of the sixty next.
+        assert_eq!(span.whole.sent_back_by_item[1].item, 8);
+        assert_eq!(span.whole.sent_back_by_item[2].item, 159);
+        assert_eq!(span.whole.sent_back_spent.usd_micros, 5 + 3 + 60);
+        assert_eq!(span.whole.sent_back_spent.rounds, 62);
+        assert_eq!((span.whole.counts.failed, span.failed.len()), (80, LISTED));
+        assert_eq!(span.whole.failed_spent.usd_micros, 160);
+    }
 
     // A project whose main is red is said to the page and the command line with its tests, the head each failed on, when
     // it began and the works that wait, in the names the page reads. Milliseconds; the one test of this wire shape.

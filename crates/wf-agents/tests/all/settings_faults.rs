@@ -87,13 +87,22 @@ fn faults_of_every_kind_are_said_in_one_run() {
     std::fs::create_dir(&data).expect("the data directory");
     let text = sample()
         .replacen("main = \"main\"", "main = \"main\"\ncheck = \"./test.sh\"", 1)
-        .replace("slots = 2", "slots = 0\nmodel = \"claude-haiku-5-5\"");
+        .replace("slots = 2", "slots = 0")
+        .replace(
+            "program = \"claude\"",
+            "program = \"claude\"\nmodel = \"claude-haiku-5-5\"",
+        );
     let file = dir.path().join("install.toml");
     std::fs::write(&file, format!("stray_top = 1\n{text}")).expect("written");
     let out = run(&[Path::new("--data"), &data, Path::new("--settings"), &file]);
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
-    for part in ["projects.example.check", "stray_top", "agents.slots", "agents.model"] {
+    for part in [
+        "projects.example.check",
+        "stray_top",
+        "projects.example.slots",
+        "agents.model",
+    ] {
         assert!(said.contains(part), "{part} is not said:\n{said}");
     }
     assert!(!said.contains("panicked"), "{said}");

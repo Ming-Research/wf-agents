@@ -67,7 +67,7 @@ fn a_message_said_after_reading_less_than_the_talk_holds_leaves_the_rest_unanswe
     assert_eq!(reply, 4);
     let talk = t
         .talks
-        .whole(ItemNumber(1))
+        .part(ItemNumber(1), None, u64::MAX)
         .expect("read")
         .expect("the item has a talk");
     let answered: Vec<(u64, bool)> = talk.messages.iter().map(|m| (m.n, m.answered)).collect();
@@ -103,6 +103,56 @@ fn a_message_said_after_reading_less_than_the_talk_holds_leaves_the_rest_unanswe
     let standing = t.standing_of(1).expect("a talk");
     assert_eq!(standing.architect, None);
     assert_eq!(standing.owner.map(|u| u.count), Some(1));
+}
+
+// A talk is read a page at a time, the latest first: a page holds the latest messages numbered below the one asked
+// for, at most as many as asked, in the order said, with how many the talk holds and how far each side's messages are
+// answered, so that a page read earlier is marked by a later one. Thirty messages, the owner's odd and the architect's
+// even, each having read the one before it: the latest page of 8 is 23 to 30, the page before 23 is 15 to 22, and a page
+// of none says how many there are. Fails where a page is the earliest messages, comes newest first, or says how far
+// they are answered only of the messages it holds.
+#[test]
+fn a_talk_is_read_a_page_at_a_time_from_the_latest_back() {
+    let mut t = Talking::new();
+    for n in 1..=30u64 {
+        let who = if n % 2 == 1 { Who::Owner } else { Who::Architect };
+        assert_eq!(t.said(1, who, n - 1, &format!("message {n}"), 10 * n), n);
+    }
+    let page = |before: Option<u64>, count: u64| {
+        let talk = t
+            .talks
+            .part(ItemNumber(1), before, count)
+            .expect("read")
+            .expect("a talk");
+        let numbers: Vec<u64> = talk.messages.iter().map(|m| m.n).collect();
+        (numbers, talk.latest, talk.answered)
+    };
+    let (latest, of, answered) = page(None, 8);
+    assert_eq!(latest, (23..=30).collect::<Vec<_>>());
+    assert_eq!(of, 30);
+    // The architect's last message read up to 29, the owner's up to 28.
+    assert_eq!(
+        answered,
+        store::Answered {
+            owner: 29,
+            architect: 28
+        }
+    );
+    assert_eq!(page(Some(23), 8).0, (15..=22).collect::<Vec<_>>());
+    assert_eq!(page(Some(3), 8).0, [1, 2]);
+    assert_eq!(page(Some(1), 8).0, Vec::<u64>::new());
+    let (none, of, _) = page(None, 0);
+    assert_eq!((none, of), (Vec::new(), 30));
+    let marked: Vec<bool> = (t
+        .talks
+        .part(ItemNumber(1), None, 3)
+        .expect("read")
+        .expect("a talk")
+        .messages)
+        .iter()
+        .map(|m| m.answered)
+        .collect();
+    assert_eq!(marked, [true, true, false], "28 and 29 are answered, 30 is not yet");
 }
 
 // Either side may speak first: the architect's first message is unanswered until the owner has read it and said
@@ -149,7 +199,7 @@ fn a_message_is_kept_with_its_work_at_its_place_and_one_with_no_time_is_refused_
     );
     let talk = t
         .talks
-        .whole(ItemNumber(1))
+        .part(ItemNumber(1), None, u64::MAX)
         .expect("read")
         .expect("the item has a talk");
     assert_eq!(talk.messages[0].at, Time(10));
@@ -175,7 +225,7 @@ fn a_message_is_kept_with_its_work_at_its_place_and_one_with_no_time_is_refused_
     );
     let whole = fresh
         .talks
-        .whole(ItemNumber(1))
+        .part(ItemNumber(1), None, u64::MAX)
         .expect("read")
         .expect("the item is there");
     assert!(whole.messages.is_empty(), "{whole:?}");
@@ -274,18 +324,22 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
     assert_eq!(titles, [(1, "the item"), (2, "second, narrowed")]);
     let whole = t
         .talks
-        .whole(ItemNumber(2))
+        .part(ItemNumber(2), None, u64::MAX)
         .expect("read")
         .expect("the item has a talk");
     assert_eq!(
         (whole.title.as_str(), whole.project.as_deref()),
         ("second, narrowed", Some("one"))
     );
-    let third = t.talks.whole(ItemNumber(3)).expect("read").expect("the item is there");
+    let third = t
+        .talks
+        .part(ItemNumber(3), None, u64::MAX)
+        .expect("read")
+        .expect("the item is there");
     assert_eq!((third.title.as_str(), third.messages.len()), ("third, narrowed", 0));
-    assert_eq!(t.talks.whole(ItemNumber(9)), Ok(None));
+    assert_eq!(t.talks.part(ItemNumber(9), None, u64::MAX), Ok(None));
     for past in [i64::MAX as u64 + 1, u64::MAX] {
-        assert_eq!(t.talks.whole(ItemNumber(past)), Ok(None));
+        assert_eq!(t.talks.part(ItemNumber(past), None, u64::MAX), Ok(None));
     }
 }
 

@@ -123,12 +123,15 @@ fn flow_files(source: &Source) -> Vec<(String, String)> {
             .iter()
             .filter(|(path, _)| path.ends_with(".toml"))
             // A flow's files hold every file beside the flows too (`../agents/`), kept with its version; the compile
-            // shapes only the rules and the waits of them. The others are shaped by the read of the files beside the
-            // flows, which `missed_beside_the_flows` plants a key in.
+            // shapes only the rules, the waits, the engine's own questions and the design tree's rules of them, and of
+            // an act's file reads only whether the act ends a work. The others, and the tree's rules, which that read
+            // shapes as the compile does, are shaped by the read of the files beside the flows, which
+            // `missed_beside_the_flows` plants a key in.
             .filter(|(path, _)| {
                 !path.starts_with("../agents/")
                     || path.as_str() == flow::rules_file()
                     || path.as_str() == flow::waits_file()
+                    || path.as_str() == flow::asks_file()
             })
             .map(|(p, t)| (p.clone(), t.clone())),
     );
@@ -265,6 +268,49 @@ fn an_unknown_key_in_any_table_of_the_flows_files_is_named_once() {
     assert!(missed == EXPECTED_FLOW, "{missed:#?}");
 }
 
+// The tables in which a block's file gives the owner's page its words (`[page]`, `[page.written]`) refuse an unknown key
+// as every shape does. The engineer's flow, which the test above plants keys in, has no such table, so the key is
+// planted in the architect's block of its draft, which has both. Fails where either table takes an unknown key in, or
+// names it other than once.
+#[test]
+fn an_unknown_key_in_the_tables_of_a_blocks_words_for_the_page_is_named_once() {
+    let source = flow::read(&root().join("architect")).expect("the architect's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = Has {
+        sources: names(&[
+            "answer",
+            "architects",
+            "happened",
+            "main",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the architect's flow compiles as it is");
+    let file = "blocks/policy_draft.toml";
+    let text = &source.files[file];
+    let mut missed = Missed::new();
+    for place in [
+        vec!["page".to_string()],
+        vec!["page".to_string(), "written".to_string()],
+    ] {
+        let said: Vec<String> = match flow::compile(&with_file(&source, file, planted(text, &place)), &has) {
+            Ok(_) => Vec::new(),
+            Err(faults) => faults.iter().map(|f| format!("{f:?}")).collect(),
+        };
+        if named(&said) != 1 {
+            missed.insert(format!("{} ({} lines name it)", label(file, &place), named(&said)));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
 #[test]
 fn an_unknown_key_in_any_table_beside_the_flows_is_named_once() {
     let missed = missed_beside_the_flows();
@@ -285,10 +331,12 @@ fn an_unknown_key_in_any_table_of_the_declaration_is_named_once() {
 // `deny_unknown_fields` cannot see into).
 const EXPECTED_FLOW: &[&str] = &[
     "../agents/rules/rules.toml:  (0 lines name it)",
+    "../data/architects.toml: writes (0 lines name it)",
     "../data/asked.toml: writes (0 lines name it)",
     "../data/dependencies.toml: writes (0 lines name it)",
     "../data/expected_files.toml: writes (0 lines name it)",
     "../data/fork_runs.toml: writes (0 lines name it)",
+    "../data/happened.toml: writes (0 lines name it)",
     "../data/main.toml: writes (0 lines name it)",
     "../data/of_a_cell/handed_in.toml: writes (0 lines name it)",
     "../data/of_a_cell/questions.toml: shape (0 lines name it)",
@@ -310,7 +358,9 @@ const EXPECTED_FLOW: &[&str] = &[
     "../data/of_a_cell/questions.toml: shape.items.anyOf.1.properties.withdrawn (0 lines name it)",
     "../data/of_a_cell/questions.toml: writes (0 lines name it)",
     "../data/of_a_cell/words.toml: writes (0 lines name it)",
+    "../data/session.toml: writes (0 lines name it)",
     "../data/start.toml: writes (0 lines name it)",
+    "../data/talks.toml: writes (0 lines name it)",
     "../data/test_runs.toml: writes (0 lines name it)",
     "../data/test_times.toml: writes (0 lines name it)",
     "blocks/plan/deep_needed.toml: with_nothing_but (0 lines name it)",
@@ -376,6 +426,62 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/return/fields/protected_changes.toml: shape (0 lines name it)",
     "agents/return/fields/protected_changes.toml: shape.additionalProperties (0 lines name it)",
     "agents/rules/rules.toml:  (0 lines name it)",
+    "agents/tools/act.toml: request (0 lines name it)",
+    "agents/tools/act.toml: request.properties (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.add (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.after (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.answer_split (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.as (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.cancel (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.change (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.close_pull (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.comment (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.continues (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.continues.properties (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.continues.properties.branch (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.continues.properties.pull (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.delete (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.depends_on (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.depends_on.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.engine (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.flow (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.follow (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.level (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.main (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.merged_outside (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.no_longer_depends_on (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.no_longer_depends_on.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.observations (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.observations.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.observe (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.option (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.pause (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.question (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.remark (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.reopen (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.resume (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.tags (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.tags.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.take_into (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.talk (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.tell (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.text (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.title (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.under (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.under.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.untags (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.untags.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.until (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.version (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.waits_for (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.waits_for.items (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.write (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.write.additionalProperties (0 lines name it)",
+    "agents/tools/act.toml: request.properties.why (0 lines name it)",
+    "agents/tools/act.toml: texts (0 lines name it)",
     "agents/tools/fork.toml: request (0 lines name it)",
     "agents/tools/fork.toml: request.properties (0 lines name it)",
     "agents/tools/fork.toml: request.properties.into (0 lines name it)",
@@ -384,6 +490,29 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/fork.toml: request.properties.run (0 lines name it)",
     "agents/tools/fork.toml: request.properties.work (0 lines name it)",
     "agents/tools/fork.toml: texts (0 lines name it)",
+    "agents/tools/look.toml: request (0 lines name it)",
+    "agents/tools/look.toml: request.items (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.before (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.block (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.ended (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.from (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.item (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.items (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.main (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.observations (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.owner (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.part (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.project (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.pulls (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.recent (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.search (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.startable (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.tag (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.text (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.to (0 lines name it)",
+    "agents/tools/look.toml: request.items.properties.version (0 lines name it)",
+    "agents/tools/look.toml: texts (0 lines name it)",
     "agents/tools/query.toml: request (0 lines name it)",
     "agents/tools/query.toml: request.properties (0 lines name it)",
     "agents/tools/query.toml: request.properties.sql (0 lines name it)",
@@ -413,6 +542,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/version.toml: request.properties.version (0 lines name it)",
     "agents/tools/version.toml: texts (0 lines name it)",
     "agents/waits.toml:  (0 lines name it)",
+    "agents/waits.toml: abandoned (0 lines name it)",
     "agents/waits.toml: observed (0 lines name it)",
     "agents/waits.toml: owner (0 lines name it)",
     "agents/waits.toml: paused (0 lines name it)",

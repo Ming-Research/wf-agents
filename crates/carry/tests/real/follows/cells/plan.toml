@@ -1,0 +1,13 @@
+title = "Plan"
+kind = "agent"
+effort = "high"
+line = "reader"
+task = "Read the project at the head of main, and say what to do next."
+watches = ["place", "main"]
+reads = ["tree"]
+outputs = ["plan"]
+
+[kinds]
+place = "latest"
+main = "latest"
+tree = "last_and_latest"

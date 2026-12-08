@@ -59,9 +59,10 @@ fn a_round_that_fails_after_its_work_was_cancelled_ends_it() {
     w.abandon();
     // The round that was stopped ends with nothing come back; the engine pauses nothing of a run abandoned.
     let at = w.tick();
-    w.records.returned.push(Returned {
+    w.records.push_returned(Returned {
         run: review,
         at,
+        ended: decide::Ending::CameBack,
         calls_line: None,
     });
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));

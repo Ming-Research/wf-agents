@@ -16,7 +16,7 @@ use driver::{Kept, On, OutsideSpan, Service, Span, StopSpan};
 use engine::{Effect, Event, Gate};
 use flow::{Compiled, Has, Source, compile};
 use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
-use work::{Spent, Stand, Time, TurnSpan, Went, Work};
+use work::{Spent, Stand, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::support;
 
@@ -67,6 +67,12 @@ fn flow() -> Compiled {
 /// in order, which are records in a round, in a wait or after the last round, none of which changes what the work waits
 /// for.
 fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
+    work_paused_writing(flow, writes, None)
+}
+
+/// The same work, the owner pausing it and letting it on again at the two times `paused` gives, between 3000 and
+/// 6000, while the agents' wait holds its round back.
+fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64)>) -> Work {
     let mut work = Work::default();
     let wrote = |content: String| Event::Wrote {
         block: "request".into(),
@@ -110,6 +116,18 @@ fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
     engine::handle(flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
     write_before(&mut work, 3000);
     held(&mut work, 3000, Event::Resumed, Gate::Agents);
+    if let Some((pause, let_on)) = paused {
+        write_before(&mut work, pause);
+        let by_owner = Event::Paused {
+            by: decide::Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        };
+        held(&mut work, pause, by_owner, Gate::Agents);
+        write_before(&mut work, let_on);
+        held(&mut work, let_on, Event::Resumed, Gate::Agents);
+    }
     write_before(&mut work, 6000);
     held(&mut work, 6000, Event::Look, Gate::Open);
     write_before(&mut work, 7000);
@@ -262,7 +280,14 @@ impl Case {
     /// The waits of the work with this case's holds, read as of the time the bar goes on to.
     fn waits<'a>(&'a self, kept: Kept<'a>) -> Waits<'a> {
         let now = Time(20_000);
-        let mut waits = Waits::new(kept, &self.spans, &self.stops, &self.outside, self.turns.clone(), now);
+        let mut waits = Waits::new(
+            kept,
+            &self.spans,
+            &self.stops,
+            &self.outside,
+            driver::time::lent(&self.turns),
+            now,
+        );
         waits.until = waits.until.map(|until| until.max(now));
         waits.held = self.held.clone();
         waits
@@ -347,5 +372,124 @@ fn a_hold_for_the_host_inside_a_long_wait_is_seen_from_its_begin_to_its_end() {
         assert_eq!(looked[400], Some(Went::HostLimit));
         assert_eq!(looked[449], Some(Went::HostLimit));
         assert_eq!(looked[450], Some(Went::Slot), "a wait for a slot after it");
+    });
+}
+
+/// The times the work's waits may change at, from the first of its time to the last, as a reading of every time lists
+/// them: its moments, the two ends, and the edges of all the case holds the work by, each once, in order.
+fn every_time(waits: &Waits<'_>, work: &Work, case: &Case) -> Vec<Time> {
+    let (from, until) = (waits.from.expect("a time"), waits.until.expect("a time"));
+    let edges = |from: Time, until: Option<Time>| [Some(from), until].into_iter().flatten();
+    let mut times = vec![from, until];
+    times.extend(work.moments.iter().map(|m| m.at));
+    times.extend(case.spans.iter().flat_map(|s| edges(s.from, s.until)));
+    times.extend(case.stops.iter().flat_map(|s| edges(s.from, s.until)));
+    for span in &case.outside {
+        times.extend(edges(span.from, span.until));
+        times.extend(span.failures.iter().map(|(at, _, _)| *at));
+    }
+    times.extend(case.held.iter().flat_map(|(a, b, _)| [*a, *b]));
+    times.extend((case.turns.iter()).flat_map(|(_, spans)| spans.iter().flat_map(|s| edges(s.from, s.until))));
+    times.retain(|at| (from..=until).contains(at));
+    times.sort();
+    times.dedup();
+    times
+}
+
+/// The stretches the waits at these times make: each from its time to the next, two that touch and wait for the same
+/// being one.
+fn joined(times: &[Time], wents: &[Option<Went>]) -> Vec<Stretch> {
+    let mut out: Vec<Stretch> = Vec::new();
+    for (pair, went) in times.windows(2).zip(wents) {
+        let Some(went) = *went else { continue };
+        match out.last_mut() {
+            Some(last) if last.until == pair[0] && last.went == went => last.until = pair[1],
+            _ => out.push(Stretch {
+                from: pair[0],
+                until: pair[1],
+                went,
+            }),
+        }
+    }
+    out
+}
+
+// The stretches of what a work waited for, read by runs between what breaks them, are what reading every time its waits
+// may change at gives: with nothing holding it, with a stop and the pause of everything whose edges fall at times of
+// records, and in twelve cases of a pause, a stop, causes on the outside, a hold for the host and another work's turn
+// at random times; the work writing a record every 130 milliseconds, two of them at one millisecond.
+// Fails where a run is broken where nothing breaks it, or not where something does, or where a time is put at the
+// wrong position among the times.
+#[test]
+fn the_stretches_read_by_runs_are_what_reading_every_time_gives_whatever_holds_the_work() {
+    let flow = flow();
+    let mut writes = writes();
+    writes.push(2600);
+    writes.sort();
+    let work = work_writing(&flow, &writes);
+    assert!(
+        work.moments.windows(2).any(|pair| pair[0].at == pair[1].at),
+        "two moments at one millisecond"
+    );
+    let distinct = driver::time::distinct_times(&work.moments);
+    let mut rng = Rng(11);
+    let at_records = Case {
+        spans: vec![Span {
+            from: Time(4550),
+            until: Some(Time(5850)),
+        }],
+        stops: vec![StopSpan {
+            from: Time(3900),
+            until: Some(Time(5200)),
+        }],
+        ..Case::bare()
+    };
+    let mut cases = vec![Case::bare(), at_records];
+    cases.extend((0..12).map(|_| Case::random(&mut rng)));
+    for (case_number, case) in cases.iter().enumerate() {
+        with_kept(&flow, &work, |kept| {
+            let mut every = case.waits(*kept);
+            let times = every_time(&every, &work, case);
+            let wents = every.wents(&times);
+            let mut by_runs = case.waits(*kept);
+            assert_eq!(
+                by_runs.wait_stretches(&distinct),
+                joined(&times, &wents),
+                "case {case_number}"
+            );
+        });
+    }
+}
+
+// The owner's pause and letting on inside a wait for a slot, nothing of the work running between, cut the wait: the
+// work waits for a slot, is paused from 4000 to 4500, and waits for a slot again. Read at every time, the waits are a
+// slot, the pause and a slot; read by runs, the pause and the letting on break the run, though the same wait stands
+// on both sides. Fails where the work's own pauses break no run, so that the wait is one run whose two ends are alike,
+// filled as a wait for a slot.
+#[test]
+fn the_owners_pause_inside_a_wait_for_a_slot_breaks_the_run_read_by_runs() {
+    let flow = flow();
+    let work = work_paused_writing(&flow, &writes(), Some((4000, 4500)));
+    let case = Case::bare();
+    with_kept(&flow, &work, |kept| {
+        let mut every = case.waits(*kept);
+        let times = every_time(&every, &work, &case);
+        let wents = every.wents(&times);
+        let expected = joined(&times, &wents);
+        let went_at = |at: u64| {
+            (expected.iter())
+                .find(|s| s.from <= Time(at) && Time(at) < s.until)
+                .map(|s| s.went)
+        };
+        assert_eq!(
+            [went_at(3900), went_at(4200), went_at(4600)],
+            [Some(Went::Slot), Some(Went::Paused), Some(Went::Slot)],
+            "{expected:?}"
+        );
+        let mut by_runs = case.waits(*kept);
+        assert_eq!(
+            by_runs.wait_stretches(&driver::time::distinct_times(&work.moments)),
+            expected
+        );
     });
 }

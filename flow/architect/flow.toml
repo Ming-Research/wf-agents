@@ -1,0 +1,66 @@
+# The flow of a project's architect: the work of the project's root item, which keeps the project's items for as long
+# as the project runs. Each session of its line first reads where the project stands; a new policy is drafted only when
+# a change is asked for, and becomes the policy once the owner answers that the work is to follow it; and the items are
+# kept as each new thing in the project comes. No cell of it ends the work, which ends only by a cancel (design document
+# `the-architect-in-the-flow`).
+name = "architect"
+
+# An item of this flow stands at a root of its project's tree: the project's root, under which its deliver items stand.
+root = true
+
+# The order of the walk, from the first cell to the one that keeps the items. The stages are Start, Learn, Policy and
+# Keep. The walk goes from the first cell, so a new session runs L1 before K1 goes on, P1 runs before K1 when a change
+# of the policy is asked for, and P2 runs before K1 once the owner answers to follow the draft.
+order = ["S1", "L1", "P1", "P2", "K1"]
+
+# The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
+# `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`, its lines in `lines/`, its
+# named tests in `tests/` and its cells in `cells/`, one file each. `main` is the head the work's directory is moved to
+# before each run, which a work that follows main must have.
+data = ["start", "main", "tree", "session", "happened", "talks", "architects"]
+
+# What the item's card shows the owner of the work, in this order: what the architect did, first, as what the owner
+# comes to the tab to read; the item's talk, where the owner and the architect speak of it; the section Policy, which
+# shows the policy in force and, inside it, the draft while it is not adopted, with P1's questions and the owner's
+# words to P1 beside it; and the section Notes, which the architect keeps for its own use and the owner reads
+# (principle what-an-agent-keeps-is-readable), folded at first, as the owner reads it now and then. The page shows
+# what this names, and names no datum of its own.
+card = [
+  "@did",
+  "@talk",
+  { title = "Policy", data = ["policy", "policy_draft", "p1_questions", "p1_words"] },
+  { title = "Notes", data = ["notes"], folded = true },
+]
+
+# The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
+# return holds them, the same for every line of the flow (`../agents/return/return.toml`), and so does the system prompt
+# of the line: every cell is given the same tools. L1 and P1 are asked only to use `look`; K1 uses all four.
+tools = ["look", "act", "query", "version"]
+
+# The table of earlier ids (principle cell-numbering). Only added to.
+earlier_ids = []
+
+# What every agent cell of the flow reads beside what its own file names, given first: every cell's questions and every
+# cell's words, which here are P1's alone, so that what the owner answered and said is known to the whole work
+# (decisions a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner). `{each}_`
+# names each cell's own datum. Each is given in the kind P1 takes its own in, so that a work that never ends is not
+# given more each round: the questions that stand and those answered since the cell last ran, and the latest twenty
+# entries of the words.
+[every_agent]
+reads = ["{each}_questions", "{each}_words"]
+
+[every_agent.kinds]
+"{each}_questions" = "open_and_newly_answered"
+"{each}_words" = { latest_entries = 20 }
+
+# Each limit counts within one run or one row of runs, never over the work's life, so that a work that never ends is not
+# stopped by having run long. `runs`: no cell of this flow judges another, and its one way round is K1, after P1, asking
+# P1 for a change of the policy; three of K1's runs in a row that each ask for one, with no run of P1 for the owner's
+# answer or words between, show that the two do not agree, and the owner decides. `returns`, as in the other flows: a
+# return sent back three times in one run is a fault the agent does not see. `calls` stands only where too few rows of a
+# cell's runs asking for calls and dealing with nothing are history to draw a line from: the line of those rows, of the
+# cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
+[limits]
+runs = 3
+returns = 3
+calls = 40

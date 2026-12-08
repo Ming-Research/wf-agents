@@ -6,8 +6,10 @@
 use std::collections::BTreeMap;
 
 use decide::{Condition as Applies, FlowFault, TestName};
-use flow::{Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
+use flow::{CardEntry, Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
 use serde::{Deserialize, Serialize};
+
+use crate::works::WayPage;
 
 /// What `GET /api/v1/flows/{name}` answers: the definition of a flow, and where an engine runs, which version of the
 /// flow it runs on beside whether the files of the directory shown still make that version.
@@ -127,8 +129,9 @@ pub struct Flow {
     pub tools: Vec<String>,
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     pub groups: Vec<Group>,
-    /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
-    pub card: Vec<String>,
+    /// What the item's card shows the owner of the work, in the order the flow names them: a datum or a part the page
+    /// shows of every work, each by its name as the flow writes it, or a section; none where it names none.
+    pub card: Vec<CardShown>,
     /// What every agent's cell reads beside what its own file names, as `flow.toml` writes it.
     pub every_agent: EveryAgent,
     /// The cells, in the order of the walk.
@@ -181,13 +184,31 @@ pub struct Test {
     pub kind: TestKind,
     /// The blocks it reads, as the definition lists them.
     pub reads: Vec<String>,
-    /// The value it looks for in each block it reads; none of a test of content.
+    /// The value it looks for in each block it reads; none of a test of content or of an answer.
     pub is: Option<String>,
+    /// Of a test of an answer, the question whose answer it looks for, as its file writes it; absent of every other
+    /// kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<TestQuestion>,
+}
+
+/// The question a test of an answer reads, as its file writes it: its name, the cell in whose questions it is asked,
+/// the option the owner's answer takes, counted from one, and the words the engine asks it in: what it asks, and its
+/// options.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestQuestion {
+    pub name: String,
+    pub asked_in: String,
+    pub option: u64,
+    pub ask: String,
+    pub options: Vec<WayPage>,
 }
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does; or `answered`, when the owner
+/// answered the question it names, asked about the latest version of each, with the option it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TestKind {
@@ -197,6 +218,7 @@ pub enum TestKind {
     NoneStanding,
     AnyContent,
     AllContent,
+    Answered,
 }
 
 /// A cell.
@@ -264,9 +286,54 @@ pub struct OutlineView {
     /// The lines, each with its cells in the order of the walk.
     pub lines: Vec<OutlineLine>,
     pub groups: Vec<Group>,
-    /// What the item's card shows: the data the version names; of a work on no version kept, each datum the card of
-    /// the flow installed names that the work has a version of, in the order that card names them.
-    pub card: Vec<String>,
+    /// What the item's card shows, in the order the version names it: a datum, or a part the page shows of every work,
+    /// whose name begins with [`flow::CardPart::MARK`], each by its name as the flow writes it; or a section. Of a work on
+    /// no version kept, each datum the card of the flow installed names that the work has a version of, in the order
+    /// that card names them, and no part or section: the page shows such a work as it showed it before cards named
+    /// parts.
+    pub card: Vec<CardShown>,
+    /// What the owner's page says of each block whose file says it in the version (`[page]`), in place of the words it
+    /// says of every block, by the block's name; none of a work on no version kept, and left out where it holds none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page: BTreeMap<String, flow::BlockPage>,
+}
+
+/// An entry of the item's card as the page reads it: a name, of a datum or of a part the page shows of every work by
+/// its mark and word; or a section, with its title as the flow writes it, its data in order, the first the one it shows
+/// and each later one drawn inside it, and whether it is drawn folded at first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CardShown {
+    Name(String),
+    Section {
+        title: String,
+        data: Vec<String>,
+        folded: bool,
+    },
+}
+
+impl CardShown {
+    /// The entry of a card as the page reads it.
+    pub fn of(entry: &CardEntry) -> CardShown {
+        match entry {
+            CardEntry::Datum(block) => CardShown::Name(block.to_string()),
+            CardEntry::Part(part) => CardShown::Name(part.name().to_string()),
+            CardEntry::Section(section) => CardShown::Section {
+                title: section.title.clone(),
+                data: names(&section.data),
+                folded: section.folded,
+            },
+        }
+    }
+
+    /// The data it draws, in order: a datum itself, each datum of a section, and of a part none.
+    pub fn data(&self) -> impl Iterator<Item = &str> {
+        let (one, section) = match self {
+            CardShown::Name(name) => ((!name.starts_with(flow::CardPart::MARK)).then_some(name.as_str()), None),
+            CardShown::Section { data, .. } => (None, Some(data.iter().map(String::as_str))),
+        };
+        one.into_iter().chain(section.into_iter().flatten())
+    }
 }
 
 /// A cell of the version a work runs on.
@@ -285,6 +352,10 @@ pub struct OutlineCell {
     pub reads: Vec<Read>,
     /// Its own words, the dialogue the owner speaks with it in, where it has them.
     pub words: Option<OutlineWords>,
+    /// Its own questions, the datum of which what it asks the owner and the owner's answers are versions, where it has
+    /// them: what tells the page that a datum its card names is a cell's questions, never the datum's name (principle
+    /// engine-knows-no-cell).
+    pub questions: Option<String>,
 }
 
 /// A cell's own words: the datum, and what the engine writes of each version of it, each text by its name.
@@ -310,7 +381,7 @@ impl OutlineView {
     /// shows.
     pub fn of(
         outline: Option<&flow::Outline>,
-        installed_card: &[decide::BlockId],
+        installed_card: &[CardEntry],
         records: &decide::Records,
         came_from: &dyn Fn(&decide::CellId) -> Option<flow::outline::OutlinedCell>,
     ) -> OutlineView {
@@ -330,11 +401,12 @@ impl OutlineView {
             watches: Vec::new(),
             reads: Vec::new(),
             words: None,
+            questions: None,
         };
         let Some(outline) = outline else {
-            let card = (installed_card.iter())
+            let card = (installed_card.iter().flat_map(CardEntry::data))
                 .filter(|block| records.place([*block], 1).is_some())
-                .map(ToString::to_string)
+                .map(|block| CardShown::Name(block.to_string()))
                 .collect();
             return OutlineView {
                 kept: false,
@@ -342,6 +414,7 @@ impl OutlineView {
                 lines: Vec::new(),
                 groups: Vec::new(),
                 card,
+                page: BTreeMap::new(),
             };
         };
         let mut cells: Vec<OutlineCell> = (outline.cells.iter())
@@ -376,6 +449,7 @@ impl OutlineView {
                         .map(|(name, text)| (name.clone(), flow::system::with_slots(text)))
                         .collect(),
                 }),
+                questions: cell.questions.as_ref().map(ToString::to_string),
             })
             .collect();
         let gone: Vec<OutlineCell> = (ran.iter())
@@ -412,8 +486,17 @@ impl OutlineView {
                     blocks: names(&g.blocks),
                 })
                 .collect(),
-            card: names(&outline.card),
+            card: outline.card.iter().map(CardShown::of).collect(),
+            page: (outline.page.iter())
+                .map(|(block, page)| (block.to_string(), page.clone()))
+                .collect(),
         }
+    }
+
+    /// The data the card names, in its order, those of its sections included: what the item's card draws. A part the
+    /// page shows of every work is no datum, and has no versions to draw.
+    pub fn data(&self) -> impl Iterator<Item = &str> {
+        self.card.iter().flat_map(CardShown::data)
     }
 }
 
@@ -476,13 +559,17 @@ impl Read {
 }
 
 /// What the context must hold of a block a cell is given: its latest version, the version the cell last worked from and
-/// the latest, or every version.
+/// the latest, every version, the latest so many entries, the entries new to the cell up to so many, or the questions
+/// open and those answered since the cell last worked from them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputKind {
     Latest,
     LastAndLatest,
     All,
+    LatestEntries(u32),
+    NewEntries(u32),
+    OpenAndNewlyAnswered,
 }
 
 impl InputKind {
@@ -491,6 +578,9 @@ impl InputKind {
             flow::InputKind::Latest => InputKind::Latest,
             flow::InputKind::LastAndLatest => InputKind::LastAndLatest,
             flow::InputKind::All => InputKind::All,
+            flow::InputKind::LatestEntries(count) => InputKind::LatestEntries(count.get()),
+            flow::InputKind::NewEntries(count) => InputKind::NewEntries(count.get()),
+            flow::InputKind::OpenAndNewlyAnswered => InputKind::OpenAndNewlyAnswered,
         }
     }
 }
@@ -631,6 +721,10 @@ pub enum What {
     EnginePart {
         name: String,
     },
+    /// A line names among the kinds of the design tree's entries its system prompt holds whole one there is none of.
+    NoSuchEntryKind {
+        name: String,
+    },
     /// A line says its agents change only the project's tests, and that they only read.
     ReadsOnlyAndTestsOnly,
     ValuesEmpty,
@@ -641,6 +735,12 @@ pub enum What {
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource {
         block: String,
+    },
+    /// The block says by this key how what a source outside the work writes of it is read, and no such source writes
+    /// it.
+    KeyWithoutSource {
+        block: String,
+        key: String,
     },
     /// The block is a note, and a choice.
     NoteIsAChoice {
@@ -700,9 +800,64 @@ pub enum What {
     EntriesNotLatest {
         block: String,
     },
+    /// A cell is given a block as its latest entries, and the block is no record of entries.
+    NotARecord {
+        block: String,
+    },
+    /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
+    /// under way.
+    CannotQueue {
+        block: String,
+    },
+    /// A block's file says the most lines a version holds, and no return is held to it: the block is a choice, has a
+    /// shape of its own, or no agent's cell writes it.
+    LinesNotChecked {
+        block: String,
+    },
+    /// A block's file gives words the owner's page says of it in place of the words it says of every block, and they
+    /// are empty.
+    PageWordsEmpty {
+        block: String,
+    },
+    /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
+    WrittenByNoCell {
+        block: String,
+    },
+    /// A block's file gives words the owner's page says of it that hold a place their key does not fill.
+    PageWordsPlace {
+        block: String,
+        place: String,
+    },
+    /// A block's file gives words for a section of the item's card, and no section of the card draws it.
+    PageWordsUnshown {
+        block: String,
+    },
+    /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+    NotQuestions {
+        block: String,
+    },
     /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
     CannotBeAskedIn {
         cell: String,
+    },
+    /// The cell names the question in which it asks how its work is to be split, and is an engine's cell or writes no
+    /// questions of its own.
+    CannotAskHowToSplit {
+        question: String,
+    },
+    /// The item's card names a part of every work that the page does not know.
+    NoSuchCardPart {
+        name: String,
+    },
+    /// A section of the item's card has no title.
+    SectionUntitled,
+    /// A section of the item's card names no datum.
+    EmptySection {
+        title: String,
+    },
+    /// A section of the item's card names a part the page shows of every work.
+    PartInSection {
+        name: String,
     },
     /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot.
     NeverNew {
@@ -808,7 +963,7 @@ pub enum What {
     ConditionNotWrittenBefore {
         block: String,
     },
-    LastHasCondition,
+    EndHasCondition,
     UndeclaredTest {
         test: String,
     },
@@ -819,6 +974,64 @@ pub enum What {
         test: String,
     },
     ContentTestNamesValue {
+        test: String,
+    },
+    /// A test of an answer names a value to look for in what it reads.
+    AnswerNamesValue {
+        test: String,
+    },
+    /// A test of an answer names no question, or one with no name.
+    AnswerNamesNoQuestion {
+        test: String,
+    },
+    /// A test that is not of an answer names a question.
+    QuestionOfAnotherKind {
+        test: String,
+    },
+    /// A test of an answer has its question asked in this cell, which is no cell of the order with questions of its
+    /// own.
+    NoCellToAskIn {
+        test: String,
+        cell: String,
+    },
+    /// A test of an answer looks for this option, which is none of its question's, counted from one.
+    NoSuchOption {
+        test: String,
+        option: i64,
+    },
+    /// A test of an answer gives no words, or empty words, where its question needs them.
+    QuestionUnworded {
+        test: String,
+    },
+    /// A test of an answer gives its question this many options, fewer than two.
+    TooFewOptions {
+        test: String,
+        options: usize,
+    },
+    /// A test of an answer reads a block that the cell its question is asked in does not write.
+    NotWrittenByCellAskedIn {
+        test: String,
+        block: String,
+        cell: String,
+    },
+    /// A test of an answer reads a block that a person or a source outside the work writes.
+    AnswerReadsOutside {
+        test: String,
+        block: String,
+    },
+    /// A test of an answer names a question that the test `also` names as well.
+    QuestionNamedTwice {
+        test: String,
+        question: String,
+        also: String,
+    },
+    /// A test of an answer names the question the engine asks of a change to the paths a project protects.
+    ProtectedQuestion {
+        test: String,
+        question: String,
+    },
+    /// A cell's precondition is a test of an answer.
+    AnswerRequired {
         test: String,
     },
     UnusedTest {
@@ -878,7 +1091,7 @@ pub enum FlowRefusal {
     Empty,
     Twice,
     ConditionOnOwnOutput,
-    LastHasCondition,
+    EndHasCondition,
     NoLimit,
     NoSuchTest,
     Unwritten,
@@ -999,7 +1212,7 @@ impl Flow {
                     blocks: blocks.clone(),
                 })
                 .collect(),
-            card: names(&compiled.card),
+            card: compiled.card.iter().map(CardShown::of).collect(),
             every_agent: EveryAgent::of(&compiled.every_agent),
             cells,
             blocks,
@@ -1036,9 +1249,26 @@ impl Test {
                 KindOfTest::NoneStanding => TestKind::NoneStanding,
                 KindOfTest::AnyContent => TestKind::AnyContent,
                 KindOfTest::AllContent => TestKind::AllContent,
+                KindOfTest::Answered => TestKind::Answered,
             },
             reads: names(&test.reads),
             is: test.is.clone(),
+            question: (test.answer.as_ref()).map(|answer| {
+                let words = (compiled.question_words.get(name))
+                    .expect("the compiler refuses a test of an answer that gives no words of its question");
+                TestQuestion {
+                    name: answer.question.clone(),
+                    asked_in: answer.cell.to_string(),
+                    option: answer.option,
+                    ask: words.ask.clone(),
+                    options: (words.options.iter())
+                        .map(|option| WayPage {
+                            does: option.does.clone(),
+                            follows: option.follows.clone(),
+                        })
+                        .collect(),
+                }
+            }),
         }
     }
 }
@@ -1093,10 +1323,12 @@ impl What {
             F::UnknownTool { tool } => What::UnknownTool { tool },
             F::NoSuchRules { name } => What::NoSuchRules { name },
             F::EnginePart { name } => What::EnginePart { name },
+            F::NoSuchEntryKind { name } => What::NoSuchEntryKind { name },
             F::ReadsOnlyAndTestsOnly => What::ReadsOnlyAndTestsOnly,
             F::ValuesEmpty => What::ValuesEmpty,
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },
             F::ChangedByWithoutSource { block } => What::ChangedByWithoutSource { block },
+            F::KeyWithoutSource { block, key } => What::KeyWithoutSource { block, key },
             F::NoteIsAChoice { block } => What::NoteIsAChoice { block },
             F::NoSuchBlock { block } => What::NoSuchBlock { block },
             F::NotAnOutput { block } => What::NotAnOutput { block },
@@ -1111,7 +1343,20 @@ impl What {
             F::VerdictWithoutDialogue { verdict } => What::VerdictWithoutDialogue { verdict },
             F::EntriesWithoutTree { block } => What::EntriesWithoutTree { block },
             F::EntriesNotLatest { block } => What::EntriesNotLatest { block },
+            F::NotARecord { block } => What::NotARecord { block },
+            F::CannotQueue { block } => What::CannotQueue { block },
+            F::LinesNotChecked { block } => What::LinesNotChecked { block },
+            F::PageWordsEmpty { block } => What::PageWordsEmpty { block },
+            F::WrittenByNoCell { block } => What::WrittenByNoCell { block },
+            F::PageWordsPlace { block, place } => What::PageWordsPlace { block, place },
+            F::PageWordsUnshown { block } => What::PageWordsUnshown { block },
+            F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
+            F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },
+            F::NoSuchCardPart { name } => What::NoSuchCardPart { name },
+            F::SectionUntitled => What::SectionUntitled,
+            F::EmptySection { title } => What::EmptySection { title },
+            F::PartInSection { name } => What::PartInSection { name },
             F::NeverNew {
                 watched,
                 block,
@@ -1148,11 +1393,23 @@ impl What {
             F::NotAValue { block, is } => What::NotAValue { block, is },
             F::ConditionOnOwnOutput { block } => What::ConditionOnOwnOutput { block },
             F::ConditionNotWrittenBefore { block } => What::ConditionNotWrittenBefore { block },
-            F::LastHasCondition => What::LastHasCondition,
+            F::EndHasCondition => What::EndHasCondition,
             F::UndeclaredTest { test } => What::UndeclaredTest { test },
             F::ReadsEmpty { test } => What::ReadsEmpty { test },
             F::TestNamesNoValue { test } => What::TestNamesNoValue { test },
             F::ContentTestNamesValue { test } => What::ContentTestNamesValue { test },
+            F::AnswerNamesValue { test } => What::AnswerNamesValue { test },
+            F::AnswerNamesNoQuestion { test } => What::AnswerNamesNoQuestion { test },
+            F::QuestionOfAnotherKind { test } => What::QuestionOfAnotherKind { test },
+            F::NoCellToAskIn { test, cell } => What::NoCellToAskIn { test, cell },
+            F::NoSuchOption { test, option } => What::NoSuchOption { test, option },
+            F::QuestionUnworded { test } => What::QuestionUnworded { test },
+            F::TooFewOptions { test, options } => What::TooFewOptions { test, options },
+            F::NotWrittenByCellAskedIn { test, block, cell } => What::NotWrittenByCellAskedIn { test, block, cell },
+            F::AnswerReadsOutside { test, block } => What::AnswerReadsOutside { test, block },
+            F::QuestionNamedTwice { test, question, also } => What::QuestionNamedTwice { test, question, also },
+            F::ProtectedQuestion { test, question } => What::ProtectedQuestion { test, question },
+            F::AnswerRequired { test } => What::AnswerRequired { test },
             F::UnusedTest { test } => What::UnusedTest { test },
             F::TestOnOwnOutput { test, block } => What::TestOnOwnOutput { test, block },
             F::TestNotWrittenBefore { test, block } => What::TestNotWrittenBefore { test, block },
@@ -1168,7 +1425,7 @@ impl What {
                     FlowFault::Empty => (FlowRefusal::Empty, None),
                     FlowFault::Twice(c) => (FlowRefusal::Twice, Some(c)),
                     FlowFault::ConditionOnOwnOutput(c) => (FlowRefusal::ConditionOnOwnOutput, Some(c)),
-                    FlowFault::LastHasCondition(c) => (FlowRefusal::LastHasCondition, Some(c)),
+                    FlowFault::EndHasCondition(c) => (FlowRefusal::EndHasCondition, Some(c)),
                     FlowFault::NoLimit(c) => (FlowRefusal::NoLimit, Some(c)),
                     FlowFault::NoSuchTest(c, _) => (FlowRefusal::NoSuchTest, Some(c)),
                     FlowFault::Unwritten(..) => (FlowRefusal::Unwritten, None),
@@ -1184,7 +1441,7 @@ impl What {
 
 #[cfg(test)]
 mod tests {
-    use decide::{BlockId, Finished, Outsider, Records, RunId, Seq, Started, Write, Written};
+    use decide::{Finished, Lists, Outsider, Records, RunId, Seq, Started, Write, Written};
 
     use super::*;
 
@@ -1212,19 +1469,20 @@ mod tests {
 
     // A work on no version kept is read from its records: a cell for each id its runs name, in the order they first
     // ran, with no title or line; no lines, groups or words; and it says so. Its card is each datum the card of the
-    // flow installed names that the work has a version of, in that card's order. Fails where a datum a run wrote after
-    // the first run is left out, where a datum the work has no version of is shown, or where the card follows the order
-    // of the writes.
+    // flow installed names that the work has a version of, in that card's order, and no part the page shows of every
+    // work. Fails where a datum a run wrote after the first run is left out, where a datum the work has no version of
+    // or a part is shown, or where the card follows the order of the writes.
     #[test]
     fn a_work_on_no_version_kept_is_outlined_from_its_records_and_the_installed_card() {
-        let records = Records {
+        let records = Records::from(Lists {
             started: vec![
                 started(1, "S1", 3),
                 started(2, "R1", 5),
                 started(3, "D4", 7),
                 started(4, "R1", 9),
                 started(5, "M2", 11),
-            ],
+            ]
+            .into(),
             finished: vec![Finished {
                 run: RunId(2),
                 at: Seq(6),
@@ -1236,15 +1494,26 @@ mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
-            }],
+            }]
+            .into(),
             written: vec![
                 written("background", Outsider::Person, 1),
                 written("main", Outsider::Outside, 2),
-            ],
-            ..Records::default()
+            ]
+            .into(),
+            ..Lists::default()
+        });
+        let installed = |card: &[&str]| -> Vec<CardEntry> {
+            (card.iter())
+                .map(|&name| CardEntry::named(name).expect("a name of the card"))
+                .collect()
         };
-        let installed = |card: &[&str]| -> Vec<BlockId> { card.iter().map(|&b| BlockId::from(b)).collect() };
-        let outline = OutlineView::of(None, &installed(&["background", "plan_owner"]), &records, &|_| None);
+        let outline = OutlineView::of(
+            None,
+            &installed(&["background", "@talk", "plan_owner"]),
+            &records,
+            &|_| None,
+        );
         assert!(!outline.kept);
         let ids: Vec<&str> = outline.cells.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["S1", "R1", "D4", "M2"]);
@@ -1255,12 +1524,75 @@ mod tests {
                 .all(|c| c.title.is_none() && c.line.is_none() && c.words.is_none())
         );
         assert!(outline.lines.is_empty() && outline.groups.is_empty());
-        assert_eq!(outline.card, ["background", "plan_owner"]);
+        assert_eq!(shown(&outline.card), ["background", "plan_owner"]);
         let reversed = OutlineView::of(None, &installed(&["plan_owner", "background"]), &records, &|_| None);
-        assert_eq!(reversed.card, ["plan_owner", "background"]);
+        assert_eq!(shown(&reversed.card), ["plan_owner", "background"]);
         let unplanned = records.before(Seq(6));
         let unplanned = OutlineView::of(None, &installed(&["background", "plan_owner"]), &unplanned, &|_| None);
-        assert_eq!(unplanned.card, ["background"]);
+        assert_eq!(shown(&unplanned.card), ["background"]);
+    }
+
+    // The page reads a section of the card as its title, its data and its fold, beside the names, and the data of the
+    // card with those of its sections; and what the version says of a block in place of the words the page says of
+    // every block, by the block. Fails where a section reaches the page as a name, its data are left out of the card's
+    // data, or a block's words for the page are lost.
+    #[test]
+    fn the_page_reads_a_section_of_the_card_and_the_words_a_block_gives_the_page() {
+        let mut page = BTreeMap::new();
+        let words = flow::BlockPage {
+            version: Some("In force since {age}".to_string()),
+            ..flow::BlockPage::default()
+        };
+        page.insert(decide::BlockId::from("policy"), words.clone());
+        let outline = flow::Outline {
+            name: "keeping".to_string(),
+            cells: Vec::new(),
+            lines: Vec::new(),
+            groups: Vec::new(),
+            card: vec![
+                CardEntry::Part(flow::CardPart::Talk),
+                CardEntry::Section(flow::CardSection {
+                    title: "Policy".to_string(),
+                    data: vec!["policy".into(), "draft".into()],
+                    folded: true,
+                }),
+                CardEntry::Datum("notes".into()),
+            ],
+            earlier_ids: Vec::new(),
+            own: Vec::new(),
+            from: BTreeMap::new(),
+            root: false,
+            page,
+        };
+        let view = OutlineView::of(Some(&outline), &[], &Records::default(), &|_| None);
+        assert_eq!(
+            view.card,
+            [
+                CardShown::Name("@talk".to_string()),
+                CardShown::Section {
+                    title: "Policy".to_string(),
+                    data: vec!["policy".to_string(), "draft".to_string()],
+                    folded: true,
+                },
+                CardShown::Name("notes".to_string()),
+            ]
+        );
+        assert_eq!(view.data().collect::<Vec<_>>(), ["policy", "draft", "notes"]);
+        assert_eq!(view.page.get("policy"), Some(&words));
+        assert_eq!(
+            serde_json::to_value(&view.card).expect("the card is written"),
+            serde_json::json!(["@talk", {"title": "Policy", "data": ["policy", "draft"], "folded": true}, "notes"])
+        );
+    }
+
+    /// Each name of a card that names no section, as the page reads it.
+    fn shown(card: &[CardShown]) -> Vec<&str> {
+        (card.iter())
+            .map(|entry| match entry {
+                CardShown::Name(name) => name.as_str(),
+                CardShown::Section { .. } => panic!("the card names a section"),
+            })
+            .collect()
     }
 
     fn outlined(id: &str, title: &str, line: Option<&str>, agent: bool) -> flow::outline::OutlinedCell {
@@ -1274,6 +1606,7 @@ mod tests {
             reads: Vec::new(),
             words: None,
             questions: None,
+            ends: None,
         }
     }
 
@@ -1294,11 +1627,13 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
+            page: BTreeMap::new(),
         };
-        let records = Records {
-            started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)],
-            ..Records::default()
-        };
+        let records = Records::from(Lists {
+            started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)].into(),
+            ..Lists::default()
+        });
         let came_from =
             |id: &decide::CellId| (id.as_str() == "T2@1").then(|| outlined("T2", "Review", Some("main"), true));
         let view = OutlineView::of(Some(&outline), &[], &records, &came_from);
@@ -1321,9 +1656,11 @@ mod tests {
     }
 
     // A work on an earlier version is drawn by that version's outline whole: each cell's title, line, what it is given,
-    // watches and reads, and its words, the version's lines in the order of its cells, its groups and its card
-    // (decision a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from
-    // another, as the groups or the card of the version, or the list a block is given by.
+    // watches and reads, its words and its questions, the version's lines in the order of its cells, its groups and its
+    // card, the parts the page shows of every work in their places among the data and marked as parts (decision
+    // a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from another, as
+    // the groups or the card of the version, or the list a block is given by, where a part is left out of the card or
+    // moved, or where a part is read as a datum to draw as a section.
     #[test]
     fn a_work_on_an_earlier_version_is_drawn_by_the_cells_lines_groups_and_card_that_version_has() {
         let mut cell = outlined("T1", "Write", Some("main"), true);
@@ -1345,6 +1682,7 @@ mod tests {
             block: "t1_words".into(),
             writes: vec![("owner".to_string(), "Said:\n\n{words}".to_string())],
         });
+        cell.questions = Some("t1_questions".into());
         let outline = flow::Outline {
             name: "staged".to_string(),
             cells: vec![cell, outlined("M1", "Merge", None, false)],
@@ -1353,18 +1691,26 @@ mod tests {
                 name: "opinions".to_string(),
                 blocks: vec!["opinions".into(), "verdict".into()],
             }],
-            card: vec!["text".into(), "plan".into()],
+            card: vec![
+                CardEntry::Datum("text".into()),
+                CardEntry::Part(flow::CardPart::Did),
+                CardEntry::Datum("plan".into()),
+            ],
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
+            page: BTreeMap::new(),
         };
-        let view = OutlineView::of(Some(&outline), &["installed".into()], &Records::default(), &|_| None);
+        let installed = [CardEntry::Datum("installed".into())];
+        let view = OutlineView::of(Some(&outline), &installed, &Records::default(), &|_| None);
         assert!(view.kept);
         assert_eq!(
-            view.card,
-            ["text", "plan"],
+            shown(&view.card),
+            ["text", "@did", "plan"],
             "the version's card, not the flow installed's"
         );
+        assert_eq!(view.data().collect::<Vec<_>>(), ["text", "plan"]);
         assert_eq!(
             (
                 view.groups.len(),
@@ -1420,5 +1766,8 @@ mod tests {
             )]
         );
         assert!(view.cells[1].words.is_none() && view.cells[1].given.is_empty());
+        // The cell's questions, by the version's word, which the page tells a cell's questions on the card by.
+        assert_eq!(write.questions.as_deref(), Some("t1_questions"));
+        assert!(view.cells[1].questions.is_none());
     }
 }

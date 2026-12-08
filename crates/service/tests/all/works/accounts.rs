@@ -7,7 +7,7 @@ use service::{Carriers, Fault, KeptTokens, Scripted, Service, Token, Tokens, Tok
 use store::{AccountAct, AccountRecord, Storage, Store};
 use work::Time;
 
-use crate::works::{START, deliver_flow, trial_flow};
+use crate::works::{START, home_flow, trial_flow};
 
 /// A store in a directory of its own, holding these records of accounts, a millisecond apart, each account added for
 /// `claude`, the program the engine runs.
@@ -37,7 +37,7 @@ fn holding_for(records: &[(&str, AccountAct, &str)]) -> (tempfile::TempDir, Stor
 
 /// The scripted carriers, the tokens kept by these.
 fn keeping(tokens: &Arc<KeptTokens>) -> Carriers {
-    let mut carriers = Scripted::new(Default::default()).carriers();
+    let mut carriers = Scripted::new(Default::default()).carriers(&crate::works::projects());
     let kept: Arc<dyn Tokens> = tokens.clone();
     carriers.tokens = kept;
     carriers
@@ -48,7 +48,7 @@ fn opened(store: Store, carriers: Carriers) -> Result<(), Fault> {
     let clock = Arc::new(TokioClock::new(START));
     Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        vec![trial_flow(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test", "claude"),

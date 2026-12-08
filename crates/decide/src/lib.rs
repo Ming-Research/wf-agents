@@ -18,31 +18,55 @@
 //! - [`view`](mod@view): a work as it is now, for whoever shows it.
 //!
 //! The walk and the view read the records through their index (`index`), which says where each entry is, so that what
-//! they read of a work grows with what is not settled in it rather than with its history.
+//! they read of a work grows with what is not settled in it rather than with its history. The index is kept with the
+//! records between readings ([`KeptIndex`]), and each reading brings it up by the entries added since. Through the same
+//! index the records are read as they stood before a place, as what a run was told is read as the run began
+//! ([`told_before`], [`seen_by`]), and with the finish of a run supposed, as a return is tried ([`stuck_blocks`]),
+//! with no copy of them.
 
 pub mod flow;
 mod index;
+mod list;
 mod meaning;
 pub mod questions;
 pub mod reading;
 pub mod records;
 pub mod room;
 pub mod run;
+pub mod shared;
 pub mod view;
 pub mod walk;
 
-pub use flow::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+pub use flow::{
+    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
+};
+#[cfg(debug_assertions)]
+pub use index::uncounted;
+pub use index::{KeptIndex, alike_but_nothing, entries_read, indexes_built};
+pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted, Heard, Held,
-    Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
-    Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write,
-    Written, holds_nothing,
+    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
+    Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider,
+    Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq,
+    Started, Who, Write, Written, holds_nothing,
 };
-pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, keeps_wanting, taking_slot};
-pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
+pub use room::{
+    Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, keeps_wanting,
+    keeps_wanting_before, taking_slot,
+};
+pub use shared::{SharedMap, SharedVec, entries_copied};
+pub use view::{
+    CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
+    latest_by_cell, latest_holding, latest_ruled, latest_version, latest_written, place_of_number, ruled_versions,
+    ruled_versions_of_blocks, run_versions, runs_on, seen_by, version_at_place, version_count, version_from_end,
+    version_number, version_page, version_places, version_view, versions, versions_from, versions_of_blocks, view,
+    view_in, written_version,
+};
 pub use walk::{
-    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
-    decide_and_count, decide_in, ended, ended_at, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause,
-    paused, reached, skipped, stopping, streaks, stuck_blocks, told,
+    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, calls_line_before,
+    decide, decide_and_count, decide_before, decide_in, ended, ended_at, ended_at_before, engine_hold,
+    engine_hold_before, guard_abandons, hold, hold_in, judges, keeping, keeping_before, latest_letting_on,
+    latest_pause, latest_pause_before, lettings_on, new_to, owed, pause, pause_before, paused, reached, skipped,
+    stopping, streaks, streaks_after, stuck_blocks, told, told_and_count, told_before,
 };

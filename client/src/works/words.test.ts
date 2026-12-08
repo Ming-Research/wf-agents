@@ -6,6 +6,7 @@ import {
   SPAN_WORDS,
   STATE,
   agentSentUnreadable,
+  asOf,
   callState,
   callsWaited,
   causeWords,
@@ -19,6 +20,11 @@ import {
   isWayRound,
   itemName,
   itemsWords,
+  guardedWords,
+  latelyFigure,
+  latelyWords,
+  roundName,
+  listedState,
   nowTone,
   nowWords,
   outageWords,
@@ -41,6 +47,7 @@ import {
   waitCount,
   waitCounted,
   waitedWords,
+  waitsItsTurn,
   workName,
 } from './words';
 
@@ -72,6 +79,17 @@ const limit: Wait = {
   why: '`review` sent the cell back, 3 in a row, which is its limit.',
   ends: { kind: 'letGo', cell: 'merge' },
 };
+
+describe('when what a view shows was read', () => {
+  // Fails where a reading of another day reads as one of today, as its minute alone would.
+  it('says the minute of a reading of the day it is now, and the day too of one of another day, in the browser\'s time zone', () => {
+    const at = new Date(2026, 10, 9, 14, 32, 10).getTime();
+    expect(asOf(at, new Date(2026, 10, 9, 23, 59).getTime())).toBe('as of 14:32');
+    expect(asOf(at, new Date(2026, 10, 10, 0, 1).getTime())).toBe('as of 11-09 14:32');
+    // The same day of the year a year on is another day.
+    expect(asOf(at, new Date(2027, 10, 9, 15, 0).getTime())).toBe('as of 11-09 14:32');
+  });
+});
 
 describe("a work's number and an item's, as the engine writes them", () => {
   it('writes a work as W and its number, an item as # and its number, and a holder of the turn as a work', () => {
@@ -156,6 +174,46 @@ describe('what a work does now, in words', () => {
     expect(nowWords(doing({ kind: 'next', cell: 'plan' }))).toBe('Running · plan');
   });
 
+  // A work at its last cell that nothing new runs waits for no one: the engine says it is idle, and every view says
+  // Idle, in the quiet tone, at its cell, with no reason after it. Fails where it is said to wait for those who write
+  // what runs the cell, or to wait its turn.
+  it('says Idle of a work at its last cell that nothing new runs, with its cell and nothing after it', () => {
+    const idle = doing({
+      kind: 'waits',
+      at: 'K1',
+      on: [
+        { kind: 'new', block: 'talks', by: [{ kind: 'outside', source: 'talks' }] },
+        { kind: 'new', block: 'policy', by: [{ kind: 'cell', cell: 'P2' }] },
+      ],
+    });
+    expect(idle.state).toBe('idle');
+    expect(STATE.idle).toBe('Idle');
+    expect(stateOf(idle)).toEqual({ tone: 'quiet', word: STATE.idle, which: 'idle', cell: 'K1' });
+    expect(stateWords(idle)).toBe('Idle · K1');
+    expect(nowWords(idle)).toBe('Idle · K1');
+    expect(listedState(idle)).toBe('idle');
+    expect(waitsItsTurn(idle)).toBe(false);
+  });
+
+  // A precondition that several cells can make hold is made by any one of them: the state names them with "or", as the
+  // wait's own words do. Fails where the state says "and", which reads as though every one of them were needed.
+  it('names the cells that can make a precondition hold with "or", as the wait says them', () => {
+    const either: Waited = {
+      kind: 'precondition',
+      test: 'ready',
+      words: 'The plan is ready',
+      by: [
+        { kind: 'cell', cell: 'R1' },
+        { kind: 'cell', cell: 'R2' },
+      ],
+    };
+    const waiting = doing({ kind: 'waits', at: 'M1', on: [either] });
+    expect(waiting.state).toBe('waiting');
+    expect(stateOf(waiting)).toEqual({ tone: 'quiet', word: 'Waiting for R1 or R2', which: 'waiting', cell: 'M1' });
+    expect(waitedWords(either)).toBe('The plan is ready, which cell R1 or cell R2 can make hold');
+    expect(nowWords(waiting)).toBe('Waiting for R1 or R2 · M1 · The plan is ready, which cell R1 or cell R2 can make hold');
+  });
+
   it('names the cell a work is stopped at, for the owner or by the engine, and none while it is not so stopped', () => {
     expect(stoppedAt(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toBe('merge');
     expect(stoppedAt(doing({ kind: 'stalled', at: 'I1', on: [], by: [], why: 'x' }))).toBe('I1');
@@ -236,6 +294,7 @@ describe('what a work does now, in words', () => {
     expect(at('owner', { kind: 'cancelled', time: 5000 }).which).toBe('owner');
     expect(at('notStarted', { kind: 'next', cell: 'plan' }).word).toBe(STATE.notStarted);
     expect(at('items', { kind: 'next', cell: 'plan' }).word).toBe(STATE.items);
+    expect(at('idle', { kind: 'next', cell: 'plan' }).word).toBe(STATE.idle);
   });
 
   // A work added to the engine is paused and has run no round: that is its state, which the page reads from the engine
@@ -673,6 +732,19 @@ describe('what the System view says of a read that failed, and of its spans', ()
     );
   });
 
+  // While All time is shown, the week under way is read apart for the Now part, and its read can fail on its own.
+  it('says the week under way that could not be read, after the span and before the rounds under way', () => {
+    expect(
+      systemReadFailedWords([
+        { read: 'span', why: 'c' },
+        { read: 'week', why: 'e' },
+        { read: 'going', why: 'd' },
+      ]),
+    ).toBe(
+      'The span could not be read: c. The week under way could not be read: e. What the rounds under way have come to could not be read: d. What is shown is from before.',
+    );
+  });
+
   it('says a copy of the database that could not be read, with why', () => {
     expect(copiesFailedWords('HTTP 500')).toBe('could not be read: HTTP 500');
   });
@@ -692,5 +764,48 @@ describe('what a cost says where some of it is not known', () => {
     expect(costWords({ usdMicros: 420_000, unpriced: 0 })).toBe('$0.42');
     expect(costWords({ usdMicros: 420_000, unpriced: 2 })).toBe('$0.42 and more not known');
     expect(costWords({ usdMicros: 0, unpriced: 1 })).toBe('$0.00 and more not known');
+  });
+});
+
+describe("what pointing at a project's architect's spend over the last 24 hours says", () => {
+  it('says the amount, any of it not known, and whether it is far above the line of its own past days, or that there is none yet', () => {
+    const line = { value: 2_000_000, samples: 21, scope: 'days' as const };
+    const none = { usdMicros: 1_500_000, unpriced: false, line: null, past: false };
+    expect(latelyWords({ ...none, days: 7, least: 19 })).toBe(
+      'Spent over the last 24 hours: $1.50. Not judged yet: 7 of the 19 past days of its own a line needs have passed.',
+    );
+    expect(latelyWords({ ...none, days: 28, least: 19 })).toBe(
+      'Spent over the last 24 hours: $1.50. Not judged: its 28 past days give no line, as it spent nothing on nearly all of them.',
+    );
+    expect(latelyWords({ ...none, days: 28, least: null })).toBe(
+      'Spent over the last 24 hours: $1.50. No policy is loaded, so nothing judges it.',
+    );
+    expect(latelyWords({ usdMicros: 9_000_000, unpriced: true, line, past: true, days: 21, least: 19 })).toBe(
+      'Spent over the last 24 hours: $9.00 and more not known. Far above what it usually spends: its line is $2.00, which 21 past days of its own give.',
+    );
+    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line, past: false, days: 21, least: 19 })).toContain(
+      'Within what it usually spends',
+    );
+    expect(latelyFigure({ usdMicros: 9_000_000, unpriced: true })).toBe('$9.00 and more');
+  });
+});
+
+describe("what pointing at the mark of a project's architect's runs abandoned for the run guard says", () => {
+  it("says how many, the engine's words once, each run's time and cell, how many more, and what a click opens", () => {
+    const why = 'The run guard stopped the round twice.';
+    const at = (h: number) => new Date(2026, 11, 7, h, 5).getTime();
+    const run = (n: number, h: number) => ({ time: at(h), run: n, round: 2, cell: 'write' });
+    const words = guardedWords(12, { count: 5, why, runs: [run(340, 14), run(338, 11), run(331, 9)] });
+    expect(words).toBe(
+      '5 runs abandoned for the run guard over the last 24 hours. The run guard stopped the round twice. ' +
+        '12-07 14:05, run 340 of `write`; 12-07 11:05, run 338 of `write`; 12-07 09:05, run 331 of `write`; ' +
+        'and 2 more. A click opens W12 run 340 round 2.',
+    );
+    expect(words.split(why)).toHaveLength(2);
+    expect(guardedWords(12, { count: 1, why, runs: [run(340, 14)] })).toBe(
+      '1 run abandoned for the run guard over the last 24 hours. The run guard stopped the round twice. ' +
+        '12-07 14:05, run 340 of `write`. A click opens W12 run 340 round 2.',
+    );
+    expect(roundName(12, 340, 2)).toBe('W12 run 340 round 2');
   });
 });

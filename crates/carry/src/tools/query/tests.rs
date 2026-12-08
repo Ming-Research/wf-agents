@@ -40,7 +40,10 @@ fn texts() -> BTreeMap<String, String> {
 }
 
 fn tool(words: &str) -> Tool {
-    let mut tool: Tool = toml::from_str(&format!("words = {words:?}\n[request]\ntype = \"object\"\n")).unwrap();
+    let mut tool: Tool = toml::from_str(&format!(
+        "words = {words:?}\nrequests = 1\n[request]\ntype = \"object\"\n"
+    ))
+    .unwrap();
     tool.texts = texts();
     tool
 }

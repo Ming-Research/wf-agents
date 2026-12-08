@@ -85,7 +85,7 @@ fn an_item_holds_before_its_merge_and_no_more_by_changes_that_keep_their_why() {
     assert!(!h.change(a, ItemChange::HoldsBeforeMerge(true)).0, "it holds already");
     assert!(h.change(a, ItemChange::HoldsBeforeMerge(false)).0);
     assert!(!h.d().work(work).unwrap().item.holds_before_merge);
-    let kept = h.d().work(work).unwrap().item.changes.clone();
+    let kept = h.d().work(work).unwrap().item.changes().to_vec();
     assert!(
         kept.iter()
             .all(|change| change.why.as_deref() == Some("the planner says why"))

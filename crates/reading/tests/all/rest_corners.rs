@@ -27,6 +27,7 @@ fn named(kind: TestKind, reads: &[&str], is: &str) -> Test {
         kind,
         reads: reads.iter().map(|b| (*b).into()).collect(),
         is: Some(is.to_string()),
+        answer: None,
     }
 }
 

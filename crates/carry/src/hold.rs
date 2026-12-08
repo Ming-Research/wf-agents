@@ -15,7 +15,8 @@ use work::{Question, Way, Work};
 /// The question the check asks of a work whose item holds before its merge, where the work's records hold none of that
 /// name; none where the item does not hold, or it was asked.
 pub(crate) fn asking(work: &Work, words: &AskHold, holds: bool) -> Option<Question> {
-    if !holds || work.records.questions.iter().any(|q| q.name == words.name) {
+    // The question of that name is read through the index kept of the work's records, as one read.
+    if !holds || decide::questions::question(&work.records, &words.name, None).is_some() {
         return None;
     }
     Some(Question::Asked {
@@ -49,7 +50,7 @@ mod tests {
 
     fn asked(name: &str) -> Work {
         let mut work = Work::default();
-        work.records.questions.push(Questioned {
+        work.records.push_questions(Questioned {
             name: name.to_string(),
             cell: "I1".into(),
             run: RunId(1),

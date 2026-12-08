@@ -1,0 +1,10 @@
+# A small flow whose work follows main, for the tests of the real carriers: the act `place` makes the work's directory
+# at the head of main, on no branch, and the plan, on a line that follows main and only reads, runs again each time the
+# watch of main says a new head, the directory moved to that head before its run. No cell of it ends the work.
+name = "follows"
+order = ["place", "plan"]
+
+[limits]
+runs = 3
+returns = 2
+calls = 4

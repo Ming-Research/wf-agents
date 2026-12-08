@@ -13,7 +13,8 @@
 //! it holds `"cut": {"count": n, "rest": "<query>"}` too; and a message gives a result longer than the tool's file
 //! says cut to its first rows, with `"cut": {"count": n, "bytes": <the whole's size>, "file": "<path>", "rest":
 //! "<query>"}`, and `"trimmed": true` where the first row alone was too long and its long values were shortened. The
-//! whole is kept in the records as it is answered here, and in the file the cut names ([`super::keep_wholes`]).
+//! whole is held by the work as it is answered here, which keeps none of it in the records, as the tool's file says
+//! (`kept = false`), and kept in the file the cut names ([`super::keep_wholes`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

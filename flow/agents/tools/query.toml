@@ -17,6 +17,14 @@ words = '''
 defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]
 # How many bytes of a result a message gives, past which it is given cut.
 given_bytes = 12000
+# The engine works each result out from its own records, so it keeps none: a kept result would be a second copy of what
+# the store holds. The records keep that the call was answered and when, and the round given the result holds it in its
+# message; a call whose result a stop of the engine lost is made again before a round is given it.
+kept = false
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. Above the 28 the most of any return asked
+# (`research/requests-per-return-measured.md`).
+requests = 32
 
 # What the engine says of its own answers: `{why}` the reason, `{ms}` the milliseconds a query may take, `{bytes}` the
 # bytes a row or a value may take. `store` is what fills `{store}`: `{opening}`, what the schema says of every table,

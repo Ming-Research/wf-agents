@@ -41,6 +41,7 @@ fn refuses_everything(h: &mut H, work: WorkNumber) {
 #[test]
 fn a_save_that_fails_stops_the_driver_for_that_call_and_every_later_one() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, w) = h.add(new_item("a", &[], "judged"));
     h.let_on(w);
     let (run, ..) = h.round(w);
@@ -71,6 +72,7 @@ fn a_save_that_fails_stops_the_driver_for_that_call_and_every_later_one() {
 #[test]
 fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, w) = h.add(new_item("a", &[], "judged"));
     // The home b is to stand under is added before the store is armed.
     let new = h.in_place(new_item("b", &[], "short"));
@@ -97,6 +99,7 @@ fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
 #[test]
 fn a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, w) = h.add(new_item("a", &[], "judged"));
     h.arm(Plan::Fail {
         op: None,

@@ -14,6 +14,7 @@ import type {
   Changed,
   Ends,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
@@ -22,18 +23,21 @@ import type {
   Region,
   Remark,
   Spent,
+  Step,
   Summary,
   TalkMessage,
+  TalkAsked,
   TalkPage,
-  TalkSide,
   Wait,
   Waited,
   WorkPage,
 } from '../works-api';
 import { outlineOf, stateKeyOf } from '../testing';
+import { recordPartOf } from '../works/record';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
+import { talkOf, talkPageOf } from './talk';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
 
@@ -314,6 +318,8 @@ export function fixtureItems(start = Date.now()): Items {
       cells,
       waits: o.waits ?? [],
       spent: spentOf(o.dollars ?? 1.2, Math.min(hours, 1.5), o.rounds ?? 9),
+      // None of its rounds was sent back, as the engine would count them.
+      sentBack: 0,
       last: start - (o.quiet ?? 3) * MINUTE,
       // Its first round a little after it was added, and where its time went since, made up; none before it began.
       ...(begun(now, cells)
@@ -647,7 +653,6 @@ export function fixtureItems(start = Date.now()): Items {
           mainDependent: null,
           ...(m.account === undefined ? {} : { account: m.account }),
           ...(m.holds === true ? { holdsBeforeMerge: true } : {}),
-          history: { first: { title: m.title, level: '2', dependsOn: m.dependsOn }, changes: [] },
           work: { ...m.work, item: Number(n), flow: FLOW.name },
         }),
       ),
@@ -890,6 +895,8 @@ export function stateItems(start = Date.now()): {
       cells: state.cells,
       waits: state.waits ?? [],
       spent: spentOf(1.5, 1, 12),
+      // None of its rounds was sent back, as the engine would count them.
+      sentBack: 0,
       last: start - 4 * MINUTE,
       ...(begun ? { from: start - 4 * HOUR, bar: BARS[n % BARS.length] } : { from: null, bar: '' }),
     };
@@ -901,7 +908,6 @@ export function stateItems(start = Date.now()): {
       added: summary.added,
       dependsOn: on,
       mainDependent: null,
-      history: { first: { title, level: '2', dependsOn: on }, changes: [] },
       work: summary,
     });
     return n;
@@ -993,6 +999,8 @@ export function stateItems(start = Date.now()): {
     },
     { n: 2, at: ago(20), from: 'owner', after: 1, text: '那个已经合并了，可以放行了吗？' },
   ]);
+  // Each summary says the number of its talk's latest message, as the engine's does.
+  for (const [n, said] of talks) (items.find((i) => i.number === n) as Item).work.talked = said.length;
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(
@@ -1119,6 +1127,12 @@ const CANCEL_REASONS: Record<number, string> = {
   34: 'Joined into #33, which lists the cancelled items apart.',
 };
 
+/// A made-up item as it was added, as it stands, its record holding no change of it.
+const firstOf = (item: Item): ItemHistory => ({
+  first: { title: item.title, level: item.level, dependsOn: item.dependsOn },
+  changes: [],
+});
+
 /// A work as its page gives it: the details the console does not read are left empty, and its records hold only its
 /// cancel, where its item was cancelled, with the reason `why` where one was given.
 function pageOf(
@@ -1132,21 +1146,20 @@ function pageOf(
     needs: [],
     inputs: c.watches.flatMap((w) => w.blocks).map((block) => ({ block, current: null, changed: false })),
   }));
+  const steps: Step[] =
+    summary.now.kind === 'cancelled' ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }] : [];
   return {
     summary,
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: recordPartOf({ added: item.added, history: firstOf(item) }, steps).entries,
     dependencies: { on: [], by: [] },
     outline: outlineOf(FLOW),
     flow: FLOW,
     cells,
     blocks: [],
-    steps:
-      summary.now.kind === 'cancelled'
-        ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }]
-        : [],
+    steps,
     questions: questions[item.number] ?? [],
   };
 }
@@ -1175,17 +1188,13 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     if (found !== undefined) return found;
     throw new Error(`There is no item ${itemName(item)}.`);
   };
-  // The talk of an item whole, each message answered where the other side has said something since, having read it.
-  const talkOf = (item: number): TalkPage => {
+  // The page asked for of an item's talk, each message answered where the other side has said something since, having
+  // read it, as the engine gives it.
+  const talkPage = (item: number, asked?: TalkAsked): TalkPage => {
     const found = itemFound(item);
+    // default: an item nothing was said of has a talk of no message.
     const said = talks.get(item) ?? [];
-    const read = (side: TalkSide) => Math.max(0, ...said.filter((m) => m.from === side).map((m) => m.after));
-    return {
-      item,
-      title: found.title,
-      project: found.project,
-      messages: said.map((m) => ({ ...m, answered: m.n <= read(m.from === 'owner' ? 'architect' : 'owner') })),
-    };
+    return talkPageOf(talkOf(item, found.title, found.project, said), asked);
   };
   // The projects named: those of the items, and with more than one asked, one more that has no item yet.
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];
@@ -1212,7 +1221,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         // The answer is kept; a question the work waited for at its cell holds it no more, and the cell runs.
         const q = (questions[s.item] ?? []).find((x) => x.name === what.question && x.version === what.version);
         if (q === undefined) throw new Error(`There is no question ${what.question} of version ${what.version}`);
-        q.answer = { option: what.option, at: Date.now(), why: null };
+        q.answer = { option: what.option, at: Date.now(), why: null, wrote: null };
         s.waits = (s.waits ?? []).filter((w) => w.key !== `answer-${q.name}`);
         if (s.now.kind === 'waits' && s.now.on.some((w) => w.kind === 'answer' && w.question === q.name))
           s.now = { kind: 'next', cell: q.cell };
@@ -1324,9 +1333,9 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
     },
-    loadTalk: (item) => {
+    loadTalk: (item, asked) => {
       try {
-        return Promise.resolve(talkOf(item));
+        return Promise.resolve(talkPage(item, asked));
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
@@ -1345,6 +1354,8 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
           );
         const n = kept.length + 1;
         talks.set(item, [...kept, { n, at: Date.now(), from: 'owner', after: said.after, text: said.text }]);
+        s.talked = n;
+        // default: a made-up work with no place seen yet has seen none, 0.
         s.seen = (s.seen ?? 0) + 1;
         if (s.followed !== true) {
           s.followed = true;

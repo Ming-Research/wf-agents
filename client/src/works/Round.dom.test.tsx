@@ -6,7 +6,15 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { REOPEN_MS } from '../changes';
-import type { Done, Following, WorkPage } from '../works-api';
+import {
+  type Done,
+  type Following,
+  type Run,
+  type UsageAsked,
+  type UsagePage,
+  USAGE_SESSIONS,
+  type WorkPage,
+} from '../works-api';
 import {
   fixtureHalt,
   fixtureCopies,
@@ -20,7 +28,12 @@ import {
   fixtureVersion,
   fixtureWork,
 } from './fixtures';
-import { type Source, SourceContext } from './source';
+import { runPageOf } from './pages';
+import { placeSteps } from './placing';
+import { type Source, SourceContext, readerOf } from './source';
+import { StepTab } from './StepPanel';
+import { UsageTab } from './Usage';
+import { usagePageOf } from './used';
 import { WorkScreen } from './WorkView';
 
 let unmounts: (() => void)[] = [];
@@ -57,6 +70,7 @@ function sourceOf(over: Partial<Source> = {}): Source & { reads: { doing: number
       return fixtureSystem(n, line, session);
     },
     loadHalt: async (n, call) => fixtureHalt(n, call),
+    loadUsage: async (n, asked) => usagePageOf(fixtureWork(n), Date.now(), asked),
     loadTalk: async (item) => fixtureTalk(item),
     sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,
@@ -84,9 +98,11 @@ function drawWork(page: WorkPage, source: Source): HTMLElement {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  // Each run is read whole from the page drawn, as the engine would give it, where the source reads none itself.
+  const reading: Source = { loadRun: async (_work, run) => runPageOf(page, run), ...source };
   act(() =>
     root.render(
-      <SourceContext.Provider value={source}>
+      <SourceContext.Provider value={reading}>
         <WorkScreen page={page} onActed={() => undefined} />
       </SourceContext.Provider>,
     ),
@@ -328,7 +344,8 @@ describe('what a work used', () => {
   it('lists its forks after its totals where it asked any, and no line where it asked none', async () => {
     const labels = async (forked: WorkPage['summary']['forked']) => {
       const page = fixtureWork(41);
-      const drawn = drawWork({ ...page, summary: { ...page.summary, forked } }, sourceOf());
+      const forking = { ...page, summary: { ...page.summary, forked } };
+      const drawn = drawWork(forking, sourceOf({ loadUsage: async (_, asked) => usagePageOf(forking, Date.now(), asked) }));
       await settle();
       const window = drawn.querySelector('aside') as HTMLElement;
       await click(button(window, 'Usage'));
@@ -359,5 +376,271 @@ describe('what a work used', () => {
       'output_tokens',
       'cached_tokens / (input_tokens + cache_written_tokens + cached_tokens)',
     ]);
+  });
+
+  // The engine says where the time and the context of a work that never ends begin, and the tab says the span; its
+  // sessions are read ten at a time, the latest first, and the earlier a press away until the first, the fold counting
+  // them all. Fails where the tab says nothing of a span shorter than the work's life, or where a press reads a page
+  // twice, skips one or loses the sessions held.
+  it('says the span a work that never ends is drawn over, and reads its sessions ten at a time', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const asked: UsageAsked[] = [];
+    const base = usagePageOf(fixtureWork(41), Date.now());
+    const loadUsage = async (_: number, a: UsageAsked = {}): Promise<UsagePage> => {
+      asked.push(a);
+      const below = a.before ?? 25;
+      const from = Math.max(0, below - (a.count ?? USAGE_SESSIONS));
+      const sessions = Array.from({ length: below - from }, (_, i) => ({
+        line: 'engineer',
+        number: below - 1 - i,
+        why: null,
+        spent: base.spent,
+        context: null,
+        compactions: 0,
+      }));
+      const recent = { ...base.recent, since: base.recent.end - 7 * DAY };
+      return { ...base, recent, sessions, sessionCount: 25, earlier: from };
+    };
+    const drawn = drawWork(fixtureWork(41), sourceOf({ loadUsage }));
+    await settle();
+    const window = drawn.querySelector('aside') as HTMLElement;
+    await click(button(window, 'Usage'));
+    const panel = window.querySelector('.drawer-body') as HTMLElement;
+    const time = [...panel.querySelectorAll('section.cw-fold')][0];
+    expect(time.textContent).toContain('The latest 7 days, from ');
+    const fold = [...panel.querySelectorAll('section.cw-fold')][3];
+    expect(fold.querySelector('.cw-fold-count')?.textContent).toBe('25');
+    const numbers = () =>
+      [...fold.querySelectorAll('li.list-row > span:nth-child(2) > span:last-child')].map((n) => Number(n.textContent));
+    const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+    expect(numbers()).toEqual(down(24, 15));
+    expect(fold.textContent).toContain('Context after each round of the latest 7 days');
+    await click(button(fold, 'Show 10 earlier'));
+    expect(numbers()).toEqual(down(24, 5));
+    await click(button(fold, 'Show 5 earlier'));
+    expect(numbers()).toEqual(down(24, 0));
+    expect(fold.querySelector('.cw-earlier-rows')).toBeNull();
+    expect(asked).toEqual([{ count: 10 }, { before: 15, count: 10 }, { before: 5, count: 10 }]);
+  });
+
+  // The tab reads the work's usage again as a round of the work ends, and not as anything else happens to it, and the
+  // sessions a press read stay held under the latest. The tab is drawn alone, again with each page; that it is a tab of
+  // the item window is the first test's. Fails where the tab reads at every moment of the work, or drops what the owner
+  // read further back.
+  it('reads again as a round ends, keeping the sessions read at a press', async () => {
+    const asked: UsageAsked[] = [];
+    let sessionCount = 25;
+    const base = usagePageOf(fixtureWork(41), Date.now());
+    const loadUsage = async (_: number, a: UsageAsked = {}): Promise<UsagePage> => {
+      asked.push(a);
+      const below = a.before ?? sessionCount;
+      const from = Math.max(0, below - (a.count ?? USAGE_SESSIONS));
+      const sessions = Array.from({ length: below - from }, (_, i) => ({
+        line: 'engineer',
+        number: below - 1 - i,
+        why: null,
+        spent: base.spent,
+        context: null,
+        compactions: 0,
+      }));
+      return { ...base, sessions, sessionCount, earlier: from };
+    };
+    const source = sourceOf({ loadUsage });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const draw = (p: WorkPage) =>
+      act(() =>
+        root.render(
+          <SourceContext.Provider value={source}>
+            <UsageTab page={p} />
+          </SourceContext.Provider>,
+        ),
+      );
+    unmounts.push(() => act(() => root.unmount()));
+    const page = fixtureWork(41);
+    draw(page);
+    await settle();
+    const fold = () => [...container.querySelectorAll('section.cw-fold')][3];
+    const numbers = () =>
+      [...fold().querySelectorAll('li.list-row > span:nth-child(2) > span:last-child')].map((n) => Number(n.textContent));
+    const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+    await click(button(fold(), 'Show 10 earlier'));
+    expect(numbers()).toEqual(down(24, 5));
+    // Something happens to the work that ends no round: nothing is read.
+    draw({ ...page, summary: { ...page.summary, last: (page.summary.last ?? 0) + 1000 } });
+    await settle();
+    expect(asked).toHaveLength(2);
+    // A round ends, and began a new session: the latest are read again, as many as are held, and the earliest held stay.
+    sessionCount = 26;
+    const spent = { ...page.summary.spent, rounds: page.summary.spent.rounds + 1 };
+    draw({ ...page, summary: { ...page.summary, spent } });
+    await settle();
+    expect(asked.at(-1)).toEqual({ count: 20 });
+    expect(numbers()).toEqual(down(25, 5));
+    expect(button(fold(), 'Show 5 earlier')).toBeDefined();
+  });
+});
+
+describe("a run's Step", () => {
+  // The Step reads the run it shows whole from the engine, once for a run that ended, and draws the sessions and the
+  // versions that read gives, not what the work's page holds of the run. Fails where the Step draws the run from the
+  // work's page, or reads it again for nothing.
+  it('draws the run it shows as the engine gives it whole', async () => {
+    const page = fixtureWork(41);
+    const asked: number[] = [];
+    const loadRun = async (_work: number, run: number) => {
+      asked.push(run);
+      const whole = runPageOf(page, run);
+      const session = { kind: 'session' as const, at: 999, time: whole.run.time, line: 'line-of-the-engine', why: { kind: 'owner' as const } };
+      return { ...whole, sessions: [session] };
+    };
+    const panel = await runPanel(page, 0, sourceOf({ loadRun }));
+    // Each run shown is read once: the run the window showed before the row was chosen, if any, and the one chosen.
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(panel.querySelector('.drawer-body')?.textContent).toContain('line-of-the-engine');
+  });
+
+  /// Draws the work as this page gives it, chooses the run of the row at this place, and gives the item's window, the
+  /// way to draw the work again as another page gives it, and the runs read whole, each from the page drawn last.
+  async function stepOf(page: WorkPage, row: number) {
+    const reads: number[] = [];
+    let current = page;
+    const loadRun = async (_work: number, run: number) => {
+      reads.push(run);
+      return runPageOf(current, run);
+    };
+    const source = sourceOf({ loadRun });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const draw = (p: WorkPage) => {
+      current = p;
+      act(() =>
+        root.render(
+          <SourceContext.Provider value={source}>
+            <WorkScreen page={p} onActed={() => undefined} />
+          </SourceContext.Provider>,
+        ),
+      );
+    };
+    unmounts.push(() => act(() => root.unmount()));
+    draw(page);
+    await settle();
+    await click(container.querySelectorAll('tbody tr.step-row')[row]?.querySelector('.step-lead button'));
+    return { panel: container.querySelector('aside') as HTMLElement, draw, reads };
+  }
+
+  /// Whether a run can change no more: it ended, every round of it ended, and every call of it has its result.
+  const settled = (run: Run) =>
+    run.end !== null && run.rounds.every((r) => r.ended !== null) && run.halts.every((h) => h.done !== null);
+
+  // A run abandoned while its round was under way is read again as the work is read again, until that round ends with
+  // what it took: the Step then draws the round ended. Fails where the Step stops reading a run once it has an end.
+  it('reads an abandoned run again until its round under way ends', async () => {
+    const page: WorkPage = structuredClone(fixtureWork(42));
+    const run = page.steps[2];
+    if (run.kind !== 'run' || run.rounds[1]?.ended !== null) throw new Error('step 2 is no run with its second round under way');
+    run.end = { kind: 'abandoned', at: 99, time: run.rounds[1].began + 30_000 };
+    const { panel, draw, reads } = await stepOf(page, 1);
+    // The second time it ran says when, and that it is under way.
+    const when = () => roundPart(panel, 2).querySelector('.cw-fold-note')?.textContent ?? '';
+    expect(when()).toContain('under way');
+    const ended: WorkPage = structuredClone(page);
+    const again = ended.steps[2];
+    if (again.kind !== 'run') throw new Error('step 2 is no run');
+    again.rounds[1].ended = again.rounds[1].began + 60_000;
+    draw(ended);
+    await settle();
+    expect(reads.filter((r) => r === run.run)).toHaveLength(2);
+    expect(when()).not.toContain('under way');
+    // Settled now, it is read no more as the work is read again.
+    draw(structuredClone(ended));
+    await settle();
+    expect(reads.filter((r) => r === run.run)).toHaveLength(2);
+  });
+
+  // A run that ended, every round and call of it ended, is read once, and not again as the work is read again. Fails
+  // where the Step reads a run that cannot change at every change of the work.
+  it('reads a run that can change no more once', async () => {
+    const page = fixtureWork(41);
+    const { draw, reads } = await stepOf(page, 0);
+    const shown = page.steps.find((s) => s.kind === 'run' && s.run === reads.at(-1));
+    if (shown?.kind !== 'run' || !settled(shown)) throw new Error('the first row is no run that ended');
+    const before = reads.length;
+    draw(structuredClone(page));
+    await settle();
+    expect(reads).toHaveLength(before);
+  });
+
+  // The Step reads the run only while it is shown: none while it is folded, one as it is shown, and one more as it is
+  // shown again after the work was read meanwhile, for a run that may still change. Fails where a window folded or not
+  // in front reads the run at every change of the work.
+  it('reads the run only while the Step is shown', async () => {
+    const page = fixtureWork(42);
+    const row = placeSteps(page).find((r) => r.step.kind === 'run' && r.step.run === (page.steps[2] as Run).run);
+    if (row === undefined) throw new Error('step 2 has no row');
+    const reads: number[] = [];
+    const reader = {
+      ...readerOf(sourceOf(), 42),
+      run: async (run: number) => {
+        reads.push(run);
+        return runPageOf(page, run);
+      },
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    unmounts.push(() => act(() => root.unmount()));
+    const draw = (p: WorkPage, shown: boolean) =>
+      act(() => root.render(<StepTab page={p} row={row} reader={reader} shown={shown} />));
+    draw(page, false);
+    await settle();
+    expect(reads).toHaveLength(0);
+    draw(page, true);
+    await settle();
+    expect(reads).toHaveLength(1);
+    draw(page, false);
+    const later = structuredClone(page);
+    draw(later, false);
+    await settle();
+    expect(reads).toHaveLength(1);
+    draw(later, true);
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+
+  // A run asked for by its number, such as one the run guard abandoned, is read by that number and drawn though the
+  // part of the work's history read holds no row of it, and what it handed in says why the engine abandoned it. Fails
+  // where the Step shows a run only through a row, or leaves out why the run was abandoned.
+  it('draws a run asked for by its number with no row of it read, and says why it was abandoned', async () => {
+    const whole: WorkPage = structuredClone(fixtureWork(42));
+    const asked = whole.steps[2];
+    if (asked.kind !== 'run') throw new Error('step 2 is no run');
+    const why = 'The run guard stopped the run\'s round twice.';
+    asked.end = { kind: 'abandoned', at: 99, time: asked.rounds[0].began + 30_000, why };
+    const page: WorkPage = { ...structuredClone(whole), steps: whole.steps.filter((s) => s !== asked) };
+    const reads: number[] = [];
+    const reader = {
+      ...readerOf(sourceOf(), 42),
+      run: async (run: number) => {
+        reads.push(run);
+        return runPageOf(whole, run);
+      },
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    unmounts.push(() => act(() => root.unmount()));
+    act(() => root.render(<StepTab page={page} row={undefined} run={asked.run} reader={reader} shown />));
+    await settle();
+    expect(reads).toEqual([asked.run]);
+    expect(container.textContent).not.toContain('Nothing has run yet');
+    expect(roundPart(container, 1)).toBeDefined();
+    const handedIn = [...container.querySelectorAll('section.cw-fold')].find(
+      (p) => p.querySelector('.cw-fold-head')?.textContent?.startsWith('Handed in'),
+    );
+    expect(handedIn?.textContent).toContain(`it wrote nothing. ${why}`);
   });
 });

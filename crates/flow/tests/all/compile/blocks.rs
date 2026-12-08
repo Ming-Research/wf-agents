@@ -1,7 +1,7 @@
 //! The blocks: each is declared, each a cell reads has a writer, each a cell writes has a reader, and a choice has
 //! values.
 
-use flow::{FaultKind::*, Has};
+use flow::{BlockPage, FLOW_FILE, FaultKind::*, Has, Outline, PageWritten};
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unreadable, valid};
 
@@ -15,6 +15,153 @@ fn a_block_that_holds_test_results_is_compiled_so() {
     let compiled = compiled(&source);
     assert!(compiled.blocks[&"design".into()].holds_test_results);
     assert!(!compiled.blocks[&"plan".into()].holds_test_results);
+}
+
+// A text whose file says the most lines a version of it holds (`most_lines`) is compiled with it, and one that says
+// nothing holds any number; a choice is refused it, since only a text is counted in lines, and so is a block no agent's
+// cell writes, the owner's comments here, since only an agent's return is held to it; a bound of none cannot be read.
+// Fails where the bound is lost on the way to the engine, or a bound no return is held to compiles.
+#[test]
+fn a_text_says_the_most_lines_a_version_holds_and_a_choice_is_refused_it() {
+    let source = set(valid(), "blocks/design.toml", "most_lines = 20\n");
+    let compiled = compiled(&source);
+    let most = |block: &str| compiled.blocks[&block.into()].most_lines.map(|most| most.get());
+    assert_eq!(most("design"), Some(20));
+    assert_eq!(most("plan"), None);
+    let choice = edit(
+        valid(),
+        "blocks/judging/needs_design.toml",
+        "values = [\"yes\", \"no\"]",
+        "values = [\"yes\", \"no\"]\nmost_lines = 20",
+    );
+    let what = LinesNotChecked {
+        block: "needs_design".to_string(),
+    };
+    assert_eq!(
+        faults(&choice),
+        [at("blocks/judging/needs_design.toml", "most_lines", what)]
+    );
+    let owners = edit(
+        valid(),
+        "blocks/comments.toml",
+        "from = \"owner\"",
+        "from = \"owner\"\nmost_lines = 20",
+    );
+    let what = LinesNotChecked {
+        block: "comments".to_string(),
+    };
+    assert_eq!(faults(&owners), [at("blocks/comments.toml", "most_lines", what)]);
+    let none = set(valid(), "blocks/design.toml", "most_lines = 0\n");
+    let message = unreadable(&none, "blocks/design.toml");
+    assert!(message.contains("nonzero"), "{message}");
+}
+
+// A block's file may give the words the owner's page says a run's write of it in, and whether that write is big
+// (`[page.written]`), so that the page names no block: the block is compiled with them, and the outline of its version
+// keeps them, so that a work is drawn in the words of the version it is on. Empty words are refused, as the page would
+// say nothing; so are words of a block no cell writes, the owner's comments here, which no run's write would show; and
+// `big` with no words does not read. Fails where the words are lost on the way to the outline, or words the page cannot
+// show compile.
+#[test]
+fn a_block_gives_the_words_the_page_says_a_runs_write_of_it_in() {
+    let source = set(
+        valid(),
+        "blocks/design.toml",
+        "[page.written]\nwords = \"Designed it\"\nbig = true\n",
+    );
+    let compiled = compiled(&source);
+    let written = PageWritten {
+        words: "Designed it".to_string(),
+        big: true,
+    };
+    assert_eq!(compiled.blocks[&"design".into()].page.written, Some(written.clone()));
+    assert_eq!(compiled.blocks[&"plan".into()].page, BlockPage::default());
+    let outline = Outline::of(&compiled);
+    assert_eq!(outline.page[&"design".into()].written, Some(written));
+    assert!(
+        !outline.page.contains_key(&"plan".into()),
+        "a block that says nothing is kept"
+    );
+    assert_eq!(
+        Outline::from_json(&outline.to_json()).as_ref(),
+        Ok(&outline),
+        "the words are not kept as written"
+    );
+    let empty = set(valid(), "blocks/design.toml", "[page.written]\nwords = \" \"\n");
+    let what = PageWordsEmpty {
+        block: "design".to_string(),
+    };
+    assert_eq!(faults(&empty), [at("blocks/design.toml", "page.written.words", what)]);
+    let owners = set(
+        valid(),
+        "blocks/comments.toml",
+        "from = \"owner\"\n\n[page.written]\nwords = \"Commented\"\n",
+    );
+    let what = WrittenByNoCell {
+        block: "comments".to_string(),
+    };
+    assert_eq!(faults(&owners), [at("blocks/comments.toml", "page.written", what)]);
+    let bare = set(valid(), "blocks/design.toml", "[page.written]\nbig = true\n");
+    let message = unreadable(&bare, "blocks/design.toml");
+    assert!(message.contains("words"), "{message}");
+}
+
+// A block's file may give the words the owner's page draws of it in a section of the card, in place of the words it
+// draws of every block: the line of its version, `{age}` how long ago it was written; the button of its earlier
+// versions, `{n}` how many; and the title of the box in which the owner writes to its cell. The block is compiled with
+// them and the outline keeps them. Empty words are refused, and so is a place the key does not fill, which the page
+// would show as written. Fails where the words are lost on the way to the outline, or words the page cannot fill
+// compile.
+#[test]
+fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
+    // The card draws the design in a section, where its words for a section are shown.
+    let drawn = || {
+        let card = "data = [\"request\", \"main\"]\ncard = [{ title = \"Design\", data = [\"design\"] }]";
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", card)
+    };
+    let words =
+        "[page]\nversion = \"In force since {age}\"\nearlier = \"Earlier ones ({n})\"\nbox = \"What to change\"\n";
+    let compiled = compiled(&set(drawn(), "blocks/design.toml", words));
+    let page = BlockPage {
+        version: Some("In force since {age}".to_string()),
+        earlier: Some("Earlier ones ({n})".to_string()),
+        r#box: Some("What to change".to_string()),
+        ..BlockPage::default()
+    };
+    assert_eq!(compiled.blocks[&"design".into()].page, page);
+    let outline = Outline::of(&compiled);
+    assert_eq!(outline.page[&"design".into()], page);
+    assert_eq!(
+        Outline::from_json(&outline.to_json()).as_ref(),
+        Ok(&outline),
+        "the words are not kept as written"
+    );
+    let wrong = set(
+        drawn(),
+        "blocks/design.toml",
+        "[page]\nversion = \"{n} ago\"\nearlier = \"{age}\"\nbox = \" \"\n",
+    );
+    let place = |place: &str| PageWordsPlace {
+        block: "design".to_string(),
+        place: place.to_string(),
+    };
+    let empty = PageWordsEmpty {
+        block: "design".to_string(),
+    };
+    assert_eq!(
+        faults(&wrong),
+        [
+            at("blocks/design.toml", "page.version", place("n")),
+            at("blocks/design.toml", "page.earlier", place("age")),
+            at("blocks/design.toml", "page.box", empty),
+        ]
+    );
+    // Drawn in no section, the words would be shown nowhere, and are refused.
+    let unshown = set(valid(), "blocks/design.toml", words);
+    let what = PageWordsUnshown {
+        block: "design".to_string(),
+    };
+    assert_eq!(faults(&unshown), [at("blocks/design.toml", "page", what)]);
 }
 
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.
@@ -337,7 +484,8 @@ fn a_choice_has_values_each_given_once() {
 
 #[test]
 fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
-    let source = set(valid(), "blocks/asks.toml", "from = \"answer\"\nshown = true\n");
+    let asks = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n";
+    let source = set(valid(), "blocks/asks.toml", asks);
     let outputs = r#"outputs = ["plan", "asks"]"#;
     let source = edit(source, "cells/plan.toml", r#"outputs = ["plan"]"#, outputs);
     let mut has = has();
@@ -366,7 +514,11 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
         [at("cells/plan.toml", "outputs[1]", not_spoken_to)]
     );
 
-    let source = set(source, "blocks/words.toml", "from = \"words\"\n");
+    let source = set(
+        source,
+        "blocks/words.toml",
+        "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+    );
     let source = edit(
         source,
         "cells/plan.toml",
@@ -380,10 +532,11 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
     assert!(compiled.is_ok(), "{:?}", compiled.err());
 }
 
-// The blocks each version of which is an entry beside those before it are those of the sources of the owner's words and
-// of the answers: each cell's own words and questions, and no other.
+// The blocks of the engineer's flow each version of which is an entry beside those before it, and those a new version
+// of which is the owner turning to the cells they run, are each cell's own words and questions and no other, as the
+// files beside the flows that make them say (`records_entries`, `interrupts`).
 #[test]
-fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
+fn the_blocks_entries_are_added_to_and_that_turn_to_the_cells_are_each_cell_s_own_questions_and_words() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
     let source = flow::read(&dir).expect("the engineer's flow is read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
@@ -412,21 +565,24 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
         .filter(|b| compiled.flow.adds_entries(b))
         .map(|b| b.as_str())
         .collect();
-    assert_eq!(
-        records,
-        [
-            "d1_questions",
-            "d1_words",
-            "i1_questions",
-            "i1_words",
-            "q1_questions",
-            "q1_words",
-            "q2_questions",
-            "q2_words",
-            "r1_questions",
-            "r1_words",
-        ]
-    );
+    let own = [
+        "d1_questions",
+        "d1_words",
+        "i1_questions",
+        "i1_words",
+        "q1_questions",
+        "q1_words",
+        "q2_questions",
+        "q2_words",
+        "r1_questions",
+        "r1_words",
+    ];
+    assert_eq!(records, own);
+    let turning: Vec<&str> = (compiled.blocks.keys())
+        .filter(|b| compiled.flow.interrupts(b))
+        .map(|b| b.as_str())
+        .collect();
+    assert_eq!(turning, own);
 }
 
 // A datum of a cell's own that a cell names only in its condition is made for that cell: the better-way cells'
@@ -517,4 +673,61 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
         "{refused:?}"
     );
     assert_eq!(refused.len(), 1, "{refused:?}");
+}
+
+/// Every block file of the repository's flows and of the data beside them, by its path, as the TOML reader alone reads
+/// it.
+fn repository_blocks() -> Vec<(std::path::PathBuf, toml::Table)> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "toml") {
+                found.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let dir = entry.unwrap().path();
+        // The data beside the flows are blocks each, and a flow's own blocks are in its `blocks/`.
+        let blocks = match dir.ends_with("data") {
+            true => dir,
+            false => dir.join("blocks"),
+        };
+        if blocks.is_dir() {
+            walk(&blocks, &mut files);
+        }
+    }
+    files.sort();
+    (files.into_iter())
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            (path, table)
+        })
+        .collect()
+}
+
+// What a block of the repository says it is, `what`, names the most lines its file lets a version hold, where it says
+// one (`most_lines`), in the same number, so that the words an agent reads and the bound the engine holds it to cannot
+// drift apart. Fails where a block's `what` names no bound or another, or where no block of the repository has one.
+#[test]
+fn a_block_that_bounds_its_lines_names_the_same_bound_in_what_it_is() {
+    let mut bounded = 0;
+    for (path, block) in repository_blocks() {
+        let Some(most) = block.get("most_lines").and_then(toml::Value::as_integer) else {
+            continue;
+        };
+        bounded += 1;
+        let what = block.get("what").and_then(toml::Value::as_str).unwrap_or_default();
+        assert!(
+            what.contains(&format!("at most {most} lines")),
+            "{}: {what}",
+            path.display()
+        );
+    }
+    assert!(bounded > 0, "no block of the repository bounds its lines");
 }

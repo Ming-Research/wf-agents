@@ -1,0 +1,3 @@
+# The design tree as the work's directory holds it, which the owner reads.
+from = "tree"
+shown = true

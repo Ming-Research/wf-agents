@@ -1,6 +1,7 @@
 //! What the engine reads of a work's branch as data of the work, in one step for each: the design tree (`crate::tree`)
 //! and the work's head (`crate::head`), each the block of its source, read at the work's branch and not at what its
-//! worktree has checked out. A version is written only where what is read differs from the latest. The step is taken
+//! worktree has checked out; of a work that follows main, which has no branch, at the commit its directory holds
+//! ([`read_at`]). A version is written only where what is read differs from the latest. The step is taken
 //! as the branch takes main in for a run, at the end of each round of the work, by the check before it judges and by
 //! the merge before it merges (decision a-version-read-at-a-rounds-end-is-that-rounds): read at the end of an agent's
 //! round on a line that may change the work, a version is what the round committed, which its run hands in; read
@@ -15,7 +16,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use decide::{BlockId, Cause, RunId};
+use decide::{BlockId, Cause, RunId, Seq};
 use flow::Compiled;
 use service::Teller;
 use work::{Handed, Work};
@@ -82,15 +83,17 @@ struct At {
 }
 
 impl At {
-    /// The branch as it stands, asked of git once for every datum `kept` reads.
-    async fn read(place: &Place, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
-        let mut names = vec![format!("{}^{{commit}}", place.reference())];
+    /// The branch as it stands, or the work's directory where `at` names the commit it holds ([`read_at`]), asked of
+    /// git once for every datum `kept` reads.
+    async fn read(place: &Place, at: &str, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
+        let mut names = vec![format!("{at}^{{commit}}")];
         let of_tree = kept.iter().any(|k| k.datum == Datum::Tree);
         if of_tree {
-            names.push(tree::at_head(place, &reading.tree));
+            names.push(tree::at_head(at, &reading.tree));
         }
         let mut found = git::objects(&place.dir, &names).await?.into_iter();
-        let head = (found.next().flatten()).ok_or_else(|| format!("{} names no commit", place.reference()))?;
+        let head =
+            (found.next().flatten()).ok_or_else(|| format!("{at} in {} names no commit", place.dir.display()))?;
         Ok(At {
             head,
             tree: found.next().flatten(),
@@ -117,6 +120,9 @@ pub(crate) struct Looking {
     /// them included: a read that writes from outside takes none of the branch's data then, since what it holds beyond
     /// the records is that cell's, which the run entered for the results hands in as it ends.
     held: bool,
+    /// Whether the work follows main and has no branch ([`follows_main`]): its data are read at the commit its
+    /// directory holds.
+    follows: bool,
 }
 
 impl Looking {
@@ -126,12 +132,13 @@ impl Looking {
     /// holds until the round ends: a work has one round under way at a time (`decide::decide_in`), so no cell comes to
     /// wait for results, or stops waiting, while another's round runs.
     pub(crate) fn of(flow: &Compiled, work: &Work, reading: Reading, run: Option<RunId>) -> Looking {
-        let versions = decide::versions(&work.records);
         let kept = (flow.blocks.iter())
             .filter_map(|(block, declared)| {
                 let datum = Datum::of(declared.writers.outside.as_deref()?)?;
-                let latest = versions.get(block).and_then(|versions| versions.last());
-                let last = latest.and_then(|v| work.contents.get(&(block.clone(), v.at))).cloned();
+                let latest = decide::latest_version(&work.records, block, None);
+                let last = latest
+                    .and_then(|at| work.contents.get(&(block.clone(), at)))
+                    .map(|c| c.to_string());
                 Some(Kept {
                     block: block.clone(),
                     datum,
@@ -142,7 +149,7 @@ impl Looking {
         // The cell the run was entered to get the results of its calls for: the results are back, and the run hands in
         // what its cell committed as it ends.
         let entered_for_results = run
-            .and_then(|run| work.records.started.iter().find(|s| s.run == run))
+            .and_then(|run| work.records.started_of(run))
             .filter(|s| s.because.iter().any(|c| matches!(c, Cause::Results { .. })))
             .map(|s| &s.cell);
         let waiting: Vec<_> = (decide::owed(&flow.flow, &work.records).into_keys())
@@ -154,6 +161,7 @@ impl Looking {
             kept,
             awaiting,
             held: !waiting.is_empty(),
+            follows: follows_main(flow),
         }
     }
 
@@ -199,7 +207,7 @@ impl Looking {
         if kept.is_empty() {
             return Ok(Vec::new());
         }
-        let at = At::read(place, &self.reading, kept).await?;
+        let at = At::read(place, &read_at(place, self.follows), &self.reading, kept).await?;
         let mut new = Vec::new();
         for kept in kept {
             if let Some(content) = kept.datum.read(place, &at, &self.reading, kept.last.as_deref()).await? {
@@ -294,6 +302,7 @@ impl Looking {
             kept: Vec::new(),
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -311,6 +320,7 @@ impl Looking {
             kept,
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -342,6 +352,7 @@ impl Looking {
             kept,
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -355,6 +366,21 @@ impl Looking {
     }
 }
 
+/// Whether the work of the flow follows main and has no branch of its own: a line of it follows main, which the check
+/// of a flow for the acts holds every agent line of it to ([`crate::follows::faults`]).
+pub(crate) fn follows_main(flow: &Compiled) -> bool {
+    flow.cells.iter().any(|cell| cell.follows_main)
+}
+
+/// The name git reads the work's data at, in the work's directory: the head of its branch, or, of a work that follows
+/// main (`follows`), the commit its directory holds, on no branch.
+pub(crate) fn read_at(place: &Place, follows: bool) -> String {
+    match follows {
+        true => "HEAD".to_string(),
+        false => place.reference(),
+    }
+}
+
 /// The blocks of the flow whose versions the engine compares itself, as git compares them: each a source of the work's
 /// branch writes (`context::Carried::compared`).
 pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
@@ -365,14 +391,17 @@ pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
 }
 
 /// What changed in the branch's data as the round of this number of the run began, as the context manager is given it
-/// (`context::Changes`): of each block of them, from each earlier version to the latest, what its datum says changed.
-/// What the work's head changed is worked out through the merges on the branch, which runs the merge drivers the
-/// repository's configuration names: the configuration of `project` is refused before the first such look, and once.
+/// (`context::Changes`): of each block of them and version named in `since`, from that version to the latest, what its
+/// datum says changed. The versions named are those the round may be told what changed since (`context::needs`), so
+/// that git is asked of no other. What the work's head changed is worked out through the merges on the branch, which
+/// runs the merge drivers the repository's configuration names: the configuration of `project` is refused before the
+/// first such look, and once.
 pub(crate) async fn changes(
     (flow, work): (&Compiled, &Work),
     (run, number): (RunId, usize),
     (project, place): (&Project, &Place),
     reading: &Reading,
+    since: &BTreeSet<(BlockId, Seq)>,
 ) -> Result<context::Changes, String> {
     let dir = &place.dir;
     let mut refused = false;
@@ -381,29 +410,28 @@ pub(crate) async fn changes(
     // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
     // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let versions = decide::versions(&work.records.before(began));
-    for (block, declared) in &flow.blocks {
-        let Some(datum) = declared.writers.outside.as_deref().and_then(Datum::of) else {
+    for (block, version) in since {
+        let declared = flow.blocks.get(block);
+        let Some(datum) = declared.and_then(|declared| declared.writers.outside.as_deref().and_then(Datum::of)) else {
             continue;
         };
-        let Some((latest, earlier)) = versions.get(block).and_then(|all| all.split_last()) else {
+        // The latest version written before the round began, read through the index kept of the records.
+        let Some(latest) = decide::latest_version(&work.records, block, Some(began)) else {
             continue;
         };
         let content = |at| work.contents.get(&(block.clone(), at));
-        let Some(now) = content(latest.at) else {
+        let (Some(now), Some(was)) = (content(latest), content(*version)) else {
             continue;
         };
-        for version in earlier {
-            let Some(was) = content(version.at) else {
-                continue;
-            };
-            if datum == Datum::Head && !refused {
-                git::configuration(project, place).await?;
-                refused = true;
-            }
-            let changed = datum.changed(dir, reading, was, now).await?;
-            changes.insert((block.clone(), version.at), changed);
+        if *version >= latest {
+            continue;
         }
+        if datum == Datum::Head && !refused {
+            git::configuration(project, place).await?;
+            refused = true;
+        }
+        let changed = datum.changed(dir, reading, was, now).await?;
+        changes.insert((block.clone(), *version), changed);
     }
     Ok(changes)
 }
@@ -414,7 +442,7 @@ pub(crate) async fn changes(
 pub(crate) fn reviewed(flow: &Compiled, work: &Work, check: &decide::CellId) -> Option<Vec<Option<String>>> {
     let (block, _) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(head::HEAD))?;
     let judges = decide::judges(&flow.flow, &work.records, check, block);
-    let said = |at| work.contents.get(&(block.clone(), at)).cloned();
+    let said = |at| work.contents.get(&(block.clone(), at)).map(|c| c.to_string());
     Some(judges.into_iter().map(|judge| judge.consumed.and_then(said)).collect())
 }
 

@@ -292,7 +292,8 @@ pub struct Told {
     /// own, after it began: it may hand in none of what its cell must write, and nothing as dealt with (design document
     /// `data-and-context`, 35). Whatever it does hand in is judged as any return is.
     pub hurried: bool,
-    /// Each question of the work, by its name, as the round's cell stands to it.
+    /// Each question of the work that stands with no answer to its latest version, by its name, as the round's cell
+    /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
 }
 
@@ -375,6 +376,23 @@ pub struct Requires<'a> {
     /// could not go on with the return taken ([`crate::walk::stuck_blocks`]); none where the cell is not an agent's. It
     /// is given the blocks the run would finish having dealt with and the blocks it would write.
     pub stuck: Option<Stuck<'a>>,
+    /// Of a question a return writes, by its name, how the round's cell stands to it, where the round was not told of
+    /// it as one that stands unanswered ([`Told::questions`]): read through the index kept of the records, one question
+    /// at a time. None where no question is to be looked up, as where every question the return may name is told.
+    pub asked: Option<AskedOf<'a>>,
+}
+
+/// How the round's cell stands to the question of a name ([`Asked`]): none where no question has the name.
+#[derive(Clone, Copy)]
+pub struct AskedOf<'a>(pub &'a AskedBy<'a>);
+
+/// The function an [`AskedOf`] holds.
+pub type AskedBy<'a> = dyn Fn(&str) -> Option<Asked> + 'a;
+
+impl std::fmt::Debug for AskedOf<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AskedOf")
+    }
 }
 
 /// What a return that would otherwise be taken leaves the work unable to do: the blocks of its cell that would let the
@@ -514,10 +532,17 @@ pub enum Unmet {
     NotWatched { name: String },
     /// The return asks for a tool its cell may not ask for, as it wrote it.
     NotATool { name: String },
+    /// The return asks the tool of this name `count` times, more than the `most` its file lets one return ask it
+    /// (`requests`), so that what a round is given of the results of one return stays bounded.
+    TooManyRequests { name: String, count: usize, most: usize },
+    /// The return writes the block in `lines` lines, more than the `most` its file lets a version hold (`most_lines`):
+    /// what is read again and again does not grow with the work.
+    TooManyLines { block: BlockId, lines: usize, most: usize },
     /// The return names a block as written with its meaning unchanged, and that is none of the blocks its cell writes.
     /// (Named, and a block of the cell's, it changes nothing when it is not written: no return is sent back for it.)
     UnchangedNotWritten { block: BlockId },
-    /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asked.
+    /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asks,
+    /// whether or not it has asked it yet.
     QuestionTaken { name: String },
     /// The return withdraws a question of this name that is none of its cell's that stands.
     NoSuchQuestion { name: String },
@@ -645,6 +670,8 @@ impl Unmet {
             Unmet::NoPoint { .. } => "no_point",
             Unmet::NotWatched { .. } => "not_watched",
             Unmet::NotATool { .. } => "not_a_tool",
+            Unmet::TooManyRequests { .. } => "too_many_requests",
+            Unmet::TooManyLines { .. } => "too_many_lines",
             Unmet::UnchangedNotWritten { .. } => "unchanged_not_written",
             Unmet::QuestionTaken { .. } => "question_taken",
             Unmet::NoSuchQuestion { .. } => "no_such_question",
@@ -753,6 +780,16 @@ impl Unmet {
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
             Unmet::WouldStall { blocks } => blocks.iter().map(|b| text("blocks", b.as_str())).collect(),
+            Unmet::TooManyRequests { name, count, most } => vec![
+                text("name", name),
+                text("count", &count.to_string()),
+                text("most", &most.to_string()),
+            ],
+            Unmet::TooManyLines { block: b, lines, most } => vec![
+                block(b),
+                text("lines", &lines.to_string()),
+                text("most", &most.to_string()),
+            ],
         }
     }
 }
@@ -830,7 +867,8 @@ impl Unmet {
             | Unmet::ChoiceChanged { block }
             | Unmet::UnchangedDialogue { block }
             | Unmet::UnchangedFirst { block }
-            | Unmet::NotAnEntry { block: Some(block), .. } => (vec![block], Vec::new()),
+            | Unmet::NotAnEntry { block: Some(block), .. }
+            | Unmet::TooManyLines { block, .. } => (vec![block], Vec::new()),
             Unmet::NothingBut { block, besides, .. } => (std::iter::once(block).chain(besides).collect(), Vec::new()),
             Unmet::NoPoint { block, .. } => (Vec::new(), vec![block]),
             Unmet::TreeUnchanged { blocks, .. } => (Vec::new(), blocks.iter().collect()),
@@ -845,6 +883,7 @@ impl Unmet {
             | Unmet::WordOwedAlone { .. }
             | Unmet::NotWatched { .. }
             | Unmet::NotATool { .. }
+            | Unmet::TooManyRequests { .. }
             | Unmet::UnchangedNotWritten { .. }
             | Unmet::QuestionTaken { .. }
             | Unmet::NoSuchQuestion { .. }
@@ -1498,7 +1537,8 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         if found.contains(&taken) {
             continue;
         }
-        let asked = told.questions.get(&q.name);
+        // A question the round was not told of as unanswered is looked up by its name, where a lookup is given.
+        let asked = (told.questions.get(&q.name).copied()).or_else(|| requires.asked.and_then(|of| (of.0)(&q.name)));
         if questions[..i].iter().any(|before| before.name == q.name) {
             unmet.push(Unmet::QuestionTwice { name: name() });
         } else if asked.is_some_and(|a| !a.own) {

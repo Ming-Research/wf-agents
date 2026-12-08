@@ -24,6 +24,7 @@ import type {
   System,
   Week,
 } from './api';
+import { wholeOf } from './standing';
 import { writtenValue } from './written';
 
 const nothing = (): Spent => ({
@@ -95,6 +96,12 @@ function byProject(spent: Spent, projects: number | null): System['byProject'] {
     .sort((a, b) => b.spent.usdMicros - a.spent.usdMicros);
 }
 
+/// The span with what the engine works out of its long lists as wholes ([`wholeOf`]), as a test that changes a list of
+/// a made-up span gives it.
+export function withWhole(span: Omit<System, 'whole'>): System {
+  return { ...span, whole: wholeOf(span) };
+}
+
 /// How the system went over these weeks, worked out from the works' fixtures, its spending split between as many
 /// projects as `projects` asks for.
 export function fixtureSystem(starts: number[], projects: number | null = null): System {
@@ -153,7 +160,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       occupancy: n === weeks - 1 ? occupancy(2400, 2900) : occupancy(0, 0),
     },
   });
-  return {
+  return withWhole({
     now,
     from,
     spent,
@@ -203,6 +210,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
           },
         ]
       : [],
+    leftBehind: [],
     past: [],
     underWay: [],
     waited: {
@@ -227,7 +235,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       uncounted: 1,
     },
     load: fixtureLoad(now, occupancy),
-  };
+  });
 }
 
 /// The engine's load over three days ending now: the latest two sampled, the one before it not, as a day before the
@@ -302,7 +310,6 @@ export function fixtureSettings(): SettingsPage {
         leftOut: false,
         keys: [
           key('program', '"claude"', null, { kind: 'program' }),
-          key('slots', '3', '2', { kind: 'count' }),
           { key: 'highest_level', written: null, running: null, change: { kind: 'level' } },
           key('env', '["HTTPS_PROXY"]'),
           key('work_budget_usd', '5.0'),
@@ -361,7 +368,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.wf-agents',
           leftOut: false,
-          keys: [key('repo', '"/path/to/wf-agents"'), key('main', '"main"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/wf-agents"'),
+            key('main', '"main"'),
+            key('slots', '3', '2', { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
         {
           name: 'projects.wf-agents.github',
@@ -409,7 +421,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.site',
           leftOut: false,
-          keys: [key('repo', '"/path/to/site"'), key('main', '"trunk"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/site"'),
+            key('main', '"trunk"'),
+            key('slots', '1', null, { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
       ],
       declaration: {
@@ -431,7 +448,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.notes',
           leftOut: false,
-          keys: [key('repo', '"/path/to/notes"'), key('main', '"main"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/notes"'),
+            key('main', '"main"'),
+            key('slots', '1', null, { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
       ],
       declaration: {
@@ -447,7 +469,11 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.drafts',
           leftOut: false,
-          keys: [key('repo', '"/path/to/drafts"', 'none'), key('main', '"main"', 'none')],
+          keys: [
+            key('repo', '"/path/to/drafts"', 'none'),
+            key('main', '"main"', 'none'),
+            key('slots', '1', 'none', { kind: 'count' }),
+          ],
         },
       ],
       declaration: { kind: 'notRead' },

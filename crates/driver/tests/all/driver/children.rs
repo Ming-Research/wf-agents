@@ -28,7 +28,7 @@ fn free(h: &mut H, titles: &[&str]) -> Vec<ItemNumber> {
         .map(|title| {
             let root = NewItem {
                 root: true,
-                ..new_item(title, &[], "deliver")
+                ..new_item(title, &[], support::HOME)
             };
             h.add(root).0
         })

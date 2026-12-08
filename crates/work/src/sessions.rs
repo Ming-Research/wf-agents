@@ -110,10 +110,12 @@ pub struct RanOn {
 /// Why a line's session was reopened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
-    /// The context of the line's session, as its last round ended, was past the limit the engine held it to, in
-    /// tokens. No session is begun for its size any longer (decision
-    /// `a-session-is-compacted-at-the-installations-number`): the records kept before hold sessions begun for it,
-    /// which are read and shown as they were.
+    /// The context of the line's session, as its latest round or keep-warm ping that told one ended, reached the
+    /// installation's number for the level its rounds run at, in tokens, and the line's file says that its session is
+    /// not compacted but begun anew there (`anew_at_limit`). The session of any other line is compacted by the agents'
+    /// program at that number (decision `a-session-is-compacted-at-the-installations-number`); the records kept before
+    /// hold sessions begun for a size past a limit the engine held every line to, which are read and shown as they
+    /// were.
     Limit { context: u64, limit: u64 },
     /// The line's rounds run with another agents' program than the one its session was begun with, which keeps
     /// nothing of it: the program it was begun with, by its name.
@@ -157,10 +159,10 @@ impl Why {
     }
 }
 
-/// Where the round of this number of the run began; none where the records hold no such round.
+/// Where the round of this number of the run began; none where the records hold no such round. Read through the index
+/// kept of the records, which keeps the places each run's rounds began at.
 pub fn began_at(work: &Work, run: RunId, number: usize) -> Option<Seq> {
-    let mut rounds = work.records.rounds.iter().filter(|r| r.run == run);
-    rounds.nth(number.checked_sub(1)?).map(|r| r.at)
+    work.records.round_place(run, number)
 }
 
 /// Where the round of this number of the run takes its session from: the line's sessions recorded before this place
@@ -271,13 +273,14 @@ mod tests {
     fn work(rounds: &[(u64, u64)], sessions: &[(u64, Why)]) -> Work {
         let mut work = Work::default();
         for (n, (at, tokens)) in (1..).zip(rounds) {
-            work.records.rounds.push(Round {
+            work.records.push_rounds(Round {
                 at: Seq(*at),
                 run: RunId(1),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 at: Seq(at + 1),
                 run: RunId(1),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             let spent = Spent {
@@ -343,7 +346,7 @@ mod tests {
         // Round 2 begins at 3 in session 0, as its carrier decides it from the work as it was kept then; a new session
         // is recorded at 5, as the carrier takes main in, and the round's first try is recorded at 6, after it.
         let mut w = work(&[(1, 10), (3, 10), (8, 10)], &[(5, Why::Changed { context: Some(7) })]);
-        w.records.returned[1].at = Seq(7);
+        w.records.change_in_place(|r| r.returned[1].at = Seq(7));
         w.ran.push(ran(6, RunId(1), 2));
         assert_eq!(of(&w, 2), (0, false), "the round goes on in the session it began in");
         assert_eq!(
@@ -352,7 +355,7 @@ mod tests {
             "the round that begins after the new session begins it"
         );
         let mut kept = work(&[(1, 10), (3, 10)], &[]);
-        kept.records.returned.truncate(1);
+        kept.records.change_in_place(|r| r.returned.truncate(1));
         assert_eq!(
             of(&kept, 2),
             of(&w, 2),
@@ -382,12 +385,13 @@ mod tests {
         let (one, two) = (RunId(1), RunId(2));
         let mut w = Work::default();
         for (at, run) in [(1, one), (5, one), (9, two), (15, one)] {
-            w.records.rounds.push(Round { at: Seq(at), run });
+            w.records.push_rounds(Round { at: Seq(at), run });
         }
         for (at, run) in [(3, one), (7, one), (13, two)] {
-            w.records.returned.push(Returned {
+            w.records.push_returned(Returned {
                 at: Seq(at),
                 run,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }

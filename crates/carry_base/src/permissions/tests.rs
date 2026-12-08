@@ -94,17 +94,45 @@ fn protecting(paths: &[&str]) -> Protected {
     }
 }
 
+/// What a line whose work has a branch of its own is told first, of the current directory.
+const BRANCH: &str = "It is the worktree of the work's own branch: never switch to another branch.";
+
 // An agent is told what its line may do in the worktree that no rule says by itself: that it changes no file, or that
 // it commits there.
 #[test]
 fn an_agent_is_told_what_its_line_may_do() {
     assert_eq!(
-        of(true).told(&words(), &protecting(&[]), None, &[]),
-        "You only read it, and change no file."
+        of(true).told(&words(), false, &protecting(&[]), None, &[]),
+        format!("{BRANCH} You only read it, and change no file.")
     );
     assert_eq!(
-        of(false).told(&words(), &protecting(&[]), None, &[]),
-        "Make your changes there and commit them there."
+        of(false).told(&words(), false, &protecting(&[]), None, &[]),
+        format!("{BRANCH} Make your changes there and commit them there.")
+    );
+}
+
+// An agent is told first what the current directory is, as its line says: to a line whose work has a branch of its
+// own, that it is the worktree of that branch, before what the line may do there, whether it writes or only reads; and
+// to a line that follows main, that it holds main's head on no branch. A line that only reads is told the
+// paths the project protects after that it changes no file, as it judges a change of them; a line that follows main
+// reads main and judges no change, and is not told them. Each part reads as a sentence of its own.
+#[test]
+fn an_agent_is_told_first_what_the_current_directory_is() {
+    let protected = protecting(&["AGENTS.md"]);
+    assert_eq!(
+        of(false).told(&words(), false, &protected, None, &[]),
+        "It is the worktree of the work's own branch: never switch to another branch. Make your changes there and \
+         commit them there. The project protects `AGENTS.md`: change what is there only where the work needs it."
+    );
+    assert_eq!(
+        of(true).told(&words(), false, &protected, None, &[]),
+        "It is the worktree of the work's own branch: never switch to another branch. You only read it, and change no \
+         file. The project protects `AGENTS.md`: the work may change what is there only where it needs to."
+    );
+    assert_eq!(
+        of(true).told(&words(), true, &protected, None, &[]),
+        "It holds the head of main as the engine knew it when it sent the message that began what you are working on \
+         now, and is on no branch. You only read it, and change no file."
     );
 }
 
@@ -113,21 +141,25 @@ fn an_agent_is_told_what_its_line_may_do() {
 #[test]
 fn a_line_that_writes_is_told_the_paths_the_project_protects() {
     let protected = protecting(&["AGENTS.md", "flow/", ".github/workflows/"]);
-    let writes = of(false).told(&words(), &protected, None, &[]);
+    let writes = of(false).told(&words(), false, &protected, None, &[]);
     assert_eq!(
         writes,
-        "Make your changes there and commit them there. The project protects `AGENTS.md`, `flow/` and \
-         `.github/workflows/`: change what is there only where the work needs it."
+        format!(
+            "{BRANCH} Make your changes there and commit them there. The project protects `AGENTS.md`, `flow/` and \
+             `.github/workflows/`: change what is there only where the work needs it."
+        )
     );
-    let one = of(false).told(&words(), &protecting(&["AGENTS.md"]), None, &[]);
+    let one = of(false).told(&words(), false, &protecting(&["AGENTS.md"]), None, &[]);
     assert!(
         one.ends_with(" The project protects `AGENTS.md`: change what is there only where the work needs it."),
         "{one}"
     );
     assert_eq!(
-        of(true).told(&words(), &protected, None, &[]),
-        "You only read it, and change no file. The project protects `AGENTS.md`, `flow/` and `.github/workflows/`: the \
-         work may change what is there only where it needs to."
+        of(true).told(&words(), false, &protected, None, &[]),
+        format!(
+            "{BRANCH} You only read it, and change no file. The project protects `AGENTS.md`, `flow/` and \
+             `.github/workflows/`: the work may change what is there only where it needs to."
+        )
     );
 }
 
@@ -138,18 +170,20 @@ fn a_line_that_writes_is_told_where_the_expected_values_are_and_one_that_reads_i
     let expected = strings(&["crates/a/tests/data/", "fixtures/"]);
     let protected = protecting(&["AGENTS.md"]);
     assert_eq!(
-        of(false).told(&words(), &protected, None, &expected),
-        "Make your changes there and commit them there. The project's expected values are \
-         `crates/a/tests/data/` and `fixtures/`. The project protects `AGENTS.md`: change what is there only where \
-         the work needs it."
+        of(false).told(&words(), false, &protected, None, &expected),
+        format!(
+            "{BRANCH} Make your changes there and commit them there. The project's expected values are \
+             `crates/a/tests/data/` and `fixtures/`. The project protects `AGENTS.md`: change what is there only \
+             where the work needs it."
+        )
     );
     assert_eq!(
-        of(true).told(&words(), &protected, None, &expected),
-        of(true).told(&words(), &protected, None, &[])
+        of(true).told(&words(), false, &protected, None, &expected),
+        of(true).told(&words(), false, &protected, None, &[])
     );
     assert_eq!(
-        of(false).told(&words(), &protecting(&[]), None, &[]),
-        "Make your changes there and commit them there."
+        of(false).told(&words(), false, &protecting(&[]), None, &[]),
+        format!("{BRANCH} Make your changes there and commit them there.")
     );
 }
 
@@ -162,7 +196,7 @@ fn a_line_that_writes_is_told_what_to_say_of_a_change_under_each_path_that_asks_
     for (path, say) in [("AGENTS.md", "who reads {paths}"), ("flow/", "how it was tried")] {
         protected.say.insert(path.to_string(), say.to_string());
     }
-    let writes = of(false).told(&words(), &protected, None, &[]);
+    let writes = of(false).told(&words(), false, &protected, None, &[]);
     assert!(
         writes.ends_with(
             ": change what is there only where the work needs it. Of a change to `flow/`, say also how it was tried. \
@@ -170,7 +204,7 @@ fn a_line_that_writes_is_told_what_to_say_of_a_change_under_each_path_that_asks_
         ),
         "{writes}"
     );
-    let reads = of(true).told(&words(), &protected, None, &[]);
+    let reads = of(true).told(&words(), false, &protected, None, &[]);
     assert!(!reads.contains("say also"), "{reads}");
 }
 
@@ -181,16 +215,20 @@ fn a_line_that_changes_only_the_tests_is_told_their_paths() {
     let tests = strings(&[":(glob)crates/**/tests/**", ":(glob)client/**/*.test.ts"]);
     let protected = protecting(&["AGENTS.md"]);
     assert_eq!(
-        of(false).told(&words(), &protected, Some(&tests[..]), &[]),
-        "Make your changes there and commit them there. Change only the project's tests, the files that \
-         `:(glob)crates/**/tests/**` or `:(glob)client/**/*.test.ts` match. If a test must go into another file, say \
-         so in what you hand in. The project protects `AGENTS.md`: change \
-         what is there only where the work needs it."
+        of(false).told(&words(), false, &protected, Some(&tests[..]), &[]),
+        format!(
+            "{BRANCH} Make your changes there and commit them there. Change only the project's tests, the files that \
+             `:(glob)crates/**/tests/**` or `:(glob)client/**/*.test.ts` match. If a test must go into another file, \
+             say so in what you hand in. The project protects `AGENTS.md`: change what is there only where the work \
+             needs it."
+        )
     );
     assert_eq!(
-        of(true).told(&words(), &protected, Some(&tests[..]), &[]),
-        "You only read it, and change no file. The project protects `AGENTS.md`: the work may change what is there \
-         only where it needs to."
+        of(true).told(&words(), false, &protected, Some(&tests[..]), &[]),
+        format!(
+            "{BRANCH} You only read it, and change no file. The project protects `AGENTS.md`: the work may change what \
+             is there only where it needs to."
+        )
     );
 }
 

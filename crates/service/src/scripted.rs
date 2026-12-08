@@ -18,6 +18,7 @@ use decide::{HaltId, RunId};
 use driver::{Along, Found};
 use store::WorkNumber;
 
+use crate::Projects;
 use crate::carriers::{
     CallReply, Carriers, Heard, KeptTokens, Network, OpenPull, Outside, PullMerged, PullMergedSaid, Round, RoundReply,
     Rounds, Token, ToolCall, Tools,
@@ -56,14 +57,17 @@ impl Scripted {
     /// The project the engine's own observations are of, in the carriers of the tests.
     pub const ENGINE_PROJECT: &'static str = "engine";
 
-    /// The carriers of every kind, all following the script, with as many slots as it says.
-    pub fn carriers(&self) -> Carriers {
+    /// The carriers of every kind, all following the script, with as many slots for each of these projects as it says.
+    pub fn carriers(&self, projects: &Projects) -> Carriers {
+        // default: a script with no `slots` has the test carriers' default count, `SLOTS`, which its words say.
+        let slots = self.inner.script.slots.unwrap_or(crate::script::SLOTS);
         Carriers {
             agents: Arc::new(self.clone()),
             acts: Arc::new(self.clone()),
             tools: Arc::new(self.clone()),
-            // default: a script with no `slots` has the test carriers' default count, `SLOTS`.
-            slots: self.inner.script.slots.unwrap_or(crate::script::SLOTS),
+            slots: (projects.names().iter())
+                .map(|project| (project.clone(), slots))
+                .collect(),
             engine_project: Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(self.clone()),
@@ -72,6 +76,8 @@ impl Scripted {
             halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            views: None,
+            acting: None,
         }
     }
 
@@ -123,6 +129,7 @@ impl Rounds for Scripted {
                 number: pull.number,
                 title: pull.title.clone(),
                 url: format!("https://host.example/pull/{}", pull.number),
+                branch: pull.branch.clone(),
                 draft: pull.draft,
                 updated: pull.updated,
             })

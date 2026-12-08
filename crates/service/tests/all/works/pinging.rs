@@ -14,7 +14,7 @@ use crate::works::Trial;
 async fn a_work_cancelled_while_its_session_is_pinged_lets_go_of_what_it_holds_once_the_ping_has_ended() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     // The plan's run reaches its limit and calls the owner: the line's session waits, and is pinged before the cache
     // lets it go.
     trial.until_the_owners_call(work).await;
@@ -47,7 +47,7 @@ async fn a_work_cancelled_while_its_session_is_pinged_lets_go_of_what_it_holds_o
 async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     while trial.pinged().is_empty() {
         trial.step().await.expect("the ping is due within the hour");
@@ -93,7 +93,7 @@ async fn a_work_whose_item_is_pinned_is_handed_the_pinned_account_in_each_round_
     trial.account("pinned", store::AccountAct::Added);
     let (item, work) = trial.add("Greet the user", &[]);
     pin_to(&mut trial, item, "pinned");
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     let ran = trial.work(work).ran;
     assert!(!ran.is_empty(), "the work's rounds ran");
@@ -131,7 +131,7 @@ async fn a_work_whose_item_is_pinned_to_an_account_of_another_program_is_handed_
     );
     let (item, work) = trial.add("Greet the user", &[]);
     pin_to(&mut trial, item, "gpt");
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     let ran = trial.work(work).ran;
     assert!(!ran.is_empty(), "the work's rounds ran");
@@ -167,7 +167,7 @@ async fn an_account_added_for_another_program_is_run_under_by_no_round_and_no_pi
         "work was added for claude"
     );
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     let ran = trial.work(work).ran;
     assert!(!ran.is_empty(), "the work's rounds ran");

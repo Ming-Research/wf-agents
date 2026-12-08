@@ -1,0 +1,3 @@
+# The trial flow's merge, the engine's act `merge`, ends its work as its run finishes, as the act's own file beside the
+# repository's flows says (`flow/agents/acts/merge.toml`).
+ends_work = true

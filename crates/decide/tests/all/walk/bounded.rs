@@ -3,13 +3,14 @@
 
 use decide::{
     Finished, Held, Obstacle, Outsider, Returned, Room, Round, RunId, Started, Write, Written, decide_and_count,
+    told_and_count,
 };
 
 use super::*;
 
 /// The work the test lives through: a plan, a build and its review, with a limit of two sends back, a side cell that runs
 /// only while a person says so, and the merge.
-fn work() -> World {
+pub(super) fn work() -> World {
     World::with_gate(vec![
         cell("plan", &["request"], &["plan"]),
         with_limit(2, cell("build", &["plan", "opinions"], &["code"])),
@@ -23,7 +24,7 @@ fn work() -> World {
 /// and given; questions asked, answered and withdrawn; a version put in; a cell sent back to its limit and let go on;
 /// a version handed in as changing nothing; and a run abandoned when its cell stopped applying. Every cell that a block
 /// runs deals with it before the work rests again.
-fn time_round(w: &mut World) {
+pub(super) fn time_round(w: &mut World) {
     w.person_writes("request");
     w.start("plan");
     w.fails("plan", "the round failed");
@@ -33,14 +34,14 @@ fn time_round(w: &mut World) {
     let asker = w.records.halted.last().expect("the call was made").run;
     let wait = HaltId(w.id());
     let at = w.tick();
-    w.records.halted.push(decide::Halted {
+    w.records.push_halted(decide::Halted {
         halt: wait,
         run: asker,
         on: None,
         at,
     });
     let at = w.tick();
-    w.records.held.push(Held {
+    w.records.push_held(Held {
         halt: call,
         wait,
         at,
@@ -85,7 +86,8 @@ fn time_round(w: &mut World) {
 /// whole history so far, so building it takes time in the square of the times round (50 took about a second).
 const TIMES: usize = 8;
 
-/// What the work decides after these last steps, and how many entries the walk read to decide it.
+/// What the work decides after these last steps, and how many entries were read to decide it: those the index kept
+/// with the records was brought up by, and those the walk read through it.
 fn decided_after(w: &World, last: fn(&mut World)) -> (Decision, u64) {
     let mut w = w.clone();
     last(&mut w);
@@ -173,16 +175,179 @@ fn the_walk_reads_as_many_entries_of_a_long_history_as_of_a_short_one_that_ends_
     );
 }
 
+/// Whether the run that started last was told anything after these last steps, and how many entries were read to say
+/// what it was told: those the index kept with the records was brought up by, and those read through it, as the records
+/// stand and as they stood when the run began.
+fn told_after(w: &World, last: fn(&mut World)) -> (bool, u64) {
+    let mut w = w.clone();
+    last(&mut w);
+    let run = w.records.started.last().expect("a run started").run;
+    let (told, read) = told_and_count(&w.flow, &w.records, run, None);
+    (told.is_some(), read)
+}
+
+/// How many times round the long history of what a run was told goes, against two for the short: twice as many, so that
+/// a read of a whole list reads more after it than after the short one, as for [`TIMES`]. Each of the five cases of the
+/// test reads both histories, and building them takes time in the square of the times round, so this test goes round
+/// fewer times than [`TIMES`] says.
+const TOLD_TIMES: usize = 4;
+
+/// The same last steps after two times round and after [`TOLD_TIMES`]: what the run that started last was told is read
+/// of as many entries for both, with no copy of the records as they stood when it began, which would read every entry
+/// before it.
+fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
+    let (short, read_short) = told_after(short, last);
+    let (long, read_long) = told_after(long, last);
+    assert!(short && long, "the run was told something");
+    assert!(read_short > 0, "nothing was read");
+    assert_eq!(
+        read_long, read_short,
+        "entries read to say what the run was told after {TOLD_TIMES} times round and after two"
+    );
+}
+
+#[test]
+fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    // Two times round, so that the latest version of each block the run may write has one before it, as in the long
+    // history: after one, it is the block's first, and whether it gives the block a meaning is read with no version
+    // before it, one entry fewer.
+    let mut short = work();
+    time_round(&mut short);
+    time_round(&mut short);
+    let mut long = work();
+    for _ in 0..TOLD_TIMES {
+        time_round(&mut long);
+    }
+    let (short, long) = (&short, &long);
+    // A run at rest.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.returns("plan");
+    });
+    // A run that asked for a call, whose cell is owed its result.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.asks("plan", None);
+    });
+    // A run that asked a question its cell waits for, and the owner's answer.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        let asked = w.questions("plan", "scope", true);
+        w.answers("scope", asked, 1);
+    });
+    // A run of the second cell, after the first finished.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.run("plan", &[("plan", Matters)]);
+        w.start("build");
+    });
+    // A run open across a long stretch: rounds, questions asked, answered and withdrawn, and calls made and given, each
+    // read again as the run's start is read back to, which costs what happened since the run began and no more.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        for _ in 0..3 {
+            let asked = w.questions("plan", "scope", false);
+            w.answers("scope", asked, 1);
+            w.questions("plan", "aside", false);
+            w.withdraws("plan", "aside");
+            let call = w.calls("plan", None);
+            w.done(call);
+            w.go_on("plan");
+        }
+    });
+}
+
+/// A work of one cell, `plan`, run by the owner's `request`, whose runs have each asked a question of a name of its
+/// own, which the owner answered, as many times as given.
+fn asked_each_time(times: usize) -> World {
+    let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+    for n in 0..times {
+        w.person_writes("request");
+        w.start("plan");
+        let name = format!("question {n}");
+        let asked = w.questions("plan", &name, false);
+        w.answers(&name, asked, 1);
+        w.finish("plan", &[("plan", Matters)]);
+    }
+    w
+}
+
+/// How many entries reading the questions not answered, the question of a name, and those open or answered since the
+/// given place reads of the records, each read once before, so that what the index kept is brought up by is not
+/// counted.
+fn questions_read(w: &World, since: Seq) -> [u64; 3] {
+    let read = |reading: &dyn Fn()| {
+        reading();
+        let before = decide::entries_read();
+        reading();
+        decide::entries_read() - before
+    };
+    let next = w.records.next_place();
+    [
+        read(&|| {
+            decide::questions::unanswered(&w.records, None);
+        }),
+        read(&|| {
+            decide::questions::question(&w.records, "question 0", Some(next));
+        }),
+        read(&|| {
+            decide::questions::open_or_answered_since(&w.records, next, Some(since));
+        }),
+    ]
+}
+
+// What a run was told of the questions holds those that stand unanswered alone, so that it is read of as many entries
+// after eight runs that each asked a question of a name of its own, answered, as after two; and so are the questions
+// not answered, a question looked up by its name, and those open or answered since a place. Fails where every question
+// the work asked is read, as what a run was told of them was.
+#[test]
+fn the_questions_not_answered_are_read_of_as_many_entries_after_many_questions_answered_as_after_few() {
+    let (short, long) = (asked_each_time(2), asked_each_time(TIMES));
+    told_alike(&short, &long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.questions("plan", "open", true);
+    });
+    let asked = |w: &World| {
+        let mut w = w.clone();
+        w.person_writes("request");
+        w.start("plan");
+        let since = w.questions("plan", "open", true);
+        let unanswered = decide::questions::unanswered(&w.records, None);
+        assert_eq!(unanswered.keys().copied().collect::<Vec<_>>(), ["open"]);
+        let answered = decide::questions::question(&w.records, "question 0", None).expect("asked");
+        assert!(
+            answered.stands() && !answered.unanswered(),
+            "the first question is answered"
+        );
+        questions_read(&w, since)
+    };
+    assert_eq!(
+        asked(&long),
+        asked(&short),
+        "entries read after {TIMES} questions answered and after two"
+    );
+}
+
 /// How many writes the short and the long history of the next tests hold.
 const FEW: usize = 10;
 const MANY: usize = 1_000;
 
 /// What the walk reads to decide the work that `build` makes of this many writes: as many entries after [`MANY`] writes
-/// as after [`FEW`], and the same kind of decision. It gives the decision of the long work.
+/// as after [`FEW`], and the same kind of decision. It gives the decision of the long work. Each work is decided once
+/// before it is counted, so that the entries the index kept with the records is brought up by are not counted.
 fn reads_alike_after_writes(build: impl Fn(usize) -> World) -> Decision {
     let (few, many) = (build(FEW), build(MANY));
-    let (short, read_short) = decide_and_count(&few.flow, &few.records, Room::FREE);
-    let (long, read_long) = decide_and_count(&many.flow, &many.records, Room::FREE);
+    let counted = |w: &World| {
+        decide_and_count(&w.flow, &w.records, Room::FREE);
+        decide_and_count(&w.flow, &w.records, Room::FREE)
+    };
+    let (short, read_short) = counted(&few);
+    let (long, read_long) = counted(&many);
     assert_eq!(
         std::mem::discriminant(&short),
         std::mem::discriminant(&long),
@@ -256,7 +421,7 @@ fn an_empty_text_written_a_thousand_times_is_read_as_cheaply_as_ten() {
         w.person_writes("request");
         for _ in 0..writes {
             let at = w.tick();
-            w.records.written.push(Written {
+            w.records.push_written(Written {
                 block: "request".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -311,7 +476,7 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
     for _ in 0..times {
         let run = RunId(w.id());
         let at = w.tick();
-        w.records.started.push(Started {
+        w.records.push_started(Started {
             run,
             cell: cell.into(),
             at,
@@ -319,15 +484,16 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
             basis: BTreeMap::new(),
         });
         let at = w.tick();
-        w.records.rounds.push(Round { run, at });
+        w.records.push_rounds(Round { run, at });
         let at = w.tick();
-        w.records.returned.push(Returned {
+        w.records.push_returned(Returned {
             run,
             at,
             calls_line: None,
+            ended: decide::Ending::CameBack,
         });
         let at = w.tick();
-        w.records.finished.push(Finished {
+        w.records.push_finished(Finished {
             run,
             at,
             writes: vec![Write {
