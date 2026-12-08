@@ -1131,7 +1131,7 @@ mod tests {
     }
 
     /// A work of `runs` runs of `keep`, each asking for a batch the engine answers and finishing; the owner follows the
-    /// item and has read everything. The latest [`READ_FIRST`] and [`PAGE`] runs, which the pages of the test read, were
+    /// item and has read everything. The latest six runs, twice [`READ_FIRST`], which the pages of the test read, were
     /// each woken by four entries of what happened before it, of which it was told every one, looked at something, and
     /// wrote its notes; each run before them came after one entry, says no cause, as runs started before the engine kept
     /// causes do, and did nothing more, since a build with its checks on builds the records' index anew for each cause
@@ -1140,7 +1140,7 @@ mod tests {
     fn long_work(runs: u64) -> Work {
         let mut grown = Grown::default();
         let mut last = None;
-        let read = (READ_FIRST + PAGE) as u64;
+        let read = (2 * READ_FIRST) as u64;
         for run in 1..=runs {
             let on_a_page = run + read > runs;
             let entries: Vec<Seq> = (0..if on_a_page { 4 } else { 1 })
@@ -1164,18 +1164,23 @@ mod tests {
     }
 
     // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 45
-    // runs as of a work of 15, each run's calls found where the tally keeps them, never by reading the work's calls
+    // runs as of a work of 10, each run's calls found where the tally keeps them, never by reading the work's calls
     // through, and of what woke it only the entries given, the rest counted. Fails where a page reads the work's other
     // runs, their calls or the entries no page gives, which grow with the work's age.
     #[test]
     fn a_page_of_what_a_work_did_reads_as_much_of_a_long_work_as_of_a_short_one() {
         let flow = keeping();
+        let on = driver::On::installed_flow(&flow);
+        let stored = Stored::new(&flow.name);
         let visited = |runs: u64| {
             let work = long_work(runs);
-            let none = BTreeMap::new();
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            // The first page, and the three runs before it.
             let read = |asked: Asked| {
                 let before = DID_READ.with(std::cell::Cell::get);
-                let (part, _) = page_of(&flow, &work, asked, PAGE, &none);
+                let part = DidPart::in_work(&kept, tally.detail(), asked, READ_FIRST, |_| Ok(BTreeMap::new()))
+                    .expect("the page is read");
                 (part, DID_READ.with(std::cell::Cell::get) - before)
             };
             let (first, read_first) = read(Asked::First);
@@ -1186,16 +1191,14 @@ mod tests {
             );
             let oldest = first.blocks.last().expect("a block").at;
             let (before, read_before) = read(Asked::Before(oldest));
-            assert_eq!(before.blocks.len(), PAGE);
+            assert_eq!(before.blocks.len(), READ_FIRST);
             (read_first, read_before)
         };
-        let (short, long) = (visited(15), visited(45));
+        let (short, long) = (visited(10), visited(45));
         assert_eq!(long, short, "a page of the long work read more of it");
         // Each run visited: itself, its two calls, its cause, the entries given and its one write.
-        assert_eq!(
-            short,
-            (READ_FIRST * (1 + 2 + 1 + WOKE + 1), PAGE * (1 + 2 + 1 + WOKE + 1))
-        );
+        let each = 1 + 2 + 1 + WOKE + 1;
+        assert_eq!(short, (READ_FIRST * each, READ_FIRST * each));
     }
 
     // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,
