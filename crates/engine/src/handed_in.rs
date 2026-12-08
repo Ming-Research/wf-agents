@@ -29,7 +29,9 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work, cell: &CellId) {
     let Some(block) = own(flow, cell) else {
         return;
     };
-    let says = (work.records.written.iter()).any(|w| &w.block == block && w.value.as_deref() == Some(YES));
+    // Only the engine writes the block, and only so: its latest version, as the index kept of the records finds it,
+    // says whether it was written.
+    let says = (work.records.latest_write(block)).is_some_and(|w| w.value.as_deref() == Some(YES));
     if says {
         return;
     }

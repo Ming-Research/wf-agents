@@ -222,22 +222,23 @@ pub(crate) fn heard(
     run: RunId,
     versions: Vec<(BlockId, Seq)>,
 ) -> Result<(), Refused> {
+    // The run's rounds, its finish, the versions and what was put in to it, each as the index kept of the records finds
+    // it.
     let r = &work.records;
-    let began = r.rounds.iter().filter(|x| x.run == run).count();
-    let ended = r.returned.iter().filter(|x| x.run == run).count();
-    if began == ended || r.finished.iter().any(|f| f.run == run) {
+    let (began, ended) = r.rounds_of(run);
+    if began == ended || r.run_finished(run) {
         return Err(Refused::NoRoundUnderWay(run));
     }
     for (block, version) in &versions {
         let turning = flow.flow.interrupts(block);
-        let written = r.written.iter().any(|w| w.block == *block && w.at == *version);
+        let written = r.written_at(block, *version).is_some();
         if !turning || !written {
             return Err(Refused::NoSuchBlock(block.clone()));
         }
     }
     for (block, version) in versions {
-        let put = |p: &PutIn| p.run == run && p.block == block && p.version == version;
-        if work.records.put_in.iter().any(put) {
+        let put = |p: &&PutIn| p.block == block && p.version == version;
+        if work.records.put_in_of(run).iter().any(put) {
             continue;
         }
         let at = work.tick();

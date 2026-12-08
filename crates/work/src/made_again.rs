@@ -27,9 +27,10 @@ pub struct MadeAgain {
 
 impl Work {
     /// The calls whose results the rounds of the run are given, each once, in the order the run is given them: those
-    /// the run was entered for, and those any of its rounds was given. None of a run that has no start.
+    /// the run was entered for, and those any of its rounds was given. None of a run that has no start. Read of the
+    /// run's start, as the index kept of the records finds it, and of what its own rounds were given.
     pub fn given_results(&self, run: RunId) -> Vec<HaltId> {
-        let Some(started) = self.records.started.iter().find(|s| s.run == run) else {
+        let Some(started) = self.records.started_of(run) else {
             return Vec::new();
         };
         let mut given: Vec<HaltId> = Vec::new();
@@ -45,8 +46,9 @@ impl Work {
                 add(halts.as_slice());
             }
         }
-        for ((of, _), round) in &self.given {
-            if let (true, Given::Results(halts)) = (*of == run, round) {
+        // The rounds of this run alone, which the map holds by the run and the round's number.
+        for (_, round) in self.given.range((run, 0)..=(run, usize::MAX)) {
+            if let Given::Results(halts) = round {
                 add(halts.as_slice());
             }
         }
@@ -55,28 +57,31 @@ impl Work {
 
     /// The calls whose results the rounds of the run are given ([`Work::given_results`]) and whose results the work
     /// does not hold, in the order the run is given them. Each has its result in the records' `done`, and only its text
-    /// is missing, as that of a tool whose results are not kept once the work was read from the store again.
+    /// is missing, as that of a tool whose results are not kept once the work was read from the store again. Whether
+    /// each has its result is read through the index kept of the records.
     pub fn lost(&self, run: RunId) -> Vec<HaltId> {
-        let done = |halt: &HaltId| self.records.done.iter().any(|d| d.halt == *halt);
         (self.given_results(run).into_iter())
-            .filter(|halt| done(halt) && !self.results.contains_key(halt))
+            .filter(|halt| !self.results.contains_key(halt) && self.records.done_at(*halt).is_some())
             .collect()
     }
 
     /// Whether the work lacks the text of the call's result that a run still open is given: the call is made again, and
-    /// its next answer is the result the run is given ([`Work::lost`]).
+    /// its next answer is the result the run is given ([`Work::lost`]). Read of the runs still open alone, as the index
+    /// kept of the records finds them, and only where the work holds no text of the result.
     pub fn lacks(&self, call: HaltId) -> bool {
-        !self.results.contains_key(&call) && (self.open_runs().into_iter()).any(|run| self.lost(run).contains(&call))
+        !self.results.contains_key(&call)
+            && (self.records.open_runs().into_iter()).any(|run| self.lost(run).contains(&call))
     }
 
     /// Whether the call waits for its answer, as the records and the texts held say: it was made and has no result
     /// yet, or the work lacks the text of its result that a run still open is given, so that it was made again
     /// ([`Work::lacks`]). A call that has its result, or whose result no run still open is given, as one withdrawn
-    /// with its run, waits for nothing.
+    /// with its run, waits for nothing. Whether it was made and has its result is read through the index kept of the
+    /// records.
     pub fn waits_for_answer(&self, call: HaltId) -> bool {
         let records = &self.records;
-        let made = records.halted.iter().any(|halted| halted.halt == call);
-        let answered = records.done.iter().any(|done| done.halt == call);
+        let made = records.halted_of(call).is_some();
+        let answered = records.done_at(call).is_some();
         made && (!answered || self.lacks(call))
     }
 
@@ -109,18 +114,6 @@ impl Work {
             }
         }
         to_finished.difference(&to_open).copied().collect()
-    }
-
-    /// The runs that began and have neither finished nor been abandoned, in the order they began.
-    fn open_runs(&self) -> Vec<RunId> {
-        let records = &self.records;
-        let ended: BTreeSet<RunId> = (records.finished.iter().map(|f| f.run))
-            .chain(records.abandoned.iter().map(|a| a.run))
-            .collect();
-        (records.started.iter())
-            .map(|started| started.run)
-            .filter(|run| !ended.contains(run))
-            .collect()
     }
 }
 

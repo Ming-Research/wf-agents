@@ -156,10 +156,8 @@ pub fn handle_then(
     // Those of a run abandoned were withdrawn as it was.
     let end = end_of(flow, work);
     if !ended && end.is_some() {
-        let finished = |halt: &HaltId| {
-            (work.records.halted.iter())
-                .any(|c| c.halt == *halt && work.records.finished.iter().any(|f| f.run == c.run))
-        };
+        let finished =
+            |halt: &HaltId| (work.records.halted_of(*halt)).is_some_and(|c| work.records.run_finished(c.run));
         let calls: Vec<HaltId> = unwanted(true, work).into_iter().filter(finished).collect();
         effects.extend(calls.into_iter().map(|halt| Effect::Withdraw { halt }));
     }
@@ -396,7 +394,9 @@ pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
 /// was last reopened; and no failure to let go waits for the owner, as the engine's pause of the work after its end
 /// that the owner has not let on from.
 fn release(end: Option<End>, work: &Work) -> Option<End> {
-    release_by(end, work, &Tally::of(work))
+    // The runs and the calls are read only where there is something to let go, which is only once the work has ended:
+    // a work that goes on reads none of them, at every thing it takes.
+    to_let_go(end, work).filter(|_| Tally::of(work).at_rest(work))
 }
 
 /// [`release`], the work's runs and calls read already in `tally`.
@@ -667,9 +667,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 };
                 // What the engine asks with the round is the work's from the round's end, whatever becomes of the
                 // return.
-                let cell = (work.records.started.iter())
-                    .find(|s| s.run == run)
-                    .map(|s| s.cell.clone());
+                let cell = work.records.started_of(run).map(|s| s.cell.clone());
                 if let Some(cell) = cell {
                     // default: a flow that names no cell for what the engine asks has it asked in the cell of the
                     // round it was found at.
@@ -948,7 +946,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             });
         }
         Event::Done { halt, result } => {
-            if !work.records.halted.iter().any(|c| c.halt == halt) {
+            if work.records.halted_of(halt).is_none() {
                 return Err(Refused::NoSuchHalt(halt));
             }
             if done(work, halt).is_some() {
@@ -1016,7 +1014,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                     }
                 }
                 Left::Call { call } => {
-                    if !work.records.halted.iter().any(|c| c.halt == *call) {
+                    if work.records.halted_of(*call).is_none() {
                         return Err(Refused::NoSuchHalt(*call));
                     }
                     if done(work, *call).is_some() {
@@ -1059,8 +1057,12 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if round == rounds_ended(work, run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
-            // Said again for the same round, it is kept once.
-            if work.began_on.iter().any(|b| b.run == run && b.round == round) {
+            // Said again for the same round, it is kept once: what was kept for it was kept since the round began.
+            let kept = match work.records.round_places(run).get(round - 1) {
+                Some(began) => work.began_on.since(*began, |b| b.at),
+                None => work.began_on.as_slice(),
+            };
+            if kept.iter().any(|b| b.run == run && b.round == round) {
                 return Ok(());
             }
             let at = work.tick();
@@ -1133,8 +1135,13 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
         }
         Event::Timed { reading } => {
-            // Read again after the engine started again, the same run is kept once.
-            if work.timed.iter().any(|t| t.reading.same_run(&reading)) {
+            // Read again after the engine started again, the same run is kept once: a reading of it comes after what
+            // asked for it, so those kept since then are read, and every one where what asked for it is not known.
+            let kept = match asked_at(work, &reading.asking) {
+                Some(asked) => work.timed.since(asked, |t| t.at),
+                None => work.timed.as_slice(),
+            };
+            if kept.iter().any(|t| t.reading.same_run(&reading)) {
                 return Ok(());
             }
             let at = work.tick();
@@ -1144,11 +1151,12 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             });
         }
         Event::ShortOfTime { call, budget, tests } => {
-            if !work.records.halted.iter().any(|c| c.halt == call) {
+            let Some(called) = work.records.halted_of(call) else {
                 return Err(Refused::NoSuchHalt(call));
-            }
-            // Said again after the engine started again, as the same call reads the same run again, it is kept once.
-            if work.short_of_time.iter().any(|s| s.call == call) {
+            };
+            // Said again after the engine started again, as the same call reads the same run again, it is kept once:
+            // what was kept of the call was kept since it was made.
+            if (work.short_of_time.since(called.at, |s| s.at).iter()).any(|s| s.call == call) {
                 return Ok(());
             }
             if done(work, call).is_some() {
@@ -1300,7 +1308,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let answers = answers(flow, work, run);
     // What the round was told is read from the run's start, and the deciding code names no run it has no start of: a run
     // with no start record is refused here, saying so.
-    let started = work.records.started.iter().find(|s| s.run == run);
+    let started = work.records.started_of(run);
     let (Some(started), Some(told)) = (started, told(&flow.flow, &work.records, run)) else {
         return Err(Refused::RunLacks { run, what: "its start" });
     };
@@ -1370,10 +1378,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         Step::Wait { failed, ms, not_before } => {
             // The wait is counted from the end of the round that failed, and where the host named a time, ends not
             // before it.
-            let ended_at = (work.records.returned.iter())
-                .filter(|r| r.run == run)
-                .map(|r| r.at)
-                .max();
+            let ended_at = (work.records.returns_of_run(run).iter()).map(|r| r.at).max();
             let Some(ended_at) = ended_at else {
                 return Err(Refused::RunLacks {
                     run,
@@ -1474,12 +1479,9 @@ fn finish(
         Some(Back::HandedIn(handed)) => (Vec::new(), handed.clone()),
         Some(Back::Asked(asks)) => {
             let r = &work.records;
-            let ended_at = (r.returned.iter()).filter(|e| e.run == run).map(|e| e.at).max();
-            let made = (r.halted.iter()).any(|c| {
-                c.run == run
-                    && ended_at.is_none_or(|e| c.at > e)
-                    && matches!(work.halts.get(&c.halt), Some(Halt::Asked(_)))
-            });
+            let ended_at = (r.returns_of_run(run).iter()).map(|e| e.at).max();
+            let made = (r.halts_of_run(run).iter())
+                .any(|c| ended_at.is_none_or(|e| c.at > e) && matches!(work.halts.get(&c.halt), Some(Halt::Asked(_))));
             (if made { Vec::new() } else { asks.clone() }, Vec::new())
         }
         Some(Back::Failed { .. }) | None => (Vec::new(), Vec::new()),
@@ -1500,9 +1502,7 @@ fn finish(
     for r in read.into_iter().filter(|r| writes.iter().any(|w| w.block == r.block)) {
         work.contents.entry((r.block, at)).or_insert_with(|| r.content.into());
     }
-    let cell = (work.records.started.iter())
-        .find(|s| s.run == run)
-        .map(|s| s.cell.clone());
+    let cell = work.records.started_of(run).map(|s| s.cell.clone());
     let handed_in = !dealt_with.is_empty();
     let written: Vec<BlockId> = writes.iter().map(|w| w.block.clone()).collect();
     work.records.finished.push(Finished {
@@ -1559,7 +1559,7 @@ fn hold_call(
     (held, obstacle, retry): (HaltId, Obstacle, Option<Retry>),
     effects: &mut Vec<Effect>,
 ) -> Result<(), Refused> {
-    let Some(called) = work.records.halted.iter().find(|c| c.halt == held) else {
+    let Some(called) = work.records.halted_of(held) else {
         return Err(Refused::NoSuchHalt(held));
     };
     let of_run = called.run;
@@ -1593,8 +1593,8 @@ fn asked_again(flow: &Compiled, work: &Work, wait: HaltId, effects: &mut Vec<Eff
     if end_of(flow, work).is_some() {
         return;
     }
-    for held in work.records.held.iter().filter(|h| h.wait == wait) {
-        let Some(called) = work.records.halted.iter().find(|c| c.halt == held.halt) else {
+    for held in work.records.held_until(wait) {
+        let Some(called) = work.records.halted_of(held.halt) else {
             continue;
         };
         if done(work, held.halt).is_some() || abandoned(work, called.run) {
@@ -1620,8 +1620,7 @@ pub(crate) fn choices(flow: &Compiled) -> BTreeMap<BlockId, Vec<String>> {
 /// The rules of which blocks a return of the run's cell holds, as its rounds are told them
 /// ([`Compiled::return_rules`]); none where the run's cell is not in the flow.
 pub(crate) fn return_rules(flow: &Compiled, work: &Work, run: RunId) -> run::ReturnRules {
-    (work.records.started.iter())
-        .find(|s| s.run == run)
+    (work.records.started_of(run))
         .and_then(|started| flow.flow.place(&started.cell))
         .map(|place| flow.return_rules(place))
         // default: documented as none where the run's cell is not in the flow, and `requires` refuses that same case
@@ -1642,7 +1641,7 @@ pub(crate) fn requires<'a>(
     work: &Work,
     run: RunId,
 ) -> Option<Requires<'a>> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
+    let started = work.records.started_of(run)?;
     let place = flow.flow.place(&started.cell)?;
     let spec = flow.cells.get(place)?;
     Some(Requires {
@@ -1688,7 +1687,7 @@ pub(crate) fn stuck_blocks(
 /// not in the flow.
 pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<BlockId, Answer> {
     let mut answers: BTreeMap<BlockId, Answer> = BTreeMap::new();
-    let started = work.records.started.iter().find(|s| s.run == run);
+    let started = work.records.started_of(run);
     let Some(place) = started.and_then(|s| flow.flow.place(&s.cell)) else {
         return answers;
     };
@@ -1716,7 +1715,7 @@ pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<Bloc
 /// for the act to run again ([`answers`]). The carrier looks at the branch for these only, where it may not read it.
 /// None where `dealt_with` names no such block, or the run's cell is not in the flow.
 pub fn answered_by(flow: &Compiled, work: &Work, run: RunId, dealt_with: &[BlockId]) -> Vec<BlockId> {
-    let started = work.records.started.iter().find(|s| s.run == run);
+    let started = work.records.started_of(run);
     let Some(place) = started.and_then(|s| flow.flow.place(&s.cell)) else {
         return Vec::new();
     };
@@ -1761,13 +1760,14 @@ pub fn passing_before(flow: &Compiled, work: &Work, run: RunId, number: usize) -
 
 /// The block the questions of the run's cell are written in, where it has its own.
 fn questions_block<'f>(flow: &'f Compiled, work: &Work, run: RunId) -> Option<&'f BlockId> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
+    let started = work.records.started_of(run)?;
     asked::questions_of(flow, &started.cell)
 }
 
 /// The run so far, as the deciding code reads it. A return of the form before a return said what it dealt with reads
 /// as one that dealt with nothing where it asked, and with everything that ran its round where it handed in.
 pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run::Log {
+    let of_run = RunEntries::of(work, run);
     // Whether a write holds nothing is told of the content the engine keeps of it, which of a cell's words is its answer
     // in the words of their file ([`spoken::entry`]).
     let writes = |handed: &[work::Handed]| {
@@ -1847,7 +1847,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             failure: *failure,
             why: why.clone(),
             hindrance: *hindrance,
-            waits: (waits(work, run, i).into_iter())
+            waits: (waits(work, &of_run, i).into_iter())
                 .map(|halt| run::Made {
                     halt,
                     done: done(work, halt).is_some(),
@@ -1855,7 +1855,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .collect(),
         },
     };
-    let rounds = (0..began(work, run))
+    let rounds = (0..of_run.began.len())
         .map(|i| run::Round {
             returned: work.back.get(&(run, i + 1)).map(|b| returned(i, b)),
             // What the round after it was told it was sent back for (`Given::SentBack`), which is what the returns after
@@ -1866,51 +1866,84 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             },
         })
         .collect();
+    // How many of the run's rounds had ended before this place.
+    let ended_before = |at: Seq| of_run.returns.iter().filter(|r| r.at < at).count();
     // How many rounds had ended when the owner last let the run go on at a limit.
-    let let_go = (work.records.halted.iter())
-        .filter(|c| c.run == run && matches!(work.halts.get(&c.halt), Some(Halt::AtLimit(_))))
+    let let_go = (of_run.halts.iter())
+        .filter(|c| matches!(work.halts.get(&c.halt), Some(Halt::AtLimit(_))))
         .filter_map(|c| done(work, c.halt))
         .max()
         // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
         // kept return is still under way.
-        .map_or(0, |at| {
-            (work.records.returned.iter())
-                .filter(|r| r.run == run && r.at < at)
-                .count()
-        });
+        .map_or(0, ended_before);
     // How many rounds had ended when the owner last let the work on after a pause of its own: Start all after a pause of
     // every work is none.
     let let_on = decide::latest_letting_on(&work.records)
         .map(|p| p.at)
         // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
         // kept return is still under way.
-        .map_or(0, |at| {
-            (work.records.returned.iter())
-                .filter(|r| r.run == run && r.at < at)
-                .count()
-        });
+        .map_or(0, ended_before);
     run::Log { rounds, let_go, let_on }
+}
+
+/// What the records hold of one run's rounds, read once through the index kept of them: its returns and the places its
+/// rounds began at, and its halts, each in the order of its list.
+struct RunEntries<'a> {
+    returns: Vec<&'a Returned>,
+    began: Vec<Seq>,
+    halts: Vec<&'a Halted>,
+}
+
+impl<'a> RunEntries<'a> {
+    fn of(work: &'a Work, run: RunId) -> Self {
+        let r = &work.records;
+        RunEntries {
+            returns: r.returns_of_run(run),
+            began: r.round_places(run),
+            halts: r.halts_of_run(run),
+        }
+    }
 }
 
 /// The waits the engine made after the run's round at this place, counted from none, which failed in passing or which
 /// the host only kept from running for now: those made after the round ended and before the next began.
-fn waits(work: &Work, run: RunId, round: usize) -> Vec<HaltId> {
-    let r = &work.records;
-    let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).nth(round);
-    let next = r.rounds.iter().filter(|e| e.run == run).map(|e| e.at).nth(round + 1);
-    let Some(ended) = ended else {
+fn waits(work: &Work, of_run: &RunEntries<'_>, round: usize) -> Vec<HaltId> {
+    let Some(ended) = of_run.returns.get(round).map(|e| e.at) else {
         return Vec::new();
     };
-    (r.halted.iter())
-        .filter(|c| c.run == run && c.at > ended && next.is_none_or(|next| c.at < next))
+    let next = of_run.began.get(round + 1).copied();
+    (of_run.halts.iter())
+        .filter(|c| c.at > ended && next.is_none_or(|next| c.at < next))
         .filter(|c| matches!(work.halts.get(&c.halt), Some(Halt::Wait { .. })))
         .map(|c| c.halt)
         .collect()
 }
 
-/// Whether the run was abandoned.
+/// Whether the run was abandoned, as the index kept of the records finds it.
 fn abandoned(work: &Work, run: RunId) -> bool {
-    work.records.abandoned.iter().any(|a| a.run == run)
+    work.records.run_abandoned(run)
+}
+
+/// The place of what asked for a run of the project's CI, by the name a reading of the run gives it: the call that
+/// made it (`call/<call>`), or the round that began it (`run/<run>/round/<round>`, the first being one). A reading of
+/// the run comes after it. None where the name is of neither form, or names no call or round the work holds.
+fn asked_at(work: &Work, asking: &str) -> Option<Seq> {
+    let parts: Vec<&str> = asking.split('/').collect();
+    match parts.as_slice() {
+        ["call", call] => {
+            // default: a name that holds no number names no call, and every reading kept is read.
+            let call = HaltId(call.parse().ok()?);
+            work.records.halted_of(call).map(|c| c.at)
+        }
+        ["run", run, "round", round] => {
+            // default: as above, of a name that holds no number of a run.
+            let run = RunId(run.parse().ok()?);
+            // default: as above, of a name that holds no number of a round.
+            let round: usize = round.parse().ok()?;
+            work.records.round_places(run).get(round.checked_sub(1)?).copied()
+        }
+        _ => None,
+    }
 }
 
 /// Whether a source outside the work writes the block: what stands for the questions and their answers, and for the
@@ -1988,7 +2021,7 @@ fn answered_again(work: &mut Work, halt: HaltId, result: String) -> Result<(), R
 fn made_again(work: &Work, run: RunId) -> Vec<Effect> {
     (work.lost(run).into_iter())
         .filter_map(|halt| {
-            let asked_by = work.records.halted.iter().find(|c| c.halt == halt)?.run;
+            let asked_by = work.records.halted_of(halt)?.run;
             let what = work.halts.get(&halt)?.clone();
             Some(Effect::Halt {
                 halt,
@@ -2002,14 +2035,16 @@ fn made_again(work: &Work, run: RunId) -> Vec<Effect> {
 /// The round under way of each open run that the result of this call, made again, was the last the run lacked of: given
 /// again, as the driver that starts anew gives it ([`pending`]), which held it back until the run had every result.
 fn given_again(work: &Work, halt: HaltId) -> Vec<Effect> {
-    let tally = Tally::of(work);
     let mut effects = Vec::new();
-    for started in &work.records.started {
-        let run = started.run;
-        let number = tally.began(run);
-        if !tally.open(run) || number <= tally.rounds_ended(run) || !work.lost(run).is_empty() {
+    // The runs whose rounds are under way, as the index kept of the records finds them: of those, the open ones.
+    for run in work.records.unended_runs() {
+        let Some(started) = work.records.started_of(run) else {
+            continue;
+        };
+        if !open(work, run) || !work.lost(run).is_empty() {
             continue;
         }
+        let number = began(work, run);
         let gives = work.given_results(run).contains(&halt);
         if let (true, Some(given)) = (gives, work.given.get(&(run, number))) {
             effects.push(Effect::Round {
@@ -2023,10 +2058,10 @@ fn given_again(work: &Work, halt: HaltId) -> Vec<Effect> {
     effects
 }
 
-/// The calls of the run that have no result.
+/// The calls of the run that have no result: the run's own halts, as the index kept of the records finds them.
 fn open_halts(work: &Work, run: RunId) -> Vec<HaltId> {
-    (work.records.halted.iter())
-        .filter(|c| c.run == run && done(work, c.halt).is_none())
+    (work.records.halts_of_run(run).into_iter())
+        .filter(|c| done(work, c.halt).is_none())
         .map(|c| c.halt)
         .collect()
 }
