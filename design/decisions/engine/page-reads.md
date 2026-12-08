@@ -66,5 +66,5 @@ Which versions are a cell's replies, which are the messages of its words and whi
 - replaced: Reading every write, finish and start of the work's words blocks for each page was on main; the owner changed it, because these pages are read at each change, and the words of a work that never ends grow for as long as it runs.
 
 ### decision whether-a-message-is-read-is-read-from-what-bears-on-it
-Whether the owner has read a message, and what is new in an item, are read from the records' index and what the driver keeps of the work's words and card, not from every entry.
-- replaced: Reading every clear, every mark, every later write of a reply's block and every version of the card's blocks at each such reading was on main; the owner changed it, because these are read at each change, and the work of a project's root never ends.
+Whether the owner has read a message reads its latest mark and the owner's latest words to its cell from the records' index, and what is new reads the card and replies the driver keeps.
+- replaced: Reading every mark and every later write of a reply's block for each message, and every version of the card's blocks and every reply for what is new, was on main; the owner changed it, because these are read at each change, and the work of a project's root never ends.

@@ -2414,4 +2414,32 @@ mod tests {
         );
         assert_eq!(long, short);
     }
+
+    // The card kept is read again from the first where the card the work's version shows names other blocks, its
+    // tally's key the same, and is what a card read whole gives where an entry comes at or before the latest one read.
+    // Fails where a catch-up keeps the blocks of a card shown before.
+    #[test]
+    fn the_card_kept_is_read_again_where_an_entry_comes_before_one_read_or_the_card_shows_other_blocks() {
+        let shown = asking();
+        let other = asking_with(r#"card = ["notes"]"#);
+        let (head, item) = asking_head();
+        let (on, on_other) = (crate::On::installed_flow(&shown), crate::On::installed_flow(&other));
+        let mut work = Work::default();
+        run(&mut work, "text", 3, false);
+        run(&mut work, "notes", 4, false);
+        let by = (on.version(), 0);
+        let mut card = Card::whole(&kept_of(&shown, &on, &work, &item, &head), by);
+        assert_eq!(card.changed(&block("text")), Some(Seq(3)));
+        // A person's version of the card's block at a place before the latest read.
+        person(&mut work, "text", 2, false);
+        let kept = kept_of(&shown, &on, &work, &item, &head);
+        card.catch_up(&kept, by);
+        let whole = Card::whole(&kept, by);
+        assert_eq!(card.changed(&block("text")), whole.changed(&block("text")));
+        // The card shows another block, the key the tally was read by staying.
+        let kept = kept_of(&other, &on_other, &work, &item, &head);
+        card.catch_up(&kept, by);
+        assert_eq!(card.changed(&block("notes")), Some(Seq(4)));
+        assert_eq!(card.changed(&block("text")), None, "a block the card no longer shows");
+    }
 }
