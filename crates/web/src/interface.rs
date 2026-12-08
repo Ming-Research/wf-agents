@@ -78,7 +78,7 @@ pub fn router_over(
             pulls(handle, cache.clone(), projects.clone(), query)
         }
     };
-    let told = crate::overseer_messages::router(handle.clone(), overseer.clone(), projects.clone());
+    let overseer_messages = crate::overseer_messages::router(handle.clone(), overseer.clone(), projects.clone());
     let attention = {
         let (cache, talks) = (cache.clone(), talks.clone());
         move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
@@ -162,7 +162,7 @@ pub fn router_over(
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
         .merge(talking)
-        .merge(told)
+        .merge(overseer_messages)
 }
 
 async fn engine(State(handle): State<Handle>) -> Response {
