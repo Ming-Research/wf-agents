@@ -582,7 +582,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
       { does: 'do not follow', follows: 'P1 changes the draft as you say.' },
     ],
     recommends: 1,
-    answer: asking ? null : { option: 1, at: t(95), why: null },
+    answer: asking ? null : { option: 1, at: t(95), why: null, wrote: null },
   };
   const waits: Wait[] = asking
     ? [

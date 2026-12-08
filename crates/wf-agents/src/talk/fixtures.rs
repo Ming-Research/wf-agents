@@ -146,6 +146,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 at: n,
                 why: None,
                 actor: None,
+                wrote: None,
             }),
             remark: None,
             skipped: None,

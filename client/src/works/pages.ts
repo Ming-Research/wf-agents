@@ -1,10 +1,14 @@
 // The pages of what grows with a work that the engine gives a page at a time, worked out of the whole as the engine
-// works them out: a block's versions that hold something, a cell's words, and one run in full. Made-up data and the
-// tests answer by these as the engine does. Pure.
+// works them out: a block's versions that hold something, a cell's words, one run in full, and a part of the work's
+// history. Made-up data and the tests answer by these as the engine does. Pure.
 
 import {
+  type Block,
+  type Earlier,
+  type HaltRow,
   type RunPage,
   type Step,
+  type StepsPart,
   TALK_PAGE,
   type Version,
   type VersionsPart,
@@ -12,6 +16,7 @@ import {
   type WordsPart,
   type WorkPage,
 } from '../works-api';
+import { PART_RUNS } from './history-parts';
 import type { SessionStep } from './placing';
 
 /// How many versions holding something a page of a block's earlier versions holds, as the engine gives them.
@@ -83,4 +88,147 @@ export function runPageOf(page: WorkPage, run: number): RunPage {
     .filter((b) => b.versions.length > 0);
   // default: a run that began no new session has none.
   return { run: step, sessions: sessionsBegun(page.steps).get(run) ?? [], blocks };
+}
+
+/// How many steps a part of a work's history holds at most, besides the runs still open its latest part holds from
+/// before them, as the engine cuts it (`STEPS`).
+const PART_STEPS = 4 * PART_RUNS;
+
+type RunStep = Step & { kind: 'run' };
+
+const isRun = (s: Step): s is RunStep => s.kind === 'run';
+
+/// The part of the work's history before the place `before`, or its latest part where none is given, out of the work's
+/// whole page, as the engine cuts it (crates/web/src/works.rs, `history`): the latest 50 runs and every other step from
+/// the oldest of them on, at most 200 steps, and, in the latest part, each run still open from before them, at its
+/// place; the versions its steps name, each block counted as the whole counts it; and what comes before it, with what
+/// its rows read from before it.
+export function partOf(page: WorkPage, before?: number): StepsPart {
+  const all = page.steps;
+  const below = before === undefined ? all.length : all.filter((s) => s.at < before).length;
+  let from = 0;
+  let runs = 0;
+  for (let i = below - 1; i >= 0; i -= 1) {
+    if (isRun(all[i])) runs += 1;
+    if (runs === PART_RUNS) {
+      from = i;
+      break;
+    }
+  }
+  from = Math.max(from, below - PART_STEPS);
+  const held = before === undefined ? all.slice(0, from).filter((s) => isRun(s) && s.end === null) : [];
+  const steps = [...held, ...all.slice(from, below)];
+  const earlier: Earlier | null =
+    from === 0
+      ? null
+      : {
+          before: all[from].at,
+          runs: all.slice(0, from).filter(isRun).length,
+          sessions: all.slice(0, from).filter((s) => s.kind === 'session').length,
+          began: beganBefore(all, steps),
+          halts: haltsBefore(all, steps),
+        };
+  return { steps, blocks: blocksNamed(page, steps, new Map()), earlier };
+}
+
+/// The work's page as the engine gives it: of its history the latest part (`partOf`), and of its blocks the versions
+/// the part names and those the page reads beside them: of each block its latest version and its latest that holds
+/// something, the version the owner read of a section new to them, and every version of a cell's words the card does not
+/// name.
+export function latestPartOf(page: WorkPage): WorkPage {
+  const part = partOf(page);
+  const onCard = new Set(page.outline.card.flatMap((entry) => (typeof entry === 'string' ? [entry] : entry.data)));
+  const words = new Set(
+    page.outline.cells.flatMap((c) => (c.words !== null && !onCard.has(c.words.block) ? [c.words.block] : [])),
+  );
+  const also = new Map<string, Set<number>>();
+  for (const block of page.blocks) {
+    const numbers = new Set<number>();
+    if (words.has(block.name)) block.versions.forEach((v) => numbers.add(v.number));
+    const latest = block.versions.at(-1);
+    if (latest !== undefined) numbers.add(latest.number);
+    const holding = block.versions.findLast((v) => !v.empty);
+    if (holding !== undefined) numbers.add(holding.number);
+    also.set(block.name, numbers);
+  }
+  // default: `news` is an optional wire field: none when absent.
+  for (const region of page.summary.news ?? []) {
+    if (region.kind !== 'section' || region.read === null) continue;
+    const read = region.read;
+    const version = page.blocks.find((b) => b.name === region.block)?.versions.find((v) => v.at === read);
+    if (version !== undefined) also.get(region.block)?.add(version.number);
+  }
+  const blocks = blocksNamed(page, part.steps, also).map((block) => ({
+    ...block,
+    // default: made-up data that says no lines of a block says none of its part.
+    lines: page.blocks.find((b) => b.name === block.name)?.lines ?? null,
+  }));
+  return { ...page, steps: part.steps, blocks, earlier: part.earlier };
+}
+
+/// Of each cell with a run among `steps`, when its latest run before its first run among them began, out of every
+/// step of the work, by the cell's name, where it has one.
+function beganBefore(all: Step[], steps: Step[]): Record<string, number> {
+  const first = new Map<string, number>();
+  for (const s of steps) if (isRun(s) && !first.has(s.cell)) first.set(s.cell, s.at);
+  const began: Record<string, number> = {};
+  for (const [cell, at] of first) {
+    const before = all.findLast((s): s is RunStep => isRun(s) && s.cell === cell && s.at < at);
+    if (before !== undefined) began[cell] = before.time;
+  }
+  return began;
+}
+
+/// The calls the results that started the runs among `steps` came from that no run among them made, out of every run
+/// of the work, in the order of their names, with no time or size against their lines, as the engine gives them.
+function haltsBefore(all: Step[], steps: Step[]): HaltRow[] {
+  const runs = steps.filter(isRun);
+  const made = new Set(runs.flatMap((r) => r.halts.map((h) => h.halt)));
+  const named = new Set(
+    runs.flatMap((r) => r.because.flatMap((c) => (c.kind === 'results' ? c.halts.filter((h) => !made.has(h)) : []))),
+  );
+  return all
+    .filter(isRun)
+    .flatMap((r) => r.halts.filter((h) => named.has(h.halt)))
+    .map((h) => ({ ...h, time: null, size: null }))
+    .sort((a, b) => a.halt - b.halt);
+}
+
+/// Of each block of the work that `steps` or `also` name a version of, the versions they name and the versions their
+/// meanings are from, with how many versions the block has, how many hold something, and the one cell that wrote
+/// those, as the whole gives them; the steps name the version each run started from and the version each write wrote.
+function blocksNamed(page: WorkPage, steps: Step[], also: Map<string, Set<number>>): Block[] {
+  const named = new Map<string, Set<number>>([...also].map(([block, numbers]) => [block, new Set(numbers)]));
+  const name = (block: string, number: number) => {
+    const numbers = named.get(block) ?? new Set<number>();
+    numbers.add(number);
+    named.set(block, numbers);
+  };
+  for (const s of steps) {
+    if (isRun(s)) {
+      for (const basis of s.basis) if (basis.version !== null) name(basis.block, basis.version);
+    } else if (s.kind === 'wrote') {
+      const version = page.blocks.find((b) => b.name === s.block)?.versions.find((v) => v.at === s.at);
+      if (version !== undefined) name(s.block, version.number);
+    }
+  }
+  return page.blocks.flatMap((block): Block[] => {
+    const numbers = named.get(block.name);
+    if (numbers === undefined || numbers.size === 0) return [];
+    // Each version named, and the version its meaning is from.
+    for (const v of block.versions) if (numbers.has(v.number) && v.meaning !== null) numbers.add(v.meaning);
+    const holding = block.versions.filter((v) => !v.empty);
+    const cells = new Set(holding.map((v) => (v.by.kind === 'run' ? v.by.cell : null)));
+    const writer = cells.size === 1 ? [...cells][0] : null;
+    return [
+      {
+        name: block.name,
+        count: block.versions.length,
+        held: holding.length,
+        writer,
+        lines: null,
+        versions: block.versions.filter((v) => numbers.has(v.number)),
+      },
+    ];
+  });
 }

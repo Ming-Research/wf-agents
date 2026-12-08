@@ -127,7 +127,7 @@ describe("the data of a card, each as the window draws it now", () => {
     // The owner answered the latest question "Do not follow": the draft was not written from, so it stands, and P1's
     // words with it, where P1 asks what to change.
     const { page } = architectPage(START, true);
-    const answered = (page.questions ?? []).map((q) => ({ ...q, answer: { option: 2, at: START, why: null } }));
+    const answered = (page.questions ?? []).map((q) => ({ ...q, answer: { option: 2, at: START, why: null, wrote: null } }));
     expect(kinds({ ...page, questions: answered })).toEqual([
       ['policy', 'text', 'P2', true],
       ['policy_draft', 'text', 'P1', true],

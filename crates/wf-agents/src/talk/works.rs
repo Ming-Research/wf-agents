@@ -1444,6 +1444,7 @@ mod tests {
                 at: 5,
                 why: None,
                 actor: answer,
+                wrote: None,
             });
             question(&page, false)
         };
@@ -1501,6 +1502,7 @@ mod tests {
                 at: 5,
                 why: None,
                 actor: Some(service::Actor::Owner),
+                wrote: None,
             }),
             ..scope(remark)
         };

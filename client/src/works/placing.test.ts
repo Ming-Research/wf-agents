@@ -275,7 +275,7 @@ describe('the rows of a history', () => {
       ask: 'Which scope?',
       options: [{ does: 'All', follows: '' }],
       recommends: 1,
-      answer: { option: 1, at: 18, why: null },
+      answer: { option: 1, at: 18, why: null, wrote: 19 },
     };
     const steps: Step[] = [
       wrote('request', 1, OWNER),

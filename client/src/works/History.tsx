@@ -11,7 +11,9 @@
 // again, cancelled or reopened, a row half as high lies between the runs it fell between: a dashed line in the accent
 // across the cells, and at the right what was done, and when on pointing at it. The table keeps its whole width under
 // the window over its right, as the flow's chart does, and the frame scrolls on past what the window covers. The chart opens scrolled to its end, the newest step, and follows new
-// steps while the owner is at the end.
+// steps while the owner is at the end. The chart draws the parts of the history read: at first the latest 50 runs, and
+// above them, while runs came before, a row that says how many and reads the 50 before at a press, putting their rows
+// above with what was in view left where it stood (`history-parts.ts`).
 
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -24,10 +26,12 @@ import { Arrow, Edge } from '../parts';
 import { WIDTH_KEYS, useKeptWidth, useKeptWidths } from '../sizes';
 import type { WorkPage } from '../works-api';
 import { versionFlow } from './outline';
+import { PART_RUNS } from './history-parts';
 import { type HistoryRow, type Named } from './placing';
+import type { EarlierRuns } from './source';
 import { colourOf } from './state-marks';
 import { useNow } from './marks';
-import { NOT_KEPT, duration, fullTime, isOpen, partsText, ranLast, runTook } from './words';
+import { EARLIER_RUNS_WORDS, NOT_KEPT, duration, fullTime, isOpen, partsText, ranLast, runTook } from './words';
 
 /// The marks the history draws, in the order its legend lists them (`Legend` in marks.tsx): the arrow from a write to
 /// the run it woke and the way back; the signs of who wrote what woke a run, and a tool's mark; how a run
@@ -81,10 +85,12 @@ function lineAt(row: HistoryRow, column: number): { left: boolean; right: boolea
   return { left: column > low, right: column < high, back: row.from.column > row.run.column };
 }
 
-export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
+export function HistoryChart({ page, rows, chosen, onChoose, covered, more = null }: {
   page: WorkPage;
   rows: HistoryRow[];
-  /// The place among the steps of the step chosen; none where nothing is.
+  /// The runs before those drawn, and the read of the part before them; none where none came before.
+  more?: EarlierRuns | null;
+  /// The place of the step chosen in the order of what happened to the work; none where nothing is.
   chosen: number | null;
   onChoose: (step: number | null) => void;
   /// How much of the frame's right the window over it covers, in pixels; none while it is away.
@@ -114,15 +120,27 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
   const unpoint = () => setPointed(null);
 
   // The chart opens at its end, the newest step; it follows new steps while the owner is at the end, and stays where
-  // the owner scrolled to otherwise.
+  // the owner scrolled to otherwise: where rows of an earlier part are put above, what was in view stays where it stood,
+  // as far from the chart's end as it was.
   const atEnd = useRef(true);
+  const fromEnd = useRef(0);
+  // Rows that came with the latest row the same came above it: those of an earlier part.
+  // default: a chart with no rows has no last one.
+  const last = rows.at(-1)?.key ?? null;
+  const was = useRef({ last, count: rows.length });
   useLayoutEffect(() => {
     const el = frame.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [rows.length]);
+    const above = was.current.last === last && rows.length > was.current.count;
+    was.current = { last, count: rows.length };
+    if (!el) return;
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
+    else if (above) el.scrollTop = el.scrollHeight - fromEnd.current;
+  }, [rows.length, last]);
   const scrolled = () => {
     const el = frame.current;
-    if (el) atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+    if (!el) return;
+    atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+    fromEnd.current = el.scrollHeight - el.scrollTop;
   };
   // The step chosen, here, from the address or in the window, is brought into view.
   useEffect(() => {
@@ -203,6 +221,7 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
           ))}
         </thead>
         <tbody>
+          {more !== null && <EarlierRow more={more} span={cells.length + 1} />}
           {rows.map((row) =>
             row.divider !== null ? (
               <DividerRow key={row.key} row={row} span={cells.length} />
@@ -212,9 +231,9 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
                 row={row}
                 cells={cells}
                 groups={groups}
-                chosen={chosen === row.index}
+                chosen={chosen === row.at}
                 pointed={pointed}
-                onChoose={() => onChoose(chosen === row.index ? null : row.index)}
+                onChoose={() => onChoose(chosen === row.at ? null : row.at)}
                 onPoint={setPointed}
                 now={now}
               />
@@ -224,6 +243,36 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
       </table>
       {rows.length === 0 && <p className="message muted">Nothing has happened to the work yet</p>}
     </div>
+  );
+}
+
+/// Above the rows, the runs that came before those drawn: how many, as a word that reads the part before them at a
+/// press, saying on pointing at it what a press reads; while the part is read, and why it could not be, at its right.
+function EarlierRow({ more, span }: { more: EarlierRuns; span: number }) {
+  const { runs, reading, failed, read } = more;
+  const says = read === null ? EARLIER_RUNS_WORDS.none : reading ? EARLIER_RUNS_WORDS.reading : EARLIER_RUNS_WORDS.press(Math.min(runs, PART_RUNS));
+  return (
+    <tr className="earlier-row">
+      <th scope="row" className="lead">
+        <button
+          type="button"
+          className="link small"
+          title={says}
+          disabled={read === null || reading}
+          onClick={() => read?.()}
+        >
+          {EARLIER_RUNS_WORDS.row(runs)}
+        </button>
+      </th>
+      <td className="words" colSpan={span}>
+        {reading && <span className="muted small">{EARLIER_RUNS_WORDS.reading}</span>}
+        {failed !== null && (
+          <span className="failed small" role="alert">
+            {EARLIER_RUNS_WORDS.unreadable(failed)}
+          </span>
+        )}
+      </td>
+    </tr>
   );
 }
 
@@ -271,7 +320,7 @@ function StepRow(props: {
       <th
         scope="row"
         className="lead step-lead"
-        data-key={`step:${row.index}`}
+        data-key={`step:${row.at}`}
         // default: no words are no hint: the title is left off.
         title={did || undefined}
         onMouseEnter={() => onPoint(null)}
