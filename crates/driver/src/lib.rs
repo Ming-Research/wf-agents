@@ -4705,6 +4705,22 @@ impl Driver {
         })
     }
 
+    /// The versions the run of the work of this number wrote, as [`Driver::versions_of_blocks`] gives the versions of a
+    /// block: those its finish wrote, and of `answers`, the blocks whose versions answer a cell's run's questions, those
+    /// written from outside in the window of a question its own agent asked ([`decide::run_versions`]). None for a work
+    /// the driver does not hold.
+    pub fn run_versions_of(
+        &self,
+        number: WorkNumber,
+        run: decide::RunId,
+        answers: &[decide::BlockId],
+    ) -> Option<BTreeMap<decide::BlockId, Vec<decide::VersionView>>> {
+        let kept = self.work(number)?;
+        // A work no flow decides now has ended: its blocks' versions are read from its records alone.
+        let flow = kept.on.end().is_none().then_some(&kept.flow.flow);
+        Some(decide::run_versions(flow, &kept.work.records, run, answers))
+    }
+
     /// The work as it is now ([`Driver::view`]), in the room what holds every work at once leaves it.
     pub fn view_at(&self, number: WorkNumber, at_once: &AtOnce) -> Option<View> {
         let kept = self.work(number)?;
