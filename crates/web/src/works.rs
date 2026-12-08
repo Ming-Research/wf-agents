@@ -5168,9 +5168,15 @@ fn blocks_named(kept: Kept<'_>, tally: &Tally, told: &Told<'_>, named: &Named) -
                 )));
             }
             count_versions_read(1);
-            if !versions.contains_key(&paged.number) {
-                let shown = version_numbered(kept, told, block, version, paged.number, paged.meaning)?;
-                versions.insert(paged.number, shown);
+            if let std::collections::btree_map::Entry::Vacant(vacant) = versions.entry(paged.number) {
+                vacant.insert(version_numbered(
+                    kept,
+                    told,
+                    block,
+                    version,
+                    paged.number,
+                    paged.meaning,
+                )?);
             }
             Ok(version.meaning)
         };
