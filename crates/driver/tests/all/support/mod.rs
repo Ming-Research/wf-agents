@@ -1115,9 +1115,10 @@ pub struct H {
     pub let_on: BTreeSet<WorkNumber>,
     /// Whether every call is followed by the checks; a long run of histories checks only where it says.
     pub checking: bool,
-    /// Whether the checks also hold what the driver keeps of every work at once to what reading every work whole gives:
-    /// on in the tests that drive stops, outages and turns, where what holds every work changes, and off elsewhere, as
-    /// reading every work whole at every call costs every test (CI runs 48013116918 and 48013522457).
+    /// Whether the checks also hold what the driver keeps of every work at once, and the times it says that changed, to
+    /// what reading every work whole gives: on in the tests that drive stops, outages and turns, where what holds every
+    /// work changes, and off elsewhere, as reading every work whole at every call costs every test (CI runs 48013116918
+    /// and 48013522457).
     pub checking_held: bool,
     /// The works a test made faulty behind the driver's back, whose decisions are not checked.
     pub faulty: BTreeSet<WorkNumber>,
@@ -1138,6 +1139,8 @@ pub struct H {
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
+    /// What held every work at once as the last check found it, which what the driver says changed since is held to.
+    pub held_before: std::cell::RefCell<Option<driver::HeldAll>>,
     /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
     /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
     /// under a home that another item of the test reaches it through, and no home is given more children than the
@@ -1264,6 +1267,7 @@ impl H {
             tests_tool: None,
             fork_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
+            held_before: std::cell::RefCell::new(None),
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
         }
@@ -2118,6 +2122,17 @@ impl H {
                         "the works of {project:?} whose turns reach {since:?}"
                     );
                 }
+            }
+            // What the driver says changed of what holds every work since it was last asked reaches every change a copy
+            // of it before and after shows: a reading of a work's waits again from the times it says misses nothing.
+            let held = driver::HeldAll::of(d);
+            let taken = d.take_held_changed();
+            if let Some(before) = self.held_before.replace(Some(held.clone())) {
+                let whole = held.changed_from(&before);
+                assert!(
+                    taken.reaches(&whole),
+                    "the driver says what holds every work changed {taken:?}, later than {whole:?}"
+                );
             }
         }
         // How the work of each item ended, if it has.

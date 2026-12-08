@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{CellId, Decision, End, RunId};
 use driver::history::{ListRead, Tally};
-use driver::{Driver, Kept};
+use driver::{Driver, HeldChanged, Kept};
 use store::WorkNumber;
 use work::Time;
 
 use super::{LeftOf, RanOn, WaitReason};
 use crate::outside::{self, MergedBy};
 use crate::works::{
-    Back, Broken, Failure, Given, Halt, HeldAll, Run, Spent, Unmet, WholeLife, beside_after, beside_rounds,
+    Back, Broken, Failure, Given, Halt, Holding, Run, Spent, Unmet, WholeLife, beside_after, beside_rounds,
     count_detail_read, runs, runs_in, time, viewed_at,
 };
 
@@ -673,14 +673,14 @@ impl Part {
 
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it, worked out from what changed since the part `before` where that part can be carried on ([`Part::worked_out`]),
-    /// which was read with what held every work as `held_before` says, where that is known.
+    /// what held every work having changed since it was read as `changed` says, where that is known.
     #[allow(clippy::too_many_arguments)]
     fn of(
         driver: &Driver,
         kept: Kept<'_>,
         at_once: &driver::AtOnce,
-        held: &HeldAll,
-        held_before: Option<&HeldAll>,
+        held: &Holding<'_>,
+        changed: Option<&HeldChanged>,
         now: Time,
         before: Option<Part>,
     ) -> Result<Part, Broken> {
@@ -688,7 +688,7 @@ impl Part {
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
         let how = ended(driver, kept, at_once)?;
-        Part::worked_out(kept, tally, how, held, held_before, now, before)
+        Part::worked_out(kept, tally, how, held, changed, now, before)
     }
 
     /// What the work kept adds to the System view, its tally as the driver keeps it and ended as `how` says. Its runs,
@@ -697,13 +697,13 @@ impl Part {
     /// merge from outside came since ([`Read::goes_on`]): only the runs the entries added since touch are read again,
     /// and the stretches from the last of the part before on. Else they are worked out from every run. Its stops are
     /// carried on from that part too, where both are of a work going on whose stops are read from the flow installed and
-    /// what held every work as the part before was read (`held_before`) is known ([`Carry`]).
+    /// how what held every work changed since the part before was read (`changed`) is known ([`Carry`]).
     fn worked_out(
         kept: Kept<'_>,
         tally: &Tally,
         how: Option<Ending>,
-        held: &HeldAll,
-        held_before: Option<&HeldAll>,
+        held: &Holding<'_>,
+        changed: Option<&HeldChanged>,
         now: Time,
         before: Option<Part>,
     ) -> Result<Part, Broken> {
@@ -716,7 +716,7 @@ impl Part {
             None => driver::time::Decided::default(),
         };
         let mut carried = before.filter(|before| before.read.goes_on(tally, work));
-        let carry = (carried.as_mut()).and_then(|before| Carry::of(before, held_before?));
+        let carry = (carried.as_mut()).and_then(|before| Carry::of(before, changed?));
         let read = Read::of(
             tally,
             work,
@@ -1157,7 +1157,7 @@ fn carried_spans(
 fn stops_of(
     kept: Kept<'_>,
     tally: &Tally,
-    held: &HeldAll,
+    held: &Holding<'_>,
     going: bool,
     now: Time,
     carry: Option<Carry<'_>>,
@@ -1175,14 +1175,14 @@ fn stops_of(
     }
     // A work going on, read from a time on, has its stops before that time from the part before.
     let carry = carry.filter(|_| going && driver::time::read_from_a_time(work, tally));
-    let again = (carry.as_ref()).and_then(|carry| carry.again_from(held, kept.item.project.as_ref()));
+    let again = (carry.as_ref()).and_then(|carry| carry.again_from(kept.item.project.as_deref()));
     let (stretches, mut cuts) = driver::time::waits_of(
         &kept,
         tally,
-        &held.retired,
-        &held.stops,
+        held.retired,
+        held.stops,
         &held.outside,
-        held.lent().turns_of_project(&kept, again),
+        held.turns_of_project(&kept, again),
         now,
         going.then_some(now),
         again,
@@ -1214,14 +1214,14 @@ struct Carry<'h> {
     cuts: Vec<Time>,
     /// The time of the latest moment of the work the part before read.
     latest: Time,
-    /// What held every work at once as the part before was read.
-    held: &'h HeldAll,
+    /// How what holds every work at once changed since the part before was read.
+    changed: &'h HeldChanged,
 }
 
 impl<'h> Carry<'h> {
     /// What the part before gives the part after it, where its stops were read from the flow installed as a work going
-    /// on, and what held every work as it was read is `held`: its stops and its cuts, taken from it.
-    fn of(before: &mut Part, held: &'h HeldAll) -> Option<Carry<'h>> {
+    /// on, and what held every work changed since it was read as `changed` says: its stops and its cuts, taken from it.
+    fn of(before: &mut Part, changed: &'h HeldChanged) -> Option<Carry<'h>> {
         if !before.live || before.ending.is_some() {
             return None;
         }
@@ -1230,16 +1230,16 @@ impl<'h> Carry<'h> {
             reached: std::mem::take(&mut before.stops_reach),
             cuts: std::mem::take(&mut before.cuts),
             latest: before.read.latest?,
-            held,
+            changed,
         })
     }
 
     /// The time the stops are read again from: the latest of the cuts at or before the latest moment the part before
-    /// read, and before the earliest time what holds a work of its `project` now (`held`) differs from what it was read
-    /// with. What the records decided before their latest place cannot change, nor what held the work before it
-    /// changed, and no run of waits begun before such a cut reaches past it. None where no cut is so.
-    fn again_from(&self, held: &HeldAll, project: Option<&String>) -> Option<Time> {
-        let differs = held.differs_from(self.held, project);
+    /// read, and before the earliest time what holds a work of its `project` changed since it was read
+    /// ([`HeldChanged::of_project`]). What the records decided before their latest place cannot change, nor what held
+    /// the work before it changed, and no run of waits begun before such a cut reaches past it. None where no cut is so.
+    fn again_from(&self, project: Option<&str>) -> Option<Time> {
+        let differs = self.changed.of_project(project);
         (self.cuts.iter().rev().copied()).find(|cut| *cut <= self.latest && differs.is_none_or(|at| *cut < at))
     }
 
@@ -1365,13 +1365,13 @@ pub struct Parts {
     /// Each work's part, with the revision of the work and the generation of what held every work at once that it was
     /// worked out from: the latter matters only to a part read from the flow installed ([`Part::live`]).
     pub(super) kept: BTreeMap<WorkNumber, (u64, u64, Part)>,
-    /// What held every work at once as the latest read that asked for it found it, and how many times it changed since the
-    /// first: the stops of a work that has not ended, which it is read by, are worked out again as it changes.
-    pub(super) held: Option<HeldAll>,
+    /// How many times what held every work at once changed, as the reads that asked the driver found it: the stops of a
+    /// work that has not ended, which it is read by, are worked out again as it changes.
     pub(super) generation: u64,
-    /// What held every work at once before it last changed, with its generation: what the stops of a part read with it
-    /// are carried on from, read again from where the two differ ([`HeldAll::differs_from`]).
-    was: Option<(u64, HeldAll)>,
+    /// How what held every work at once changed as it last did, from the generation before to this one, as the driver
+    /// said ([`Driver::take_held_changed`]): the stops of a part read with the generation before are carried on to the
+    /// earliest time it says, and read again from there.
+    changed: HeldChanged,
     /// How many works' parts the latest read worked out again.
     pub(super) worked_out: usize,
     /// Each work by the latest time its part holds anything ([`Part::latest`]), in the order of those times, each work
@@ -1432,12 +1432,15 @@ impl Parts {
                 None => true,
             });
         if asks {
-            let held = HeldAll::of(driver);
-            if self.held.as_ref() != Some(&held) {
-                self.was = self.held.replace(held).map(|was| (self.generation, was));
+            let changed = driver.take_held_changed();
+            if !changed.is_empty() {
+                self.changed = changed;
                 self.generation += 1;
             }
         }
+        // What holds every work at once, lent by the driver, where a part may be worked out.
+        let held = asks.then(|| Holding::of(driver));
+        let unchanged = HeldChanged::default();
         // The times the parts are found by stand for the parts kept: where a read that failed left them apart, they are
         // found again from the parts.
         if self.by_latest.len() != self.kept.len() {
@@ -1461,24 +1464,20 @@ impl Parts {
                         self.by_latest.remove(&(part.latest, number));
                     }
                     let at_once = at_once.get_or_insert_with(|| driver.at_once());
-                    let held = self
-                        .held
-                        .as_ref()
-                        .expect("what held every work is kept where a part is worked out");
-                    // What held every work as the part before was read, where it is the generation now or the one before.
-                    let held_before = match &before {
-                        Some((_, generation, _)) if *generation == self.generation => Some(held),
-                        Some((_, generation, _)) => (self.was.as_ref())
-                            .filter(|(was, _)| was == generation)
-                            .map(|(_, was)| was),
-                        None => None,
+                    let held = (held.as_ref()).expect("what holds every work is lent where a part is worked out");
+                    // How what held every work changed since the part before was read, where it was read with the
+                    // generation now or the one before.
+                    let changed = match &before {
+                        Some((_, generation, _)) if *generation == self.generation => Some(&unchanged),
+                        Some((_, generation, _)) if generation + 1 == self.generation => Some(&self.changed),
+                        _ => None,
                     };
                     let part = Part::of(
                         driver,
                         work,
                         at_once,
                         held,
-                        held_before,
+                        changed,
                         now,
                         before.map(|(_, _, part)| part),
                     )?;
@@ -1876,14 +1875,18 @@ mod tests {
     ) -> Part {
         let stored = Stored::new(&installed.name);
         let kept = stored.kept(installed, on, work);
-        let held = HeldAll {
-            retired: Vec::new(),
-            stops: Vec::new(),
-            outside: Vec::new(),
-            turns: Vec::new(),
-        };
-        Part::worked_out(kept, &tally_of(kept), how, &held, Some(&held), Time(now), before)
-            .expect("the part is worked out")
+        let held = driver::HeldAll::default();
+        let unchanged = HeldChanged::default();
+        Part::worked_out(
+            kept,
+            &tally_of(kept),
+            how,
+            &Holding::copied(&held),
+            Some(&unchanged),
+            Time(now),
+            before,
+        )
+        .expect("the part is worked out")
     }
 
     // The part carried on from the part before at each step is the part worked out from every run, at every step of a
@@ -2158,12 +2161,7 @@ mod tests {
         let installed = flow();
         let none = driver::On::NotKept { end: End::Merged };
         let stored = Stored::new(&installed.name);
-        let held = HeldAll {
-            retired: Vec::new(),
-            stops: Vec::new(),
-            outside: Vec::new(),
-            turns: Vec::new(),
-        };
+        let held = driver::HeldAll::default();
         let paused = Cause::Wait(WaitReason::Paused);
         let items = Cause::Wait(WaitReason::Items);
         for separated in [true, false] {
@@ -2178,7 +2176,7 @@ mod tests {
             let (stops, _, live, _) = stops_of(
                 kept,
                 &tally_of(kept),
-                &held,
+                &Holding::copied(&held),
                 false,
                 Time(20_000),
                 None,
@@ -2201,7 +2199,7 @@ mod tests {
         let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
-            &held,
+            &Holding::copied(&held),
             false,
             Time(20_000),
             None,
@@ -2257,19 +2255,14 @@ mod tests {
             spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
-        let held = HeldAll {
-            retired: Vec::new(),
-            stops: Vec::new(),
-            outside: Vec::new(),
-            turns: Vec::new(),
-        };
+        let held = driver::HeldAll::default();
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
         let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
-            &held,
+            &Holding::copied(&held),
             false,
             Time(13_000),
             None,
@@ -2280,13 +2273,8 @@ mod tests {
     }
 
     /// Nothing holding every work at once.
-    fn nothing_held() -> HeldAll {
-        HeldAll {
-            retired: Vec::new(),
-            stops: Vec::new(),
-            outside: Vec::new(),
-            turns: Vec::new(),
-        }
+    fn nothing_held() -> driver::HeldAll {
+        driver::HeldAll::default()
     }
 
     /// The part of the work on the flow installed, with what holds every work at once now (`held`) and as the part
@@ -2294,150 +2282,25 @@ mod tests {
     fn live_part(
         installed: &flow::Compiled,
         work: &Work,
-        held: &HeldAll,
-        held_before: &HeldAll,
+        held: &driver::HeldAll,
+        held_before: &driver::HeldAll,
         now: u64,
         before: Option<Part>,
     ) -> Part {
         let stored = Stored::new(&installed.name);
         let on = driver::On::installed_flow(installed);
         let kept = stored.kept(installed, &on, work);
-        Part::worked_out(kept, &tally_of(kept), None, held, Some(held_before), Time(now), before)
-            .expect("the part is worked out")
-    }
-
-    // The earliest time what holds every work at once differs is the start of a stretch one holds and the other does
-    // not, the end of a stretch that ends otherwise, the first cause of a held service that differs, and the start of
-    // a turn that stands otherwise; none where the two are the same. Fails where a change is read later than it is.
-    #[test]
-    fn what_holds_every_work_differs_from_the_earliest_time_one_stretch_differs() {
-        use driver::{OutsideSpan, Service, Span, StopSpan};
-        use work::{Stand, TurnSpan};
-        let outside = |until: Option<u64>, failures: &[u64]| OutsideSpan {
-            service: Service::Agents,
-            from: Time(7_000),
-            until: until.map(Time),
-            failures: (failures.iter())
-                .map(|at| (Time(*at), decide::run::Failure::UsageLimit, String::new()))
-                .collect(),
-        };
-        let turn = |stand: Stand, until: Option<u64>| {
-            let span = TurnSpan {
-                from: Time(9_000),
-                until: until.map(Time),
-                stand,
-            };
-            (None, store::WorkNumber(9), vec![span])
-        };
-        let base = HeldAll {
-            retired: vec![Span {
-                from: Time(1_000),
-                until: Some(Time(2_000)),
-            }],
-            stops: vec![StopSpan {
-                from: Time(5_000),
-                until: None,
-            }],
-            outside: vec![outside(None, &[7_000])],
-            turns: vec![turn(Stand::Holds, None)],
-        };
-        assert_eq!(base.differs_from(&base.clone(), None), None);
-        let changed = |change: &dyn Fn(&mut HeldAll)| {
-            let mut other = base.clone();
-            change(&mut other);
-            (other.differs_from(&base, None), base.differs_from(&other, None))
-        };
-        let both = |at: u64| (Some(Time(at)), Some(Time(at)));
-        assert_eq!(changed(&|h| h.retired.clear()), both(1_000), "a stretch one has");
-        assert_eq!(
-            changed(&|h| h.stops[0].until = Some(Time(5_600))),
-            both(5_600),
-            "a stop lifted"
-        );
-        assert_eq!(
-            changed(&|h| h.stops.push(StopSpan {
-                from: Time(8_000),
-                until: None
-            })),
-            both(8_000),
-            "a stop set"
-        );
-        assert_eq!(
-            changed(&|h| h.outside[0] = outside(None, &[7_000, 7_400])),
-            both(7_400),
-            "a cause more"
-        );
-        assert_eq!(
-            changed(&|h| h.outside[0] = outside(Some(7_900), &[7_000])),
-            both(7_900),
-            "a service let go"
-        );
-        assert_eq!(
-            changed(&|h| h.turns[0] = turn(Stand::Holds, Some(9_300))),
-            both(9_300),
-            "a turn let go"
-        );
-        let wants = Stand::Wants {
-            since: Time(9_000),
-            passed_over: false,
-        };
-        assert_eq!(
-            changed(&|h| h.turns[0] = turn(wants, None)),
-            both(9_000),
-            "a turn that stands otherwise"
-        );
-    }
-
-    // Comparing what holds every work at once looks at each stretch once at most, in the order of their starts, and
-    // stops once every stretch left starts at or after the earliest difference found: 2,000 turns, two of them each
-    // work's, compare in a pass over them where the last differs, in a few looks where the first does, and in none where
-    // the two are the same; a turn of another project is not compared. Fails where each stretch is looked for in the
-    // whole other list, which costs the square of the turns.
-    #[test]
-    fn what_holds_every_work_is_compared_in_one_pass_over_the_stretches_by_their_starts() {
-        use work::{Stand, TurnSpan};
-        let turn = |k: u64, until: u64| TurnSpan {
-            from: Time(1_000 * k),
-            until: Some(Time(until)),
-            stand: Stand::Holds,
-        };
-        let project = Some("trial".to_string());
-        let base = HeldAll {
-            turns: (0..1_000u64)
-                .map(|w| {
-                    let spans = vec![turn(2 * w, 2_000 * w + 500), turn(2 * w + 1, 2_000 * w + 1_500)];
-                    (project.clone(), store::WorkNumber(w), spans)
-                })
-                .collect(),
-            ..nothing_held()
-        };
-        let looked = |other: &HeldAll, project: Option<&String>| {
-            let before = crate::works::DIFFERS_READ.with(std::cell::Cell::get);
-            let at = other.differs_from(&base, project);
-            (at, crate::works::DIFFERS_READ.with(std::cell::Cell::get) - before)
-        };
-        assert_eq!(looked(&base.clone(), project.as_ref()), (None, 0));
-        let mut last = base.clone();
-        last.turns[999].2[1].until = Some(Time(1_999_700));
-        let (at, count) = looked(&last, project.as_ref());
-        assert_eq!(at, Some(Time(1_999_500)));
-        assert!(count <= 2_000, "{count} looks where the last differs");
-        let mut first = base.clone();
-        first.turns[0].2[0].until = Some(Time(300));
-        let (at, count) = looked(&first, project.as_ref());
-        assert_eq!(at, Some(Time(300)));
-        assert!(count <= 3, "{count} looks where the first differs");
-        let mut elsewhere = base.clone();
-        elsewhere.turns.push((
-            Some("other".to_string()),
-            store::WorkNumber(5_000),
-            vec![turn(7, 9_000)],
-        ));
-        assert_eq!(
-            looked(&elsewhere, project.as_ref()),
-            (None, 0),
-            "another project's turn"
-        );
+        let changed = held.changed_from(held_before);
+        Part::worked_out(
+            kept,
+            &tally_of(kept),
+            None,
+            &Holding::copied(held),
+            Some(&changed),
+            Time(now),
+            before,
+        )
+        .expect("the part is worked out")
     }
 
     // The stops of a work going on, carried on from the part before at each step, are the stops worked out whole at
@@ -2545,7 +2408,8 @@ mod tests {
             let whole = live_part(&flow, &work, &held, &held, now, None);
             // Whether the stops are read again from a time, or whole.
             let mut probe = before.clone();
-            match (probe.as_mut()).and_then(|part| Carry::of(part, &held_before)?.again_from(&held, None)) {
+            let changed = held.changed_from(&held_before);
+            match (probe.as_mut()).and_then(|part| Carry::of(part, &changed)?.again_from(None)) {
                 Some(_) => again += 1,
                 None => whole_again += usize::from(before.is_some()),
             }
