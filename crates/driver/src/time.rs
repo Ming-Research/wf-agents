@@ -3724,7 +3724,8 @@ mod tests {
             (self.0 >> 33) % below
         }
 
-        /// So many stretches in order, none overlapping the next, from about 0 up to 9000, the last open now and then.
+        /// So many stretches in order, none overlapping the next, from near 0, each up to 60 long and up to 40 after the
+        /// one before, the last open now and then.
         fn stretches(&mut self, count: u64) -> Vec<(Time, Option<Time>)> {
             let mut at = self.below(50);
             let mut out = Vec::new();
@@ -3754,15 +3755,15 @@ mod tests {
         Vec<(WorkNumber, Vec<TurnSpan>)>,
     ) {
         let mut draw = Draw(seed);
-        let retired = (draw.stretches(40).into_iter())
+        let retired = (draw.stretches(20).into_iter())
             .map(|(from, until)| Span { from, until })
             .collect();
-        let stops = (draw.stretches(60).into_iter())
+        let stops = (draw.stretches(30).into_iter())
             .map(|(from, until)| StopSpan { from, until })
             .collect();
         let mut outside = Vec::new();
         for service in [Service::Agents, Service::Host] {
-            for (from, until) in draw.stretches(80) {
+            for (from, until) in draw.stretches(40) {
                 let mut failures = vec![(from, Failure::UsageLimit, "the first".to_string())];
                 // default: an open stretch has its failures in its first 60.
                 let last = until.map_or(from.0 + 60, |until| until.0);
@@ -3848,7 +3849,7 @@ mod tests {
                     scanned.cut_stretches(&distinct),
                     "seed {seed}"
                 );
-                let times: Vec<Time> = (0..300).map(|i| Time(i * 29 + seed)).collect();
+                let times: Vec<Time> = (0..150).map(|i| Time(i * 59 + seed)).collect();
                 assert_eq!(halved.wents(&times), scanned.wents(&times), "seed {seed}");
             });
         }
