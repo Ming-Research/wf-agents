@@ -7447,7 +7447,8 @@ mod tests {
         assert_eq!(results(&held), left);
     }
 
-    /// Script steps of a work's records that `drop_given` reads, each entry at the next place from 10,000 on.
+    /// Script steps of a work's records that `drop_given` reads, each entry at the next place from 10,000 on. The work's
+    /// own runs and calls are numbered from 1, so a script numbers its runs from 1,001 and its calls from 9,000.
     struct Script {
         place: u64,
     }
@@ -7547,7 +7548,7 @@ mod tests {
         let not_kept: BTreeSet<String> = ["query".to_string()].into();
         let mut script = Script { place: 10_000 };
         // Each step, then the save: what is left is what the whole reading leaves.
-        let mut saved = |held: &mut Held, step: &str| {
+        let saved = |held: &mut Held, step: &str| {
             let work = &held.work;
             let alone: BTreeSet<HaltId> = (work.results.keys())
                 .filter(|call| !held.stored.contains(*call) && !work.brought.contains_key(*call))
@@ -7564,60 +7565,60 @@ mod tests {
             held.drop_given(&not_kept);
             assert_eq!(results(held), wanted, "after {step}");
         };
-        script.starts(&mut held, 1, &[]);
-        script.asks(&mut held, 1, 501);
+        script.starts(&mut held, 1001, &[]);
+        script.asks(&mut held, 1001, 9501);
         saved(&mut held, "the first run asked");
-        script.round(&mut held, 1, 2, work::Given::Results(vec![HaltId(501)]));
+        script.round(&mut held, 1001, 2, work::Given::Results(vec![HaltId(9501)]));
         saved(&mut held, "its next round was given the result");
-        assert!(results(&held).contains(&HaltId(501)), "an open run is given it");
-        script.finishes(&mut held, 1);
+        assert!(results(&held).contains(&HaltId(9501)), "an open run is given it");
+        script.finishes(&mut held, 1001);
         saved(&mut held, "the first run finished");
-        assert!(!results(&held).contains(&HaltId(501)), "dropped once its run finished");
+        assert!(!results(&held).contains(&HaltId(9501)), "dropped once its run finished");
         // The second run asks, its next round is given the result, and the work is read again from the store, which
         // keeps no text of it: the run still open lacks it, and it is made again and given to that round at once.
-        script.starts(&mut held, 2, &[]);
-        script.asks(&mut held, 2, 502);
-        script.round(&mut held, 2, 2, work::Given::Results(vec![HaltId(502)]));
+        script.starts(&mut held, 1002, &[]);
+        script.asks(&mut held, 1002, 9502);
+        script.round(&mut held, 1002, 2, work::Given::Results(vec![HaltId(9502)]));
         saved(&mut held, "the second run's next round was given its result");
-        held.work.results.remove(&HaltId(502));
+        held.work.results.remove(&HaltId(9502));
         held.stored = results(&held);
         held.alone = HeldAlone::of(&held.work);
         saved(&mut held, "the work was read again");
         let at = script.at();
-        held.work.made_again.push(work::MadeAgain { at, halt: HaltId(502) });
+        held.work.made_again.push(work::MadeAgain { at, halt: HaltId(9502) });
         held.work
             .results
-            .insert(HaltId(502), "what call 502 came to again".into());
+            .insert(HaltId(9502), "what call 9502 came to again".into());
         saved(&mut held, "the call was made again for the round under way");
-        assert!(results(&held).contains(&HaltId(502)), "the open run is given it");
-        script.finishes(&mut held, 2);
+        assert!(results(&held).contains(&HaltId(9502)), "the open run is given it");
+        script.finishes(&mut held, 1002);
         saved(&mut held, "the second run finished");
         assert!(
-            !results(&held).contains(&HaltId(502)),
+            !results(&held).contains(&HaltId(9502)),
             "dropped once the run given it again finished"
         );
         // The third run asks twice, its next round is given the first, and it is abandoned.
-        script.starts(&mut held, 3, &[]);
-        script.asks(&mut held, 3, 503);
-        script.asks(&mut held, 3, 504);
-        script.round(&mut held, 3, 2, work::Given::Results(vec![HaltId(503)]));
+        script.starts(&mut held, 1003, &[]);
+        script.asks(&mut held, 1003, 9503);
+        script.asks(&mut held, 1003, 9504);
+        script.round(&mut held, 1003, 2, work::Given::Results(vec![HaltId(9503)]));
         let at = script.at();
         held.work.records.push_abandoned(decide::Abandoned {
-            run: decide::RunId(3),
+            run: decide::RunId(1003),
             at,
             guarded: false,
         });
         saved(&mut held, "the third run was abandoned");
         assert!(
-            results(&held).contains(&HaltId(503)),
+            results(&held).contains(&HaltId(9503)),
             "a run abandoned gives no result for good"
         );
         // A fourth run is started for the result the third did not get, and finishes.
-        script.starts(&mut held, 4, &[504]);
+        script.starts(&mut held, 1004, &[9504]);
         saved(&mut held, "a run was started for the result");
-        script.finishes(&mut held, 4);
+        script.finishes(&mut held, 1004);
         saved(&mut held, "that run finished");
-        assert!(!results(&held).contains(&HaltId(504)));
+        assert!(!results(&held).contains(&HaltId(9504)));
     }
 
     // A save reads the results, the calls made again, the rounds and the starts the work added since the last save, and
@@ -7630,23 +7631,28 @@ mod tests {
             let (_dir, driver, one, _) = two_works();
             let mut held = driver.works[&one].clone();
             let mut script = Script { place: 10_000 };
-            script.starts(&mut held, 1, &[]);
+            script.starts(&mut held, 1001, &[]);
             for call in 0..calls {
-                script.asks(&mut held, 1, 1_000 + call);
+                script.asks(&mut held, 1001, 20_000 + call);
                 let number = call as usize + 2;
-                script.round(&mut held, 1, number, work::Given::Results(vec![HaltId(1_000 + call)]));
+                script.round(
+                    &mut held,
+                    1001,
+                    number,
+                    work::Given::Results(vec![HaltId(20_000 + call)]),
+                );
             }
-            script.finishes(&mut held, 1);
+            script.finishes(&mut held, 1001);
             held.drop_given(&not_kept);
             assert_eq!(held.alone.pending.len(), 0, "every result was dropped");
             // One more run asks once, is given the result, and finishes.
-            script.starts(&mut held, 2, &[]);
-            script.asks(&mut held, 2, 5_000);
-            script.round(&mut held, 2, 2, work::Given::Results(vec![HaltId(5_000)]));
-            script.finishes(&mut held, 2);
+            script.starts(&mut held, 1002, &[]);
+            script.asks(&mut held, 1002, 30_000);
+            script.round(&mut held, 1002, 2, work::Given::Results(vec![HaltId(30_000)]));
+            script.finishes(&mut held, 1002);
             let before = decide::entries_read();
             held.drop_given(&not_kept);
-            assert!(!results(&held).contains(&HaltId(5_000)));
+            assert!(!results(&held).contains(&HaltId(30_000)));
             decide::entries_read() - before
         };
         assert_eq!(read(10), read(1_000));
