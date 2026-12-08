@@ -138,6 +138,64 @@ async fn once_its_worktree_and_branch_are_gone_a_merged_work_changed_what_its_ke
     );
 }
 
+// A work whose last check took main in lands as a merge commit whose second parent is that check's merge of main, so
+// that the work's own head, the kept head, is the first parent of the commit main holds as the second parent of its
+// landing. Its base is still where its branch left main, and what it changed is what its head holds over it. Fails where
+// the base is the head, which gives the work no file.
+#[tokio::test]
+async fn a_work_whose_head_main_holds_beneath_a_merge_of_main_keeps_the_base_it_left_main_at() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    let left = run(r, &["rev-parse", "main"]);
+    commit(&place.dir, "greeting.txt", "Hello, you.\n");
+    let head = commit(&place.dir, "farewell.txt", "Bye.\n");
+    crate::head::keep(&place, &head).await.unwrap();
+    // Main moves on, and the check takes it into the work's branch in a merge commit.
+    commit(r, "elsewhere.txt", "Not the work's.\n");
+    let checked = {
+        run(&place.dir, &["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
+        run(&place.dir, &["rev-parse", "HEAD"])
+    };
+    // The merge lands as a merge commit on main with the checked commit as its second parent, and main moves on.
+    run(r, &["merge", "-q", "--no-ff", "-m", "Say goodbye", &checked]);
+    commit(r, "later.txt", "Later.\n");
+    git::remove(&repo.project, &place).await.unwrap();
+    run(r, &["branch", "-D", &place.branch]);
+    let known = Known::default();
+    let changed = known
+        .changed(&repo.project, MAIN, WORK, &place)
+        .await
+        .unwrap()
+        .expect("the kept head");
+    assert_eq!(
+        (changed.base.as_str(), changed.head.as_str()),
+        (left.as_str(), head.as_str())
+    );
+    assert_eq!(
+        files(&changed),
+        [("farewell.txt", 1, 0, false), ("greeting.txt", 1, 1, false)]
+    );
+    let diff = known
+        .diff(&repo.project, MAIN, (WORK, &place), "farewell.txt")
+        .await
+        .unwrap()
+        .expect("a file the work changed");
+    assert!(diff.text.contains("+Bye."), "{}", diff.text);
+}
+
+// A head with no history in common with main holds no commit of main's own line, so it has no base: git's words are
+// given, and the head is neither taken for the base nor main.
+#[tokio::test]
+async fn a_head_with_no_history_in_common_with_main_gives_why_and_no_base() {
+    let (repo, _) = started().await;
+    let r = &repo.project.repo;
+    let tree = run(r, &["rev-parse", "HEAD^{tree}"]);
+    let orphan = run(r, &["commit-tree", &tree, "-m", "Alone"]);
+    let why = base(r, MAIN, &orphan).await.unwrap_err();
+    assert!(why.contains("git rev-list --first-parent --parents"), "{why}");
+    assert!(why.contains("holds no commit of main's own line"), "{why}");
+}
+
 // A work main never held, as one a squash merged, has the base it had when it left main, which main moving on does not
 // change, and what it changed is what its kept head holds over it. Fails where the base is the head or main's head.
 #[tokio::test]
@@ -172,7 +230,8 @@ async fn a_head_git_cannot_say_main_holds_gives_why_and_no_base() {
     let why = base(&repo.project.repo, MAIN, "0123456789abcdef0123456789abcdef01234567")
         .await
         .unwrap_err();
-    assert!(why.contains("git merge-base --is-ancestor 0123456789abcdef"), "{why}");
+    assert!(why.contains("git rev-list --first-parent --parents"), "{why}");
+    assert!(why.contains("^0123456789abcdef"), "{why}");
 }
 
 /// The repository's own directory stands aside, a file no git can read in its place, so that every git command there
@@ -555,4 +614,18 @@ async fn the_look_at_what_a_work_changed_starts_git_this_often() {
         crate::git::tests::starts::counted(&repo, known.changed(&repo.project, MAIN, WORK, &place)).await;
     listing.expect("the files are listed");
     crate::git::tests::starts::made(&starts, &[("git read", 0)]);
+}
+
+// Where main moved on after the work's branch left it, the base is found by one start of git, the query of main's own
+// line, in place of two: with the head's and the numbers' starts, a first look starts git three times.
+#[tokio::test]
+async fn the_look_at_a_work_main_moved_on_from_starts_git_three_times() {
+    let (repo, place) = started().await;
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    commit(&repo.project.repo, "elsewhere.txt", "Not the work's.\n");
+    let known = Known::default();
+    let (first, starts) =
+        crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
+    first.expect("the work is looked at");
+    crate::git::tests::starts::made(&starts, &[("git read", 3)]);
 }
