@@ -432,13 +432,11 @@ is given are in the data's table above; the page's are in part 2.
   why the item was cancelled and reopened whole; the driver's watching, which looks for a cancel among every cancel;
   `Records::cancelled`, which reads every cancel and reopen; and the turn, which starts over from the first moment.
   `Work::untimed` reads every list too, and only the store's whole load reads it, before a work is held. What still
-  reads the whole records on the engine's paths, each to be brought to the kept index:
-  - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
-    past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
-    that began in it (W2-8b);
-  - whether a work holds or comes to the turn of its project, which reads every round for its latest and every start
-    for that round's cell (`decide::keeps_turn`, `comes_to_turn`), at each new moment of a work whose round of a cell
-    that takes the turn began (W2-8b);
+  reads the whole records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time
+  bar and since when a work has waited on the owner read each past moment through the kept index before the moment's
+  place, with no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest
+  from its next round in a room that keeps the work from the turn is the work read from a copy of what it recorded
+  before the place, as the engine reads a whole work):
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), which the kinds' picks, the test of what is new and the list of what
     the session lacks then read whole (W2-6b5b's second part). The cell of a run, the latest finish of the round's cell
@@ -454,6 +452,9 @@ is given are in the data's table above; the page's are in part 2.
     last worked from. It still writes again, at each round, the file of every cut result and of every result of
     `version` the work had, until the owner chooses how long a file a message names is kept (W2-6b5a);
   - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
+  - whether every pause made after the engine's own was an architect's (`owner::waits`, `by_architects_alone`), which
+    reads every pause of the work, as the records stand and before a place alike, at each reading of what a work waits
+    on the owner for; a work that never ends gains pauses for good;
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
     nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
