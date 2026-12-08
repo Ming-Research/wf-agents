@@ -2104,13 +2104,25 @@ impl H {
                 by.contains(main),
                 "the main dependency of {of} is of {main}, which does not depend on it"
             );
-            // A cancelled main dependency stays only where every other dependent is cancelled or would go round.
+            // Of an item not cancelled, a cancelled main dependency stays only where every other dependent is cancelled
+            // or would go round; of a cancelled item, one of another project only where no dependent is of its own.
             let goes_round =
                 |dependent: &ItemNumber| !store::detours(&items, &store::Mains::from([(*of, *dependent)])).is_empty();
-            assert!(
-                !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
-                "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
-            );
+            if cancelled(of) {
+                let project = |item: &ItemNumber| (items.iter().find(|i| i.number == *item)).map(|i| &i.project);
+                let own = |item: &ItemNumber| project(item) == project(of);
+                assert!(
+                    own(main) || !by.iter().any(own),
+                    "the main dependency of {of}, which is cancelled, is of {main}, of another project, while an \
+                     item of its own depends on it"
+                );
+            } else {
+                assert!(
+                    !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
+                    "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it \
+                     is not"
+                );
+            }
         }
         for kept in d.works() {
             let number = kept.head.number;

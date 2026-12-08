@@ -1150,8 +1150,9 @@ pub enum Failed {
     /// dependencies going round, which they did not before. Nothing was changed.
     Detour(Vec<Detour>),
     /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
-    /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
-    /// item that no longer depends on the item. Nothing was changed.
+    /// in its place: the store keeps none on an item that no longer depends on the item; of an item not cancelled,
+    /// none on a cancelled item beside another that is not; and of a cancelled item, none on an item of another
+    /// project beside one of its own. Nothing was changed.
     NotMain(Vec<NotMain>),
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
     /// no parent of its own project, which they had before. Nothing was changed.
