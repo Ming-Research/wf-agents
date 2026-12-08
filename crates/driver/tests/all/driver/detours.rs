@@ -304,8 +304,9 @@ fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reope
 // under f. Which item the store chooses, and when it moves it, is held by the tests of the store's module `mains`.
 #[test]
 fn a_main_dependency_of_another_project_asked_with_the_cancel_of_its_item_is_refused_beside_one_of_its_own() {
-    let mut h = H::new();
-    // The calls that make the items are checked by other tests: the refusal checks all the store holds, once.
+    let mut h = H::with(vec![short()]);
+    // The calls that make the items are checked by other tests, and that a refusal leaves the driver and the store as
+    // they were by the other tests of this module: the harness checks all the store holds once, after the refusal.
     h.checking = false;
     let x = leaf(&mut h, "x");
     let (f, _) = h.add(NewItem {
@@ -313,15 +314,15 @@ fn a_main_dependency_of_another_project_asked_with_the_cancel_of_its_item_is_ref
         ..new_item("f", &[x], "short")
     });
     let (a, _) = h.add(new_item("a", &[x], "short"));
-    h.checking = true;
     assert_eq!(h.d().main_dependent(x), Some(f), "the first made, and not cancelled");
     let asked = vec![(x, Asked::Cancel), (f, Asked::Item(ItemChange::Main(x)))];
     assert_eq!(
-        refused(&mut h, asked),
+        h.changes(asked).expect_err("the act is refused"),
         Failed::NotMain(vec![NotMain {
             of: x,
             asked: f,
             instead: Some(a),
         }])
     );
+    h.check();
 }
