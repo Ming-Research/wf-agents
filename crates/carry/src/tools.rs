@@ -1048,21 +1048,21 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), "short");
         assert!(!dir.join("2.txt").exists(), "the query's result is worked out again");
-        let given = given(&work, &bounded(), &words, &dir, work.halts.keys().copied());
-        assert_eq!(given[&HaltId(1)].full, "short");
+        let shown = given(&work, &bounded(), &words, &dir, work.halts.keys().copied());
+        assert_eq!(shown[&HaltId(1)].full, "short");
         let file = dir.join("1.txt").display().to_string();
         let left_out = fill(&words.left_out, &[("size", "5"), ("file", &file)]);
-        assert_eq!(given[&HaltId(1)].left_out, left_out);
+        assert_eq!(shown[&HaltId(1)].left_out, left_out);
         let not_given = fill(&words.not_given, &[("most", &words.bytes.to_string())]);
-        assert_eq!(given[&HaltId(2)].left_out, not_given);
+        assert_eq!(shown[&HaltId(2)].left_out, not_given);
         // The query read what the records hold nowhere else.
         work.brought.insert(HaltId(2), ());
         keep_wholes(&work, &bounded(), &dir, [HaltId(2)]).await.unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("2.txt")).unwrap(), "{\"rows\": []}");
-        let given = given(&work, &bounded(), &words, &dir, [HaltId(2)]);
+        let shown = given(&work, &bounded(), &words, &dir, [HaltId(2)]);
         let file = dir.join("2.txt").display().to_string();
         let left_out = fill(&words.left_out, &[("size", "12"), ("file", &file)]);
-        assert_eq!(given[&HaltId(2)].left_out, left_out);
+        assert_eq!(shown[&HaltId(2)].left_out, left_out);
     }
 
     #[tokio::test]
