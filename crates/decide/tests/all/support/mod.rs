@@ -327,13 +327,19 @@ impl World {
     /// The round of the cell's run that is under way ends, the run neither finishing nor resting at a call: the walk
     /// will say to go on with it.
     pub fn returns(&mut self, cell: &str) {
+        self.returns_ending(cell, decide::Ending::CameBack);
+    }
+
+    /// The round of the cell's run that is under way ends as `ended` says, the run neither finishing nor resting at a
+    /// call.
+    pub fn returns_ending(&mut self, cell: &str, ended: decide::Ending) {
         let run = self.open(cell);
         assert!(self.under_way(run), "no round of {cell} is under way");
         let at = self.tick();
         self.records.push_returned(Returned {
             run,
             at,
-            ended: decide::Ending::CameBack,
+            ended,
             calls_line: None,
         });
     }

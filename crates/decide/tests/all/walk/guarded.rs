@@ -7,16 +7,9 @@ use decide::{Ending, Room, decide_and_count, guard_abandons};
 
 use super::*;
 
-/// The round of the cell's open run that is under way ends as this says.
-fn ends(w: &mut World, cell: &str, ended: Ending) {
-    w.returns(cell);
-    w.records
-        .change_in_place(|r| r.returned.last_mut().expect("a round ended").ended = ended);
-}
-
 /// The round of the cell's open run that is under way ends, the run guard having stopped it.
 fn stopped(w: &mut World, cell: &str) {
-    ends(w, cell, Ending::Guarded);
+    w.returns_ending(cell, Ending::Guarded);
 }
 
 /// The cell's next run, as the walk starts it, whose first round and the round after it the run guard stops: the run.
@@ -154,7 +147,7 @@ fn a_run_is_abandoned_for_the_guard_where_its_row_of_failed_rounds_holds_two_sto
     let run = w.start("a");
     stopped(&mut w, "a");
     w.go_on("a");
-    ends(&mut w, "a", Ending::Failed);
+    w.returns_ending("a", Ending::Failed);
     w.go_on("a");
     stopped(&mut w, "a");
     assert!(guard_abandons(&w.flow, &w.records, run), "a failure between the stops");
@@ -162,7 +155,7 @@ fn a_run_is_abandoned_for_the_guard_where_its_row_of_failed_rounds_holds_two_sto
     let run = w.start("a");
     stopped(&mut w, "a");
     w.go_on("a");
-    ends(&mut w, "a", Ending::CameBack);
+    w.returns_ending("a", Ending::CameBack);
     w.go_on("a");
     stopped(&mut w, "a");
     assert!(
