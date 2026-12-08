@@ -632,7 +632,15 @@ fn compiled(on: On) -> Compiled {
             "handed_in",
             "main",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "conclude",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };

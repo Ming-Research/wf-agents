@@ -67,7 +67,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
@@ -78,5 +78,5 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
         .filter(|c| c.takes_turn)
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(taking, ["M1", "M2"]);
+    assert_eq!(taking, ["M1", "M3"]);
 }

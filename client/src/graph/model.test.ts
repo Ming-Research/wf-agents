@@ -157,6 +157,7 @@ describe('the flowchart of the engineer flow', () => {
         'f:T4 no > w:M1',
         'c:T4 > w:M1',
         'c:M1 > w:M2',
+        'c:M2 > w:M3',
       ].sort(),
     );
     const place = (id: string | null) => engineer.cells.findIndex((c) => c.id === id);
@@ -176,6 +177,7 @@ describe('the flowchart of the engineer flow', () => {
       'handed_in',
     ]);
     expect(nodeOf(chart, wayInNode('M2'))?.requires).toEqual([{ on: 'block', block: 'checked', value: 'yes' }]);
+    expect(nodeOf(chart, wayInNode('M3'))?.requires).toEqual([{ on: 'block', block: 'checked', value: 'yes' }]);
     expect(nodeOf(chart, wayInNode('S1'))?.requires).toEqual([{ on: 'block', block: 'dependencies', value: 'merged' }]);
     for (const id of ['Q1', 'Q2']) {
       expect(nodeOf(chart, wayInNode(id))?.requires.map((k) => (k.on === 'block' ? k.block : k.test.name))).toEqual([
@@ -190,8 +192,9 @@ describe('the flowchart of the engineer flow', () => {
       'I2',
       'M1',
       'M2',
+      'M3',
     ]);
-    for (const id of ['S1', 'Q1', 'Q2', 'I2', 'M1', 'M2']) {
+    for (const id of ['S1', 'Q1', 'Q2', 'I2', 'M1', 'M2', 'M3']) {
       expect(chart.edges.find((e) => e.id === `in:${id}`)).toMatchObject({
         source: wayInNode(id),
         target: cellNode(id),
@@ -231,10 +234,13 @@ describe('the flowchart of the engineer flow', () => {
     // The check's head and main are no cell's writes: nothing runs it but from outside.
     expect(all['I1>M1']).toBeUndefined();
     expect(all['M1>M2']).toBe('checked');
+    expect(all['M1>M3']).toBe('checked');
+    // The look at whether the commit lands sends the work back to the check by what it finds.
+    expect(all['M2>M1']).toBe('not_landed');
     const pairs = everyArrow(chart).map((e) => `${e.from}>${e.to}`);
     expect(new Set(pairs).size).toBe(pairs.length);
     // Four ways back are drawn as one each, into a fork (below).
-    expect(pairs).toHaveLength(44);
+    expect(pairs).toHaveLength(46);
   });
 
   it('folds an arrow that runs along the main path into its step, its names on the step after the branch', () => {
@@ -275,6 +281,7 @@ describe('the flowchart of the engineer flow', () => {
       'I1>T3',
       'I1>T4',
       'T2>T4',
+      'M1>M3',
     ]);
     // A way back is never folded.
     expect(chart.edges.flatMap((e) => e.folds).filter((f) => f.back)).toEqual([]);
@@ -302,10 +309,11 @@ describe('the flowchart of the engineer flow', () => {
       'T4>c:T2 change',
       'T4>c:T3 change',
       'M1>c:I1 check',
+      'M2>c:M1 not_landed',
     ]);
-    // Nineteen arrows; the three into the fork after R1 and the one into D2's each stand for the ways back to both cells
+    // Twenty arrows; the three into the fork after R1 and the one into D2's each stand for the ways back to both cells
     // it leads to.
-    expect(chart.waysBack).toBe(23);
+    expect(chart.waysBack).toBe(24);
     const place = (id: string | null) => engineer.cells.findIndex((c) => c.id === id);
     for (const e of chart.edges.filter((x) => x.kind === 'arrow')) expect(e.back).toBe(place(e.from) > place(e.to));
   });
@@ -338,7 +346,7 @@ describe('the flowchart of the engineer flow', () => {
     // None with nothing chosen, nor the folded ones nor the ways back of the cell chosen.
     expect(pairs(null, false)).toEqual([]);
     expect(pairs('T2', false)).toEqual(['I1>T2', 'T2>T4']);
-    expect(pairs(null, true)).toHaveLength(17);
+    expect(pairs(null, true)).toHaveLength(18);
   });
 
   it('gives what a cell’s own file reads and watches in the order it is given them, and lights the cells that write it', () => {

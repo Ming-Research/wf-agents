@@ -576,6 +576,12 @@ impl<H: Host> Inner<H> {
                 let found = mergeable(project, &place, &kept, &self.repository, &words.check, tree).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
+            "landable" => {
+                let kept = self.host.kept_main();
+                let checked = passed(&round.flow, &round.kept, &words.check)?;
+                let found = landable(project, checked.as_deref(), &kept, &self.repository, &words.landable).await?;
+                Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
+            }
             "merge" => {
                 // A commit made since the check passed moves the work's head: no round made it, and it is written from
                 // outside, so that the review and the check run on it before the merge is tried again. A read that
@@ -1040,6 +1046,35 @@ pub(crate) async fn mergeable(
         Err(conflict) => return Ok(Some(conflict)),
     };
     Ok(tree_faults(project, place, (&main, &head, &tree), design, words).await?)
+}
+
+/// Looks at whether the commit the check passed lands on main as it is, as main moves or the check passes, the
+/// repository held: it does when main's head is its first parent, and main holding it already is no fault of it. What
+/// it finds, where it does not, is said in the words of the act's `text`; none where it lands or main holds it, or
+/// where the flow has no check, so that nothing is checked to land. It changes nothing and reads no remote:
+/// `kept_main` is the reference that holds main's head as the host last gave it, which the watch of main and the check
+/// bring up to date, so that what is found is what the walk's `main` says. The merge refuses the same commit where main
+/// moves after this look; the check then runs again on main's new head, as it does where main moves with no look.
+async fn landable(
+    project: &Project,
+    checked: Option<&str>,
+    kept_main: &str,
+    repository: &Mutex<()>,
+    words: &flow::agents::Landable,
+) -> Result<Option<String>, Failed> {
+    let Some(checked) = checked else {
+        return Ok(None);
+    };
+    let _held = repository.lock().await;
+    let kept = format!("{kept_main}^{{commit}}");
+    let main = git::git(Git::Read, &project.repo, &["rev-parse", "--verify", &kept]).await?;
+    Ok(match git::standing(&project.repo, &main, checked).await? {
+        git::Standing::Apart => Some(fill(
+            &words.text,
+            &[("main", &project.main), ("head", &main), ("checked", checked)],
+        )),
+        git::Standing::Landed | git::Standing::Next => None,
+    })
 }
 
 /// What the look at whether the work merges hands in: what it found, in the cell's block; nothing where it found
@@ -2594,6 +2629,77 @@ pub(crate) mod tests {
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         start_with(&repo, &Fake::new(&main)).await.unwrap();
         assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None), "no change at all");
+    }
+
+    /// What the look at whether the commit lands finds of this commit against this main.
+    async fn what_the_landing_look_finds(
+        repo: &Repo,
+        main: &str,
+        checked: Option<&str>,
+    ) -> Result<Option<String>, Failed> {
+        landable(&repo.project, checked, main, &Mutex::new(()), &words().landable).await
+    }
+
+    /// A commit of the tree of the work's head made on `parent`, as the check makes the commit a merge lands.
+    fn landing_on(repo: &Repo, parent: &str, head: &str) -> String {
+        let tree = format!("{head}^{{tree}}");
+        run(
+            &repo.project.repo,
+            &["commit-tree", &tree, "-p", parent, "-m", "Land the work"],
+        )
+    }
+
+    // The look finds that a commit cannot land where main's head is not its first parent, in the two cases of the
+    // item: a commit the check made before the commit to land was made on main's head (here the work's own head, on
+    // its earlier commit) with main as it was, and a commit made on main's head after which main moved. It says what
+    // `text` says of the commit and main's head. Fails where the look finds nothing of either. Well under a second
+    // alone: a repository on disk; no other test holds the look to a commit that cannot land.
+    #[tokio::test]
+    async fn the_landing_look_finds_a_commit_that_is_not_made_on_mains_head_in_both_cases() {
+        let repo = Repo::new("true");
+        let (place, main) = building(&repo).await;
+        let first = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let second = commit(&place.dir, "welcome.txt", "Welcome.\n");
+        let said = |main: &str, checked: &str| {
+            fill(
+                &words().landable.text,
+                &[("main", "main"), ("head", main), ("checked", checked)],
+            )
+        };
+        assert_eq!(
+            what_the_landing_look_finds(&repo, &main, Some(&second)).await,
+            Ok(Some(said(&main, &second))),
+            "the commit's first parent is the work's earlier commit, and main has not moved"
+        );
+        let landing = landing_on(&repo, &main, &first);
+        let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        assert_eq!(
+            what_the_landing_look_finds(&repo, &moved, Some(&landing)).await,
+            Ok(Some(said(&moved, &landing))),
+            "main moved on since the commit was made"
+        );
+    }
+
+    // The look finds nothing of a commit that lands as it is, one main holds on its line of first parents already, as a
+    // merge made and not yet read is, or of a flow with no check. Fails where any of them is said to be a commit that
+    // cannot land. Well under a second alone: a repository on disk.
+    #[tokio::test]
+    async fn the_landing_look_finds_nothing_of_a_commit_that_lands_or_that_main_holds_already() {
+        let repo = Repo::new("true");
+        let (place, main) = building(&repo).await;
+        let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let landing = landing_on(&repo, &main, &head);
+        assert_eq!(
+            what_the_landing_look_finds(&repo, &main, Some(&landing)).await,
+            Ok(None)
+        );
+        run(&repo.project.repo, &["merge", "-q", "--ff-only", &landing]);
+        assert_eq!(
+            what_the_landing_look_finds(&repo, &landing, Some(&landing)).await,
+            Ok(None),
+            "main holds it"
+        );
+        assert_eq!(what_the_landing_look_finds(&repo, &landing, None).await, Ok(None));
     }
 
     // A merge begun in the worktree and not committed stands in the way of the check's own merge, which refuses; the

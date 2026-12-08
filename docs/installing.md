@@ -56,10 +56,11 @@ the one before it held; the first three change nothing:
    is; see [the decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it fails, saying so
    and where the kept program is. It does not roll back.
 
-Install a build that changes how the check before a merge or the merge works only while no work stands between a
-check that passed and its merge. Such a work's check passed a commit made as the earlier build makes it, which the new
-build does not land: its merge fails in passing until its tries run out and then waits for the owner, and its check runs
-again only once main moves.
+A work whose check passed a commit made as an earlier build makes it, which the new build does not land, is found by
+the look at whether the commit lands, which runs between the check and the merge: it sends the work back to the check at
+once, which makes the commit again on main's head and checks it, with main as it is. The work keeps the project's turn
+for that check, as it does where main moves after a check. A build can be installed while works stand between a check
+and a merge; it costs those works one more check.
 
 The store is not copied by the command: the program makes a copy of the store as it first opens one that its migrations
 change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside

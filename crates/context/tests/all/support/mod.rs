@@ -301,7 +301,15 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "conclude",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
         ..Default::default()

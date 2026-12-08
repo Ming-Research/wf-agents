@@ -2964,6 +2964,7 @@ impl Commits {
 pub struct Acts {
     pub start: Start,
     pub check: Check,
+    pub landable: Landable,
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
@@ -2976,6 +2977,14 @@ pub struct Start {
     pub text: String,
     /// What it writes where the work's item continues a branch or a pull request.
     pub continued: String,
+}
+
+/// `agents/acts/landable.toml`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Landable {
+    /// What it writes where the commit the check passed cannot land as it is: `{main}` the main branch's name, `{head}`
+    /// its head as the engine last read it, `{checked}` the commit the check passed.
+    pub text: String,
 }
 
 /// `agents/acts/merge.toml`.
@@ -3632,6 +3641,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
     Ok(Acts {
         start: from.file(&at.join("start.toml"), unknown)?,
         check: from.file(&at.join("check.toml"), unknown)?,
+        landable: from.file(&at.join("landable.toml"), unknown)?,
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,

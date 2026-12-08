@@ -55,7 +55,7 @@ fn has() -> Has {
         texts: driver::texts(),
         cell_texts: driver::cell_texts(),
         values: driver::values(),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     }

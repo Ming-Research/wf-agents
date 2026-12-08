@@ -24,6 +24,10 @@ The check makes, outside the work's branch, the commit the merge would land, mai
 - replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
 - rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
 
+### decision a-commit-that-cannot-land-is-made-again-by-the-check
+A look between the check and the merge sends the work back to the check where the commit the check passed has not main's head as its parent and main does not hold it; the check makes it again.
+- replaced: The merge refusing such a commit and trying again after a wait, the check running again only once main moved, was on main; the owner changed it, because with main unmoved the work held the project's turn through merges that could not land, and the others waited.
+
 ### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
 On GitHub the check pushes the commit it judges, forced, to a branch only the engine writes, `wf-check/<the work's branch>/run/<run>`, and deletes it once it has a verdict.
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.

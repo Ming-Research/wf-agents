@@ -33,7 +33,7 @@ fn has() -> Has {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     }

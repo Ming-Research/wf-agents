@@ -320,7 +320,10 @@ new session lacks it.
     check finds, `check`, is a datum the maker watches, and the maker answers it only by what runs the check again: a
     new head, or a question the work waits for. The look at whether the work merges, which runs as the work's head or
     main moves, is such an act: what it finds, `mergeable_found`, is a datum the maker watches, written only where the
-    look found something, and the maker answers it by what runs the look again, a new head.
+    look found something, and the maker answers it by what runs the look again, a new head. The look at whether the
+    commit the check passed lands is such an act too, between the check and the merge: what it finds, `not_landed`, is
+    a datum the check watches, and the check answers it by running again. The merge, the last cell, cannot send the
+    work back itself, since a work ends when its last cell has a run that finished.
 
 ## The next word
 
@@ -378,8 +381,9 @@ new session lacks it.
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
-    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked` | `code` | `checked`, `check` |
-    | M2 Merge | `checked` is yes | `checked` | `title` | `merged` |
+    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed` | `code` | `checked`, `check` |
+    | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where the commit the check passed does not have main's head as its parent and main does not hold it; the check watches it and runs again |
+    | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
     The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have merged or
     were cancelled, watches `dependencies` and writes `delivered`.

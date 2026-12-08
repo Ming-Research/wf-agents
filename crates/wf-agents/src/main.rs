@@ -1333,9 +1333,18 @@ const SOURCES: [&str; 13] = [
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
-/// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
-/// delivered, and `conclude` says that a study is concluded.
-const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
+/// work merges, `landable` looks at whether the commit the check passed lands as it is, `merge` merges it, `deliver`
+/// says that a deliverable item, made of the items it depends on, is delivered, and `conclude` says that a study is
+/// concluded.
+const ACTS: [&str; 7] = [
+    "start",
+    "check",
+    "mergeable",
+    "landable",
+    "merge",
+    "deliver",
+    "conclude",
+];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,

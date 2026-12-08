@@ -636,7 +636,7 @@ type Hands<'a> = &'a [(&'a str, Option<&'a str>)];
 /// review asking for no testing, as [`W::planned`] and [`W::reviewed`] do. Gives each round's cell, with the blocks it was
 /// told ran it.
 fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
-    let steps: [(&str, Hands<'_>); 10] = [
+    let steps: [(&str, Hands<'_>); 11] = [
         ("R2", &[]),
         ("P1", &[("plan_ok", Some("yes"))]),
         ("P2", &[("tree_ok", Some("yes"))]),
@@ -646,7 +646,8 @@ fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
         ("T3", &[("design_ok", Some("yes"))]),
         ("M1", &[("checked", Some("yes"))]),
-        ("M2", &[("merged", None)]),
+        ("M2", &[]),
+        ("M3", &[("merged", None)]),
     ];
     let mut rounds = Vec::new();
     for (cell, blocks) in steps {

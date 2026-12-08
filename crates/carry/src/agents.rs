@@ -4052,7 +4052,7 @@ mod tests {
                 "tree",
                 "words",
             ]),
-            acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+            acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
             tools: names(&["fork", "query", "run_tests", "version"]),
             ..Default::default()
         };
