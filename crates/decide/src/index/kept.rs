@@ -22,8 +22,8 @@ use crate::flow::{BlockId, CellId};
 use crate::list::List;
 use crate::questions::{Entries, Standing};
 use crate::records::{
-    Bearing, HaltId, Halted, Heard, Held, Outsider, PutIn, Questioned, Reach, RecordFault, Records, Returned, RunId,
-    Seq, Started, Write, Written,
+    Bearing, Finished, HaltId, Halted, Heard, Held, Outsider, PutIn, Questioned, Reach, RecordFault, Records, Returned,
+    RunId, Seq, Started, Write, Written,
 };
 use crate::shared::Part;
 
@@ -340,6 +340,28 @@ impl Records {
             Some(did) => did.halts.iter().map(|&i| &self.halted[i]).collect(),
             // A run no halt names made none.
             None => Vec::new(),
+        })
+    }
+
+    /// The first finish of the run, where it finished, as the index kept of the records finds it.
+    pub fn finish_of(&self, run: RunId) -> Option<&Finished> {
+        self.with_index(|index, _, _| {
+            let finish = index.runs.runs.get(&run)?.finish?;
+            super::count_entries(1);
+            Some(self.finished.at(finish))
+        })
+    }
+
+    /// The latest finish of a run of the cell before the place, as the index kept of the records finds it: the runs of
+    /// a cell that finished are kept in the order of their finishes' places, and are halved at the place. Counted as
+    /// read where there is one.
+    pub fn last_finish_of_cell(&self, cell: &CellId, before: Seq) -> Option<&Finished> {
+        self.with_index(|index, _, _| {
+            let finished = &index.runs.cells.get(cell)?.finished;
+            let k = finished.partition_point(|f| self.finished.at(f.finish).at < before);
+            let last = finished.get(k.checked_sub(1)?)?;
+            super::count_entries(1);
+            Some(self.finished.at(last.finish))
         })
     }
 
