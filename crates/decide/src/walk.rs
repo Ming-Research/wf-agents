@@ -689,7 +689,10 @@ pub fn told_before(flow: &Flow, records: &Records, run: RunId, before: Seq) -> O
 /// how many entries of the records were read to say it: those the index kept with them read as it was brought up to
 /// them, and those read through it, as the records stand and as they stood when the run began. A test holds by it that
 /// what a run was told is read of a long history on as many entries as of a short one. Built with debug assertions, as
-/// the tests are, what is read is held to what a copy of the records as they stood gives.
+/// the tests are, what is read is held to what a copy of the records as they stood gives: a copy before the run began,
+/// and before the place where one is given. As they stand, the records are read again through the index this reading
+/// holds, which is the index built anew of them: every catch-up of it is held to one built anew (`brought_up`, which
+/// this check rests on), and no entry changes in place without emptying it.
 #[doc(hidden)]
 pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option<Seq>) -> (Option<Told>, u64) {
     records.with_index(|index, checked, caught| {
@@ -709,13 +712,19 @@ pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option
         #[cfg(debug_assertions)]
         {
             crate::index::uncounted(|| {
-                let now = before.map(|before| records.before(before));
-                // default: with no place given, the records are read as they stand.
-                let now = now.as_ref().unwrap_or(records);
-                let now_index = Index::of(now);
+                let copy_now = before.map(|before| {
+                    let now = records.before(before);
+                    let now_index = Index::of(&now);
+                    (now, now_index)
+                });
+                let walk = match &copy_now {
+                    Some((now, now_index)) => Walk::new(flow, Indexed::new(now, now_index)),
+                    // default: with no place given, the records are read as they stand, through the index this reading
+                    // holds, as the doc says.
+                    None => Walk::new(flow, Indexed::new(records, index)),
+                };
                 let then = records.before(r.started.at);
                 let then_index = Index::of(&then);
-                let walk = Walk::new(flow, Indexed::new(now, &now_index));
                 let began = Walk::new(flow, Indexed::new(&then, &then_index));
                 let copied = walk.ix().run(run).map(|r| told_on(flow, &walk, &began, &r));
                 assert!(
