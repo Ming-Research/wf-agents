@@ -145,18 +145,35 @@ fn each_reading_before_a_place_of_a_work_that_takes_the_turn_is_the_reading_of_a
     alike_at_every_place(&w.flow, &w.records);
 }
 
-// The same of a work that went round twice, with every kind of entry the walk reads: before every place of its second
-// round, each with the whole first round before it (a question asked again with its first version answered, a cell's
-// row of runs counted again after it was let go on, cells holding a value from the first round and a second partly
-// risen), and on both sides of the first round's end. The places inside the first round, which hold entries with no
-// history before them, the two other works read; reading them too took twice the time (154 ms on CI, run 48000719286).
-#[test]
-fn each_reading_before_a_place_of_a_work_that_went_round_twice_is_the_reading_of_a_copy_before_it() {
+/// A work that went round twice, with every kind of entry the walk reads, and the places read of it: on both sides of
+/// the first round's end and before every place of the second round, each with the whole first round before it (a
+/// question asked again with its first version answered, a cell's row of runs counted again after it was let go on,
+/// cells holding a value from the first round and a second partly risen). The places inside the first round, which hold
+/// entries with no history before them, the two other works read. Read in two halves, each a test of its own: all of
+/// them in one took 109 ms on CI (run 48001840013).
+fn went_round_twice() -> (World, std::ops::RangeInclusive<u64>) {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
     let first = w.records.next_place().0;
     super::bounded::time_round(&mut w);
-    alike_at(&w.flow, &w.records, first - 2..=w.records.next_place().0);
+    let last = w.records.next_place().0;
+    (w, first - 2..=last)
+}
+
+// The same of the first half of those places of the work that went round twice ([`went_round_twice`]).
+#[test]
+fn each_reading_before_a_place_of_the_first_half_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = went_round_twice();
+    let middle = (places.start() + places.end()) / 2;
+    alike_at(&w.flow, &w.records, *places.start()..=middle);
+}
+
+// The same of the second half of those places.
+#[test]
+fn each_reading_before_a_place_of_the_second_half_of_a_second_round_is_the_reading_of_a_copy_before_it() {
+    let (w, places) = went_round_twice();
+    let middle = (places.start() + places.end()) / 2;
+    alike_at(&w.flow, &w.records, middle + 1..=*places.end());
 }
 
 // The same of records with an entry of every kind each list can hold, the lists kept whole among them.
