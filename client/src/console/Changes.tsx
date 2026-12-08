@@ -1,6 +1,6 @@
 // The item's record of changes, the last section of the item's window's Item tab: how many entries the record holds, on
 // its head; opened, its latest page, newest first, each entry with when, who made it, what it did and why, and the
-// earlier entries a press away, each page read from the engine as it is drawn (`changes.ts`). Nothing is read while the
+// earlier entries a press away, each page read from the engine as it is drawn (`changesRead.ts`). Nothing is read while the
 // section is folded, and the latest entries are read again as the record grows while it is open. A change the architect
 // made names the architect's run, which opens it.
 
@@ -13,7 +13,7 @@ import { useSource } from '../works/source';
 import { type ChangePiece, PART_WORDS, RECORD_WORDS, WINDOW_SECTIONS } from '../works/words';
 import type { ChangeDone } from './card';
 import { Who } from './CardParts';
-import { type ChangesHeld, nextChangesRead, tookChanges } from './changes';
+import { type ChangesHeld, nextChangesRead, tookChanges } from './changesRead';
 import { age } from './items';
 
 const ago = (at: number) => PART_WORDS.ago(age(Date.now() - at).label);
