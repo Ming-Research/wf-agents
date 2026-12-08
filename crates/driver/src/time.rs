@@ -197,22 +197,23 @@ pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
     out
 }
 
-#[cfg(test)]
 thread_local! {
     /// How many entries of a work's records, and of what the driver keeps of them, a reading of a stretch of its time
-    /// visited on this thread ([`since`]): what a test of a reading that must not grow with the work's age counts.
+    /// visited on this thread ([`since`]): what a test of a reading that must not grow with the work's age counts, in
+    /// this crate and in those that read a work's time through it.
     static SINCE_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// How many entries a reading of a stretch of a work's time visited on this thread so far ([`SINCE_READ`]).
+#[doc(hidden)]
+pub fn since_read() -> usize {
+    SINCE_READ.with(std::cell::Cell::get)
+}
+
 /// Counts entries a reading of a stretch of a work's time visited ([`SINCE_READ`]).
-#[cfg(test)]
 fn count_read(entries: usize) {
     SINCE_READ.with(|read| read.set(read.get() + entries));
 }
-
-/// Counts nothing outside the tests.
-#[cfg(not(test))]
-fn count_read(_: usize) {}
 
 /// What ran from `since` on, as [`ran`] gives it, each stretch of it that ends at or after `since`, read through what
 /// the driver keeps of the work as its records grow (`tally`, [`crate::history::Ran`]): the rounds and calls that began
@@ -569,6 +570,38 @@ pub fn stretches_to(
     }
     let mut out = waits.ran.clone();
     out.extend(waits.wait_stretches(&distinct_times(&kept.work.moments)));
+    waits.remember(decided);
+    out
+}
+
+/// What the work waited for, as stretches, with the times its waits may be read again from ([`Waits::cut_stretches`]):
+/// read from `since` on, where it is given, through what the driver keeps of the work as its records grow (`tally`,
+/// [`Waits::since`]), else over the work's whole span ([`Waits::new`]); carried on to `to` where it is given and later,
+/// as [`stretches_to`] carries them. What ran is left out. What an earlier reading of the same work decided is in
+/// `decided`, and what this one decides is left in it ([`Decided`]). From `since` on, the stretches are those the whole
+/// reading gives only where `since` is one of the times the whole reading gives its waits may be read again from.
+#[allow(clippy::too_many_arguments)]
+pub fn waits_of(
+    kept: &Kept<'_>,
+    tally: &Tally,
+    spans: &[Span],
+    stops: &[StopSpan],
+    outside: &[OutsideSpan],
+    turns: Vec<(WorkNumber, Vec<TurnSpan>)>,
+    now: Time,
+    to: Option<Time>,
+    since: Option<Time>,
+    decided: &mut Decided,
+) -> (Vec<Stretch>, Vec<Time>) {
+    let mut waits = match since {
+        Some(since) => Waits::since(*kept, tally, spans, stops, outside, turns, now, since),
+        None => Waits::new(*kept, spans, stops, outside, turns, now),
+    };
+    waits.recall(decided);
+    if let Some(to) = to {
+        waits.until = waits.until.map(|until| until.max(to));
+    }
+    let out = waits.cut_stretches(tally.moment_times());
     waits.remember(decided);
     out
 }
@@ -1028,14 +1061,21 @@ impl<'a> Waits<'a> {
     /// time is where a run begins, or a stretch that ran or that the engine held back for the host: elsewhere the run
     /// the time cuts is looked at from the time, not from where the run begins.
     pub fn wait_stretches(&mut self, distinct: &[u32]) -> Vec<Stretch> {
+        self.cut_stretches(distinct).0
+    }
+
+    /// What [`Waits::wait_stretches`] gives, with the times a reading of the waits may begin again at and give what
+    /// this one gives from then on: where each run of waits begins, and each stretch of what ran or what the engine held
+    /// back for the host, in order. None where every time is read, the moments out of the order of their times.
+    pub fn cut_stretches(&mut self, distinct: &[u32]) -> (Vec<Stretch>, Vec<Time>) {
         let work: &'a Work = self.kept.work;
         if !self.ordered || distinct.len() != work.moments.len() {
             let points = self.points();
             let wents = self.wents(&points);
-            return join(&points, &wents);
+            return (join(&points, &wents), Vec::new());
         }
         let Some((start, until)) = self.span() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let others = self.others(start, until);
         let points = Points::new(&work.moments, distinct, &others);
@@ -1056,6 +1096,7 @@ impl<'a> Waits<'a> {
         // run between, make a run, as `wents` makes one.
         let starts: Vec<usize> = breaks.iter().map(|at| points.position(*at)).collect();
         let mut out: Vec<Stretch> = Vec::new();
+        let mut cuts: Vec<Time> = Vec::new();
         let mut run: Option<(usize, usize, Then)> = None;
         for (k, lo) in starts.iter().copied().enumerate() {
             // default: the stretch of the last break reaches past the last time.
@@ -1075,6 +1116,7 @@ impl<'a> Waits<'a> {
                         if let Some((first, last, _)) = run {
                             self.run_into(&points, first, last, &mut out);
                         }
+                        cuts.push(points.at(lo));
                         run = Some((lo, hi - 1, key));
                     }
                 },
@@ -1082,6 +1124,7 @@ impl<'a> Waits<'a> {
                     if let Some((first, last, _)) = run.take() {
                         self.run_into(&points, first, last, &mut out);
                     }
+                    cuts.push(points.at(lo));
                     if let Some(Standing::Held(went)) = standing {
                         push_stretch(&mut out, points.at(lo), points.at(hi), went);
                     }
@@ -1091,7 +1134,7 @@ impl<'a> Waits<'a> {
         if let Some((first, last, _)) = run {
             self.run_into(&points, first, last, &mut out);
         }
-        out
+        (out, cuts)
     }
 
     /// The times of the work's own pauses and lettings on within the span, at which whether it was paused may change:

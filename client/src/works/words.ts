@@ -656,6 +656,10 @@ export const DID_WORDS = {
   architectOf: (project: string): string => `${project}'s architect`,
   /// What stands before what a pause waits for, after the item.
   until: 'until',
+  /// What pointing at the title beside an act's item says: the item's title as the page holds it today, which may have
+  /// changed since the act, or the title an add gave its item.
+  titleToday: "The item's title today, which may have changed since",
+  titleGiven: 'The title the add gave the item',
   /// What an act set beside its item, by the key it set it by; a key the page does not know is said by its name.
   sets: new Map([
     ['under', 'under'],
@@ -692,6 +696,10 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
 
 /// The acts drawn as the big things a work did, their verbs semibold: those that change which items are to be done.
 export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'pause']);
+
+/// The acts whose names are words, the title of the item an add makes or of the observation an act reports, set in
+/// the page's font; what any other act names is an item, a number or a name, set in the monospace.
+export const ACT_PROSE: ReadonlySet<string> = new Set(['add', 'observe']);
 
 /// What the window says of a datum's earlier versions on the item's card: who wrote the version shown and when, the
 /// button that shows the earlier ones, each with what changed from the one before it, and while they are read or where

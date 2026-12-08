@@ -550,6 +550,7 @@ impl Kept {
         // The questions asked or answered now, and the cells they hold the work at.
         let mut asked: BTreeSet<&str> = BTreeSet::new();
         for (i, q) in r.questions.tail_from(0).iter().enumerate().skip(from[QUESTIONS]) {
+            index.did.get_or_default(q.run).questions.push(i);
             match index.questions.get_mut(q.name.as_str()) {
                 Some(question) => question.version(i, r),
                 None => {

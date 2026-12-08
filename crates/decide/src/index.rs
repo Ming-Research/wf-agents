@@ -279,6 +279,8 @@ struct RunDid {
     put_in: SharedVec<usize>,
     /// The tellings to hand in what it has, in the order of the list.
     hurried: SharedVec<usize>,
+    /// Its questions, each version of each, its agent's and those the engine asked as it, in the order of the list.
+    questions: SharedVec<usize>,
 }
 
 /// The runs of one cell.
@@ -597,6 +599,9 @@ impl Index {
         }
         for (i, h) in records.hurried.tail_from(0).iter().enumerate() {
             did.entry(h.run).or_default().hurried.push(i);
+        }
+        for (i, q) in records.questions.tail_from(0).iter().enumerate() {
+            did.entry(q.run).or_default().questions.push(i);
         }
         index.did = did.into();
         index.halts = halts.into();
@@ -1637,6 +1642,87 @@ impl<'a> Indexed<'a> {
                 }
             }
         }
+    }
+
+    /// The positions among the block's versions (`versions`) of those the run wrote, in order: the version its finish
+    /// wrote of the block, named by its write, not only by its place, and, where the block's versions answer the
+    /// questions of a cell's run, each version written from outside in one of `windows`, those of the questions the
+    /// run's own agent asked ([`Indexed::asked_windows`]). Read of the records as they stand: the run's finish as the
+    /// index keeps it, and, by halving, the block's versions at the finish's place and in each window, each version
+    /// looked at counted.
+    pub(crate) fn wrote_of(
+        &self,
+        block: &BlockId,
+        versions: Versions<'a>,
+        run: RunId,
+        windows: Option<&[(Seq, Option<Seq>)]>,
+    ) -> Vec<usize> {
+        let r = self.records;
+        let list = versions.list;
+        let mut out = Vec::new();
+        if let Some(i) = self.index.runs.runs.get(&run).and_then(|at| at.finish) {
+            let finish = r.finished.at(i);
+            let mut k = list.partition_point(|v| v.at < finish.at);
+            while let Some(v) = list.get(k).filter(|v| v.at == finish.at) {
+                self.note();
+                if matches!(v.write, WriteAt::Run(f, j) if f == i && finish.writes[j].block == *block) {
+                    out.push(k);
+                }
+                k += 1;
+            }
+        }
+        if let Some(windows) = windows {
+            for &(asked, next) in windows {
+                let from = list.partition_point(|v| v.at <= asked);
+                // default: the window of a question no question or answer followed reaches to the block's last version.
+                let to = next.map_or(list.len(), |next| list.partition_point(|v| v.at <= next));
+                for k in from..to {
+                    self.note();
+                    let outside = (list.get(k)).is_some_and(
+                        |v| matches!(v.write, WriteAt::Written(w) if r.written.at(w).by == Outsider::Outside),
+                    );
+                    if outside {
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The window of each question the run's own agent asked, not the engine as the run, in the order of the list: from
+    /// the question's place to the next place a question or an answer of the work was written at, or to no end where
+    /// none was. A version of a block of answers written from outside in one is the run's, as the latest question and
+    /// answer before it say ([`Records::asked_and_answered_before`]). The run's questions are those the index keeps of
+    /// it; the next question and answer are found by halving where the questions and the answers are each in order,
+    /// else by reading them whole, each read counted.
+    pub(crate) fn asked_windows(&self, run: RunId) -> Vec<(Seq, Option<Seq>)> {
+        let r = self.records;
+        let asked = self.of_run(run, |did| did.questions.all());
+        let in_order = self.index.asked_in_order();
+        let mut out = Vec::new();
+        for &i in asked.iter() {
+            self.note();
+            let q = r.questions.at(i);
+            if q.engine {
+                continue;
+            }
+            let next = if in_order {
+                self.noted(2);
+                let question = r.questions.tail_from(i + 1).first().map(|next| next.at);
+                let answer = (r.answers.tail_from(r.answers.partition_point(|a| a.at <= q.at)).first()).map(|a| a.at);
+                [question, answer].into_iter().flatten().min()
+            } else {
+                self.noted(r.questions.len() + r.answers.len());
+                let questions = r.questions.tail_from(0).iter().map(|q| q.at);
+                let answers = r.answers.tail_from(0).iter().map(|a| a.at);
+                questions.chain(answers).filter(|at| *at > q.at).min()
+            };
+            out.push((q.at, next));
+        }
+        out
     }
 
     /// The first position below `below` of a version of the block written at this place.
