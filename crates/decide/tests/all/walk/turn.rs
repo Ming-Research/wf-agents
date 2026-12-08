@@ -1,11 +1,11 @@
 //! The turn of a project to check and merge (`decide::Room::turn`): where it is not the work's turn, a cell that takes it
 //! waits for it before it runs and a run at rest of such a cell has no round; and the walk stands where a hold of the
 //! turn goes on, and comes to a cell that takes it, as the work's flow and records say, with nothing kept beside them
-//! (`keeps_turn`, `comes_to_turn`). Whether a work holds the turn, its walk having kept it at every moment since its
-//! round began, is the driver's to work out over the work's moments.
+//! (`keeps_turn`, `comes_to_turn`), and where a wait for it goes on (`keeps_wanting`). Whether a work holds the turn, its
+//! walk having kept it at every moment since its round began, is the driver's to work out over the work's moments.
 
 use decide::run::Hold;
-use decide::{Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn};
+use decide::{Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn, keeps_wanting};
 
 use super::*;
 
@@ -491,4 +491,124 @@ fn a_work_held_back_for_items_comes_to_no_turn_begins_no_check_and_lets_go_of_th
     w.outside_sets("dependencies", "yes");
     assert_eq!(w.decide(), go_on("check", check));
     assert_eq!(stands(&w), (true, true));
+}
+
+/// A plan that a request runs, an act of the engine's own that looks at whether the work merges as the plan or main moves
+/// (it takes no slot and no turn), a review by an agent, the check that takes the turn and runs again where main moved,
+/// and the merge. The work waits for the turn at its check, its latest round the review's, an agent cell.
+fn waiting() -> World {
+    let mut look = cell("look", &["plan", "main"], &["found"]);
+    look.slot = false;
+    let mut check = cell("check", &["opinion", "main"], &["verdict"]);
+    check.turn = true;
+    let mut land = cell("land", &["verdict"], &["landed"]);
+    land.turn = true;
+    let mut w = World::new(vec![
+        cell("plan", &["request"], &["plan"]),
+        look,
+        cell("review", &["plan"], &["opinion"]),
+        check,
+        land,
+    ]);
+    w.person_writes("main");
+    w.person_writes("request");
+    w.run("plan", &[("plan", Matters)]);
+    w.run("look", &[]);
+    w.run("review", &[("opinion", Matters)]);
+    w
+}
+
+/// The work that waits at its check, and main has moved: its look is next.
+fn waiting_and_main_moved() -> World {
+    let mut w = waiting();
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "check"));
+    w.person_writes("main");
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "look"));
+    w
+}
+
+/// Whether the work that waits for the turn still wants it, and whether it comes to a cell that takes it.
+fn wanting(w: &World) -> (bool, bool) {
+    (keeps_wanting(&w.flow, &w.records), comes_to_turn(&w.flow, &w.records))
+}
+
+// A work that waits for the turn at its check and whose look at whether it merges runs again as main moves gives up no
+// wait: its walk stands at the act of the engine's own from the moment main's new version is written, though the latest
+// round it had is the agent's review, and until the look ends and the check is next again. Fails where the wait is read
+// only from a walk at a cell that takes the turn, or only after a round of the act began.
+#[test]
+fn a_work_that_waits_for_the_turn_still_wants_it_while_the_engine_looks_again_at_whether_it_merges() {
+    let mut w = waiting();
+    assert_eq!(wanting(&w), (true, true), "the check is next, which it waits for");
+    w.person_writes("main");
+    assert_eq!(
+        wanting(&w),
+        (true, false),
+        "main moved and the look is next, with no round of it begun"
+    );
+    w.start("look");
+    assert_eq!(wanting(&w), (true, false), "the round of the look is under way");
+    w.finish("look", &[]);
+    assert_eq!(wanting(&w), (true, true), "the check is next again");
+}
+
+#[test]
+fn an_act_that_waits_for_the_engine_to_try_it_again_or_for_the_works_own_pause_breaks_no_wait() {
+    let mut w = waiting_and_main_moved();
+    w.start("look");
+    let wait = w.calls("look", None);
+    assert!(matches!(w.decide(), Decision::Wait { at, .. } if at.as_str() == "look"));
+    assert_eq!(wanting(&w), (true, false));
+    w.done(wait);
+    assert_eq!(wanting(&w), (true, false), "the round is to be tried again");
+    let mut w = waiting_and_main_moved();
+    w.pause();
+    assert!(matches!(w.decide(), Decision::Paused { cell } if cell.as_str() == "look"));
+    assert_eq!(
+        wanting(&w),
+        (true, false),
+        "its own pause passes it over and breaks no wait"
+    );
+}
+
+// Where the walk stands anywhere else the work has given up the wait, and the look that is next gives it back none: it
+// comes to want the turn again from the time it comes to the check.
+#[test]
+fn a_work_whose_walk_leaves_the_turn_and_the_acts_of_the_engines_own_gives_up_the_wait() {
+    // Sent back: the request changed, and its plan, which an agent makes, is next.
+    let mut w = waiting();
+    w.person_writes("request");
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "plan"));
+    assert_eq!(wanting(&w), (false, false));
+    // It waits for an answer at its review.
+    let mut w = waiting();
+    w.questions("review", "which", true);
+    assert!(matches!(w.decide(), Decision::Wait { .. }));
+    assert_eq!(wanting(&w), (false, false));
+    // A round of an agent's cell under way.
+    let mut w = waiting();
+    w.person_writes("request");
+    w.start("plan");
+    assert_eq!(wanting(&w), (false, false));
+    // Cancelled, as the look's round is under way or not begun.
+    let mut w = waiting_and_main_moved();
+    w.cancel();
+    assert_eq!(wanting(&w), (false, false));
+    let mut w = waiting_and_main_moved();
+    w.start("look");
+    w.cancel();
+    assert_eq!(
+        wanting(&w),
+        (false, false),
+        "a round under way of an act does not make a stopped work want it"
+    );
+}
+
+#[test]
+fn a_work_that_has_ended_wants_no_turn() {
+    let mut w = waiting();
+    w.run("check", &[("verdict", Matters)]);
+    w.run("land", &[("landed", Matters)]);
+    assert!(matches!(w.decide(), Decision::Ended(_)));
+    assert_eq!(wanting(&w), (false, false));
 }

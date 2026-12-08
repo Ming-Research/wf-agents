@@ -22,7 +22,7 @@ The engine starts an agent's round only when a slot is free, and otherwise the w
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
 
 ### decision one-work-checks-and-merges-at-a-time
-The works of a project take turns at the cells that take it: a work holds it from its round of one while its walk stays at them or at an engine act; the next is the work that wanted it first.
+The works of a project take turns at the cells that take it: a work holds or waits for it while its walk stays at them or at an engine act; the next is the work that has waited longest.
 - replaced: A hold ending as the walk stood at any cell that takes no turn, the engine's own acts included, was on main; the owner changed it, because a check that had passed was done again when main moving sent the walk to an act before the merge and the turn went to the next work.
 - replaced: A turn kept in the acts' memory, in the order the checks began to wait, let go fifteen minutes after a check that passed, was on main; the owner changed it, because its wait was drawn as the check running, was lost when the engine restarted, and was out of the flow's sight.
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.

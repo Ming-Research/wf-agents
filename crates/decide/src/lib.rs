@@ -38,7 +38,7 @@ pub use records::{
     Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write,
     Written, holds_nothing,
 };
-pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
+pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, keeps_wanting, taking_slot};
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,

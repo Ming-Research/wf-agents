@@ -16,6 +16,8 @@
 //! Whether the walk stands where a hold goes on ([`keeps_turn`]), and whether it comes to a cell that takes the turn
 //! ([`comes_to_turn`]), is said here of the records as they are; whether the walk stayed so since the round began, and
 //! so whether the work holds the turn, is the scheduler's to work out over the moments of the work (crate `driver`).
+//! So is whether a work has wanted the turn without a break: it wants it at a cell that takes it, and its wait goes on
+//! while its walk stands at the cells of the turn or at an act of the engine's own ([`keeps_wanting`]).
 //! Nothing is kept for it beyond those records and the flow.
 
 use crate::flow::{CellId, Flow};
@@ -40,7 +42,8 @@ pub struct Room {
 pub struct TurnWait {
     /// The number of the work that has the turn.
     pub holder: u64,
-    /// The time, in milliseconds, since the work has wanted the turn without a break, its own pause not breaking it.
+    /// The time, in milliseconds, since the work has wanted the turn without a break, neither its own pause nor the
+    /// engine's look at whether it merges breaking it ([`keeps_wanting`]).
     pub since: u64,
 }
 
@@ -119,42 +122,79 @@ fn within_turn(flow: &Flow, cell: &CellId) -> bool {
 /// its walk coming back to such a cell takes the turn back no more, and the hold begins again only with the work's next
 /// round of such a cell, which begins only where the turn is given to it.
 pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
-    let Some(latest) = records.rounds.iter().max_by_key(|round| round.at) else {
-        return false;
-    };
-    let Some(started) = records.started.iter().find(|s| s.run == latest.run) else {
-        return false;
-    };
-    if !within_turn(flow, &started.cell) || records.stopped().is_some() {
+    stays_within_turn(flow, records, Stay::Hold)
+}
+
+/// Whether a work that has wanted the turn still wants it: its walk stands at a cell that takes the turn or at an act of
+/// the engine's own, as for a hold ([`keeps_turn`]). The look at whether the work merges, which the engine makes again
+/// as main moves while the work waits for the turn, breaks no wait; a work whose walk goes anywhere else (it was sent
+/// back, waits for an answer or for the owner's word, was cancelled, has ended) gave the wait up, and wants the turn
+/// from the time it comes to it again.
+///
+/// Unlike a hold, it does not read which cell the latest round was of where none is under way: the work that waits for
+/// the turn at its check comes from the cell before it, and the look that main's move calls for comes next. It does not
+/// read the work's own pause either, which passes the work over and breaks no wait.
+pub fn keeps_wanting(flow: &Flow, records: &Records) -> bool {
+    stays_within_turn(flow, records, Stay::Want)
+}
+
+/// What a walk stays at the cells of the turn for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stay {
+    /// A hold of the turn goes on ([`keeps_turn`]).
+    Hold,
+    /// A wait for the turn goes on ([`keeps_wanting`]).
+    Want,
+}
+
+/// Whether the work's walk stands where a hold of the turn or a wait for it goes on, as the records are: what holds and
+/// what wants have in common, and what only a hold reads.
+fn stays_within_turn(flow: &Flow, records: &Records, stay: Stay) -> bool {
+    if records.stopped().is_some() {
         return false;
     }
     let last = &flow.cells()[flow.cells().len() - 1].id;
     if ended(last, records).is_some() {
         return false;
     }
-    // The latest round of the run is the run's latest round of all, whichever it is.
-    let began = records.rounds.iter().filter(|round| round.run == latest.run).count();
-    let mut returned: Vec<Seq> = (records.returned.iter())
-        .filter(|returned| returned.run == latest.run)
-        .map(|returned| returned.at)
-        .collect();
-    if returned.len() < began {
-        return true;
-    }
-    returned.sort();
-    let Some(end) = returned.get(began - 1).copied() else {
-        return false;
-    };
-    // Its own pause: one that held it as the round ended, or was set after. A pause written in a batch is not read: it
-    // was written for every work going on, and holds no work up.
-    let own = || records.pauses.iter().filter(|pause| pause.batch.is_none());
-    let before = own()
-        .filter(|pause| pause.at < end)
-        .max_by_key(|pause| pause.at)
-        .is_some_and(|pause| pause.paused);
-    let after = own().any(|pause| pause.paused && pause.at > end);
-    if before || after {
-        return false;
+    let latest = records.rounds.iter().max_by_key(|round| round.at);
+    let started = latest.and_then(|latest| records.started.iter().find(|s| s.run == latest.run));
+    let within = started.is_some_and(|started| within_turn(flow, &started.cell));
+    match latest {
+        Some(latest) => {
+            // The latest round of the run is the run's latest round of all, whichever it is.
+            let began = records.rounds.iter().filter(|round| round.run == latest.run).count();
+            let mut returned: Vec<Seq> = (records.returned.iter())
+                .filter(|returned| returned.run == latest.run)
+                .map(|returned| returned.at)
+                .collect();
+            if returned.len() < began {
+                return within;
+            }
+            if stay == Stay::Hold {
+                if !within {
+                    return false;
+                }
+                returned.sort();
+                let Some(end) = returned.get(began - 1).copied() else {
+                    return false;
+                };
+                // Its own pause: one that held it as the round ended, or was set after. A pause written in a batch is
+                // not read: it was written for every work going on, and holds no work up.
+                let own = || records.pauses.iter().filter(|pause| pause.batch.is_none());
+                let before = own()
+                    .filter(|pause| pause.at < end)
+                    .max_by_key(|pause| pause.at)
+                    .is_some_and(|pause| pause.paused);
+                let after = own().any(|pause| pause.paused && pause.at > end);
+                if before || after {
+                    return false;
+                }
+            }
+        }
+        // default: a work with no round has no hold; one that wanted the turn is read by what its walk comes to.
+        None if stay == Stay::Hold => return false,
+        None => {}
     }
     match decide(flow, records) {
         // Held back by a pause only of a batch, for any other has been read above.

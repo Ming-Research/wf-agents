@@ -10,7 +10,9 @@
 //! not hold the turn wants it. The driver alone sees every work, so it alone says whose turn it is in a project: the
 //! work that holds it; or, where none does, the one that has wanted it longest, the lower number first where two began
 //! to want it at one time. A work that its own pause holds is passed over, and keeps the place it has wanted the turn
-//! from, a pause of its own not breaking the stretch it has wanted it.
+//! from, a pause of its own not breaking the stretch it has wanted it. Nor does the engine's look at whether the work
+//! merges, which it makes again as main moves while the work waits: the stretch of wanting is broken only where the
+//! work's walk leaves the cells that take the turn and the engine's own acts ([`keeps_wanting`]).
 //!
 //! Nothing here is kept beside the records: how a work stands is worked out again each time the work grows, and each
 //! stretch it held or wanted the turn, from the moments at which something happened to it, so that a driver opened on
@@ -20,7 +22,7 @@
 
 use std::collections::BTreeSet;
 
-use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn};
+use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn, keeps_wanting};
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
@@ -94,7 +96,12 @@ impl Turned {
                     passed_over: decide::paused(then),
                 })
             } else {
-                None
+                // The wait goes on where the walk stands at an act of the engine's own, such as the look at whether the
+                // work merges that main's move calls for: it is no giving up, and the work keeps its place in the queue.
+                wanted.filter(|_| keeps_wanting(flow, then)).map(|since| Stand::Wants {
+                    since,
+                    passed_over: decide::paused(then),
+                })
             };
             if open.map(|span| span.stand) != stand {
                 // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
