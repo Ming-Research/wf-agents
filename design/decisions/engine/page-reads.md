@@ -37,6 +37,10 @@ The engine works out a work's usage: its totals over the work's life, its time a
 The engine gives the System view's lists of merges, cancels, items added, rounds sent back or failed, costliest works and what went past its line, each cut to its first 50, with its count and sums.
 - replaced: Sending every list of the span whole, for the view to count and sum, was on main; the owner changed it, because the merges, cancels and items added grow with the project's life, and the architect's work never ends, and nothing read again and again may grow so.
 
+### decision the-system-views-part-of-a-work-is-carried-on-from-the-part-before
+The System view's part of a work reads its runs, calls, slots, pings, forks, processes left and readings of the CI from what is new since its part before and the tally, not from every run.
+- replaced: Working them out from every run, call, ping and reading at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
+
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.
 - replaced: The summary working these out from every run, round and call beside the rounds at each change of the work was on main; the owner changed it, because the summary is read at every change, and the work of a project's root never ends (data: `research/summary-from-the-tally-measured.md`).

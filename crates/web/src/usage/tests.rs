@@ -452,3 +452,73 @@ fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count
         .collect();
     assert_eq!(models, [((2, 1), "claude-opus-5-5")]);
 }
+
+// A version of the flow that moves a cell to another line moves none of the rounds that ran before it: the writer of
+// the plain writer ([`flow`]) ran in the line `old` on the version the work was put on first, and runs in `main` on the
+// version it is on now, which it was put on at place 5. Run 1's first round, before the move, is in `old`'s first
+// session; its second round and run 2's, after the move, are in `main`'s second, the owner's new session of `main` at
+// place 3 counted for both. A round before a version not kept is in no session. Fails where a round is put in the line
+// the version the work is on now gives its cell, which renumbers the sessions the page has shown.
+#[test]
+fn a_rounds_line_is_its_cells_on_the_version_the_work_was_on_as_the_round_began() {
+    use std::sync::Arc;
+
+    use decide::{Round as Began, RunId, Started};
+
+    let flow = flow();
+    let mut work = work::Work::default();
+    work.flows = [(0, "first"), (5, "now")]
+        .into_iter()
+        .map(|(at, version)| work::OnFlow {
+            at: Seq(at),
+            version: Some(version.to_string()),
+        })
+        .collect();
+    let started = |run: u64, at: u64| Started {
+        run: RunId(run),
+        cell: "write".into(),
+        at: Seq(at),
+        because: Vec::new(),
+        basis: BTreeMap::new(),
+    };
+    work.records.started = vec![started(1, 1), started(2, 6)].into();
+    work.records.rounds = [(1, 2), (1, 7), (2, 8)]
+        .into_iter()
+        .map(|(run, at)| Began {
+            run: RunId(run),
+            at: Seq(at),
+        })
+        .collect();
+    work.sessions.push(work::Session {
+        at: Seq(3),
+        line: "main".to_string(),
+        why: work::Why::Owner,
+    });
+    let mut earlier = flow::Outline::of(&flow);
+    for cell in (earlier.cells.iter_mut()).filter(|cell| cell.id.as_str() == "write") {
+        cell.line = Some("old".to_string());
+    }
+    let passed = [Arc::new(earlier)];
+    let stored = Stored::new(&flow.name);
+    let on = driver::On::installed_flow(&flow);
+    let kept = stored.kept(&flow, &on, &work);
+    let lines = |kept: driver::Kept<'_>| -> Vec<((u64, usize), String, u32)> {
+        (Placed::of(kept).sessions.into_iter())
+            .map(|(key, session)| (key, session.line, session.number))
+            .collect()
+    };
+    let session = |run: u64, round: usize, line: &str, number: u32| ((run, round), line.to_string(), number);
+    assert_eq!(
+        lines(driver::Kept {
+            passed: &passed,
+            ..kept
+        }),
+        [
+            session(1, 1, "old", 0),
+            session(1, 2, "main", 1),
+            session(2, 1, "main", 1)
+        ]
+    );
+    // The version the work was first on not kept, the round that ran on it is in no line's session.
+    assert_eq!(lines(kept), [session(1, 2, "main", 1), session(2, 1, "main", 1)]);
+}

@@ -462,6 +462,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("stalled.and", &waits.stalled.and),
         ("stalled.or", &waits.stalled.or),
         ("stalled.then", &waits.stalled.then),
+        ("abandoned.guarded", &waits.abandoned.guarded),
     ];
     let empty: Vec<&str> = (words.iter())
         .filter(|(_, text)| text.trim().is_empty())
@@ -979,7 +980,7 @@ pub struct Kept<'a> {
     pub work: &'a Work,
 }
 
-impl Kept<'_> {
+impl<'a> Kept<'a> {
     /// The cell of this id as the version the work is on has it: what a cell of the work is, whichever version is
     /// installed. None where that version has no such cell, or where the work is on none kept.
     pub fn cell(&self, id: &CellId) -> Option<&flow::outline::OutlinedCell> {
@@ -1008,6 +1009,12 @@ impl Kept<'_> {
             let reading = flow::reading(now, was.earlier_ids.len());
             (was.cells.iter()).find(|cell| reading.cell(&cell.id) == *id)
         })
+    }
+
+    /// The versions of its flow the work was on, for reading a cell of what ran at a place by the version it ran on
+    /// ([`versions::WasOn`]).
+    pub fn was_on(&self) -> versions::WasOn<'a> {
+        versions::WasOn::of(self.work, self.on.outline(), self.passed)
     }
 
     /// What the work does next as its version reads it: what the flow installed decides, for a work on it; how it ended,
@@ -6729,7 +6736,10 @@ mod tests {
     // caught up inside the step and after it, and from the index kept of the records, which read as many entries of a
     // longer history as of a shorter one; and so do the misses of the latest run as a page reads them. Fails where the
     // tally starts over at a step, as where a step's moment came after a catch-up inside it, or where a reading inside a
-    // step or of a page reads every round, or every entry of a list, of the work through the tally or the index.
+    // step or of a page reads every round, or every entry of a list, of the work through the tally or the index. What
+    // it counts is what the tally and the kept index count; a plain scan of a list of the records, as of the pauses in
+    // `start`, is counted by neither, and this test does not see one until the lists of the records count what is read
+    // through them, as is planned, with a test of every kind of event the engine takes that covers `start`.
     #[test]
     fn a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
         let mut now = Time(1_800_000_000_000);

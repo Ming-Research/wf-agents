@@ -24,7 +24,7 @@ As a work ends, the engine keeps what its time went to as its version reads it, 
 - rejected: an agent proposed keeping in each kept time the version of the reading that made it, and at a start reading again only the works kept by an older version; the owner rejected it, because it needs a new field, a migration and a version number kept by hand.
 
 ### decision the-bar-of-a-work-that-never-ends-shows-its-latest-days
-The time bar of a work whose flow never ends lays out its latest seven days, and says where they begin; every other work's lays out its whole time.
+The time bar of a work whose flow never ends lays out its latest seven days to when its summary was last worked out, and says where they begin and end; every other work's lays out its whole time.
 - replaced: Laying out every work's whole time in the bar was on main; the owner changed it, because a work that never ends would show its whole life in the bar's 96 cells.
 
 ### decision the-time-bar-looks-at-the-ends-of-a-run

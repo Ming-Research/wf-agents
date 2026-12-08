@@ -919,6 +919,14 @@ impl Storage for Failing {
     fn pull_closings(&self) -> Result<Vec<store::PullClosing>, store::Fault> {
         self.store.pull_closings()
     }
+
+    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), store::Fault> {
+        self.store.keep_adds(work, call, items)
+    }
+
+    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
+        self.store.adds_of(work, call)
+    }
 }
 
 /// What opening the driver gives.

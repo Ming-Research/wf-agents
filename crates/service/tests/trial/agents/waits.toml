@@ -197,3 +197,9 @@ name = "`{name}`"
 and = " and "
 or = " or "
 then = ", and "
+
+# Why the walk abandoned a run, where the page says it beside the run's end and the project's root card where it points
+# at the run: `guarded` where the run guard stopped the run's round twice, with no round coming back between, in a work
+# whose flow never ends.
+[abandoned]
+guarded = "The run guard stopped the run's round twice, with no round coming back between, the second time in a new session: the run was abandoned, and what it was given is new to its cell again, for a run in a new session."

@@ -341,7 +341,7 @@ fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 /// The other blocks: name, how many versions, the latest's size, who wrote it and when.
 fn blocks(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let entries = (page.blocks.iter())
-        .filter(|block| !page.outline.card.contains(&block.name))
+        .filter(|block| !page.outline.data().any(|datum| datum == block.name))
         .filter_map(|block| {
             let latest = block.versions.last()?;
             let line = said.text(
@@ -638,7 +638,10 @@ fn run_entry(said: &Said<'_>, run: &Run) -> String {
     let end = match &run.end {
         None => said.text("run_open", &[]),
         Some(RunEnd::Finished { time, .. }) => said.text("run_finished", &[("at", &said.moment(*time))]),
-        Some(RunEnd::Abandoned { time, .. }) => said.text("run_abandoned", &[("at", &said.moment(*time))]),
+        Some(RunEnd::Abandoned { time, why: None, .. }) => said.text("run_abandoned", &[("at", &said.moment(*time))]),
+        Some(RunEnd::Abandoned {
+            time, why: Some(why), ..
+        }) => said.text("run_abandoned_why", &[("at", &said.moment(*time)), ("why", why)]),
     };
     let failed = match run.rounds.last().and_then(|round| round.back.as_ref()) {
         Some(Back::Failed { why, .. }) => {

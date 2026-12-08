@@ -310,11 +310,13 @@ view is made only for what the engine works out or what `query` cannot read, nev
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
   know is said as not known, never as none or as normal.
 - Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
-  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192
-  KB, those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again,
-  are left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the
-  result of `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass
-  the bound (principle what-grows-is-read-in-bounded-parts).
+  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192 KB,
+  those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again, are
+  left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the result of
+  `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass the bound
+  (principle what-grows-is-read-in-bounded-parts). One exception stands until the engine keeps, with the work in the
+  store, which calls read the host: after the engine starts again, a `look` that read the host before is left out as any
+  other `look` is, and asked again it reads the host again.
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.
@@ -356,13 +358,13 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   leaves, the batch judges so too, whatever the order of its acts: an observation taken into an item the batch cancels
   is refused, and so is a close of a pull request that an item the batch adds continues. A change the store still
   refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine.
-- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
-  asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
-  result and nothing is done twice (principle effects-known-as-done). A batch that closes pull requests is kept in that
-  transaction with what its result says of it and the pull requests to close, keyed by the call; the host is asked
-  after the transaction, and the call is answered once the host has said what came of each close, so that the result
-  says only what is known. After a stop the call is given again, its batch is not made again, and the host is asked
-  again; it finds closed what it closed.
+- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result, with the number
+  each of its adds gave its item, under the call that asked for it, in the same store transaction as its changes, so
+  that a call given again after a stop gets the same result and nothing is done twice (principle
+  effects-known-as-done). A batch that closes pull requests is kept in that transaction with what its result says of
+  it and the pull requests to close, keyed by the call; the host is asked after the transaction, and the call is
+  answered once the host has said what came of each close, so that the result says only what is known. After a stop
+  the call is given again, its batch is not made again, and the host is asked again; it finds closed what it closed.
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
   may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
@@ -460,14 +462,27 @@ when the engine does.
 The item window keeps its four tabs. The Work, Step and Usage tabs are the same for every flow. The Item tab shows what
 the item's flow names, in the order it names it: each flow says in its `card` which of its data stand there, and, beside
 the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
-did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
-is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
+did, and the item's talk. The card may also name a section: a table of the title the page shows over it, as the flow
+writes it, the data drawn in it, and whether it starts folded. The first datum of a section is the one it shows; each
+later text stands inside it, in a frame of its own, lit against the first, while it was written after the first's
+latest version or a question of its cell waits, as a draft stands until the policy is written from it; the cell's
+questions stand with it, and the cell's words and box with it too, or, while a reply of the cell is unread, under the
+first. A cell's words the card names never stand in Agents, and where the card names the words of every cell that
+takes the owner's words, Agents is not drawn. So the page names no flow and no cell (principle engine-knows-no-cell),
+and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
+they are.
 
-A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
-the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
-what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
-run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
-architect did, and a block whose file says nothing is "Wrote" and its name.
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and the
+page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among what
+a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a run of
+P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the architect did, and
+a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line of the version shown
+(`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`, `{n}` how many) and the
+title of the box that stands with the block, in which the owner writes to a cell (`box`): in the block's frame, the box
+of the cell that writes it, and under the section's first datum, the box of a cell whose text does not stand; a block
+whose file gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier
+versions", and the box named by its cell. A folded section says in its head how many lines its datum holds, as the
+engine counts them for `most_lines`, and when it was written.
 
 ### The architect's Item tab
 
@@ -478,16 +493,21 @@ The project's root item opens like any item, and its Item tab shows, in this ord
 2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
    it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
    said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.
-3. **Policy**: the policy as it stands, with who wrote it and when, the earlier versions folded, each with what changed;
-   while the question `follow` is not answered, the draft, the question and the owner's words to P1 (`p1_words`), with
-   a box that keeps what was typed (principle typed-words-are-kept). Answered questions are not shown.
-4. **Notes**: the architect's notes as they stand, with who wrote them and when, the earlier versions folded, each with
-   what changed, since the owner can read what an agent keeps for its own use (principle
-   what-an-agent-keeps-is-readable).
+3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
+   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
+   a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
+   questions are not shown.
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
+   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+   agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 5. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
 
-The flow's `card` names these in this order: `@now`, `@rounds`, `policy`, `policy_draft`, `p1_questions`, `p1_words`,
-`notes` and `@talk`.
+There is no Agents section: the only cell that takes the owner's words is P1, whose box stands by the draft. The flow's
+`card` names these in this order: `@now`, `@rounds`, the section `Policy` of `policy`, `policy_draft`, `p1_questions`
+and `p1_words`, the section `Notes` of `notes`, folded, and `@talk`; the words of the policy section are in the files
+of `policy` and `policy_draft`.
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
 of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,
@@ -506,11 +526,14 @@ a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Start all after th
 of its own, and starts no count anew.
 
 The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
-for the guard in the last 24 hours, the card draws a mark beside the spend, in the warning colour, with how many such
-runs. Pointing at it says when, which cell, and that what the run was given is new to its cell again, and names the
-round the guard stopped last as copyable text (`W12 run 340 round 2`); clicking it opens that round in the item
-window. The mark is explained in the legend. It is not built yet (step 6 of "The order of building"): until it is,
-such a run shows only on the work's page, as abandoned, having written nothing.
+for the guard in the last 24 hours, the card draws a mark left of the spend, a triangle in the warning colour, with how
+many such runs. Pointing at it says once why such a run is abandoned, in the words `[abandoned]` of the waits file
+gives, then the time and the cell of each of the latest three, how many more there are, and the round a click opens, by
+its name (`W12 run 340 round 2`): the last round of the latest run, the second the guard stopped. A click selects the
+item and opens that round on the item window's Step, the run read by its number whatever part of the work's history the
+window has read, with the round's name above it as a link that can be selected and copied. The mark is explained in the
+legend. The run's page, beside the run's end, and the tool `look`, in its line of the run, say why the run was
+abandoned.
 
 ### The other items' windows
 
@@ -548,5 +571,4 @@ The architect is built in the owner's session, beside a test installation, and t
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
 6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
-   abandonment on the run's page. Left: it is built after the change that reads a work's history for the page in
-   bounded parts, as it reads that history where that change rewrites it.
+   abandonment on the run's page. Built.

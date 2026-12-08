@@ -57,7 +57,7 @@
 //   page reads again what it shows.
 
 import { read } from './api';
-import type { Flow, GivenBlock, Read, SentPiece, Watch } from './api';
+import type { CardShown, Flow, GivenBlock, Read, SentPiece, Watch } from './api';
 
 /// A person a recorded call was put to: only the owner, as the engine no longer puts a call to anyone else.
 export type Person = 'owner';
@@ -452,6 +452,25 @@ export interface Lately {
   /// How many of its own past days it was judged from, and how many a line needs; none where no policy judges it.
   days: number;
   least: number | null;
+  /// Its runs abandoned because the run guard stopped their round twice over the last 24 hours, which the root card's
+  /// mark says. Absent where there were none.
+  guarded?: GuardedLately | null;
+}
+
+/// A work's runs abandoned for the run guard over the last 24 hours: how many, the engine's words of why such a run is
+/// abandoned, and the latest few, the latest first.
+export interface GuardedLately {
+  count: number;
+  why: string;
+  runs: GuardedRun[];
+}
+
+/// A run abandoned for the run guard: when, its number, its last round (the second the guard stopped), and its cell.
+export interface GuardedRun {
+  time: number;
+  run: number;
+  round: number;
+  cell: string;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -805,6 +824,9 @@ export interface Block {
   /// The cell whose runs wrote every version of it that holds something, where one cell alone did; none where the
   /// owner or the outside wrote one, or two cells did. Absent from made-up data, which gives every version to tell it.
   writer?: string | null;
+  /// How many lines its latest version that holds something has, as its file's `most_lines` counts them: what a folded
+  /// section of the card says of it. None where no version holds anything; absent from made-up data that says none.
+  lines?: number | null;
   versions: Version[];
 }
 
@@ -985,7 +1007,9 @@ export interface TryOf {
 export type RunEnd =
   /// It finished and wrote these blocks: each is the version of its block written at `at`.
   | { kind: 'finished'; at: number; time: number; writes: Handed[] }
-  | { kind: 'abandoned'; at: number; time: number };
+  /// It was abandoned and wrote nothing; with why, where the engine says why it abandoned it, as of a run whose round the
+  /// run guard stopped twice. Absent where it says nothing.
+  | { kind: 'abandoned'; at: number; time: number; why?: string | null };
 
 /// One run of a cell.
 export interface Run {
@@ -1065,9 +1089,24 @@ export interface Outline {
   /// Each line with its cells in the order of the walk.
   lines: { name: string; cells: string[] }[];
   groups: { name: string; blocks: string[] }[];
-  /// What the item's card shows, in its order, each by its name as the flow writes it: a datum, or a part the page
-  /// shows of every work, whose name begins with `@` (`cardEntries`); of a work on no version kept, its data alone.
-  card: string[];
+  /// What the item's card shows, in its order: a datum, or a part the page shows of every work, whose name begins with
+  /// `@`, each by its name as the flow writes it; or a section (`cardEntries`). Of a work on no version kept, its data
+  /// alone.
+  card: CardShown[];
+  /// What the owner's page says of each block whose file says it in the version (`[page]`), in place of the words it
+  /// says of every block, by the block's name. Absent from made-up data that says none.
+  page?: Record<string, BlockPage>;
+}
+
+/// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it:
+/// of a run's write of it, the words and whether the write is big; the line of the version it shows in a section of the
+/// card, `{age}` how long ago it was written; the button of its earlier versions, `{n}` how many; and the title of the
+/// box that stands with it there, in which the owner writes to a cell. Each absent where the file says nothing of it.
+export interface BlockPage {
+  written?: { words: string; big: boolean };
+  version?: string;
+  earlier?: string;
+  box?: string;
 }
 
 /// A cell of the version a work runs on.

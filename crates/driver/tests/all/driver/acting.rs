@@ -276,6 +276,29 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     );
 }
 
+// A batch made keeps, under the call that asked for it, the number each of its adds gave its item, in the order of the
+// adds, so that an add is named by its item later, one given no `as` among them; after a stop they read the same. The
+// tests of a batch the store refuses as it is kept, and of a stop in its write, hold that such a batch keeps none.
+// Fails where an add's number is lost, kept out of order or lost at a stop.
+#[test]
+fn a_batch_made_keeps_the_number_each_add_gave_its_item_under_its_call() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let added = vec![first, ItemNumber(first.0 + 1)];
+    assert_eq!(batched.added, added);
+    assert_eq!(h.d().adds_of(keeper, call).expect("the store reads"), added);
+    h.restart();
+    assert_eq!(h.d().adds_of(keeper, call).expect("the store reads"), added);
+}
+
 // A batch with an act that is refused makes nothing: not even the acts before it. Every act refused is said at once,
 // each by its place, the acts after a refused one being judged as well; the only thing kept is the call's result.
 #[test]
@@ -1111,6 +1134,8 @@ fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the
     assert_eq!(refusals(&batched), [out(1, OutOfReach::OtherObservation(a))]);
     assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
     assert!(h.d().works().all(|kept| kept.head.item < first), "the add was kept");
+    let adds = h.d().adds_of(keeper, call).expect("the store reads");
+    assert!(adds.is_empty(), "the add's number was kept: {adds:?}");
     assert_eq!(untaken(&h), [a], "the observation was deleted");
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
@@ -1167,6 +1192,8 @@ fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
         .collect();
     assert_eq!(numbers, [old], "an observation the batch added or deleted is kept");
     assert_eq!(h.reader.pull_closings().expect("the closes are read"), Vec::new());
+    let adds = h.reader.adds_of(keeper, call).expect("the adds are read");
+    assert!(adds.is_empty(), "the add's number was kept: {adds:?}");
     h.restart();
     assert!(given(&h, keeper, call), "the call is given again");
 }
