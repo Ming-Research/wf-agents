@@ -186,12 +186,15 @@ fn standing_of(db: &Connection, project: &str) -> Result<Option<OverseerStanding
             }
         },
     };
-    let requests = (!said.is_empty()).then(|| Unanswered {
-        count: said.len() as u64,
-        // default: `said` is not empty here.
-        first: said.iter().map(|(at, _)| *at).min().unwrap_or(Time(0)),
-        last: said.iter().map(|(at, _)| *at).max().unwrap_or(Time(0)),
-    });
+    let times = said.iter().map(|(at, _)| *at);
+    let requests = match (times.clone().min(), times.max()) {
+        (Some(first), Some(last)) => Some(Unanswered {
+            count: said.len() as u64,
+            first,
+            last,
+        }),
+        _ => None,
+    };
     Ok(Some(OverseerStanding {
         project: project.to_string(),
         messages,
