@@ -406,22 +406,28 @@ is given are in the data's table above; the page's are in part 2.
   work's history. What still reads the whole records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
-    that began in it;
+    that began in it (W2-8b);
+  - whether a work holds or comes to the turn of its project, which reads every round for its latest and every start
+    for that round's cell (`decide::keeps_turn`, `comes_to_turn`), at each new moment of a work whose round of a cell
+    that takes the turn began (W2-8b);
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
     round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
     version among its datum's (`Records::number`, `place`, `next_number`) is read through the kept index, and the
     questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
     versions and answers;
-  - what a run was told of the questions (`decide::told`), which reads every question asked;
+  - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
     nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
     answer. So each walk reads every version of the questions back to the latest answer that took another option.
-    Keeping each version's meaning needs the flow, and is a piece of its own;
+    Keeping each version's meaning needs the flow, and is a piece of its own, after W2-6b7;
   - what the judgments of a flow's rounds and calls read (`judged::Part::of`, `judged::judged`): every round and call
     of each work on the flow, worked out when the judgments are read, once for each time a work grew, and no longer by
-    its steps.
+    its steps; each round and call is to be worked out once, as it ends (W2-8a2);
+  - of a work that has ended, where it ended (`decide::ended_at`), which reads every finish, and, of a merge that
+    landed, every return and abandon; and whether letting go of what it holds failed, read back through every pause
+    (engine `letting_go_failed`): each read as the ended work takes a thing and as the driver works it out (W2-6a).
 
   The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
   one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
