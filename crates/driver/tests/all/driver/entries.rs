@@ -275,48 +275,47 @@ fn the_owners_message_in_a_talk_adds_one_entry_to_its_projects_root_and_the_arch
     assert_eq!(talk.len(), 3, "the messages are kept with the item's talk");
 }
 
-// A stop between the owner's message being kept and its entry being kept keeps neither: the process stopping right
-// after the message is written, and the store failing at the entry. The driver says it kept nothing, as the store holds
-// nothing of either; opened again, the message said again is kept with one entry. Fails where the message is kept
-// without its entry, or the driver says otherwise of what was kept.
+/// A stop between the owner's message being kept and its entry being kept, as `plan` puts it, the store having made the
+/// calls `ops` by then, keeps neither. The driver says it kept nothing, as the store holds nothing of either; opened
+/// again, the message said again is kept with one entry.
+fn a_stop_between_the_owners_message_and_its_entry_keeps_nothing(plan: Plan, ops: Vec<Op>) {
+    let mut h = H::with(vec![keeper(), short()]);
+    let (_, architect) = h.add(root(PROJECT));
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let message = said(Side::Owner, 0, "Why is it paused?");
+    let held = |h: &H, work: WorkNumber| h.reader.load(work).expect("the work loads");
+    let written = held(&h, architect).records.written.len();
+    h.arm(plan);
+    let now = h.now();
+    let kept = match h.try_on(now, wa, message.clone()) {
+        Outcome::Stopped { kept } => kept,
+        Outcome::Done(_) => panic!("the driver did not stop as the plan of the store said"),
+    };
+    assert!(!kept, "the driver said it kept the message");
+    assert_eq!(h.ops(), ops, "the cut is not between the message and its entry");
+    assert_eq!(held(&h, wa).talked.len(), 0, "the message is kept");
+    let entry = held(&h, architect).records.written.len();
+    assert_eq!(entry, written, "the entry is kept");
+    h.restart();
+    h.on(wa, message);
+    assert_eq!(entries(&h, architect, "talks"), [told(1, a)]);
+    assert_eq!(h.d().work(wa).expect("the work is there").work.talked.len(), 1);
+}
+
+// The process stops right after the owner's message is written, before its entry is: neither is kept. Fails where the
+// message is kept without its entry, or the driver says otherwise of what was kept.
 #[test]
-fn a_stop_between_the_owners_message_and_its_entry_keeps_neither() {
-    let cuts = [
-        (Plan::DieAfter { n: 1 }, vec![Op::Save]),
-        (
-            Plan::Fail {
-                op: Some(Op::Save),
-                n: 2,
-                on: false,
-            },
-            vec![Op::Save, Op::Save],
-        ),
-    ];
-    for (plan, ops) in cuts {
-        let mut h = H::with(vec![keeper(), short()]);
-        let (_, architect) = h.add(root(PROJECT));
-        let (a, wa) = h.add(new_item("a", &[], "short"));
-        let message = said(Side::Owner, 0, "Why is it paused?");
-        let held = |h: &H, work: WorkNumber| h.reader.load(work).expect("the work loads");
-        let written = held(&h, architect).records.written.len();
-        h.arm(plan);
-        let now = h.now();
-        let kept = match h.try_on(now, wa, message.clone()) {
-            Outcome::Stopped { kept } => kept,
-            Outcome::Done(_) => panic!("the driver did not stop as the plan of the store said: {plan:?}"),
-        };
-        assert!(!kept, "the driver said it kept the message: {plan:?}");
-        assert_eq!(
-            h.ops(),
-            ops,
-            "the cut is not between the message and its entry: {plan:?}"
-        );
-        assert_eq!(held(&h, wa).talked.len(), 0, "the message is kept: {plan:?}");
-        let entry = held(&h, architect).records.written.len();
-        assert_eq!(entry, written, "the entry is kept: {plan:?}");
-        h.restart();
-        h.on(wa, message);
-        assert_eq!(entries(&h, architect, "talks"), [told(1, a)], "{plan:?}");
-        assert_eq!(h.d().work(wa).expect("the work is there").work.talked.len(), 1);
-    }
+fn a_stop_after_the_owners_message_is_written_keeps_neither_it_nor_its_entry() {
+    a_stop_between_the_owners_message_and_its_entry_keeps_nothing(Plan::DieAfter { n: 1 }, vec![Op::Save]);
+}
+
+// The store fails at the owner's message's entry, the message written: as above.
+#[test]
+fn a_store_failing_at_the_owners_messages_entry_keeps_neither_it_nor_the_message() {
+    let plan = Plan::Fail {
+        op: Some(Op::Save),
+        n: 2,
+        on: false,
+    };
+    a_stop_between_the_owners_message_and_its_entry_keeps_nothing(plan, vec![Op::Save, Op::Save]);
 }

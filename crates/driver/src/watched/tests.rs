@@ -617,29 +617,31 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
     }
 }
 
-// What working out what an architect watches costs in each call of the driver, on a project the size of a real one: a
-// root, a thousand works, of which eight hundred and fifty have ended and a hundred and fifty are paused, a third of
-// those waiting for an item that has not ended and having run the check before a merge, its readings of fifty tests on
-// its commit and on the head of main. In each call one work changed, as one thing happened to it: only that work is
-// worked out again, whether main is red is not, nothing is told, as nothing came to be, and the set is worked out of
-// the hundred and fifty works going on alone, the ends having been told by the first call. Then a work merges, which
-// whether main is red is read from: it is worked out again once. The time a call takes, and the time of the call in
-// which whether main is red is worked out again, are printed (run the test with `--no-capture` to read them); no time
-// fails it, as a shared machine's time says nothing of the code, and a cost that grows with the works shows as more
-// than the one work worked out again. Measured in CI on 2026-12-06, before main and the rounds past their lines were
-// watched: 2.3 ms a call on average. Ten calls, each changing another of the last ten works, hold that as well as more
-// would: the hundred calls the test made at first took about 230 ms at that rate (worked out, not measured), past the
-// limit for one test run before every merge (`test_too_long` of the declaration, 200 ms). Fails where more than the one
-// work that changed is worked out again in a call, or whether main is red is worked out again where nothing it is read
-// from changed, or not once where something did, or where the set is worked out of a work whose end was told.
+// What working out what an architect watches costs in each call of the driver, on a project of a root and two hundred
+// works, of which a hundred and seventy have ended and thirty are paused, a third of those waiting for an item that has
+// not ended and having run the check before a merge, its readings of fifty tests on its commit and on the head of main.
+// What it holds is counted, and the counts do not grow with the works, so fewer works hold it as well as a project the
+// size of a real one, whose thousand works took 0.15 to 0.25 s in two full runs of 8 December 2026. In each call one
+// work changed, as one thing happened to it: only that work is worked out again, whether main is red is not, nothing is
+// told, as nothing came to be, and the set is worked out of the thirty works going on alone, the ends having been told
+// by the first call. Then a work merges, which whether main is red is read from: it is worked out again once. The time
+// a call takes, and the time of the call in which whether main is red is worked out again, are printed (run the test
+// with `--no-capture` to read them); no time fails it, as a shared machine's time says nothing of the code, and a cost
+// that grows with the works shows as more than the one work worked out again. Measured in CI on 2026-12-06, before main
+// and the rounds past their lines were watched, of a thousand works: 2.3 ms a call on average. Ten calls, each changing
+// another of the last ten works, hold that as well as more would: the hundred calls the test made at first took about
+// 230 ms at that rate (worked out, not measured), past the limit for one test run before every merge (`test_too_long`
+// of the declaration, 200 ms). Fails where more than the one work that changed is worked out again in a call, or
+// whether main is red is worked out again where nothing it is read from changed, or not once where something did, or
+// where the set is worked out of a work whose end was told.
 #[test]
 fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let now = Time(1_800_000_000_000);
     let mut driver = opened(&dir, now);
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
-    const WORKS: u64 = 1_000;
-    const ENDED: u64 = 850;
+    const WORKS: u64 = 200;
+    const ENDED: u64 = 170;
     let mut all = vec![held(
         &keeping,
         1,

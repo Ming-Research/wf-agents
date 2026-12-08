@@ -2472,7 +2472,7 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
 }
 
 /// Where a draft of a message is kept, so that it is not lost when the panel shows another item.
-const draftKey = (work: number, block: string) => `wf-agents.console-message.${work}.${block}`;
+export const draftKey = (work: number, block: string) => `wf-agents.console-message.${work}.${block}`;
 
 /// Where why a work is to be cancelled is kept while it is typed.
 const cancelKey = (work: number) => `wf-agents.console-cancel.${work}`;
