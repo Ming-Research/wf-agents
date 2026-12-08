@@ -388,7 +388,10 @@ async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_o
         says(&running.router, 2, "owner", 0, "Said before.").await.0,
         StatusCode::OK
     );
-    let restarted = web::talks::Talks::open(&file).expect("the talks open");
+    let restarted = (
+        web::talks::Talks::open(&file).expect("the talks open"),
+        web::overseer_messages::OverseerMessages::none(),
+    );
     let flows = web::Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let again = web::with_works_over(flows, cache, handle, levels(), projects(), times(), restarted);
     let answer = get_json(&again, "/api/v1/attention").await;

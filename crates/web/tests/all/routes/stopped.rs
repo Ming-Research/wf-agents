@@ -259,6 +259,10 @@ impl Storage for Failing {
     ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, store::Fault> {
         self.store.batch_outcomes(work, calls)
     }
+
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
+        self.store.keep_overseer_request(by, words, at)
+    }
 }
 
 #[tokio::test(start_paused = true)]

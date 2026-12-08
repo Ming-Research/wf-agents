@@ -9,8 +9,9 @@ import policyChange from '../../../flow/architect/blocks/policy_change.toml?raw'
 import policyDraft from '../../../flow/architect/blocks/policy_draft.toml?raw';
 import architectFlow from '../../../flow/architect/flow.toml?raw';
 import { recordPartOf } from '../works/record';
-import { ACT_BIG, ACT_WORDS, changedPieces } from '../works/words';
+import { ACT_BIG, ACT_WORDS, OVERSEER, changedPieces } from '../works/words';
 import actsJson from './acts.json?raw';
+import overseerJson from './overseer.json?raw';
 import { ARCHITECT_CARD, ARCHITECT_PAGE, LET_ON, PAUSED, architectOf, architectPage, letOnItem } from './architect.fixtures';
 import { cardData, cardEntries, changesDone, dataOf, textsOf, versionsShown } from './card';
 
@@ -76,6 +77,12 @@ describe('the card of a flow, as the item window reads it', () => {
     expect(acts.filter((a) => !ACT_WORDS.has(a))).toEqual([]);
     expect([...ACT_WORDS.keys()].filter((a) => !acts.includes(a))).toEqual([]);
     expect([...ACT_BIG].filter((a) => !acts.includes(a))).toEqual([]);
+  });
+
+  // A `tell` names the overseer by the name the engine gives it, which `overseer.json` holds to the engine's own, so
+  // that the page tells words to the overseer from words to a project's architect. Fails where the two names differ.
+  it('names the overseer as the engine does', () => {
+    expect(OVERSEER).toBe(JSON.parse(overseerJson) as string);
   });
 });
 

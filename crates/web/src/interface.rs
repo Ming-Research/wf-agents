@@ -30,6 +30,7 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::attention::{Times, Wanted};
 use crate::did::{Asked, DidPart};
 use crate::items_cache::{Failure, ItemsCache};
+use crate::overseer_messages::OverseerMessages;
 use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
 use crate::record::RecordPart;
@@ -43,9 +44,15 @@ use crate::works::{
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
 /// these projects, and a work's rounds run at them; `wf-agents wait` goes by these times.
-pub fn router(handle: Handle, levels: Levels, projects: Projects, times: Times, talks: Talks) -> Router {
+pub fn router(
+    handle: Handle,
+    levels: Levels,
+    projects: Projects,
+    times: Times,
+    read: (Talks, OverseerMessages),
+) -> Router {
     let cache = std::sync::Arc::new(ItemsCache::new(handle.clone(), levels.clone()));
-    router_over(cache, handle, levels, projects, times, talks)
+    router_over(cache, handle, levels, projects, times, read)
 }
 
 /// [`router`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -55,7 +62,7 @@ pub fn router_over(
     levels: Levels,
     projects: Projects,
     times: Times,
-    talks: Talks,
+    (talks, overseer): (Talks, OverseerMessages),
 ) -> Router {
     let levels = std::sync::Arc::new(levels);
     let named = ProjectsPage::of(&projects);
@@ -74,7 +81,8 @@ pub fn router_over(
     let attention = {
         let (cache, talks) = (cache.clone(), talks.clone());
         move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
-            crate::attention::attention(handle, cache.clone(), times, talks.clone(), asked)
+            let read = (talks.clone(), overseer.clone());
+            crate::attention::attention(handle, cache.clone(), times, read, asked)
         }
     };
     let did = {

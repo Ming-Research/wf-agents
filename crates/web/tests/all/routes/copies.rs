@@ -57,7 +57,10 @@ fn serving_kept(kept: Option<(bool, usize)>) -> (axum::Router, Backups, tempfile
         levels(),
         projects(),
         crate::routes::times(),
-        web::talks::Talks::none(),
+        (
+            web::talks::Talks::none(),
+            web::overseer_messages::OverseerMessages::none(),
+        ),
         copies,
     );
     (router, Backups::open(&path).unwrap(), dir, handle)

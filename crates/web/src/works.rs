@@ -1568,22 +1568,47 @@ pub struct Version {
     pub taken: bool,
 }
 
-/// What the owner's page is told of each version of a work beside its record: which versions are cells' replies to the
-/// owner, which are the owner's words a cell was told, and which messages the owner has not read; worked out once for a
-/// read of the work.
-struct Told {
-    replies: BTreeSet<(BlockId, Seq)>,
-    taken: BTreeSet<(BlockId, Seq)>,
-    unread: Vec<decide::Heard>,
+/// What the owner's page is told of a version of a work beside its record: whether it is a cell's reply to the owner,
+/// whether it is the owner's words a cell was told, and whether the owner has not read it, read for the versions the
+/// page shows alone from what the driver keeps of the work's words blocks ([`driver::news::Words`]) and the owner's read
+/// marks.
+struct Told<'k> {
+    words: &'k driver::news::Words,
+    /// Whether the item is followed: of one that is not, no reply is unread.
+    followed: bool,
+    /// What reads whether a message is read, read once for the page ([`work::conversation::Reading`]).
+    reading: work::conversation::Reading<'k>,
 }
 
-impl Told {
-    fn of(kept: &Kept<'_>) -> Told {
+impl<'k> Told<'k> {
+    fn of(kept: &Kept<'k>, words: &'k driver::news::Words) -> Told<'k> {
         Told {
-            replies: driver::news::replies_of(kept).into_iter().collect(),
-            taken: driver::news::taken_of(kept).into_iter().collect(),
-            unread: driver::news::of_work(kept).unread,
+            words,
+            followed: kept.work.records.followed(),
+            reading: work::conversation::Reading::of(kept.work),
         }
+    }
+
+    /// Whether the block's version at this place is a cell's reply to the owner ([`driver::news::replies_of`]).
+    fn reply(&self, block: &BlockId, at: Seq) -> bool {
+        self.words.of(block).is_some_and(|said| said.is_reply(at))
+    }
+
+    /// Whether the version is the owner's words its cell was told ([`driver::news::taken_of`]): a person's or the
+    /// outside's version at or before the latest version a run of the cell was told of.
+    fn taken(&self, block: &BlockId, version: &VersionView) -> bool {
+        matches!(version.by, decide::Writer::Person | decide::Writer::Outside)
+            && self.words.of(block).is_some_and(|said| said.takes(version.at))
+    }
+
+    /// Whether the owner has not read the reply at this place of the block: the item is followed and the reply not read,
+    /// as the owner's news counts it ([`driver::news::news`]).
+    fn unread_reply(&self, block: &BlockId, at: Seq) -> bool {
+        let heard = decide::Heard::Reply {
+            block: block.clone(),
+            at,
+        };
+        self.followed && !self.reading.is_read(&heard)
     }
 }
 
@@ -1591,7 +1616,7 @@ impl Told {
 /// (`versions`), which hold it.
 fn version_of(
     kept: Kept<'_>,
-    told: &Told,
+    told: &Told<'_>,
     block: &BlockId,
     versions: &[VersionView],
     version: &VersionView,
@@ -1605,7 +1630,7 @@ fn version_of(
 /// number of the version its meaning is from, where it has one.
 fn version_numbered(
     kept: Kept<'_>,
-    told: &Told,
+    told: &Told<'_>,
     block: &BlockId,
     version: &VersionView,
     number: u64,
@@ -1613,7 +1638,7 @@ fn version_numbered(
 ) -> Result<Version, Broken> {
     let work = kept.work;
     let by = writer_of(kept, block, version)?;
-    let reply = told.replies.contains(&(block.clone(), version.at));
+    let reply = told.reply(block, version.at);
     Ok(Version {
         at: version.at.0,
         number,
@@ -1621,10 +1646,7 @@ fn version_numbered(
         read: version.empty
             || match reply {
                 // A reply is read as the owner reads it, message by message.
-                true => !told.unread.contains(&decide::Heard::Reply {
-                    block: block.clone(),
-                    at: version.at,
-                }),
+                true => !told.unread_reply(block, version.at),
                 false => !driver::news::is_new(work, version.at, version.by == decide::Writer::Outside),
             },
         by,
@@ -1634,7 +1656,7 @@ fn version_numbered(
         chars: chars(work, block, version.at)?,
         empty: version.empty,
         reply,
-        taken: told.taken.contains(&(block.clone(), version.at)),
+        taken: told.taken(block, version),
     })
 }
 
@@ -3228,7 +3250,12 @@ impl Summary {
             .map(Wait::of)
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
-        let news = driver::news::of_work(&kept);
+        // What is new to the owner, read from what the driver keeps of the work's words and card.
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        let card = (driver.card(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no card of it")))?;
+        let news = driver::news::of_work(&kept, words, card);
         let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
@@ -4356,7 +4383,9 @@ impl WorkPage {
         let view = viewed_at(driver, number, &every.at_once)?;
         let work = kept.work;
         let records = &work.records;
-        let told = Told::of(&kept);
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        let told = Told::of(&kept, words);
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
@@ -4455,19 +4484,26 @@ impl VersionsPart {
         if page.is_none() && !kept.flow.blocks.contains_key(&block) {
             return Ok(None);
         }
-        VersionsPart::in_work(kept, page.as_ref(), &block).map(Some)
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        VersionsPart::in_work(kept, words, page.as_ref(), &block).map(Some)
     }
 
-    /// The page of the block of the work kept, as the records' index gives it ([`decide::version_page`]); none of a
-    /// block with no version.
-    fn in_work(kept: Kept<'_>, page: Option<&decide::VersionPage>, block: &BlockId) -> Result<VersionsPart, Broken> {
+    /// The page of the block of the work kept, as the records' index gives it ([`decide::version_page`]), what is said
+    /// in its words blocks as `words` keeps it; none of a block with no version.
+    fn in_work(
+        kept: Kept<'_>,
+        words: &driver::news::Words,
+        page: Option<&decide::VersionPage>,
+        block: &BlockId,
+    ) -> Result<VersionsPart, Broken> {
         let Some(page) = page else {
             return Ok(VersionsPart {
                 versions: Vec::new(),
                 earlier: 0,
             });
         };
-        let told = Told::of(&kept);
+        let told = Told::of(&kept, words);
         let versions = (page.versions.iter())
             .map(|paged| {
                 let version = &paged.version;
@@ -4487,28 +4523,14 @@ impl VersionsPart {
     }
 }
 
-/// The number of the block's version written at this place: its place among the block's versions as the walk reads them,
-/// in the order they were written, counted from one, as [`numbered_below`] numbers them, found by halving.
+/// The number of the block's version written at this place: the place of the first version there among the block's
+/// versions as the walk reads them, in the order they were written, counted from one, found by halving.
 fn number_among(versions: &[VersionView], block: &BlockId, at: Seq) -> Result<u64, Broken> {
     let i = versions.partition_point(|version| version.at < at);
     match versions.get(i) {
         Some(version) if version.at == at => Ok(i as u64 + 1),
         _ => Err(Broken(format!("the work has no version of {block} at {}", at.0))),
     }
-}
-
-/// The versions of the block numbered below `before`, or all where none is given, in the order they were written: a
-/// version's number is its place among the block's versions, counted from one.
-fn numbered_below<'v>(
-    blocks: &'v Versions,
-    block: &BlockId,
-    before: Option<u64>,
-) -> impl Iterator<Item = &'v VersionView> {
-    // default: a block with no version has none below any number.
-    let all = blocks.get(block).map_or(&[][..], Vec::as_slice);
-    (all.iter().enumerate())
-        .filter(move |(i, _)| before.is_none_or(|before| (*i as u64) + 1 < before))
-        .map(|(_, version)| version)
 }
 
 /// A version of a cell's words that is a message of the item's conversation, with what it holds.
@@ -4546,49 +4568,62 @@ impl WordsPart {
             return Ok(None);
         };
         let block = BlockId::from(block);
-        if !driver::news::words_of(&kept).contains(&block) {
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        if words.of(&block).is_none() {
             return Ok(None);
         }
-        // The versions of the words block alone, as the walk of the work's flow reads them.
-        let blocks = (driver.versions_of_blocks(number, std::slice::from_ref(&block)))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        WordsPart::in_work(kept, &blocks, &block, before, count).map(Some)
+        WordsPart::in_work(kept, words, &block, before, count).map(Some)
     }
 
-    /// The page of the words block of the work kept, whose blocks have these versions.
+    /// The page of the words block of the work kept, its messages as `words` keeps them, each version read through the
+    /// records' index by its place, as the walk of the work's flow reads it.
     fn in_work(
         kept: Kept<'_>,
-        blocks: &Versions,
+        words: &driver::news::Words,
         block: &BlockId,
         before: Option<u64>,
         count: u64,
     ) -> Result<WordsPart, Broken> {
-        let told = Told::of(&kept);
+        let told = Told::of(&kept, words);
         let records = &kept.work.records;
-        let from = |of: &BlockId| kept.from(of).map(str::to_string);
-        let message = |version: &&VersionView| {
-            told.replies.contains(&(block.clone(), version.at))
-                || (!version.empty && context::author_from(&from, records, block, version) == Author::Owner)
+        // default: a block no cell has words of has no messages.
+        let messages = words.of(block).map_or(&[][..], |said| said.messages.as_slice());
+        // The messages numbered below `before`: those before the place of its version, all where it has none.
+        let below = match before {
+            Some(0) => 0,
+            Some(before) => match decide::place_of_number(records, block, before) {
+                Some(at) => messages.partition_point(|message| *message < at),
+                None => messages.len(),
+            },
+            None => messages.len(),
         };
-        // default: a block with no version has none to number the page's by, and the page holds none.
-        let of_block = blocks.get(block).map_or(&[][..], Vec::as_slice);
-        let all: Vec<&VersionView> = numbered_below(blocks, block, None).filter(message).collect();
-        let below: Vec<&VersionView> = numbered_below(blocks, block, before).filter(message).collect();
         // default: a count past what this machine counts asks for every message, which no page holds more of.
-        let first = below.len().saturating_sub(usize::try_from(count).unwrap_or(usize::MAX));
-        let versions = (below[first..].iter())
-            .map(|version| {
-                let content = (kept.work.contents.get(&(block.clone(), version.at)))
-                    .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", version.at.0)))?;
+        let first = below.saturating_sub(usize::try_from(count).unwrap_or(usize::MAX));
+        // A work no flow decides now has ended: its versions are read from its records alone, as the driver reads them.
+        let flow = kept.on.end().is_none().then_some(&kept.flow.flow);
+        let versions = (messages[first..below].iter())
+            .map(|at| {
+                let paged = (decide::version_at_place(flow, records, block, *at))
+                    .ok_or_else(|| Broken(format!("the message of {block} at {} is no version", at.0)))?;
+                let version = &paged.version;
+                if version.meaning.is_some() && paged.meaning.is_none() {
+                    return Err(Broken(format!(
+                        "the meaning of {block}'s version {} is no version",
+                        paged.number
+                    )));
+                }
+                let content = (kept.work.contents.get(&(block.clone(), *at)))
+                    .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", at.0)))?;
                 Ok(WordsVersion {
-                    version: version_of(kept, &told, block, of_block, version)?,
+                    version: version_numbered(kept, &told, block, version, paged.number, paged.meaning)?,
                     content: content.to_string(),
                 })
             })
             .collect::<Result<_, Broken>>()?;
         Ok(WordsPart {
             versions,
-            messages: all.len() as u64,
+            messages: messages.len() as u64,
             earlier: first as u64,
         })
     }
@@ -4656,15 +4691,19 @@ impl RunPage {
         let versions = |run: RunId, answers: &[BlockId]| driver.run_versions_of(number, run, answers);
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        RunPage::in_work(kept, tally, &versions, RunId(run), &misses, &judged)
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        RunPage::in_work(kept, tally, words, &versions, RunId(run), &misses, &judged)
     }
 
     /// The run of the work kept, its own versions as `versions` reads them, given the blocks whose versions answer a
     /// cell's run's questions ([`answer_blocks`]), with the misses of its rounds as `misses` gives them and its rounds and
     /// calls as judged; none where the work has no such run.
+    #[allow(clippy::too_many_arguments)]
     fn in_work(
         kept: Kept<'_>,
         tally: &Tally,
+        words: &driver::news::Words,
         versions: &RunVersionsOf<'_>,
         run: RunId,
         misses: &MissesOf<'_>,
@@ -4684,9 +4723,8 @@ impl RunPage {
         let missed = misses(&[(run, detailed.rounds.len())]);
         in_detail(kept, tally, std::iter::once(&mut detailed), &missed, judged)?;
         let sessions = begun_by(kept, tally, started)?;
-        // What the owner is told of the work, every message and reply, is still read of the whole work, and grows with
-        // its life ([`Told`]).
-        let told = Told::of(&kept);
+        // What the owner is told of the versions it shows, from what the driver keeps of the work's words.
+        let told = Told::of(&kept, words);
         let mut wrote = Vec::new();
         for (block, versions) in &blocks {
             let mut of_run = Vec::new();
@@ -5722,10 +5760,11 @@ fn said_to(work: &Work, block: &BlockId, version: &VersionView) -> Option<String
         return None;
     }
     let (written, at) = (&work.records.written, version.at);
+    // The writes at the place alone, found by halving at both ends, so that what is read of them does not grow with the
+    // writes after it.
     let first = written.partition_point(|w| w.at < at);
-    let halved = (written[first..].iter())
-        .take_while(|w| w.at == at)
-        .find(|w| w.block == *block);
+    let end = written.partition_point(|w| w.at <= at).max(first);
+    let halved = written[first..end].iter().find(|w| w.block == *block);
     let found = halved.or_else(|| (written.iter()).find(|w| w.at == at && w.block == *block));
     found.and_then(|w| w.said_to.as_ref().map(|c| c.0.clone()))
 }
@@ -6326,6 +6365,11 @@ pub(crate) mod tests {
             &|_, model| model.to_string(),
         );
         tally
+    }
+
+    /// What the driver keeps of the work's words blocks, read whole as its tally is ([`tally_of`]).
+    pub(crate) fn words_whole(kept: Kept<'_>) -> driver::news::Words {
+        driver::news::Words::whole(&kept, (kept.on.version(), kept.work.readings.len()))
     }
 
     /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
@@ -7916,9 +7960,17 @@ pub(crate) mod tests {
             let versions = |run: RunId, answers: &[BlockId]| {
                 Some(decide::run_versions(Some(&flow.flow), &work.records, run, answers))
             };
-            let one = RunPage::in_work(kept, &tally, &versions, RunId(runs + 1), &|_| Vec::new(), &judged)
-                .expect("the run is read")
-                .expect("the work has the run");
+            let one = RunPage::in_work(
+                kept,
+                &tally,
+                &words_whole(kept),
+                &versions,
+                RunId(runs + 1),
+                &|_| Vec::new(),
+                &judged,
+            )
+            .expect("the run is read")
+            .expect("the work has the run");
             let read_one = (
                 DETAIL_READ.with(std::cell::Cell::get) - started.0,
                 VERSIONS_READ.with(std::cell::Cell::get) - started.1,
@@ -8206,7 +8258,8 @@ pub(crate) mod tests {
             .collect();
         blocks.sort();
         blocks.dedup();
-        let told = Told::of(&kept);
+        let words = words_whole(kept);
+        let told = Told::of(&kept, &words);
         (decide::ruled_versions_of_blocks(&flow.flow, records, &blocks).iter())
             .filter_map(|(block, versions)| {
                 let of_run: Vec<Version> = (versions.iter())
@@ -8237,9 +8290,17 @@ pub(crate) mod tests {
             let judged = driver::judged::Judged::default();
             let mut read = 0;
             for started in &work.records.started {
-                let page = RunPage::in_work(kept, &tally, &versions, started.run, &|_| Vec::new(), &judged)
-                    .expect("the run is read")
-                    .expect("the work has the run");
+                let page = RunPage::in_work(
+                    kept,
+                    &tally,
+                    &words_whole(kept),
+                    &versions,
+                    started.run,
+                    &|_| Vec::new(),
+                    &judged,
+                )
+                .expect("the run is read")
+                .expect("the work has the run");
                 assert_eq!(
                     page.blocks,
                     wrote_read_whole(kept, &flow, started.run),
@@ -8267,9 +8328,17 @@ pub(crate) mod tests {
             |run: RunId, answers: &[BlockId]| Some(decide::run_versions(Some(&flow.flow), &work.records, run, answers));
         let judged = driver::judged::Judged::default();
         let before = VERSIONS_READ.with(std::cell::Cell::get);
-        let page = RunPage::in_work(kept, &tally_of(kept), &versions, RunId(10), &|_| Vec::new(), &judged)
-            .expect("the run is read")
-            .expect("the work has run 10");
+        let page = RunPage::in_work(
+            kept,
+            &tally_of(kept),
+            &words_whole(kept),
+            &versions,
+            RunId(10),
+            &|_| Vec::new(),
+            &judged,
+        )
+        .expect("the run is read")
+        .expect("the work has run 10");
         let looked = VERSIONS_READ.with(std::cell::Cell::get) - before;
         let words = decide::versions(&work.records)[&BlockId::from("write_words")].len();
         assert_eq!((looked, words), (1, 20));
@@ -8327,9 +8396,17 @@ pub(crate) mod tests {
         let judged = driver::judged::Judged::default();
         let versions =
             |run: RunId, answers: &[BlockId]| Some(decide::run_versions(Some(&flow.flow), &work.records, run, answers));
-        let read = RunPage::in_work(kept, &tally_of(kept), &versions, RunId(1), &|_| Vec::new(), &judged)
-            .expect("the run is read")
-            .expect("the work has run 1");
+        let read = RunPage::in_work(
+            kept,
+            &tally_of(kept),
+            &words_whole(kept),
+            &versions,
+            RunId(1),
+            &|_| Vec::new(),
+            &judged,
+        )
+        .expect("the run is read")
+        .expect("the work has run 1");
         let written: Vec<(&str, Vec<u64>)> = (read.blocks.iter())
             .map(|block| (block.name.as_str(), block.versions.iter().map(|v| v.number).collect()))
             .collect();
@@ -8352,8 +8429,16 @@ pub(crate) mod tests {
         let versions =
             |run: RunId, answers: &[BlockId]| Some(decide::run_versions(Some(&flow.flow), &work.records, run, answers));
         let read = |run: u64| {
-            RunPage::in_work(kept, &tally_of(kept), &versions, RunId(run), &|_| Vec::new(), &judged)
-                .expect("the run is read")
+            RunPage::in_work(
+                kept,
+                &tally_of(kept),
+                &words_whole(kept),
+                &versions,
+                RunId(run),
+                &|_| Vec::new(),
+                &judged,
+            )
+            .expect("the run is read")
         };
         let whys = |page: &RunPage| -> Vec<SessionWhy> {
             (page.sessions.iter())
@@ -10535,14 +10620,15 @@ pub(crate) mod tests {
             180,
             "the owner's hundred words and eighty answers that hold something"
         );
+        let words = words_whole(kept);
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
             let page = decide::version_page(Some(&flow.flow), &work.records, &block, before, VERSIONS);
-            let part = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
+            let part = VersionsPart::in_work(kept, &words, page.as_ref(), &block).expect("the page is read");
             assert_eq!(part.versions.len(), VERSIONS);
             // Each version as reading every version of the block gave it.
-            let told = Told::of(&kept);
+            let told = Told::of(&kept, &words);
             let all = &blocks[&block];
             for version in &part.versions {
                 let whole = &all[version.number as usize - 1];
@@ -10565,12 +10651,13 @@ pub(crate) mod tests {
         // A page of one gives the one version before the number asked that holds something, as the window reads it to
         // light the oldest version it draws against.
         let page = decide::version_page(Some(&flow.flow), &work.records, &block, Some(holding[10]), 1);
-        let one = VersionsPart::in_work(kept, page.as_ref(), &block).expect("the page is read");
+        let one = VersionsPart::in_work(kept, &words, page.as_ref(), &block).expect("the page is read");
         let numbers: Vec<u64> = one.versions.iter().map(|version| version.number).collect();
         assert_eq!((numbers, one.earlier), (vec![holding[9]], 9));
         assert_eq!(
             VersionsPart::in_work(
                 kept,
+                &words,
                 decide::version_page(Some(&flow.flow), &work.records, &block, Some(1), VERSIONS).as_ref(),
                 &block
             )
@@ -10582,36 +10669,150 @@ pub(crate) mod tests {
         );
     }
 
-    // A cell's words are read a page at a time, as the item's talk is: the latest messages first, as many as asked, each
-    // with what it holds, a message being the owner's words or the cell's reply and never an answer that holds nothing;
-    // walked back by the number of the oldest each page gives, the pages give every message once, and a page asked for
-    // more than come before gives those that do. Fails where a page grows with the words, where an answer that holds
-    // nothing is a message, or where a message is lost, read twice or counted wrong.
+    // What a page is told of each version of a work, read from the words the driver keeps of it, is what the whole
+    // reading of the work gives: which versions are a cell's replies, which are the owner's words its cell was told, a
+    // run having started from them, and which replies the owner has not read, the item followed: the last reply, which
+    // no words of the owner's came after, and the first, which the owner's words after it read and the owner then
+    // marked unread. Fails where a page is told otherwise of any version.
     #[test]
-    fn a_cells_words_are_read_a_page_at_a_time_back_to_the_first() {
+    fn what_a_page_is_told_of_each_version_is_what_the_whole_reading_gives() {
         let flow = asking();
-        let work = spoken_work(100);
+        // The ninth answer, the last, holds something and no words of the owner's come after it.
+        let mut work = spoken_work(9);
+        // Each run started from the owner's words before it, and the item is followed from the start.
+        work.records.change_in_place(|lists| {
+            for started in lists.started.iter_mut() {
+                started.basis = BTreeMap::from([("write_words".into(), Some(Seq(started.at.0 - 1)))]);
+            }
+        });
+        let at = work.tick();
+        work.records.push_follows(decide::Follow {
+            at,
+            followed: true,
+            cause: decide::FollowCause::Asked { why: None },
+            baseline: Some(Seq(0)),
+        });
+        let at = work.tick();
+        let marked = decide::Heard::Reply {
+            block: "write_words".into(),
+            at: Seq(4),
+        };
+        work.records.push_read_marks(decide::ReadMark {
+            at,
+            of: marked,
+            read: false,
+        });
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
-        let blocks = decide::view(&flow.flow, &work.records).blocks;
+        let words = words_whole(kept);
+        let told = Told::of(&kept, &words);
+        let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
+        let taken: BTreeSet<(BlockId, Seq)> = driver::news::taken_of(&kept).into_iter().collect();
+        let unread = driver::news::of_work_whole(&kept).unread;
+        assert!(
+            !replies.is_empty() && !taken.is_empty(),
+            "the work has replies and words taken"
+        );
+        let unread_at: Vec<Seq> = (unread.iter())
+            .filter_map(|heard| match heard {
+                decide::Heard::Reply { at, .. } => Some(*at),
+                decide::Heard::Talk { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            unread_at,
+            [Seq(4), Seq(28)],
+            "the first reply, marked unread, and the last"
+        );
+        for (block, versions) in decide::versions(&work.records) {
+            for version in &versions {
+                let at = (block.clone(), version.at);
+                assert_eq!(told.reply(&block, version.at), replies.contains(&at), "{at:?}");
+                assert_eq!(told.taken(&block, version), taken.contains(&at), "{at:?}");
+                let heard = decide::Heard::Reply {
+                    block: block.clone(),
+                    at: version.at,
+                };
+                if told.reply(&block, version.at) {
+                    assert_eq!(told.unread_reply(&block, version.at), unread.contains(&heard), "{at:?}");
+                }
+            }
+        }
+    }
+
+    /// Every message of the words block of the work kept, as a page of a cell's words read them before the words were
+    /// kept: of every version of the block as the walk reads them, numbered among them, each that is a reply or the
+    /// owner's words that say something, with what it holds.
+    fn messages_read_whole(kept: Kept<'_>, block: &BlockId) -> Vec<WordsVersion> {
+        let records = &kept.work.records;
+        let blocks = decide::view(&kept.flow.flow, records).blocks;
+        let all = &blocks[block];
+        let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
+        let from = |of: &BlockId| kept.from(of).map(str::to_string);
+        let words = words_whole(kept);
+        let told = Told::of(&kept, &words);
+        (all.iter())
+            .filter(|version| {
+                replies.contains(&(block.clone(), version.at))
+                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Owner)
+            })
+            .map(|version| WordsVersion {
+                version: version_of(kept, &told, block, all, version).expect("the version is read"),
+                content: (kept.work.contents.get(&(block.clone(), version.at)))
+                    .expect("the version has content")
+                    .to_string(),
+            })
+            .collect()
+    }
+
+    /// The page of these messages numbered below `before`, all where none is given, the latest `count` of them, as a
+    /// page of a cell's words cut it before the words were kept.
+    fn words_page_cut(all: &[WordsVersion], before: Option<u64>, count: usize) -> WordsPart {
+        let below: Vec<&WordsVersion> = (all.iter())
+            .filter(|message| before.is_none_or(|before| message.version.number < before))
+            .collect();
+        let first = below.len().saturating_sub(count);
+        WordsPart {
+            versions: below[first..].iter().map(|message| (*message).clone()).collect(),
+            messages: all.len() as u64,
+            earlier: first as u64,
+        }
+    }
+
+    // A cell's words are read a page at a time, as the item's talk is: the latest messages first, as many as asked, each
+    // with what it holds, a message being the owner's words or the cell's reply and never an answer that holds nothing;
+    // walked back by the number of the oldest each page gives, the pages give every message once, and a page asked for
+    // more than come before gives those that do. Each page is the one cut from every message as reading every version
+    // of the block found them. Fails where a page grows with the words, where an answer that holds nothing is a message,
+    // or where a message is lost, read twice, counted wrong or told otherwise than the whole reading tells it.
+    #[test]
+    fn a_cells_words_are_read_a_page_at_a_time_back_to_the_first() {
+        let flow = asking();
+        let work = spoken_work(30);
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let kept_words = words_whole(kept);
         let block = BlockId::from("write_words");
-        let latest = WordsPart::in_work(kept, &blocks, &block, None, 8).expect("the page is read");
-        assert_eq!((latest.messages, latest.earlier), (180, 172));
+        let whole = messages_read_whole(kept, &block);
+        let latest = WordsPart::in_work(kept, &kept_words, &block, None, 8).expect("the page is read");
+        assert_eq!(latest, words_page_cut(&whole, None, 8));
+        assert_eq!((latest.messages, latest.earlier), (54, 46));
         let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
         assert_eq!(
             said,
             [
-                "Answer 95.",
-                "Words 96.",
-                "Answer 96.",
-                "Words 97.",
-                "Answer 97.",
-                "Words 98.",
-                "Answer 98.",
-                "Words 99.",
+                "Answer 25.",
+                "Words 26.",
+                "Answer 26.",
+                "Words 27.",
+                "Answer 27.",
+                "Words 28.",
+                "Answer 28.",
+                "Words 29.",
             ],
-            "the hundredth answer holds nothing"
+            "the thirtieth answer holds nothing"
         );
         let (answer, words) = (&latest.versions[6].version, &latest.versions[7].version);
         assert!(answer.reply && matches!(&answer.by, Writer::Run { cell, .. } if cell == "write"));
@@ -10619,23 +10820,145 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = WordsPart::in_work(kept, &blocks, &block, before, 8).expect("the page is read");
-            assert!(part.versions.len() <= 8);
+            let part = WordsPart::in_work(kept, &kept_words, &block, before, 8).expect("the page is read");
+            assert_eq!(part, words_page_cut(&whole, before, 8), "the page before {before:?}");
             let numbers: Vec<u64> = part.versions.iter().map(|words| words.version.number).collect();
             read.splice(0..0, numbers.iter().copied());
-            assert_eq!(part.messages, 180);
             if part.earlier == 0 {
                 break;
             }
             before = numbers.first().copied();
         }
-        assert_eq!(read.len(), 180);
+        assert_eq!(read.len(), 54);
         assert!(
             read.windows(2).all(|pair| pair[0] < pair[1]),
             "no message is read twice, and the pages join in order"
         );
-        let first = WordsPart::in_work(kept, &blocks, &block, Some(read[4]), 100).expect("the page is read");
+        let first = WordsPart::in_work(kept, &kept_words, &block, Some(read[4]), 100).expect("the page is read");
+        assert_eq!(first, words_page_cut(&whole, Some(read[4]), 100));
         assert_eq!((first.versions.len(), first.earlier), (4, 0));
+    }
+
+    // A page of a cell's words reads as many entries of the work, its records and their index for the latest page, and
+    // for the first, of a work of 220 messages as of one of 40: each message of the page read through the index by its
+    // place, the number asked found by halving. The item is not followed, so no reply is asked whether the owner read
+    // it, which still reads every read mark and every later write of the block. Fails where a page reads every version
+    // of its block, or every message, again.
+    #[test]
+    fn a_page_of_a_cells_words_reads_as_much_of_a_long_work_as_of_a_short() {
+        let flow = asking();
+        let block = BlockId::from("write_words");
+        let read = |runs: u64| -> (u64, u64) {
+            let work = spoken_work(runs);
+            let stored = Stored::new("asking");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let words = words_whole(kept);
+            let messages = &words.of(&block).expect("the words are kept").messages;
+            // The number of the ninth message, below which the first page of eight stands.
+            let ninth = decide::first_version_number(&work.records, &block, messages[8]).expect("a version is there");
+            assert!(work.records.orderly(), "the records' index is built");
+            let counted = |before: Option<u64>| -> u64 {
+                let start = decide::entries_read();
+                let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
+                let read = decide::entries_read() - start;
+                assert_eq!(part.versions.len(), 8);
+                read
+            };
+            (counted(None), counted(Some(ninth)))
+        };
+        assert_eq!(read(22), read(122));
+    }
+
+    /// A work whose owner spoke to the writer once, the writer then answering this many times, each answer a reply,
+    /// with the item followed: every reply unread.
+    fn replied_work(replies: u64) -> Work {
+        use decide::{Finished, Started, Write};
+
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.records.push_follows(decide::Follow {
+            at: Seq(1),
+            followed: true,
+            cause: decide::FollowCause::Asked { why: None },
+            baseline: None,
+        });
+        work.records.push_written(Written {
+            block: "write_words".into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(2),
+        });
+        work.contents.insert(("write_words".into(), Seq(2)), "Words.".into());
+        for n in 0..replies {
+            let place = 3 + 2 * n;
+            work.records.push_started(Started {
+                run: RunId(n + 1),
+                cell: "write".into(),
+                at: Seq(place),
+                because: Vec::new(),
+                basis: BTreeMap::from([("write_words".into(), Some(Seq(2)))]),
+            });
+            work.records.push_finished(Finished {
+                run: RunId(n + 1),
+                at: Seq(place + 1),
+                writes: vec![Write {
+                    block: "write_words".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                dealt_with: None,
+                waits_for: None,
+            });
+            work.contents
+                .insert(("write_words".into(), Seq(place + 1)), format!("Answer {n}.").into());
+        }
+        work
+    }
+
+    // A page of a cell's words, where the owner spoke once and the cell then answered many times, is told whether each
+    // reply is unread reading as many entries for the latest page, and for the first, of a work of 120 replies as of
+    // one of 20: each reply is read against the owner's latest words to the cell, which the records' index keeps, and
+    // its own marks. Fails where a reply is read against every later write of its block, or by walking back to the
+    // owner's last words.
+    #[test]
+    fn a_page_where_the_owner_spoke_once_reads_as_much_of_many_replies_as_of_few() {
+        let flow = asking();
+        let block = BlockId::from("write_words");
+        let read = |replies: u64| -> (u64, u64) {
+            let work = replied_work(replies);
+            let stored = Stored::new("asking");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let words = words_whole(kept);
+            assert!(work.records.orderly(), "the records' index is built");
+            let counted = |before: Option<u64>| -> u64 {
+                let start = decide::entries_read();
+                let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
+                let read = decide::entries_read() - start;
+                assert_eq!(part.versions.len(), 8);
+                let replies: Vec<&Version> = (part.versions.iter())
+                    .map(|words| &words.version)
+                    .filter(|version| version.reply)
+                    .collect();
+                assert!(
+                    replies.len() >= 7 && replies.iter().all(|version| !version.read),
+                    "every reply is unread"
+                );
+                read
+            };
+            // The first page: the owner's words and the first seven replies, numbered below the eighth reply.
+            (counted(None), counted(Some(9)))
+        };
+        assert_eq!(read(20), read(120));
     }
 
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,

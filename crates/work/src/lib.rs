@@ -175,6 +175,11 @@ pub enum Actor {
 /// The names a session may not give itself: `owner`, which says the owner's page, and the engine's own.
 const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
 
+/// The name a project's architect tells the overseer something by, with the act `tell`, in place of the name of the
+/// project whose architect it tells: the overseer is the session outside the engine that does for the projects'
+/// architects what they cannot. The installation's settings name no project so, so that the name has one meaning.
+pub const OVERSEER: &str = "overseer";
+
 impl Actor {
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
     /// or that holds a space or a control character, is refused, with why. No request names the architect of a project.

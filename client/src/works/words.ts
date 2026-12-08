@@ -654,6 +654,8 @@ export const DID_WORDS = {
   notKept: 'its number was not kept',
   /// Another project, as an act told its architect something.
   architectOf: (project: string): string => `${project}'s architect`,
+  /// The overseer, as an act told it something.
+  overseer: 'the overseer',
   /// What stands before what a pause waits for, after the item.
   until: 'until',
   /// What pointing at the title beside an act's item says: the item's title as the page holds it today, which may have
@@ -693,6 +695,10 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['observations', 'Dealt with the observations'],
   ['close_pull', 'Closed pull request'],
 ]);
+
+/// The name an act `tell` names the overseer by in place of a project's (`work::OVERSEER` in the engine), which
+/// `console/overseer.json` holds for the tests.
+export const OVERSEER = 'overseer';
 
 /// The acts drawn as the big things a work did, their verbs semibold: those that change which items are to be done.
 export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'pause']);

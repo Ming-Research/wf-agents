@@ -21,11 +21,14 @@
 //!   message of the talk stands at a place in the order of what happened to the work as every other entry does (crate
 //!   `work`, module `talk`).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use decide::{BlockId, CellId, Heard, Records, Seq};
 use flow::CardEntry;
 use work::Work;
 
 use crate::Kept;
+use crate::history::ListRead;
 
 /// A section of the item's card that has a new version: a block of the card. `read` is the place of the entry that wrote
 /// the version of the block the engine counts as read, the latest with something in it at or before the baseline: what
@@ -295,9 +298,490 @@ pub fn part_is_new(work: &Work, card: &[CardEntry], part: flow::CardPart, latest
         && latest.is_some_and(|at| records.is_after_baseline(at))
 }
 
-/// What is new to the owner in the work's item.
-pub fn of_work(kept: &Kept<'_>) -> News {
+/// What is new to the owner in the work's item, read whole: what [`of_work`] reads from what the driver keeps is held to
+/// it.
+pub fn of_work_whole(kept: &Kept<'_>) -> News {
     news(kept.work, &card_of(kept), &replies_of(kept))
+}
+
+/// What is new to the owner in the work's item ([`news`]), read from what the driver keeps of the work's words
+/// (`words`) and of its card (`card`) and from the records' index, so that what is read does not grow with the work:
+/// a section is new where its block's latest version a run or a person but the owner wrote stands after the baseline;
+/// and a message is asked whether it is read only where it may be unread: a reply after the follow's baseline, the
+/// clears of everything and the owner's latest words to its cell, a message of the talk after the owner's latest
+/// message there, and a message the owner marked unread.
+pub fn of_work(kept: &Kept<'_>, words: &Words, card: &Card) -> News {
+    let work = kept.work;
+    let records = &work.records;
+    let seen = Seq(work.tick().0.saturating_sub(1));
+    if !records.followed() {
+        return News {
+            followed: false,
+            sections: Vec::new(),
+            unread: Vec::new(),
+            seen,
+        };
+    }
+    let baseline = records.baseline();
+    let mut sections: Vec<Section> = Vec::new();
+    for block in card_of(kept).iter().flat_map(CardEntry::data) {
+        let new = (card.changed(block)).is_some_and(|at| baseline.is_none_or(|baseline| at > baseline));
+        if !new || sections.iter().any(|section| section.block == *block) {
+            continue;
+        }
+        sections.push(Section {
+            block: block.clone(),
+            read: baseline.and_then(|baseline| decide::latest_holding(records, block, baseline)),
+        });
+    }
+    // What reads every message at or before a place: the follow's baseline and the clears of everything.
+    let floor = (records.follow().and_then(|follow| follow.baseline)).max(records.cleared_through());
+    let marked = records.marked_unread();
+    let reading = work::conversation::Reading::of(work);
+    let mut unread = Vec::new();
+    let mut blocks = words_of(kept);
+    let mut seen_blocks = BTreeSet::new();
+    blocks.retain(|block| seen_blocks.insert(block.clone()));
+    for block in &blocks {
+        let Some(said) = words.of(block) else {
+            continue;
+        };
+        // The owner's latest words to the cell read every reply before them.
+        let spoken = records.spoken(block);
+        let first = said
+            .replies
+            .partition_point(|at| floor.is_some_and(|floor| *at <= floor) || spoken.is_some_and(|spoken| *at < spoken));
+        let mut asked: BTreeSet<Seq> = said.replies[first..].iter().copied().collect();
+        asked.extend(marked.iter().filter_map(|heard| match heard {
+            Heard::Reply { block: of, at } if of == block && said.is_reply(*at) => Some(*at),
+            _ => None,
+        }));
+        unread.extend(
+            (asked.into_iter())
+                .map(|at| Heard::Reply {
+                    block: block.clone(),
+                    at,
+                })
+                .filter(|heard| !reading.is_read(heard)),
+        );
+    }
+    // The architect's messages after the owner's latest message in the talk and after the floor, and those marked
+    // unread before them.
+    let (_, after) = (work.talked)
+        .back_to(|message| message.who == work::talk::Who::Owner || floor.is_some_and(|floor| message.at <= floor));
+    let mut asked: BTreeSet<u64> = (after.iter())
+        .filter(|message| message.who == work::talk::Who::Architect)
+        .map(|message| message.n)
+        .collect();
+    asked.extend(marked.iter().filter_map(|heard| match heard {
+        Heard::Talk { n } if architects(work, *n) => Some(*n),
+        _ => None,
+    }));
+    unread.extend(
+        (asked.into_iter())
+            .map(|n| Heard::Talk { n })
+            .filter(|heard| !reading.is_read(heard)),
+    );
+    News {
+        followed: true,
+        sections,
+        unread,
+        seen,
+    }
+}
+
+/// Whether the work's talk holds a message of the architect of this number: the talk's messages are numbered from one
+/// with no gap, so it is found by its number, and a talk that does not hold them so is looked through.
+fn architects(work: &Work, n: u64) -> bool {
+    let numbered = (n.checked_sub(1))
+        // default: a number past what this machine counts is at no position, and the talk is looked through.
+        .and_then(|k| usize::try_from(k).ok())
+        .and_then(|k| work.talked.get(k))
+        .filter(|message| message.n == n);
+    let found = numbered.or_else(|| work.talked.iter().find(|message| message.n == n));
+    found.is_some_and(|message| message.who == work::talk::Who::Architect)
+}
+
+/// What the driver keeps of the words blocks of a work as its records grow, so that a page of a cell's words, and the
+/// versions a page shows, are told what is said of them without reading the work whole: of each words block of the
+/// version the work is on and of those it was on before ([`words_of`]), its replies ([`replies_of`]), its messages, and
+/// the latest version any run of its cell was told of ([`taken_of`]). Caught up with the entries added; started over
+/// where the tally is (`by`), where a list it read does not go on from where it read it, where an entry added stands
+/// at or before the latest place read, and where what the outlines declare of the words changes, as a reopen onto the
+/// installed version keeps the blocks while a reply text may differ.
+#[derive(Clone, Debug, Default)]
+pub struct Words {
+    key: Option<WordsKey>,
+    written: ListRead,
+    finished: ListRead,
+    started: ListRead,
+    put_in: ListRead,
+    /// The latest place of the entries read: an entry added at or before it would change what was worked out before
+    /// it, so the words are read again from the first.
+    latest: Option<Seq>,
+    /// The runs a version was put in to before they started, as records at fault may hold: the start of each reads
+    /// what was put in to it before.
+    unstarted: BTreeSet<decide::RunId>,
+    blocks: BTreeMap<BlockId, Said>,
+}
+
+/// What a keeping of a work's words was read by: the tally's key, and what the outlines declare of each words block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WordsKey {
+    by: (Option<String>, usize),
+    declared: BTreeMap<BlockId, Declared>,
+}
+
+/// What the outlines a work was and is on declare of one words block: the cells whose words it is, the reply text of
+/// the first outline that names it as `replies_of` takes it, and whether the version the work is on writes it from
+/// outside as the owner's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Declared {
+    cells: BTreeSet<CellId>,
+    reply: Option<String>,
+    owners: bool,
+}
+
+/// What is kept of one words block of a work.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    /// The place of the first version a person or the outside wrote with something in it: a run's version after it is
+    /// a reply.
+    spoken: Option<Seq>,
+    /// Its replies, in the order of their places ([`replies_of`]).
+    pub replies: Vec<Seq>,
+    /// Its messages, in the order of their places: its replies, and each version the owner wrote with something in it,
+    /// as the page of a cell's words counts them.
+    pub messages: Vec<Seq>,
+    /// The latest version any run of its cell was told of ([`taken`]): a version a person or the outside wrote at or
+    /// before it is taken.
+    pub told: Option<Seq>,
+}
+
+impl Said {
+    /// Whether the version at this place is a reply, found by halving.
+    pub fn is_reply(&self, at: Seq) -> bool {
+        self.replies.binary_search(&at).is_ok()
+    }
+
+    /// Whether a version a person or the outside wrote at this place was taken by its cell ([`taken`]).
+    pub fn takes(&self, at: Seq) -> bool {
+        self.told.is_some_and(|told| at <= told)
+    }
+}
+
+impl Words {
+    /// What is kept of the words block, where it is one.
+    pub fn of(&self, block: &BlockId) -> Option<&Said> {
+        self.blocks.get(block)
+    }
+
+    /// The words of the work kept, read whole, its tally read by `by`: what one caught up from nothing holds.
+    pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Words {
+        let mut words = Words::default();
+        words.catch_up(kept, by);
+        words
+    }
+
+    /// Catches up with the entries the work kept added since the words were last read, `by` being its tally's key;
+    /// starts over where the key, a list read or what the outlines declare of the words differs, or where an entry
+    /// added stands at or before the latest place read.
+    pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) {
+        let key = WordsKey {
+            by: (by.0.map(str::to_string), by.1),
+            declared: declared(kept),
+        };
+        let r = &kept.work.records;
+        let goes_on = self.key.as_ref() == Some(&key)
+            && self.written.goes_on(&r.written, |e| e.at)
+            && self.finished.goes_on(&r.finished, |e| e.at)
+            && self.started.goes_on(&r.started, |e| e.at)
+            && self.put_in.goes_on(&r.put_in, |e| e.at);
+        if !goes_on {
+            *self = Words::anew(key.clone());
+        }
+        if !self.read(kept) {
+            *self = Words::anew(key);
+            let anew = self.read(kept);
+            debug_assert!(
+                anew,
+                "words read from the first entry have nothing read before to be out of order with"
+            );
+        }
+    }
+
+    /// Words read by this key that have read nothing yet: each words block it declares, with nothing said.
+    fn anew(key: WordsKey) -> Words {
+        Words {
+            blocks: (key.declared.keys())
+                .map(|block| (block.clone(), Said::default()))
+                .collect(),
+            key: Some(key),
+            ..Words::default()
+        }
+    }
+
+    /// Reads the entries added since the words were last read; false, reading nothing, where one of them stands at or
+    /// before the latest place read before.
+    fn read(&mut self, kept: &Kept<'_>) -> bool {
+        let Some(key) = &self.key else {
+            return true;
+        };
+        let work = kept.work;
+        let r = &work.records;
+        let (written, finished, started, put_in) = (
+            r.written.after(self.written.len),
+            r.finished.after(self.finished.len),
+            r.started.after(self.started.len),
+            r.put_in.after(self.put_in.len),
+        );
+        let places = (written.iter().map(|e| e.at))
+            .chain(finished.iter().map(|e| e.at))
+            .chain(started.iter().map(|e| e.at))
+            .chain(put_in.iter().map(|e| e.at));
+        let mut latest = self.latest;
+        for at in places {
+            if self.latest.is_some_and(|read| at <= read) {
+                return false;
+            }
+            latest = latest.max(Some(at));
+        }
+        // The writes of the words blocks, a person's or the outside's and a run's, in the order of their places, a
+        // person's or the outside's first at one place.
+        let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
+        for (k, w) in written.iter().enumerate() {
+            if key.declared.contains_key(&w.block) {
+                writes.push((w.at, WordsWrite::Written(k)));
+            }
+        }
+        for (k, f) in finished.iter().enumerate() {
+            for (j, w) in f.writes.iter().enumerate() {
+                if key.declared.contains_key(&w.block) {
+                    writes.push((f.at, WordsWrite::Run(k, j)));
+                }
+            }
+        }
+        writes.sort();
+        for (at, write) in writes {
+            match write {
+                WordsWrite::Written(k) => {
+                    let w = &written[k];
+                    let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
+                    else {
+                        continue;
+                    };
+                    if w.empty {
+                        continue;
+                    }
+                    // default: the first version with something in it is where the owner first spoke.
+                    said.spoken = Some(said.spoken.map_or(at, |spoken| spoken.min(at)));
+                    // The owner wrote it: a person, or the outside as the owner's words.
+                    if w.by == decide::Outsider::Person || declared.owners {
+                        said.messages.push(at);
+                    }
+                }
+                WordsWrite::Run(k, j) => {
+                    let w = &finished[k].writes[j];
+                    let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
+                    else {
+                        continue;
+                    };
+                    let after = said.spoken.is_some_and(|spoken| spoken < at);
+                    let content = work.contents.get(&(w.block.clone(), at));
+                    let says =
+                        content.is_some_and(|content| !answer(declared.reply.as_deref(), content).trim().is_empty());
+                    if after && !w.empty && says {
+                        said.replies.push(at);
+                        said.messages.push(at);
+                    }
+                }
+            }
+        }
+        // What each words cell's runs were told: what each start began from, and each version put in to a run since.
+        let of_cell = |cell: &CellId| {
+            (key.declared.iter())
+                .filter(|(_, declared)| declared.cells.contains(cell))
+                .map(|(block, _)| block)
+                .collect::<Vec<_>>()
+        };
+        for s in started {
+            let put_before = self.unstarted.remove(&s.run);
+            for block in of_cell(&s.cell) {
+                let began = s.basis.get(block).copied().flatten();
+                // A run a version was put in to before it started is told that version as well.
+                let told = match put_before {
+                    true => began.max(r.run_told(s.run, block)),
+                    false => began,
+                };
+                if let Some(said) = self.blocks.get_mut(block) {
+                    said.told = said.told.max(told);
+                }
+            }
+        }
+        for p in put_in {
+            // A version put in to a run not started yet, as records at fault may hold, is read with the run's start.
+            let Some(started) = r.started_of(p.run) else {
+                self.unstarted.insert(p.run);
+                continue;
+            };
+            if of_cell(&started.cell).contains(&&p.block)
+                && let Some(said) = self.blocks.get_mut(&p.block)
+            {
+                said.told = said.told.max(Some(p.version));
+            }
+        }
+        self.written = ListRead::of(&r.written, |e| e.at);
+        self.finished = ListRead::of(&r.finished, |e| e.at);
+        self.started = ListRead::of(&r.started, |e| e.at);
+        self.put_in = ListRead::of(&r.put_in, |e| e.at);
+        self.latest = latest;
+        true
+    }
+}
+
+/// What the driver keeps of the blocks the work's item's card shows as the work's records grow, so that what is new on
+/// the card is told without reading every version of its blocks: of each, the place of its latest version a run or a
+/// person but the owner wrote with something in it, which is new to the owner where it stands after the baseline
+/// ([`news`]). Caught up with the entries added; started over where the tally is (`by`), where a list it read does not
+/// go on from where it read it, where an entry added stands at or before the latest place read, and where the card
+/// shows other blocks.
+#[derive(Clone, Debug, Default)]
+pub struct Card {
+    key: Option<CardKey>,
+    written: ListRead,
+    finished: ListRead,
+    /// The latest place of the entries read.
+    latest: Option<Seq>,
+    blocks: BTreeMap<BlockId, Option<Seq>>,
+}
+
+/// What a keeping of a work's card was read by: the tally's key, and the blocks the card shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CardKey {
+    by: (Option<String>, usize),
+    blocks: BTreeSet<BlockId>,
+}
+
+impl Card {
+    /// The place of the latest version of the block a run or a person but the owner wrote with something in it; none
+    /// where it has none, or the card shows no such block.
+    pub fn changed(&self, block: &BlockId) -> Option<Seq> {
+        self.blocks.get(block).copied().flatten()
+    }
+
+    /// The card of the work kept, read whole, its tally read by `by`: what one caught up from nothing holds.
+    pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Card {
+        let mut card = Card::default();
+        card.catch_up(kept, by);
+        card
+    }
+
+    /// Catches up with the entries the work kept added since the card was last read, `by` being its tally's key;
+    /// starts over where the key, a list read or the blocks the card shows differ, or where an entry added stands at or
+    /// before the latest place read.
+    pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) {
+        let key = CardKey {
+            by: (by.0.map(str::to_string), by.1),
+            blocks: (card_of(kept).iter()).flat_map(CardEntry::data).cloned().collect(),
+        };
+        let r = &kept.work.records;
+        let goes_on = self.key.as_ref() == Some(&key)
+            && self.written.goes_on(&r.written, |e| e.at)
+            && self.finished.goes_on(&r.finished, |e| e.at);
+        if !goes_on {
+            *self = Card::anew(key.clone());
+        }
+        if !self.read(kept) {
+            *self = Card::anew(key);
+            let anew = self.read(kept);
+            debug_assert!(
+                anew,
+                "a card read from the first entry has nothing read before to be out of order with"
+            );
+        }
+    }
+
+    /// A card read by this key that has read nothing yet: each block it shows, with no version.
+    fn anew(key: CardKey) -> Card {
+        Card {
+            blocks: key.blocks.iter().map(|block| (block.clone(), None)).collect(),
+            key: Some(key),
+            ..Card::default()
+        }
+    }
+
+    /// Reads the entries added since the card was last read; false, reading nothing, where one of them stands at or
+    /// before the latest place read before.
+    fn read(&mut self, kept: &Kept<'_>) -> bool {
+        let work = kept.work;
+        let r = &work.records;
+        let (written, finished) = (r.written.after(self.written.len), r.finished.after(self.finished.len));
+        let places = (written.iter().map(|e| e.at)).chain(finished.iter().map(|e| e.at));
+        let mut latest = self.latest;
+        for at in places {
+            if self.latest.is_some_and(|read| at <= read) {
+                return false;
+            }
+            latest = latest.max(Some(at));
+        }
+        // A person's version is new but where the owner wrote it on the page; the outside's never is.
+        for w in written {
+            if !w.empty
+                && w.by == decide::Outsider::Person
+                && !by_the_owner(work, w.at)
+                && let Some(changed) = self.blocks.get_mut(&w.block)
+            {
+                *changed = (*changed).max(Some(w.at));
+            }
+        }
+        for f in finished {
+            for w in &f.writes {
+                if !w.empty
+                    && let Some(changed) = self.blocks.get_mut(&w.block)
+                {
+                    *changed = (*changed).max(Some(f.at));
+                }
+            }
+        }
+        self.written = ListRead::of(&r.written, |e| e.at);
+        self.finished = ListRead::of(&r.finished, |e| e.at);
+        self.latest = latest;
+        true
+    }
+}
+
+/// A write of a words block, as a keeping of the words reads it: a person's or the outside's, by its position among the
+/// writes added, or a run's, by its finish's position among the finishes added and the write's within it. At one place a
+/// person's or the outside's comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum WordsWrite {
+    Written(usize),
+    Run(usize, usize),
+}
+
+/// What the outlines the work kept was and is on declare of each words block ([`Declared`]).
+fn declared(kept: &Kept<'_>) -> BTreeMap<BlockId, Declared> {
+    let outlines: Vec<&flow::Outline> = (kept.on.outline().into_iter())
+        .chain(kept.passed.iter().map(|outline| &**outline))
+        .collect();
+    let mut out: BTreeMap<BlockId, Declared> = BTreeMap::new();
+    for cell in outlines.iter().flat_map(|outline| outline.cells.iter()) {
+        let Some(words) = &cell.words else {
+            continue;
+        };
+        let declared = out.entry(words.block.clone()).or_insert_with(|| Declared {
+            cells: BTreeSet::new(),
+            reply: None,
+            owners: kept.from(&words.block) == Some(flow::WORDS),
+        });
+        declared.cells.insert(cell.id.clone());
+        if declared.reply.is_none() {
+            declared.reply = (words.writes.iter())
+                .find(|(name, _)| name == "reply")
+                .map(|(_, text)| text.clone());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -403,6 +887,19 @@ mod tests {
             after: 0,
             text: format!("message {n}"),
         });
+    }
+
+    /// What is new in the work kept, read from its words and its card kept whole as the driver keeps them, held to the
+    /// whole reading.
+    fn news_kept(kept: &Kept<'_>) -> News {
+        let by = (kept.on.version(), kept.work.readings.len());
+        let news = of_work(kept, &Words::whole(kept, by), &Card::whole(kept, by));
+        assert_eq!(
+            news,
+            of_work_whole(kept),
+            "what is new, read from what is kept, is what the whole reading gives"
+        );
+        news
     }
 
     fn card() -> Vec<CardEntry> {
@@ -1098,7 +1595,7 @@ mod tests {
             };
             assert_eq!(words_of(&kept), vec![block("write_words")]);
             assert_eq!(card_of(&kept), vec![datum("text")]);
-            of_work(&kept)
+            news_kept(&kept)
         };
         let news = kept(&work);
         assert_eq!(
@@ -1170,7 +1667,7 @@ mod tests {
                 passed: &[],
                 work: &work,
             };
-            of_work(&kept)
+            news_kept(&kept)
         };
         let on_earlier = crate::On::Earlier {
             version: "an earlier one".to_string(),
@@ -1356,5 +1853,593 @@ mod tests {
         spoken(&mut work, "r1_words", 5, false);
         began(&mut work, 7, "r1", "r1_words", Some(5));
         assert_eq!(taken_in(&work), [2, 5]);
+    }
+
+    /// What the whole reading of the work gives of each words block, by the block: its replies ([`replies_of`]), its
+    /// messages (its replies, and each version a person or, as the owner's words, the outside wrote with something in
+    /// it), and the versions its cell was told ([`taken_of`]).
+    #[allow(clippy::type_complexity)]
+    fn said_whole(kept: &Kept<'_>) -> BTreeMap<BlockId, (Vec<Seq>, Vec<Seq>, Vec<Seq>)> {
+        let records = &kept.work.records;
+        let replies = replies_of(kept);
+        let taken = taken_of(kept);
+        let mut blocks = words_of(kept);
+        blocks.sort();
+        blocks.dedup();
+        (blocks.into_iter())
+            .map(|block| {
+                let of = |list: &[(BlockId, Seq)]| -> Vec<Seq> {
+                    let mut out: Vec<Seq> = list.iter().filter(|(b, _)| *b == block).map(|(_, at)| *at).collect();
+                    out.sort();
+                    out
+                };
+                let owners = kept.from(&block) == Some(flow::WORDS);
+                let replied = of(&replies);
+                let mut messages: Vec<Seq> = (records.written.iter())
+                    .filter(|w| w.block == block && !w.empty && (w.by == Outsider::Person || owners))
+                    .map(|w| w.at)
+                    .chain(replied.iter().copied())
+                    .collect();
+                messages.sort();
+                (block.clone(), (replied, messages, of(&taken)))
+            })
+            .collect()
+    }
+
+    /// What kept words give of each words block, as [`said_whole`] gives it of the whole reading.
+    #[allow(clippy::type_complexity)]
+    fn said_kept(kept: &Kept<'_>, words: &Words) -> BTreeMap<BlockId, (Vec<Seq>, Vec<Seq>, Vec<Seq>)> {
+        let records = &kept.work.records;
+        (words.blocks.iter())
+            .map(|(block, said)| {
+                let taken: Vec<Seq> = (records.written.iter())
+                    .filter(|w| w.block == *block && said.takes(w.at))
+                    .map(|w| w.at)
+                    .collect();
+                (block.clone(), (said.replies.clone(), said.messages.clone(), taken))
+            })
+            .collect()
+    }
+
+    // The words kept of a work as its records grow, caught up after each entry, are what the whole reading of the work
+    // gives after it, of a work on the flow installed and of one whose cell with words was taken out by the version it
+    // is on now: replies, one before the owner spoke and one whose answer says nothing among the versions that are none;
+    // the owner's words, one that holds nothing; a person's words; the starts of the cell's runs, a version put into a
+    // round, and one put in to a run before it started. Words kept are read again where the version the work is on
+    // changes, and where only the outlines it was on before do. Fails where a reply, a message or what a cell was told
+    // is kept otherwise than the whole reading gives it, or a catch-up loses what it read before.
+    #[test]
+    fn the_words_kept_as_the_work_grows_are_what_the_whole_reading_gives_after_each_entry() {
+        let with_words = asking();
+        let without = asking_without_words();
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        let passed = [Arc::new(flow::Outline::of(&with_words))];
+        let says = |text: &str| format!("An agent:\n\n{text}");
+        type Step = Box<dyn Fn(&mut Work)>;
+        let reply = |at: u64, content: String| -> Step {
+            Box::new(move |work: &mut Work| {
+                run(work, "write_words", at, false);
+                work.contents
+                    .insert((block("write_words"), Seq(at)), content.clone().into());
+            })
+        };
+        let steps: Vec<Step> = vec![
+            Box::new(|work: &mut Work| person(work, "request", 1, false)),
+            reply(2, says("Early.")),
+            Box::new(|work: &mut Work| spoken(work, "write_words", 3, false)),
+            Box::new(|work: &mut Work| began(work, 4, "write", "write_words", Some(3))),
+            reply(5, says("Done.")),
+            Box::new(|work: &mut Work| spoken(work, "write_words", 6, true)),
+            Box::new(|work: &mut Work| spoken(work, "write_words", 7, false)),
+            reply(8, says("")),
+            Box::new(|work: &mut Work| put_in(work, 4, "write_words", 7, 9)),
+            Box::new(|work: &mut Work| person(work, "write_words", 10, false)),
+            Box::new(|work: &mut Work| began(work, 11, "write", "write_words", Some(10))),
+            Box::new(|work: &mut Work| run(work, "write_words", 12, true)),
+            reply(13, says("Again.")),
+            // The owner's words put in to a run before it started, as records at fault may hold, and its start from
+            // earlier words: the run was told the words put in.
+            Box::new(|work: &mut Work| spoken(work, "write_words", 14, false)),
+            Box::new(|work: &mut Work| put_in(work, 16, "write_words", 14, 15)),
+            Box::new(|work: &mut Work| began(work, 16, "write", "write_words", Some(10))),
+        ];
+        // The work on the flow installed, and on one whose cell with words was taken out, the earlier version passed.
+        let cases = [
+            (crate::On::installed_flow(&with_words), &with_words, &[][..]),
+            (crate::On::installed_flow(&without), &without, &passed[..]),
+        ];
+        for (on, flow, passed) in &cases {
+            let mut work = Work::default();
+            let mut words = Words::default();
+            for (n, step) in steps.iter().enumerate() {
+                step(&mut work);
+                let kept = Kept {
+                    head: &head,
+                    item: &item,
+                    flow,
+                    on,
+                    passed,
+                    work: &work,
+                };
+                let by = (on.version(), work.readings.len());
+                words.catch_up(&kept, by);
+                assert_eq!(
+                    said_kept(&kept, &words),
+                    said_whole(&kept),
+                    "after step {n}, passed: {}",
+                    passed.len()
+                );
+                assert_eq!(
+                    said_kept(&kept, &Words::whole(&kept, by)),
+                    said_whole(&kept),
+                    "whole after step {n}"
+                );
+            }
+            let kept = Kept {
+                head: &head,
+                item: &item,
+                flow,
+                on,
+                passed,
+                work: &work,
+            };
+            let said = &said_whole(&kept)[&block("write_words")];
+            assert_eq!(said.0, [Seq(5), Seq(13)], "the replies, passed: {}", passed.len());
+        }
+        // The words kept of the work on the first version, caught up once the work is on the second, are read again:
+        // the version it is on now no longer writes the cell's words from outside as the owner's.
+        let mut work = Work::default();
+        for step in &steps {
+            step(&mut work);
+        }
+        let first = Kept {
+            head: &head,
+            item: &item,
+            flow: cases[0].1,
+            on: &cases[0].0,
+            passed: cases[0].2,
+            work: &work,
+        };
+        let second = Kept {
+            flow: cases[1].1,
+            on: &cases[1].0,
+            passed: cases[1].2,
+            ..first
+        };
+        let mut words = Words::whole(&first, (cases[0].0.version(), 0));
+        words.catch_up(&second, (cases[1].0.version(), 0));
+        assert_ne!(
+            said_whole(&first),
+            said_whole(&second),
+            "the versions differ in the words"
+        );
+        assert_eq!(said_kept(&second, &words), said_whole(&second));
+        // The words kept of the work, caught up once an outline it was on before names another words block while the
+        // version it is on stays, are read again: the key's outlines changed, not its version.
+        let mut renamed = flow::Outline::of(&with_words);
+        for words in renamed.cells.iter_mut().filter_map(|cell| cell.words.as_mut()) {
+            words.block = block("later_words");
+        }
+        let renamed = [Arc::new(renamed)];
+        let third = Kept {
+            passed: &renamed,
+            ..first
+        };
+        let by = (cases[0].0.version(), 0);
+        let mut words = Words::whole(&first, by);
+        words.catch_up(&third, by);
+        assert!(
+            words.of(&block("later_words")).is_some(),
+            "the outlines' words are read again"
+        );
+        assert_eq!(said_kept(&third, &words), said_whole(&third));
+    }
+
+    /// The work kept, of this flow on the version installed, its head and item made up.
+    fn kept_of<'k>(
+        flow: &'k Compiled,
+        on: &'k crate::On,
+        work: &'k Work,
+        item: &'k Item,
+        head: &'k WorkHead,
+    ) -> Kept<'k> {
+        Kept {
+            head,
+            item,
+            flow,
+            on,
+            passed: &[],
+            work,
+        }
+    }
+
+    /// The head and item of a work of the flow [`asking`].
+    fn asking_head() -> (WorkHead, Item) {
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        (head, Item::new(ItemNumber(1), Time(0), first, Vec::new()))
+    }
+
+    /// The owner's words to the writer, the `n`th, and a run of the writer begun from them, in the first two of five
+    /// places; then, if `answered`, the run's finish with its answer, in the fifth.
+    fn said_once_more(work: &mut Work, n: u64, answered: bool) {
+        let place = 5 * n;
+        spoken(work, "write_words", place + 1, false);
+        began(work, place + 2, "write", "write_words", Some(place + 1));
+        if answered {
+            work.records.push_finished(Finished {
+                run: RunId(place + 2),
+                at: Seq(place + 5),
+                writes: vec![Write {
+                    block: block("write_words"),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                dealt_with: None,
+                waits_for: None,
+            });
+            work.contents
+                .insert((block("write_words"), Seq(place + 5)), "An agent:\n\nDone.".into());
+        }
+    }
+
+    /// How many entries of the work, its records and their index catching its words up reads, once one more of the
+    /// owner's words, a run begun from them, its round and the words put into it come after this many words, each
+    /// answered, were read. The records hold no fault, so that the run a version was put in to is found through their
+    /// index, which is built before.
+    fn read_for_one_more_message(messages: u64) -> u64 {
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        let mut work = Work::default();
+        for n in 0..messages {
+            said_once_more(&mut work, n, true);
+        }
+        let by = (on.version(), 0);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        assert!(work.records.orderly(), "the records' index is built");
+        said_once_more(&mut work, messages, false);
+        let (run, place) = (RunId(5 * messages + 2), 5 * messages);
+        work.records.push_rounds(decide::Round {
+            run,
+            at: Seq(place + 3),
+        });
+        put_in(&mut work, run.0, "write_words", place + 1, place + 4);
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        let before = decide::entries_read();
+        words.catch_up(&kept, by);
+        let read = decide::entries_read() - before;
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        assert_eq!(said.messages.len() as u64, 2 * messages + 1);
+        assert_eq!(said.told, Some(Seq(place + 1)), "the words put in are told");
+        read
+    }
+
+    // One more of the owner's words, a run begun from them, its round and the words put into it are caught up reading as
+    // many entries of the work, its records and their index after 2,000 messages as after 20: the entries added alone.
+    // Fails where the words are read again from the first, or what a run was told is read of every run or every version
+    // put in.
+    #[test]
+    fn one_more_message_reads_as_many_entries_after_many_messages_as_after_few() {
+        assert_eq!(read_for_one_more_message(1_000), read_for_one_more_message(10));
+    }
+
+    // Words caught up, then given an entry at a place before one read, are read again from the first and are what the
+    // whole reading gives: the owner's words written before an answer read already make that answer a reply. Fails where
+    // a catch-up reads such an entry as if it came last, so that the reply is lost.
+    #[test]
+    fn words_given_an_entry_before_one_read_are_read_again_from_the_first() {
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        let mut work = Work::default();
+        run(&mut work, "write_words", 5, false);
+        work.contents
+            .insert((block("write_words"), Seq(5)), "An agent:\n\nDone.".into());
+        let by = (on.version(), 0);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        assert_eq!(
+            said.replies,
+            Vec::<Seq>::new(),
+            "no words of the owner's came before the answer"
+        );
+        spoken(&mut work, "write_words", 3, false);
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        words.catch_up(&kept, by);
+        assert_eq!(said_kept(&kept, &words), said_whole(&kept));
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        assert_eq!(said.replies, [Seq(5)]);
+    }
+
+    /// Whether the owner has read the message, read from every entry of the work as the conversation was read before the
+    /// records' index kept what bears on a message: what the reading through the index is held to.
+    fn is_read_whole(work: &Work, of: &Heard) -> bool {
+        let at = match of {
+            Heard::Reply { at, .. } => *at,
+            Heard::Talk { n } => match work.talked.iter().find(|message| message.n == *n) {
+                Some(message) => message.at,
+                None => return false,
+            },
+        };
+        let records = &work.records;
+        let mut latest: Option<(Seq, bool)> = None;
+        let mut says = |place: Seq, read: bool| {
+            if latest.is_none_or(|(was, _)| place > was) {
+                latest = Some((place, read));
+            }
+        };
+        if let Some(follow) = (records.follow()).filter(|follow| follow.baseline.is_some_and(|b| at <= b)) {
+            says(follow.at, true);
+        }
+        for clear in (records.clears.iter()).filter(|c| c.reach == Reach::Everything && at <= c.upto) {
+            says(clear.at, true);
+        }
+        match of {
+            Heard::Talk { .. } => {
+                for message in (work.talked.iter()).filter(|m| m.who == work::talk::Who::Owner && m.at > at) {
+                    says(message.at, true);
+                }
+            }
+            Heard::Reply { block, .. } => {
+                for written in (records.written.iter()).filter(|w| &w.block == block && !w.empty && w.at > at) {
+                    says(written.at, true);
+                }
+            }
+        }
+        for mark in records.read_marks.iter().filter(|mark| &mark.of == of) {
+            says(mark.at, mark.read);
+        }
+        latest.is_some_and(|(_, read)| read)
+    }
+
+    // What is new in a work, read from the words and the card the driver keeps as the records grow and from the
+    // records' index, is what the whole reading gives after every entry, and whether each message is read is what
+    // reading every entry gives: of a card whose block a run, the owner on the page and another person write, one
+    // version holding nothing; replies, the owner's words to the cell and messages of the talk on both sides; marks of
+    // read and unread on replies and on messages of the talk; a clear of the sections and one of everything; and a
+    // follow with a baseline, then another. Fails where a section, its version read, a message unread or a message's
+    // being read is told otherwise than reading every entry tells it.
+    #[test]
+    fn what_is_new_read_from_what_is_kept_is_what_reading_every_entry_gives_after_each_entry() {
+        use work::talk::Who;
+
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        type Step = Box<dyn Fn(&mut Work)>;
+        let reply_at = |at: u64, text: &'static str| -> Step {
+            Box::new(move |work: &mut Work| {
+                run(work, "write_words", at, false);
+                work.contents
+                    .insert((block("write_words"), Seq(at)), format!("An agent:\n\n{text}").into());
+            })
+        };
+        let steps: Vec<Step> = vec![
+            Box::new(|work: &mut Work| person(work, "request", 1, false)),
+            Box::new(|work: &mut Work| run(work, "text", 2, false)),
+            Box::new(|work: &mut Work| follow(work, 3, true, FollowCause::Asked { why: None }, Some(2))),
+            Box::new(|work: &mut Work| spoken(work, "write_words", 4, false)),
+            reply_at(5, "Done."),
+            Box::new(|work: &mut Work| run(work, "text", 6, false)),
+            // The owner writes the card's block on the page; what follows is no longer the owner's act.
+            Box::new(|work: &mut Work| {
+                owner_wrote(work, "text", 7);
+                work.moments.push(work::Moment {
+                    from: Seq(8),
+                    at: work::Time(0),
+                    launch: None,
+                });
+            }),
+            Box::new(|work: &mut Work| talked(work, 8, Who::Architect)),
+            Box::new(|work: &mut Work| talked(work, 9, Who::Owner)),
+            Box::new(|work: &mut Work| talked(work, 10, Who::Architect)),
+            reply_at(11, "Again."),
+            Box::new(|work: &mut Work| mark(work, 12, reply("write_words", 5), true)),
+            Box::new(|work: &mut Work| mark(work, 13, Heard::Talk { n: 3 }, true)),
+            Box::new(|work: &mut Work| mark(work, 14, reply("write_words", 5), false)),
+            Box::new(|work: &mut Work| clear(work, 15, 14)),
+            Box::new(|work: &mut Work| run(work, "text", 16, true)),
+            Box::new(|work: &mut Work| clear_everything(work, 17, 11)),
+            reply_at(18, "Later."),
+            Box::new(|work: &mut Work| spoken(work, "write_words", 19, false)),
+            Box::new(|work: &mut Work| mark(work, 20, reply("write_words", 18), false)),
+            Box::new(|work: &mut Work| talked(work, 21, Who::Architect)),
+            Box::new(|work: &mut Work| mark(work, 22, Heard::Talk { n: 1 }, false)),
+            Box::new(|work: &mut Work| follow(work, 23, true, FollowCause::Asked { why: None }, Some(21))),
+            reply_at(24, "Last."),
+            Box::new(|work: &mut Work| person(work, "text", 25, false)),
+        ];
+        let messages: Vec<Heard> = [5, 11, 18, 24, 6]
+            .into_iter()
+            .map(|at| reply("write_words", at))
+            .chain((1..=5).map(|n| Heard::Talk { n }))
+            .collect();
+        let mut work = Work::default();
+        let (mut words, mut card) = (Words::default(), Card::default());
+        let mut reads = BTreeSet::new();
+        for (n, step) in steps.iter().enumerate() {
+            step(&mut work);
+            let kept = kept_of(&flow, &on, &work, &item, &head);
+            let by = (on.version(), work.readings.len());
+            words.catch_up(&kept, by);
+            card.catch_up(&kept, by);
+            let news = of_work(&kept, &words, &card);
+            assert_eq!(news, of_work_whole(&kept), "after step {n}");
+            reads.extend(news.sections.iter().map(|section| section.read));
+            for heard in &messages {
+                let read = work::conversation::is_read(&work, heard);
+                assert_eq!(read, is_read_whole(&work, heard), "{heard:?} after step {n}");
+            }
+        }
+        // The history reaches what it is meant to: a section whose version read is the one before the baseline, and
+        // messages unread at the end.
+        assert!(reads.contains(&Some(Seq(2))), "{reads:?}");
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        assert_eq!(
+            of_work(&kept, &words, &card).unread,
+            [reply("write_words", 24)],
+            "the last reply alone is unread after the second follow"
+        );
+    }
+
+    /// One more message of the owner's words, the run of the writer begun from them, and its reply writing the card's
+    /// block, the `n`th, in four places, as the engine writes them: the records hold no fault, so that what is read of
+    /// a run is read through their index.
+    fn round_said(work: &mut Work, n: u64) {
+        let place = 4 * n;
+        spoken(work, "write_words", place + 1, false);
+        began(work, place + 2, "write", "write_words", Some(place + 1));
+        work.records.push_finished(Finished {
+            run: RunId(place + 2),
+            at: Seq(place + 3),
+            writes: ["write_words", "text"]
+                .into_iter()
+                .map(|name| Write {
+                    block: block(name),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                })
+                .collect(),
+            dealt_with: None,
+            waits_for: None,
+        });
+        work.contents
+            .insert((block("write_words"), Seq(place + 3)), "An agent:\n\nDone.".into());
+    }
+
+    /// How many entries of the records, their index and the work reading whether the owner has read the latest reply
+    /// reads, once the owner marks it after this many rounds of words and replies, each reply marked read.
+    fn read_for_one_more_mark(rounds: u64) -> u64 {
+        let mut work = Work::default();
+        follow(&mut work, 0, true, FollowCause::Asked { why: None }, None);
+        for n in 0..rounds {
+            round_said(&mut work, n);
+            mark(&mut work, 4 * n + 4, reply("write_words", 4 * n + 3), true);
+        }
+        let latest = reply("write_words", 4 * rounds - 1);
+        assert!(
+            work::conversation::is_read(&work, &latest),
+            "the records' index is built"
+        );
+        mark(&mut work, 4 * rounds + 1, latest.clone(), false);
+        let before = decide::entries_read();
+        let read = work::conversation::is_read(&work, &latest);
+        let counted = decide::entries_read() - before;
+        assert!(!read, "the latest mark says the reply is unread");
+        assert_eq!(read, is_read_whole(&work, &latest));
+        counted
+    }
+
+    // One more mark of the owner on a reply is read, with whether the reply is read, reading as many entries after 2,000
+    // messages each marked as after 20: the mark added and the reply's own entries. Fails where a reply's marks are
+    // found among every mark, or the owner's words after it among every write of its block.
+    #[test]
+    fn one_more_mark_reads_as_many_entries_after_many_messages_as_after_few() {
+        assert_eq!(read_for_one_more_mark(1_000), read_for_one_more_mark(10));
+    }
+
+    /// How many entries of the records, their index and the work reading what is new in a work reads, from the words
+    /// and card kept, after this many rounds of the owner's words, the writer's reply writing the card's block, and a
+    /// message of the architect answered by the owner; the last round's reply and message unread, and the first reply
+    /// marked unread.
+    fn read_for_the_news(rounds: u64) -> (u64, News) {
+        use work::talk::Who;
+
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        let mut work = Work::default();
+        follow(&mut work, 0, true, FollowCause::Asked { why: None }, None);
+        // Each round in eight places: four of the round, two of the talk, and two left free.
+        for n in 0..rounds {
+            round_said(&mut work, 2 * n);
+            talked(&mut work, 8 * n + 5, Who::Architect);
+            if n + 1 < rounds {
+                talked(&mut work, 8 * n + 6, Who::Owner);
+            }
+        }
+        mark(&mut work, 8 * rounds + 1, reply("write_words", 3), false);
+        let by = (on.version(), work.readings.len());
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        let (words, card) = (Words::whole(&kept, by), Card::whole(&kept, by));
+        assert!(work.records.orderly(), "the records' index is built");
+        let before = decide::entries_read();
+        let news = of_work(&kept, &words, &card);
+        let read = decide::entries_read() - before;
+        (read, news)
+    }
+
+    // What is new in a work is read, from the words and the card the driver keeps, reading as many entries of a work of
+    // 2,000 messages as of one of 20: the card's block new, the last reply and the last message of the talk unread, and
+    // the first reply marked unread. Fails where what is new reads every version of the card's block, every reply,
+    // every message of the talk or every mark.
+    #[test]
+    fn what_is_new_reads_as_many_entries_of_a_long_work_as_of_a_short_one() {
+        let (long, many) = read_for_the_news(1_000);
+        let (short, few) = read_for_the_news(10);
+        assert_eq!(many.sections.len(), 1);
+        assert_eq!(many.unread.len(), 3, "{:?}", many.unread);
+        assert_eq!(
+            (many.sections.len(), many.unread.len()),
+            (few.sections.len(), few.unread.len())
+        );
+        assert_eq!(long, short);
+    }
+
+    // The card kept is read again from the first where the card the work's version shows names other blocks, its
+    // tally's key the same, and is what a card read whole gives where an entry comes at or before the latest one read.
+    // Fails where a catch-up keeps the blocks of a card shown before.
+    #[test]
+    fn the_card_kept_is_read_again_where_an_entry_comes_before_one_read_or_the_card_shows_other_blocks() {
+        let shown = asking();
+        let other = asking_with(r#"card = ["notes"]"#);
+        let (head, item) = asking_head();
+        let (on, on_other) = (crate::On::installed_flow(&shown), crate::On::installed_flow(&other));
+        let mut work = Work::default();
+        run(&mut work, "text", 3, false);
+        run(&mut work, "notes", 4, false);
+        let by = (on.version(), 0);
+        let mut card = Card::whole(&kept_of(&shown, &on, &work, &item, &head), by);
+        assert_eq!(card.changed(&block("text")), Some(Seq(3)));
+        // A person's version of the card's block at a place before the latest read.
+        person(&mut work, "text", 2, false);
+        let kept = kept_of(&shown, &on, &work, &item, &head);
+        card.catch_up(&kept, by);
+        let whole = Card::whole(&kept, by);
+        assert_eq!(card.changed(&block("text")), whole.changed(&block("text")));
+        // The card shows another block, the key the tally was read by staying.
+        let kept = kept_of(&other, &on_other, &work, &item, &head);
+        card.catch_up(&kept, by);
+        assert_eq!(card.changed(&block("notes")), Some(Seq(4)));
+        assert_eq!(card.changed(&block("text")), None, "a block the card no longer shows");
     }
 }

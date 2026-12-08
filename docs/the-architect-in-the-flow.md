@@ -416,12 +416,15 @@ is given are in the data's table above; the page's are in part 2.
     and result, read only once a work has ended, as what it holds outside is let go, and as the driver starts and works
     out what is to be done;
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
-    (`decide::walk`, `Meanings::meaning`): of a cell's own questions, whose versions the engine writes as changing
-    nothing, so is the owner's answer that takes the option the question recommends, the commonest answer, and every
-    version back to the latest answer that took another is read at each walk. Keeping each version's meaning needs the
-    flow, and is a piece of its own;
-  - the owner's mark of a message read or unread (`Event::Marked` in crate `engine`), which looks for the message among
-    every finish and every message of the talk, and whether it is read among every message, write, mark and clear.
+    (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
+    nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
+    answer. So each walk reads every version of the questions back to the latest answer that took another option.
+    Keeping each version's meaning needs the flow, and is a piece of its own;
+  - what is new in an item: the place up to which the owner has read (`Records::baseline`) reads every clear, and a
+    clear of the card's sections is added each time the owner clears; the follow that stands (`Records::follow`)
+    reads every follow, and a work's summary reads it three times. W2-6b3b is to bound both;
+  - the engine's taking of the owner's mark, which looks through every finish, or every message of the talk, for the
+    message marked. W2-6b3b is to bound it.
 
   The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
   one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a

@@ -801,6 +801,19 @@ pub enum Heard {
     Talk { n: u64 },
 }
 
+/// What the records hold that bears on whether the owner has read a message of the item's conversation, but the follow
+/// that stands and the talk, which the work holds: read through the index kept of the records ([`Records::bearing_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bearing {
+    /// The place of the latest clear of everything that reads the message's place.
+    pub cleared: Option<Seq>,
+    /// Of a reply, the place of the latest version of its block that a person or the outside wrote with something in
+    /// it: the owner's latest words to the cell. None of a message of the talk.
+    pub spoken: Option<Seq>,
+    /// The owner's latest mark on the message: its place, and whether it says the message is read.
+    pub mark: Option<(Seq, bool)>,
+}
+
 /// The owner marked a message of the item's conversation read or unread, as of this place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadMark {

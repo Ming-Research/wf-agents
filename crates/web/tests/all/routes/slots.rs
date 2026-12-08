@@ -77,7 +77,10 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         levels(),
         projects(),
         crate::routes::times(),
-        web::talks::Talks::none(),
+        (
+            web::talks::Talks::none(),
+            web::overseer_messages::OverseerMessages::none(),
+        ),
     )
     .merge(web::settings::router(install, handle.clone()));
     (router, handle, dir)

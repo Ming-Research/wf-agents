@@ -63,6 +63,7 @@ mod mains;
 mod migrate;
 mod nightly;
 mod observations;
+mod overseer_messages;
 mod samples;
 mod tables;
 mod talks;
@@ -100,6 +101,7 @@ pub use observations::{
     FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
     SlowStep, TagCount,
 };
+pub use overseer_messages::{OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding};
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
@@ -779,6 +781,12 @@ pub trait Storage {
     /// What came of each batch the work's calls `calls` asked for, by the call, read in one read of the store, each by
     /// the primary keys; a call whose batch was answered before the store kept these, or was not answered, has none.
     fn batch_outcomes(&self, work: WorkNumber, calls: &[HaltId]) -> Result<BTreeMap<HaltId, BatchOutcome>, Fault>;
+
+    /// Keeps a request the architect of a project, `by`, makes of the overseer, these words, at `at`, as the project's
+    /// next message between the overseer and its architect (module `overseer_messages`), in one transaction, which
+    /// joins a scope that is open: kept with the batch of `act` that makes it, so that a batch keeps it or not as it
+    /// keeps the rest. A request of anyone but a project's architect is refused.
+    fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -1484,6 +1492,10 @@ impl Storage for Store {
             outcomes.insert(*call, BatchOutcome { made: made == 1, adds });
         }
         Ok(outcomes)
+    }
+
+    fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault> {
+        self.write(|db| overseer_messages::keep_request(db, by, words, at))
     }
 
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault> {

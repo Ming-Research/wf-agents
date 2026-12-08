@@ -390,7 +390,19 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
-        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
+        // The messages between the overseer and each project's architect are kept in the same file, a request with the
+        // batch that makes it: they are read from the file through connections of their own as well.
+        let overseer = match web::overseer_messages::OverseerMessages::open(data.join(store::FILE)) {
+            Ok(overseer) => overseer,
+            Err(fault) => {
+                let words = service::store_fault_words(&fault);
+                engine_log::say!("The overseer's messages cannot be read: {words}.");
+                service.fail_launch(format!("the overseer's messages cannot be read: {words}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        let read = (talks, overseer);
+        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, read, about);
         // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),
