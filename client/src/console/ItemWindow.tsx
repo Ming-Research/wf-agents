@@ -473,25 +473,23 @@ function anchorOf(within: HTMLElement | null, held: TalkHeld | null, end: 'oldes
 /// and where its top stood.
 type DidAnchor = { run: number; top: number };
 
-/// The newest run held that a read since a place does not give again (`again`), where it is drawn within `within`, as an
-/// anchor; none where the newest run held stands in view, as the owner reading the top of what the work did sees the
-/// runs read come in above, or where none is drawn.
+/// The run held that a read since a place does not give again (`again`) that the owner sees first, where it is drawn
+/// within `within`, as an anchor: the first such run that reaches into the view, else the newest such run drawn; none
+/// where none is drawn. Whether the owner reads the top of what the work did or further down, a run read comes in above
+/// what they read and moves nothing of it.
 function didAnchorOf(within: HTMLElement | null, held: DidHeld, again: readonly { run: number }[]): DidAnchor | null {
-  // default: a run not drawn, or a window not drawn yet, has no element.
-  const drawnRun = (run: number) => within?.querySelector<HTMLElement>(`[data-did-run="${run}"]`) ?? null;
-  const newest = held.blocks.at(0);
-  const top = newest === undefined ? null : drawnRun(newest.run);
-  if (top === null) return null;
-  const scroller = scrollerOf(top);
-  const viewTop = scroller === null ? 0 : scroller.getBoundingClientRect().top;
-  if (top.getBoundingClientRect().top >= viewTop) return null;
   const given = new Set(again.map((b) => b.run));
-  for (const b of held.blocks) {
-    if (given.has(b.run)) continue;
-    const at = drawnRun(b.run);
-    if (at !== null) return { run: b.run, top: at.getBoundingClientRect().top };
-  }
-  return null;
+  const staying = held.blocks.flatMap((b) => {
+    const drawn = given.has(b.run) ? null : within?.querySelector<HTMLElement>(`[data-did-run="${b.run}"]`);
+    return drawn == null ? [] : [{ run: b.run, drawn }];
+  });
+  const newest = staying.at(0);
+  if (newest === undefined) return null;
+  const scroller = scrollerOf(newest.drawn);
+  const viewTop = scroller === null ? 0 : scroller.getBoundingClientRect().top;
+  // default: where no run staying reaches into the view, the newest of them stands for them all.
+  const seen = staying.find((s) => s.drawn.getBoundingClientRect().bottom > viewTop) ?? newest;
+  return { run: seen.run, top: seen.drawn.getBoundingClientRect().top };
 }
 
 /// Scrolls what shows an element drawn in the window by as much as the element moved since its top stood at `top`, so
@@ -835,17 +833,25 @@ function ItemView({
       was !== null && was.work === work.number && (didNew || !was.held.blocks.some((b) => b.new)) ? was.held : null;
     const since = held === null ? null : sinceOf(held);
     let alive = true;
+    const readFirst = async () => {
+      const first = firstHeld(await reader.did());
+      if (!alive) return;
+      setDid({ work: work.number, held: first });
+      setDidFailed(null);
+    };
     const readDid = async () => {
-      const part = since === null ? null : await reader.did({ since, count: DID_MOST });
-      const next = held === null || since === null || part === null ? null : heldSince(held, since, DID_MOST, part);
-      if (next === null) {
-        const first = firstHeld(await reader.did());
-        if (alive) setDid({ work: work.number, held: first });
-      } else if (alive && held !== null && part !== null) {
-        didAnchor.current = didAnchorOf(inner.current, held, part.blocks);
-        setDid({ work: work.number, held: next });
-      }
-      if (alive) setDidFailed(null);
+      if (held === null || since === null) return readFirst();
+      const part = await reader.did({ since, count: DID_MOST });
+      if (heldSince(held, since, DID_MOST, part) === null) return readFirst();
+      if (!alive) return;
+      didAnchor.current = didAnchorOf(inner.current, held, part.blocks);
+      // The runs read join what is held when they come, so that a page a press read before the oldest meanwhile stays.
+      setDid((now) => {
+        const base = now !== null && now.work === work.number ? now.held : held;
+        const joined = heldSince(base, since, DID_MOST, part);
+        return joined === null ? now : { work: work.number, held: joined };
+      });
+      setDidFailed(null);
     };
     // default: the failure of a read is said by `setDidFailed`, and what is held stays as it was.
     readDid().catch((e: unknown) => alive && setDidFailed({ why: refusal(e), at: placeNow.current }));
@@ -1897,9 +1903,6 @@ function ItemView({
     const when = held > 1 ? VERSION_WORDS.rewritten(ago(shown.time)) : VERSION_WORDS.written(ago(shown.time));
     return lines === null ? when : `${VERSION_WORDS.lines(lines)} · ${when}`;
   };
-  // A cell's title in the version of the flow the work runs on; none where it does not name the cell.
-  // default: a cell the outline does not list has no title.
-  const cellTitle = (cell: string): string | null => read?.outline.cells.find((c) => c.id === cell)?.title ?? null;
   // A run opened from what the work did is shown on the Step tab.
   const openRun = (run: number) => {
     setRunOpened(run);
@@ -1943,7 +1946,6 @@ function ItemView({
               held={didHere}
               failed={didFailed === null ? null : didFailed.why}
               isNew={didNew}
-              title={cellTitle}
               open={openRun}
               show={showOnCard}
               more={didMore}

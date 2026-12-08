@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ItemTitlesProvider } from '../itemNumbers';
 import {
   type DidBlock,
+  type DidPart,
   type HaltPage,
   type Item,
   TALK_PAGE,
@@ -25,10 +26,11 @@ import {
   type WorkPage,
 } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { PART_WORDS, WINDOW_SECTIONS } from '../works/words';
+import { DID_WORDS, PART_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
   BATCH_ANSWER,
   CONTENTS,
+  architectDid,
   architectPage,
   didPartOf,
   letOnItem,
@@ -283,6 +285,23 @@ describe('what the work did, as the browser lays it out', () => {
     await expect.poll(() => Math.abs(read.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
   });
 
+  // The owner reads the newest runs, at the top of what the work did, and a run comes in above them: the newest run
+  // they read stands where it stood, the run that came above it. Fails where every run in view moves down as a run
+  // comes in at the top.
+  it('keeps the newest run where it stood as a run comes in above while the owner reads the top', async () => {
+    const all = manyRuns(30, Date.now(), 1050);
+    const runs = { now: all };
+    const { el, again } = drawDid(runs, 1290);
+    await expect.poll(() => didRun(el, 129)).not.toBeNull();
+    const newest = didRun(el, 129) as HTMLElement;
+    newest.scrollIntoView({ block: 'center' });
+    const top = newest.getBoundingClientRect().top;
+    runs.now = [...all, { ...all[29], run: 200, at: 1300, time: Date.now(), new: true }];
+    again(1300);
+    await expect.poll(() => didRun(el, 200)).not.toBeNull();
+    await expect.poll(() => Math.abs(newest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+  });
+
   // The runs new to the owner stand on the ground of what is new, and those read on none; the line of what the owner
   // read stands between them, under the last new run and over the first read one. Fails where the line stands among the
   // new runs, or a new run cannot be told from a read one.
@@ -311,6 +330,52 @@ describe('what the work did, as the browser lays it out', () => {
     await expect.poll(() => didRun(el, 117)).not.toBeNull();
     expect(Math.abs(oldest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
     expect(box(didRun(el, 126) as HTMLElement).top).toBeGreaterThanOrEqual(box(oldest).bottom - 1);
+  });
+});
+
+describe('the window said drawn, as the browser draws it', () => {
+  // The window says it is drawn, which brings back the place the owner had scrolled to, only once what the work did is
+  // read too: said before, the place would be brought back over a part that then grows. Fails where the window is said
+  // drawn while what the work did is still being read.
+  it('is said drawn only once the first page of what the work did is read', async () => {
+    const { item, page } = architectPage(Date.now());
+    let give: (part: DidPart) => void = () => undefined;
+    const reading = new Promise<DidPart>((resolve) => {
+      give = resolve;
+    });
+    const told: (number | null)[] = [];
+    host = document.createElement('div');
+    host.className = 'console';
+    host.style.width = '640px';
+    document.body.append(host);
+    const r = createRoot(host);
+    root = r;
+    flushSync(() =>
+      r.render(
+        <SourceContext.Provider value={{ ...SOURCE, ...pagesOf(page), loadDid: () => reading }}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={{ page }}
+              act={() => Promise.resolve(null)}
+              loadVersion={SOURCE.loadVersion}
+              loadTalk={TALK}
+              sayInTalk={() => Promise.resolve({ n: 1 })}
+              onTitle={() => undefined}
+              onDrawn={(n) => told.push(n)}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    const el = host;
+    // The body and the talk are read: the policy stands, and the talk says it holds nothing.
+    await expect.poll(() => el.querySelector('.cw-version-line')).not.toBeNull();
+    await expect.poll(() => el.textContent?.includes(DID_WORDS.reading)).toBe(true);
+    expect(told).toEqual([]);
+    give(didPartOf(architectDid(page)));
+    await expect.poll(() => told).toEqual([item.number]);
+    expect(didRun(el, 7)).not.toBeNull();
   });
 });
 

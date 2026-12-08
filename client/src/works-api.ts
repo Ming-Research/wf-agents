@@ -836,12 +836,12 @@ export interface Cut {
 }
 
 /// What a version that woke a run said: an entry of a record of entries, as the engine wrote it; the owner's words in an
-/// item's talk, by the item and the message, with what they said where the talk holds the message; or no more than the
-/// block's name, of a block that is no record of entries.
+/// item's talk, by the item and the message, with what they said where the talk holds the message; or, of a block that
+/// is no record of entries, the words the page says of a write of it where its file gives them, none where it gives none.
 export type DidSaid =
   | { kind: 'entry'; text: Cut }
   | { kind: 'talk'; item: number; message: number; text: Cut | null }
-  | { kind: 'datum' };
+  | { kind: 'datum'; words: string | null };
 
 /// A version that woke a run, by its block and number, and what it said.
 export interface DidWoke {
@@ -851,13 +851,23 @@ export interface DidWoke {
 }
 
 /// An act of a batch, as the run asked for it: its name; what it names, as written; the item it reaches, none where it
-/// names none, or is an add whose item's number was not kept or that was not made; and its own words. An add's words for
-/// the item it makes are left out.
+/// names none, or is an add whose item's number was not kept or that was not made; its own words; and what it set beside
+/// its item. An add's words for the item it makes are left out.
 export interface DidAct {
   act: Cut;
   names: Cut;
   item: number | null;
   own: Cut | null;
+  sets: DidSet[];
+}
+
+/// What an act set beside its item, by its key (`under`, `depends_on`, `no_longer_depends_on`, `waits_for`, `title`):
+/// the first items it names, by their numbers, with how many more it names or names by no number; or the title it gives.
+export interface DidSet {
+  key: string;
+  items: number[];
+  more: number;
+  text: Cut | null;
 }
 
 /// A batch of the tool `act` a run asked for, by its call: its reason, its first acts and how many more there were, the

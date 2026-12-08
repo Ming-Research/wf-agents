@@ -18,9 +18,11 @@
 //! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; of a run's batches the latest [`BATCHES_SHOWN`], the latest
 //! first, its reason at [`WHY_CHARS`] and the engine's answer at [`ANSWER_CHARS`], those of an earlier batch at
 //! [`TEXT_CHARS`]; and of their acts the first [`ACTS_SHOWN`] across the run, those of its latest batch first, each act's
-//! name at [`KEY_CHARS`] and what it names and its own words at [`TEXT_CHARS`]. What was left out is counted beside it;
-//! the whole is on the run's page. A block at every bound takes about 35 KB, so a first page of [`MOST`] new runs and
-//! [`READ_FIRST`] read ones at every bound about 3.6 MB; a page is a few KB as a rule.
+//! name at [`KEY_CHARS`], what it names, its own words and the title it sets at [`TEXT_CHARS`], and the first
+//! [`SET_ITEMS`] of each list of items it sets. What was left out is counted beside it; the whole is on the run's page.
+//! A block at every bound takes about 80 KB, so a first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every
+//! bound about 8 MB, which only a hundred runs new to the owner, each at every bound, come near; a page is a few KB as a
+//! rule.
 
 use std::collections::BTreeMap;
 
@@ -61,6 +63,17 @@ pub const ANSWER_CHARS: usize = 2_000;
 /// The keys of an act that hold its own words, in the order they are looked for: what its pause waits for, the words
 /// said on a pull request as it is closed, and what it says.
 const OWN_KEYS: [&str; 3] = ["until", "comment", "text"];
+
+/// The keys of an act that set what the owner's page says beside the item it reaches, in the order they are said: the
+/// items an add stands under, those a change makes it depend on or no longer, those a pause or an add waits for, and the
+/// title a change gives it (`flow/agents/tools/act.toml`).
+const SET_KEYS: [&str; 5] = ["under", "depends_on", "no_longer_depends_on", "waits_for", "title"];
+
+/// The key of [`SET_KEYS`] whose value is words, not items.
+const TITLE_KEY: &str = "title";
+
+/// How many items of one key of an act are given; the rest are counted.
+pub const SET_ITEMS: usize = 5;
 
 /// The place of a talk's entry that holds the number of the message (`flow/data/talks.toml`).
 const MESSAGE_PLACE: &str = "message";
@@ -132,14 +145,15 @@ pub struct Woke {
 }
 
 /// What a version that woke a run said: an entry of a record of entries, as the engine wrote it; the owner's words in an
-/// item's talk, by the item and the message, with what they said, where the talk holds the message; or nothing more than
-/// the block's name, of a block that is no record of entries.
+/// item's talk, by the item and the message, with what they said, where the talk holds the message; or, of a block that
+/// is no record of entries, the words the owner's page says of a write of it where its file gives them
+/// (`[page.written]`), in the version the work is on, and none where it gives none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Said {
     Entry { text: Cut },
     Talk { item: u64, message: u64, text: Option<Cut> },
-    Datum,
+    Datum { words: Option<String> },
 }
 
 /// A batch of the tool `act` a run asked for, by its call: its reason, the acts the block has room for, how many acts
@@ -157,9 +171,10 @@ pub struct DidBatch {
 }
 
 /// An act of a batch, as it was asked for: its name; what it names, as written; the item it reaches, where it names one
-/// by its number, names an add of the batch by its `as`, or is an add whose number the store kept with the batch; and
-/// its own words. An add's words for the item it makes are left out. An add of a batch made that reaches no item made
-/// one the store kept no number of, as before it kept them; of a batch refused, it made none.
+/// by its number, names an add of the batch by its `as`, or is an add whose number the store kept with the batch; its
+/// own words; and what it set beside its item, each by its key ([`SET_KEYS`]). An add's words for the item it makes
+/// are left out. An add of a batch made that reaches no item made one the store kept no number of, as before it kept
+/// them; of a batch refused, it made none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidAct {
@@ -167,6 +182,19 @@ pub struct DidAct {
     pub names: Cut,
     pub item: Option<u64>,
     pub own: Option<Cut>,
+    pub sets: Vec<DidSet>,
+}
+
+/// What an act set beside its item, by its key: the items it names, the first [`SET_ITEMS`], each by its number, where
+/// it names one by its number or names an add of the batch whose number the store kept, with how many more it names or
+/// how many it names by no number; or, of a title, the title, cut.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidSet {
+    pub key: String,
+    pub items: Vec<u64>,
+    pub more: u64,
+    pub text: Option<Cut>,
 }
 
 /// A version a run wrote that holds something, by its block and number, with what the owner's page says of the write
@@ -265,7 +293,7 @@ impl DidPart {
     pub fn talks(&mut self) -> impl Iterator<Item = (u64, u64, &mut Option<Cut>)> {
         (self.blocks.iter_mut().flat_map(|block| block.woke.iter_mut())).filter_map(|woke| match &mut woke.said {
             Said::Talk { item, message, text } => Some((*item, *message, text)),
-            Said::Entry { .. } | Said::Datum => None,
+            Said::Entry { .. } | Said::Datum { .. } => None,
         })
     }
 }
@@ -444,7 +472,9 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
                 .place([block], version)
                 .and_then(|at| work.contents.get(&(block.clone(), at)));
             let said = match (entries, content) {
-                (false, _) | (true, None) => Said::Datum,
+                (false, _) | (true, None) => Said::Datum {
+                    words: written_words(kept, block),
+                },
                 (true, Some(content)) => said_of(kept, block, content),
             };
             woke.push(Woke {
@@ -530,6 +560,14 @@ fn read_batch(
         .filter(|act| act.contains_key("add"))
         .map(|act| act.get("as").and_then(Value::as_str))
         .collect();
+    // The item a name in an act reaches: by its number, or an add of the batch by its `as`, whose number the store kept.
+    let reaches = |names: &str| match names.trim().strip_prefix('#') {
+        // default: a name of an item by no number reaches none, and the batch's answer says so.
+        Some(number) => number.parse::<u64>().ok(),
+        None => (labels.iter().position(|label| *label == Some(names)))
+            .and_then(|k| adds.get(k))
+            .map(|item| item.0),
+    };
     let mut adds_seen = 0;
     let read_acts: Vec<DidAct> = (acts.iter())
         .filter_map(|fields| {
@@ -543,22 +581,22 @@ fn read_batch(
             let item = if named == "add" {
                 adds_seen += 1;
                 adds.get(adds_seen - 1).map(|item| item.0)
-            } else if let Some(number) = names.trim().strip_prefix('#') {
-                // default: an act that names an item by no number reaches none, and its answer says so.
-                number.parse::<u64>().ok()
             } else {
-                (labels.iter().position(|label| *label == Some(names.as_str())))
-                    .and_then(|k| adds.get(k))
-                    .map(|item| item.0)
+                reaches(&names)
             };
             let own = (OWN_KEYS.iter())
                 .find_map(|key| fields.get(*key).and_then(Value::as_str))
                 .map(|own| Cut::of(own, TEXT_CHARS));
+            let sets = (SET_KEYS.iter())
+                .filter_map(|key| Some((*key, fields.get(*key)?)))
+                .map(|(key, value)| set_of(key, value, &reaches))
+                .collect();
             Some(DidAct {
                 act: Cut::of(&named, KEY_CHARS),
                 names: Cut::of(&names, TEXT_CHARS),
                 item,
                 own,
+                sets,
             })
         })
         .collect();
@@ -575,6 +613,36 @@ fn read_batch(
         answer: answer.map(|answer| Cut::of(answer, answer_chars)),
         made: outcome.map(|outcome| outcome.made),
     }
+}
+
+/// What an act set by the key `key`, as its value `value` says: the title it gives, cut; or the items it names, a name
+/// or a list of them, each reached as `reaches` reaches it, the first [`SET_ITEMS`] given and the rest counted with those
+/// that reach none. A value of no such form names nothing.
+fn set_of(key: &str, value: &Value, reaches: &dyn Fn(&str) -> Option<u64>) -> DidSet {
+    let text = match (key, value) {
+        (TITLE_KEY, Value::String(title)) => Some(Cut::of(title, TEXT_CHARS)),
+        _ => None,
+    };
+    let named: Vec<&str> = match (key, value) {
+        (TITLE_KEY, _) => Vec::new(),
+        (_, Value::String(one)) => vec![one.as_str()],
+        (_, Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let reached: Vec<u64> = named.iter().filter_map(|name| reaches(name)).collect();
+    DidSet {
+        key: key.to_string(),
+        items: reached.iter().take(SET_ITEMS).copied().collect(),
+        more: (named.len() - reached.len().min(SET_ITEMS)) as u64,
+        text,
+    }
+}
+
+/// The words the owner's page says of a write of the block, where its file gives them (`[page.written]`), in the version
+/// the work is on.
+fn written_words(kept: &driver::Kept<'_>, block: &BlockId) -> Option<String> {
+    let page = kept.on.outline()?.page.get(block)?;
+    page.written.as_ref().map(|written| written.words.clone())
 }
 
 /// The names of the acts the engine takes (`service::act_tool::ACTS`).
@@ -729,6 +797,72 @@ mod tests {
             (ACTS_SHOWN, true),
         );
         assert!(unread.acts.is_empty() && unread.why.text.is_empty());
+    }
+
+    // Beside the item it reaches, an act gives what it set: the items an add stands under, by their numbers or by the
+    // `as` of an add of the batch, those a change makes it depend on or no longer, those a pause waits for, the first
+    // [`SET_ITEMS`] of each and the rest counted with those named by no number, and the title a change gives. Fails where
+    // a change says only which item it changed, or an add leaves out what it stands under.
+    #[test]
+    fn an_act_gives_what_it_set_beside_its_item() {
+        let batch = r##"{"why": "Tidy.", "acts": [
+            {"add": "Greet the user", "as": "a", "under": ["#2"]},
+            {"add": "Say goodbye", "under": ["a", "#2", "b"]},
+            {"change": "#3", "title": "Count the sentences", "depends_on": ["#4", "#5", "#6", "#7", "#8", "#9", "#10"]},
+            {"pause": "#8", "until": "Wait.", "waits_for": ["#2"]}
+        ]}"##;
+        let read = read_batch(
+            HaltId(9),
+            batch,
+            Some("Every act was made."),
+            Some(&made(&[45, 46])),
+            (ACTS_SHOWN, true),
+        );
+        let set = |key: &str, items: &[u64], more: u64, text: Option<&str>| DidSet {
+            key: key.to_string(),
+            items: items.to_vec(),
+            more,
+            text: text.map(|text| Cut::of(text, TEXT_CHARS)),
+        };
+        let sets: Vec<&[DidSet]> = read.acts.iter().map(|act| act.sets.as_slice()).collect();
+        assert_eq!(
+            sets,
+            [
+                &[set("under", &[2], 0, None)][..],
+                &[set("under", &[45, 2], 1, None)][..],
+                &[
+                    set("depends_on", &[4, 5, 6, 7, 8], 2, None),
+                    set("title", &[], 0, Some("Count the sentences"))
+                ][..],
+                &[set("waits_for", &[2], 0, None)][..],
+            ]
+        );
+    }
+
+    // A version of a datum that is no record of entries woke a run: it is said in the words the owner's page says of a
+    // write of its block, where its file gives them, never by its name alone. Fails where the page is left to name the
+    // datum by its internal name.
+    #[test]
+    fn a_datum_that_woke_a_run_is_said_in_its_blocks_words() {
+        let flow = keeping();
+        let mut grown = Grown::default();
+        let entry = grown.entry("happened", "#41 merged.");
+        grown.start(1, "happened", None, entry);
+        let notes = grown.finish(1, true);
+        grown.start(2, "notes", None, notes);
+        grown.calls(2, driver::batch::ACT, BATCH_TALK, Some("Every act was made."));
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &BTreeMap::new());
+        let woken = part.blocks.iter().find(|block| block.run == 2).expect("run 2 acted");
+        assert_eq!(
+            woken.woke,
+            [Woke {
+                block: "notes".to_string(),
+                version: 1,
+                said: Said::Datum {
+                    words: Some("Wrote its notes".to_string())
+                },
+            }]
+        );
     }
 
     // What an agent wrote is cut at its bound, saying so, and a text within it is given whole. Fails where a cut splits a
@@ -1307,9 +1441,9 @@ mod tests {
 
     // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,
     // its latest batches with the first acts across them, each act's name, what it names and its own words at their
-    // bounds, the latest batch's reason and the engine's answer at theirs and an earlier batch's at a text's; so a
-    // first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every bound takes under 4 MB. Fails where a text an agent wrote reaches the page uncut, or a list of them
-    // is given whole.
+    // bounds with what it set, the latest batch's reason and the engine's answer at theirs and an earlier batch's at a
+    // text's; so a first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every bound takes under 9 MB. Fails
+    // where a text an agent wrote reaches the page uncut, or a list of them is given whole.
     #[test]
     fn a_block_at_every_bound_takes_no_more_room_than_its_bounds_give_it() {
         let flow = keeping();
@@ -1324,6 +1458,14 @@ mod tests {
             act.insert(long('k', 3 * KEY_CHARS), Value::from(long('n', 3 * TEXT_CHARS)));
             act.insert("until".to_string(), Value::from(long('u', 3 * TEXT_CHARS)));
             act.insert("n".to_string(), Value::from(n));
+            // Each key that sets items names three times as many as are given, each of the largest number.
+            let items: Vec<Value> = (0..3 * SET_ITEMS)
+                .map(|_| Value::from(format!("#{}", u64::MAX)))
+                .collect();
+            for key in SET_KEYS.iter().filter(|key| **key != TITLE_KEY) {
+                act.insert(key.to_string(), Value::from(items.clone()));
+            }
+            act.insert(TITLE_KEY.to_string(), Value::from(long('t', 3 * TEXT_CHARS)));
             Value::Object(act)
         };
         let input = serde_json::json!({
@@ -1344,15 +1486,16 @@ mod tests {
         let given: usize = block.batches.iter().map(|batch| batch.acts.len()).sum();
         assert_eq!((given, block.batches[0].acts_more), (ACTS_SHOWN, ACTS_SHOWN as u64));
         // The room of the fields' names, the numbers and the marks of each part, at most: the latest batch's texts at
-        // their bounds, each earlier one's at a text's.
+        // their bounds, each earlier one's at a text's; each act's sets, each item a number of twenty digits.
         let marks = 150;
-        let act = KEY_CHARS + 2 * TEXT_CHARS + marks;
+        let lists = (SET_KEYS.len() - 1) * (SET_ITEMS * 21 + marks);
+        let act = KEY_CHARS + 2 * TEXT_CHARS + marks + lists + TEXT_CHARS + marks;
         let latest = WHY_CHARS + ANSWER_CHARS + marks;
         let earlier = (BATCHES_SHOWN - 1) * (2 * TEXT_CHARS + marks);
         let bound = WOKE * (TEXT_CHARS + marks) + latest + earlier + ACTS_SHOWN * act + 3 * marks;
         let room = serde_json::to_string(block).expect("the block is written").len();
         assert!(room <= bound, "{room} bytes, past {bound}");
         let page = bound * (MOST + READ_FIRST);
-        assert!(page < 4_000_000, "a page at every bound takes {page} bytes");
+        assert!(page < 9_000_000, "a page at every bound takes {page} bytes");
     }
 }

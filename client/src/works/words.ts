@@ -633,6 +633,14 @@ export const DID_WORDS = {
   cutTitle: 'Cut here: the Step tab shows the whole',
   wrote: 'Wrote',
   notKept: 'its number was not kept',
+  /// What an act set beside its item, by the key it set it by; a key the page does not know is said by its name.
+  sets: new Map([
+    ['under', 'under'],
+    ['depends_on', 'depending on'],
+    ['no_longer_depends_on', 'no longer depending on'],
+    ['waits_for', 'waiting for'],
+    ['title', 'titled'],
+  ]) as ReadonlyMap<string, string>,
   showSection: (title: string): string => `Show it in ${title}`,
   nothing: 'Nothing done yet',
   reading: 'Reading what it did',

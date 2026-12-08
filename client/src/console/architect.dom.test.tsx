@@ -12,6 +12,8 @@ import type {
   DidBlock,
   HaltPage,
   Item,
+  Items,
+  Region,
   Question,
   TalkPage,
   VersionPage,
@@ -30,6 +32,7 @@ import {
   P1_REPLIED,
   PAUSED,
   ROOT,
+  UNDER,
   architectDid,
   architectPage,
   didPartOf,
@@ -105,6 +108,7 @@ async function draw(
   acted: (what: Act) => void = () => undefined,
   source: Source = { ...SOURCE, ...pagesOf(page) },
   area?: { way: 1 | -1; begin: boolean; seq: number },
+  items: Items | null = null,
 ): Promise<HTMLElement> {
   container = document.createElement('div');
   document.body.append(container);
@@ -113,7 +117,7 @@ async function draw(
   act(() =>
     r.render(
       <SourceContext.Provider value={source}>
-        <ItemTitlesProvider items={null}>
+        <ItemTitlesProvider items={items}>
           <ItemPanel
             item={item}
             page={{ page }}
@@ -359,25 +363,27 @@ describe("the window of a project's root, whose card names the parts of every wo
     await act(async () => more.click());
     expect(runs().map((r) => r.dataset.didRun)).toEqual(['7', '3', '2', '1']);
     const [kept, adopted, drafted, learned] = runs();
-    expect(words(kept.querySelector('.cell-id'))).toBe('K1');
-    expect(words(kept.querySelector('.cell-title'))).toBe('Keep the items');
+    // The head says when the run did its latest thing, and no cell.
+    expect(kept.querySelector('.cell-id')).toBeNull();
     expect(words(kept.querySelector('.cw-did-woke'))).toBe('#41 merged.');
     expect([...kept.querySelectorAll('.cw-did li')].map(words)).toEqual([
       `Let on #${LET_ON}`,
-      `Paused #${PAUSED} · Waits for #${LET_ON}.`,
-      'Added #45 Show the policy on the page',
+      `Paused #${PAUSED}, waiting for #${LET_ON} · Waits for #${LET_ON}.`,
+      `Added #45 Show the policy on the page, under #${UNDER}`,
     ]);
     expect([...kept.querySelectorAll('.cw-did li .cw-did-big')].map(words)).toEqual(['Paused', 'Added']);
     expect([...kept.querySelectorAll('.cw-did li a.link')].map((a) => a.getAttribute('href'))).toEqual([
       `#/console/items/${LET_ON}`,
       `#/console/items/${PAUSED}`,
+      `#/console/items/${LET_ON}`,
       '#/console/items/45',
+      `#/console/items/${UNDER}`,
     ]);
     expect(words(kept.querySelector('.cw-batch p.cw-round-line'))).toBe(
       `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
     );
     expect(kept.textContent).not.toContain('Every act was made.');
-    expect(words(drafted.querySelector('.cw-did-woke'))).toBe(`${DID_WORDS.versionOf} policy_change`);
+    expect(words(drafted.querySelector('.cw-did-woke'))).toBe('Asked for a change of the policy');
     expect([...drafted.querySelectorAll('.cw-did-wrote')].map(words)).toEqual([
       'Proposed a new policy',
       `${DID_WORDS.wrote} p1_questions`,
@@ -448,7 +454,15 @@ describe("the window of a project's root, whose card names the parts of every wo
         {
           halt: 12,
           why: { text: 'Answer the owner.', cut: false },
-          acts: [{ act: { text: 'talk', cut: false }, names: { text: `#${LET_ON}`, cut: false }, item: LET_ON, own: { text: 'It waits for #43.', cut: false } }],
+          acts: [
+            {
+              act: { text: 'talk', cut: false },
+              names: { text: `#${LET_ON}`, cut: false },
+              item: LET_ON,
+              own: { text: 'It waits for #43.', cut: false },
+              sets: [],
+            },
+          ],
           actsMore: 0,
           answer: { text: 'Nothing was done, as the batch was refused:\nThe talk of #43 has no message 9.', cut: false },
           made: false,
@@ -464,6 +478,80 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(run.textContent).toContain(DID_WORDS.more(2));
     expect(words(run.querySelector('.cw-did li'))).toBe(`Said in #${LET_ON} · It waits for #43.`);
     expect(words(run.querySelector('.failed'))).toBe('Nothing was done, as the batch was refused:The talk of #43 has no message 9.');
+  });
+
+  // A block draws every batch of its run, the latest first: K1 added #9 and paused #8 in its first round, both made, and
+  // asked for a talk the engine refused in its second; the block says the refusal and both acts made, each act's item
+  // with its title as the page holds it. Fails where a run whose last batch was refused reads as having done nothing,
+  // or an item is named by its number alone where the page holds its title.
+  it("draws every batch of a run, the latest first, each act's item with its title", async () => {
+    const { item, page } = architectPage(Date.now());
+    const cut = (text: string) => ({ text, cut: false });
+    const run: DidBlock = {
+      ...manyRuns(1, Date.now())[0],
+      at: 96,
+      run: 8,
+      batches: [
+        {
+          halt: 13,
+          why: cut('Answer the owner.'),
+          acts: [{ act: cut('talk'), names: cut('#1'), item: 1, own: cut('Done.'), sets: [] }],
+          actsMore: 0,
+          answer: cut('Nothing was done, as the batch was refused:\nThe talk of #1 has no message 9.'),
+          made: false,
+        },
+        {
+          halt: 12,
+          why: cut('#8 is only looks.'),
+          acts: [
+            { act: cut('add'), names: cut('Give beta a counting entry'), item: 9, own: null, sets: [] },
+            { act: cut('pause'), names: cut('#8'), item: 8, own: null, sets: [] },
+          ],
+          actsMore: 0,
+          answer: cut('Every act was made.'),
+          made: true,
+        },
+      ],
+    };
+    const titles = { items: [{ ...item, number: 8, title: 'Colour the output' }] } as Items;
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), run]) }, undefined, titles);
+    const block = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
+    expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
+      'Said in #1 · Done.',
+      'Added #9 Give beta a counting entry',
+      'Paused #8 Colour the output',
+    ]);
+    expect([...block.querySelectorAll('.failed')].map(words)).toEqual([
+      'Nothing was done, as the batch was refused:The talk of #1 has no message 9.',
+    ]);
+    expect(block.textContent).not.toContain('Every act was made.');
+  });
+
+  // The owner's clear while the window is open leaves nothing of what it holds new: what the work did is read from its
+  // first page again, and nothing in it stands lit. Fails where runs the owner read stay lit until the window is opened
+  // again.
+  it('reads what the work did from its first page again once the owner cleared what is new while the window is open', async () => {
+    const { item, page } = architectPage(Date.now());
+    const now = { runs: manyRuns(5, Date.now(), 1020) };
+    const asked: DidAsked[] = [];
+    const source: Source = {
+      ...SOURCE,
+      ...pagesOf(page),
+      loadDid: (_work, a) => {
+        asked.push(a ?? {});
+        return Promise.resolve(didPartOf(now.runs, a));
+      },
+    };
+    const summary = (news: Region[]) => ({ ...page.summary, followed: true, news });
+    const fresh = summary([{ kind: 'part', part: 'did' }]);
+    const el = await draw({ ...item, work: fresh }, { ...page, summary: fresh }, () => undefined, source);
+    expect(el.querySelectorAll('.cw-did-new')).toHaveLength(2);
+    // The owner cleared: the engine says nothing is new, and no run.
+    now.runs = manyRuns(5, Date.now());
+    const cleared = summary([]);
+    await redraw({ ...item, work: cleared }, { ...page, summary: cleared }, source);
+    expect(asked).toEqual([{}, {}]);
+    expect(el.querySelectorAll('.cw-did-new')).toHaveLength(0);
   });
 
   // Of an item the owner follows, the runs new to them stand on the ground of what is new, saying so on pointing at
@@ -758,7 +846,7 @@ describe("the window of another item, whose record of changes the engine keeps",
     const el = await draw(item, page);
     // A card of data alone draws its sections, then the talk, then Agents, as it always did; the record comes last.
     expect(heads(el)).toEqual(['notes', WINDOW_SECTIONS.talk, WINDOW_SECTIONS.agents, WINDOW_SECTIONS.changes]);
-    expect(el.querySelector('.cw-now')).toBeNull();
+    expect(section(el, WINDOW_SECTIONS.did)).toBeUndefined();
     // The record starts folded, read now and then.
     const changes = section(el, WINDOW_SECTIONS.changes);
     const head = changes.querySelector('.cw-fold-head') as HTMLButtonElement;

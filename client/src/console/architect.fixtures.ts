@@ -212,11 +212,11 @@ export function architectDid(page: WorkPage, newAfter: number | null = null): Di
   return [
     block(1, ended(1).at, ended(1).time, { wrote: [words('notes', 1)] }),
     block(2, ended(2).at, ended(2).time, {
-      woke: [{ block: 'policy_change', version: 1, said: { kind: 'datum' } }],
+      woke: [{ block: 'policy_change', version: 1, said: { kind: 'datum', words: words('policy_change', 1).words } }],
       wrote: [words('policy_draft', 1), words('p1_questions', 1)],
     }),
     block(3, ended(3).at, ended(3).time, {
-      woke: [{ block: 'policy_draft', version: 1, said: { kind: 'datum' } }],
+      woke: [{ block: 'policy_draft', version: 1, said: { kind: 'datum', words: words('policy_draft', 1).words } }],
       wrote: [words('policy', 1)],
     }),
     block(7, 81, run(7).halts[0].made, {
@@ -226,9 +226,21 @@ export function architectDid(page: WorkPage, newAfter: number | null = null): Di
           halt: 9,
           why: cut(batch.why),
           acts: [
-            { act: cut('resume'), names: cut(`#${LET_ON}`), item: LET_ON, own: null },
-            { act: cut('pause'), names: cut(`#${PAUSED}`), item: PAUSED, own: cut(`Waits for #${LET_ON}.`) },
-            { act: cut('add'), names: cut('Show the policy on the page'), item: 45, own: null },
+            { act: cut('resume'), names: cut(`#${LET_ON}`), item: LET_ON, own: null, sets: [] },
+            {
+              act: cut('pause'),
+              names: cut(`#${PAUSED}`),
+              item: PAUSED,
+              own: cut(`Waits for #${LET_ON}.`),
+              sets: [{ key: 'waits_for', items: [LET_ON], more: 0, text: null }],
+            },
+            {
+              act: cut('add'),
+              names: cut('Show the policy on the page'),
+              item: 45,
+              own: null,
+              sets: [{ key: 'under', items: [UNDER], more: 0, text: null }],
+            },
           ],
           actsMore: 0,
           answer: cut(BATCH_ANSWER),
@@ -260,7 +272,9 @@ export function manyRuns(count: number, now: number, newAfter: number | null = n
         {
           halt: 2000 + i,
           why: { text: `Run ${100 + i} lets #43 on.`, cut: false },
-          acts: [{ act: { text: 'resume', cut: false }, names: { text: '#43', cut: false }, item: 43, own: null }],
+          acts: [
+            { act: { text: 'resume', cut: false }, names: { text: '#43', cut: false }, item: 43, own: null, sets: [] },
+          ],
           actsMore: 0,
           answer: { text: 'Every act was made.', cut: false },
           made: true,

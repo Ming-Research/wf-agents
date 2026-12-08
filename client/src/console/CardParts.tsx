@@ -2,11 +2,12 @@
 // look of the window's other sections, and who did a thing to the item, as the item's record of changes says it
 // (`Changes.tsx`):
 // - What it did (`@did`): the work's runs that did something, newest first, a block each, read from the engine a page
-//   at a time: when the run did its latest thing, which opens it on the Step tab, its cell, and whether it is under
-//   way; what woke it, the owner's words in a talk after the item, an entry as the engine wrote it; its latest batch of
-//   acts, each act's verb in the page's words with the item it reaches as a link, the big ones semibold, the batch's
-//   reason, and the engine's answer only where the batch was not made; and each version it wrote, in the words its
-//   block's file gives, a link to the section of the card that draws it. The runs new to the owner stand on the ground
+//   at a time: when the run did its latest thing, which opens it on the Step tab, and whether it is under way; what
+//   woke it, the owner's words in a talk after the item, an entry as the engine wrote it, a datum in its block's words;
+//   every batch of acts it asked for, the latest first, each act's verb in the page's words with the item it reaches as
+//   a link and its title, and what it set beside the item, the big ones semibold, the batch's reason, and the engine's
+//   answer only where the batch was not made; and each version it wrote, in the words its block's file gives, a link to
+//   the section of the card that draws it. The runs new to the owner stand on the ground
 //   of what is new, the line of what the owner read under them, and the ten before the oldest are a press away. A text
 //   an agent wrote is cut at the engine's bound, and says so.
 // - Under a section of a datum, who wrote the version shown and when, and its earlier versions a press away, each with
@@ -19,7 +20,18 @@ import { Fragment, useEffect, useState } from 'react';
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { Coded, Fold } from '../parts';
 import { hashOf } from '../route';
-import type { BlockPage, Cut, DidAct, DidBatch, DidBlock, DidWoke, DidWrite, Version, VersionsPart } from '../works-api';
+import type {
+  BlockPage,
+  Cut,
+  DidAct,
+  DidBatch,
+  DidBlock,
+  DidSet,
+  DidWoke,
+  DidWrite,
+  Version,
+  VersionsPart,
+} from '../works-api';
 import { VERSIONS } from '../works/pages';
 import type { Reader } from '../works/source';
 import {
@@ -41,33 +53,16 @@ import { changedSince, Markdown } from './markdown';
 
 const ago = (at: number) => PART_WORDS.ago(age(Date.now() - at).label);
 
-/// A cell by its id, muted in the monospace, and its title semibold, as the window names a cell everywhere.
-function Cell({ id, title }: { id: string; title: string | null }) {
-  return (
-    <>
-      <span className="cell-id">{id}</span>
-      {title !== null && (
-        <>
-          {' '}
-          <span className="cell-title">{title}</span>
-        </>
-      )}
-    </>
-  );
-}
-
 /// What the work did, as the card's part `@did` draws it: the runs that did something, newest first, as the window holds
 /// them (`did.ts`), the runs new to the owner on the ground of what is new, the line of what the owner read under them,
 /// and the button that reads the ten before the oldest held while any come before it.
-export function DidPart({ held, failed, isNew, title, open, show, more, shut, onTurn }: {
+export function DidPart({ held, failed, isNew, open, show, more, shut, onTurn }: {
   /// What the window holds of what the work did; none until the first page is read.
   held: DidHeld | null;
   /// Why the last read could not be made, where it could not.
   failed: string | null;
   /// Whether the engine counts the part new to the owner.
   isNew: boolean;
-  /// A cell's title, or none where the version of the flow the work runs on does not name it.
-  title: (cell: string) => string | null;
   /// Shows the run of this number on the Step tab.
   open: (run: number) => void;
   /// What brings into view the section of the card that draws this datum, with the section's title; none where the
@@ -101,7 +96,7 @@ export function DidPart({ held, failed, isNew, title, open, show, more, shut, on
           {i === line && read !== null && (
             <div className="cw-did-read small">{DID_WORDS.readUpTo(age(Date.now() - read).label)}</div>
           )}
-          <DidRun block={b} title={title} titles={titles} open={open} show={show} />
+          <DidRun block={b} titles={titles} open={open} show={show} />
         </Fragment>
       ))}
       {held !== null && held.earlier > 0 && (
@@ -132,11 +127,10 @@ function CutText({ cut, titles }: { cut: Cut; titles: ReadonlyMap<number, string
   );
 }
 
-/// A run that did something: when it did its latest thing, which opens it on the Step tab, its cell, and whether it is
-/// under way; what woke it; its latest batch of acts; and what it wrote.
-function DidRun({ block, title, titles, open, show }: {
+/// A run that did something: when it did its latest thing, which opens it on the Step tab, and whether it is under way;
+/// what woke it; its batches of acts, the latest first; and what it wrote.
+function DidRun({ block, titles, open, show }: {
   block: DidBlock;
-  title: (cell: string) => string | null;
   titles: ReadonlyMap<number, string>;
   open: (run: number) => void;
   show: (block: string) => { title: string; go: () => void } | null;
@@ -151,9 +145,6 @@ function DidRun({ block, title, titles, open, show }: {
         <button type="button" className="link mono" title={PART_WORDS.open} onClick={() => open(block.run)}>
           {ago(block.time)}
         </button>
-        <span>
-          <Cell id={block.cell} title={title(block.cell)} />
-        </span>
         {block.open && <span className="muted">{PART_WORDS.underWay}</span>}
       </div>
       {block.woke.map((w) => (
@@ -177,8 +168,8 @@ function DidRun({ block, title, titles, open, show }: {
   );
 }
 
-/// A version that woke a run: the owner's words in an item's talk, after the item; an entry as the engine wrote it; or
-/// a new version of a datum, by its name.
+/// A version that woke a run: the owner's words in an item's talk, after the item; an entry as the engine wrote it; or a
+/// new version of a datum, in the words its block's file gives the page, else by its name.
 function Woke({ woke, titles }: { woke: DidWoke; titles: ReadonlyMap<number, string> }) {
   const said = woke.said;
   switch (said.kind) {
@@ -196,7 +187,9 @@ function Woke({ woke, titles }: { woke: DidWoke; titles: ReadonlyMap<number, str
     case 'entry':
       return <CutText cut={said.text} titles={titles} />;
     case 'datum':
-      return (
+      return said.words !== null ? (
+        <>{said.words}</>
+      ) : (
         <>
           <span className="muted">{DID_WORDS.versionOf}</span> <span className="mono">{woke.block}</span>
         </>
@@ -213,7 +206,7 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
       <ul className="cw-did">
         {batch.acts.map((a, i) => (
           <li key={i}>
-            <Act act={a} made={batch.made} titles={titles} />
+            <Act act={a} made={batch.made} answered={batch.answer !== null} titles={titles} />
           </li>
         ))}
         {batch.actsMore > 0 && <li className="muted small">{DID_WORDS.more(batch.actsMore)}</li>}
@@ -238,13 +231,21 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
   );
 }
 
-/// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, an add's
-/// item with the title the add gave it; what it names as written where it reaches none, and of an add made whose item's
-/// number was not kept, that it was not; and its own words.
-function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
+/// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, with its
+/// title as the page holds it, an add's with the title the add gave it; what it names as written where it reaches none,
+/// and of an add whose item's number was not kept, of a batch made or answered before the engine kept whether it was,
+/// that it was not; what it set beside the item; and its own words.
+function Act({ act, made, answered, titles }: {
+  act: DidAct;
+  made: boolean | null;
+  answered: boolean;
+  titles: ReadonlyMap<number, string>;
+}) {
   const name = act.act.text;
   const verb = ACT_WORDS.get(name);
   const add = name === 'add';
+  // default: an item whose title the page does not hold is said by the title an add gave it, or by its number alone.
+  const title = act.item === null ? undefined : (titles.get(act.item) ?? (add ? act.names.text : undefined));
   return (
     <>
       {verb === undefined ? (
@@ -257,13 +258,12 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
       )}{' '}
       {act.item !== null ? (
         <>
-          {/* default: an item whose title the page does not hold is named by the title the add gave it, or by none. */}
-          <ItemLink item={act.item} title={titles.get(act.item) ?? (add ? act.names.text : undefined)} />
-          {add && (
+          <ItemLink item={act.item} title={title} />
+          {title !== undefined && (
             <>
               {' '}
-              {act.names.text}
-              <CutMark cut={act.names} />
+              {title}
+              {add && <CutMark cut={act.names} />}
             </>
           )}
         </>
@@ -271,15 +271,45 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
         <>
           <span className={add ? undefined : 'mono'}>{act.names.text}</span>
           <CutMark cut={act.names} />
-          {add && made === true && <span className="muted"> · {DID_WORDS.notKept}</span>}
+          {add && (made === true || (made === null && answered)) && (
+            <span className="muted"> · {DID_WORDS.notKept}</span>
+          )}
         </>
       )}
+      {act.sets.map((set) => (
+        <Fragment key={set.key}>
+          , <ActSet set={set} titles={titles} />
+        </Fragment>
+      ))}
       {act.own !== null && (
         <>
           {' · '}
           <CutText cut={act.own} titles={titles} />
         </>
       )}
+    </>
+  );
+}
+
+/// What an act set beside its item: in the page's words for its key, the items it names as links, and how many more; or
+/// the title it gave.
+function ActSet({ set, titles }: { set: DidSet; titles: ReadonlyMap<number, string> }) {
+  // default: a key the page has no words for is said by its name.
+  const words = DID_WORDS.sets.get(set.key) ?? set.key;
+  return (
+    <>
+      <span className="muted">{words}</span>{' '}
+      {set.text !== null ? (
+        <CutText cut={set.text} titles={titles} />
+      ) : (
+        set.items.map((item, i) => (
+          <Fragment key={item}>
+            {i > 0 && ', '}
+            <ItemLink item={item} title={titles.get(item)} />
+          </Fragment>
+        ))
+      )}
+      {set.more > 0 && <span className="muted"> {DID_WORDS.more(set.more)}</span>}
     </>
   );
 }

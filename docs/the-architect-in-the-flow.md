@@ -494,19 +494,21 @@ engine counts them for `most_lines`, and when it was written.
 The project's root item opens like any item, and its Item tab shows, in this order:
 
 1. **What it did**: a block for each run that did something, newest first, a run that only read doing nothing and
-   standing in none. A block says when the run did its latest thing, which opens the run on the Step tab, and its cell;
-   what woke it: the owner's words in an item's talk, after the item ("You said in #43: …"), an entry of what happened
-   or another architect's words as the engine wrote them, the first three and how many more; its latest batch of acts,
-   each act on a line in the page's words with the item it reaches as a link ("Added #45 …"), adding, pausing and
-   cancelling semibold, the batch's reason, and the engine's answer only where the batch was refused; and each version
-   it wrote, in the words its block's file gives ("Proposed a new policy", semibold whole), a link to the section of
-   the card that draws it. The runs new to the owner stand on the ground of what is new, the head counts them, and the
-   line "Read up to here, 3h ago" stands under them; the page reads them back to the oldest the owner has not read, at
-   most a hundred, and three read before them, and the ten before the oldest at each press. As the engine says what the
-   work did changed, the runs from the oldest one held that was under way are read again: a run that did more stands
-   once, at the top, and the run under the owner's eye stays where it stands. A text an agent wrote is cut at the
-   engine's bound, and says so; the whole is on the Step tab.
-2. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
+   standing in none. A block says when the run did its latest thing, which opens the run on the Step tab; what woke it:
+   the owner's words in an item's talk, after the item ("You said in #43: …"), an entry of what happened or another
+   architect's words as the engine wrote them, or a new version of a datum in the words its block's file gives, the
+   first three and how many more; every batch of acts it asked for, the latest first, each act on a line in the page's
+   words with the item it reaches as a link and its title ("Added #45 Show the policy on the page, under #40"), with
+   what it set beside the item, adding, pausing and cancelling semibold, at most thirty acts across the run, the batch's
+   reason, and the engine's answer only where the batch was not made; and each version it wrote, in the words its
+   block's file gives ("Proposed a new policy", semibold whole), a link to the section of the card that draws it. The
+   runs new to the owner stand on the ground of what is new, the head counts them, and the line "Read up to here, 3h
+   ago" stands under them; the page reads them back to the oldest the owner has not read, at most a hundred, and three
+   read before them, and the ten before the oldest at each press. As the engine says what the work did changed, the runs
+   from the oldest one held that was under way are read again: a run that did more stands once, at the top, and the run
+   the owner sees stays where it stands. A text an agent wrote is cut at the engine's bound, and says so; the whole is
+   on the Step tab.
+2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
    not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
    the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
