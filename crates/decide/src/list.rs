@@ -119,8 +119,8 @@ impl<T> List<T> {
 
     /// Reads from the last entry back to the first the predicate holds of: that entry, where there is one, and the
     /// entries after it, every entry read counted once.
-    pub fn back_to(&self, mut holds: impl FnMut(&T) -> bool) -> (Option<&T>, &[T]) {
-        let found = self.0.iter().rposition(|entry| holds(entry));
+    pub fn back_to(&self, holds: impl FnMut(&T) -> bool) -> (Option<&T>, &[T]) {
+        let found = self.0.iter().rposition(holds);
         // default: where the predicate holds of no entry, every entry was read, and every entry comes after none.
         let (read, from) = found.map_or((self.0.len(), 0), |i| (self.0.len() - i, i + 1));
         counted(read);
