@@ -394,10 +394,9 @@ impl Work {
     /// [`Work::spent_beside_rounds`] gives them: what a reading that read those reads of what was added since. A count
     /// past a list's end reads none of it.
     pub fn spent_beside_after(&self, pings: usize, forks: usize) -> Vec<SpentBeside> {
-        // default: a count past a list's end leaves none of it to read, as documented.
-        let pinged = self.pinged.get(pings..).unwrap_or_default();
-        // default: as above.
-        let forked = self.forked.get(forks..).unwrap_or_default();
+        // A count past a list's end leaves none of it to read, as documented.
+        let pinged = self.pinged.after(pings);
+        let forked = self.forked.after(forks);
         let pings = pinged.iter().map(|p| SpentBeside {
             at: p.at,
             kind: BesideKind::Ping,

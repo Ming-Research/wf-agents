@@ -3152,7 +3152,7 @@ pub fn by_time(work: &Work) -> Work {
         }
     }
     Work {
-        moments,
+        moments: moments.into(),
         ..work.clone()
     }
 }
