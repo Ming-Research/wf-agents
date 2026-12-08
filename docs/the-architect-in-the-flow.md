@@ -450,6 +450,12 @@ is given are in the data's table above; the page's are in part 2.
   item of its project that depends on it, worked out once a read, and one of the latest time an item of its project
   stopped depending on it, which the driver keeps as each change of an item is made (`Driver::released_since`), not
   from every change of every item. That one grows by an entry for each item and project such a change named.
+- The System view: each work's part of it is carried on from its part before as the work changes, and a read of the
+  view takes of each part only what its span can show. Each list a part keeps is in the order of its times, put in its
+  place by halving as it comes, so that a step back of the clock leaves it in order, and a read halves it from the
+  span's start; the stops and the stretches a work held a slot and ran in keep their own order, and are read from the
+  first whose latest end up to it reaches the span. The span of every week since the first thing recorded still reads
+  each part whole, waiting for the owner's choice, and a read still visits every work's part, one entry each.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
