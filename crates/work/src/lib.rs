@@ -332,15 +332,18 @@ impl Work {
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
         let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
+        // Of records that hold their lists from a place on, the entries before are not there to hold the place to.
         #[cfg(debug_assertions)]
         {
-            // default: as above, a work with no entry has the first place next.
-            let whole = decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1));
-            assert!(
-                whole == next,
-                "the latest entry of the work is the last of one of its lists, and the next place is {}",
-                next.0
-            );
+            if self.records.holds_every_entry() {
+                // default: as above, a work with no entry has the first place next.
+                let whole = decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1));
+                assert!(
+                    whole == next,
+                    "the latest entry of the work is the last of one of its lists, and the next place is {}",
+                    next.0
+                );
+            }
         }
         next
     }
@@ -461,17 +464,20 @@ impl Work {
         let latest = (r.started.last().map(|s| s.run.0)).max(r.halted.last().map(|c| c.halt.0));
         // default: a work with no run or call has no name taken, so the first name is one.
         let next = latest.unwrap_or(0) + 1;
+        // Of records that hold their lists from a place on, the starts and halts before are not there to hold it to.
         #[cfg(debug_assertions)]
         {
-            let whole = decide::uncounted(|| {
-                let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
-                // default: as above, a work with no run or call has the first name next.
-                names.max().unwrap_or(0) + 1
-            });
-            assert!(
-                whole == next,
-                "the latest name of the work is that of its last start or its last halt, and the next is {next}"
-            );
+            if self.records.holds_every_entry() {
+                let whole = decide::uncounted(|| {
+                    let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
+                    // default: as above, a work with no run or call has the first name next.
+                    names.max().unwrap_or(0) + 1
+                });
+                assert!(
+                    whole == next,
+                    "the latest name of the work is that of its last start or its last halt, and the next is {next}"
+                );
+            }
         }
         next
     }
@@ -1264,6 +1270,42 @@ mod tests {
             at: Seq(9),
         });
         assert!(!work.under_way(), "the tool has its result");
+    }
+
+    // A work whose records hold their lists from a place on gives the same next place and the same next name as it gave
+    // holding every entry: each list holds its last entry, which both are read from. Fails where a list held so drops
+    // its last entry, and a place or a name is given twice.
+    #[test]
+    fn the_next_place_and_name_of_a_work_whose_records_are_held_from_a_place_are_those_it_gave_before() {
+        let mut work = Work::default();
+        for n in 0..4u64 {
+            work.records.push_started(decide::Started {
+                run: RunId(2 * n + 1),
+                cell: CellId::from("write"),
+                at: Seq(3 * n),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            work.records.push_halted(decide::Halted {
+                halt: HaltId(2 * n + 2),
+                run: RunId(2 * n + 1),
+                on: None,
+                at: Seq(3 * n + 1),
+            });
+        }
+        work.records.push_pauses(decide::Pause {
+            paused: true,
+            at: Seq(12),
+            by: decide::Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        });
+        let (place, name) = (work.tick(), work.name());
+        work.records.hold_from(Seq(100));
+        assert!(!work.records.holds_every_entry());
+        assert_eq!((work.tick(), work.name()), (place, name));
+        assert_eq!((place, name), (Seq(13), 9));
     }
 
     // The run of a cell whose round is under way is found for a run that is open with a round begun and not ended, and
