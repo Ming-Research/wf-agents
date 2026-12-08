@@ -351,9 +351,14 @@ describe("the window of a project's root, whose card names the parts of every wo
   it('draws a block for each run that did something, newest first, with what woke it, its acts and what it wrote', async () => {
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
-    const runs = [...section(el, WINDOW_SECTIONS.did).querySelectorAll<HTMLElement>('[data-did-run]')];
-    expect(runs.map((r) => r.dataset.didRun)).toEqual(['7', '3', '2', '1']);
-    const [kept, adopted, drafted, learned] = runs;
+    const part = section(el, WINDOW_SECTIONS.did);
+    // With nothing new, the first page holds the latest three runs, and the one before them is a press away.
+    const runs = () => [...part.querySelectorAll<HTMLElement>('[data-did-run]')];
+    expect(runs().map((r) => r.dataset.didRun)).toEqual(['7', '3', '2']);
+    const more = [...part.querySelectorAll('button')].find((b) => words(b) === PART_WORDS.earlier(1)) as HTMLButtonElement;
+    await act(async () => more.click());
+    expect(runs().map((r) => r.dataset.didRun)).toEqual(['7', '3', '2', '1']);
+    const [kept, adopted, drafted, learned] = runs();
     expect(words(kept.querySelector('.cell-id'))).toBe('K1');
     expect(words(kept.querySelector('.cell-title'))).toBe('Keep the items');
     expect(words(kept.querySelector('.cw-did-woke'))).toBe('#41 merged.');
@@ -395,7 +400,10 @@ describe("the window of a project's root, whose card names the parts of every wo
     });
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
-    const notes = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="1"] .cw-did-wrote button') as HTMLButtonElement;
+    const part = section(el, WINDOW_SECTIONS.did);
+    const more = [...part.querySelectorAll('button')].find((b) => words(b) === PART_WORDS.earlier(1)) as HTMLButtonElement;
+    await act(async () => more.click());
+    const notes = part.querySelector('[data-did-run="1"] .cw-did-wrote button') as HTMLButtonElement;
     expect(notes.title).toBe(DID_WORDS.showSection('Notes'));
     expect(section(el, 'Notes').querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
     await act(async () => notes.click());
@@ -410,9 +418,9 @@ describe("the window of a project's root, whose card names the parts of every wo
   // cannot be opened.
   it("opens a run on the Step tab at a press of its time, a run older than the page's steps included", async () => {
     const { item, page } = architectPage(Date.now());
-    const recent = { ...page, steps: page.steps.filter((s) => !(s.kind === 'run' && s.run === 1)) };
+    const recent = { ...page, steps: page.steps.filter((s) => !(s.kind === 'run' && s.run === 2)) };
     const el = await draw(item, recent, () => undefined, { ...SOURCE, ...pagesOf(page) });
-    const open = el.querySelector('[data-did-run="1"] .status-line button.link') as HTMLButtonElement;
+    const open = el.querySelector('[data-did-run="2"] .status-line button.link') as HTMLButtonElement;
     expect(open.title).toBe(PART_WORDS.open);
     await act(async () => open.click());
     for (let i = 0; i < 4; i += 1) await act(async () => undefined);

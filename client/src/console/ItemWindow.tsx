@@ -477,6 +477,7 @@ type DidAnchor = { run: number; top: number };
 /// anchor; none where the newest run held stands in view, as the owner reading the top of what the work did sees the
 /// runs read come in above, or where none is drawn.
 function didAnchorOf(within: HTMLElement | null, held: DidHeld, again: readonly { run: number }[]): DidAnchor | null {
+  // default: a run not drawn, or a window not drawn yet, has no element.
   const drawnRun = (run: number) => within?.querySelector<HTMLElement>(`[data-did-run="${run}"]`) ?? null;
   const newest = held.blocks.at(0);
   const top = newest === undefined ? null : drawnRun(newest.run);

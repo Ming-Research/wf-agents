@@ -371,7 +371,10 @@ fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() 
 // its place.
 #[test]
 fn the_page_keeps_the_list_of_the_acts_the_engine_takes() {
-    let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/src/console/acts.json"));
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/src/console/acts.json"
+    ));
     let kept: Vec<String> = serde_json::from_str(file).expect("the page's list of acts reads");
     let taken: Vec<&str> = ACTS.iter().map(|(name, _)| *name).collect();
     assert_eq!(kept, taken);

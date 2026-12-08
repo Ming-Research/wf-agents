@@ -34,4 +34,4 @@ What the engine holds for a person belongs to the owner: the architect tells him
 The architect's Item tab shows what it did, its talk, its policy with a draft not yet adopted inside it, and its notes folded; it has no Now, Rounds or Agents section.
 - replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
 - replaced: A Now section was on main; the owner changed it, because everything it showed is shown elsewhere: the round under way and the state in the window's head, and what waits on the owner in the counts at the top of the page.
-- replaced: A Rounds section of every run was on main; the owner changed it to what the architect did, one block for each run that did something, because the owner reads there what the architect did, and a run that only read did nothing.
+- replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
