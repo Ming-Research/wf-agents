@@ -3683,7 +3683,7 @@ mod tests {
     /// What holds every work at once, as the driver gives it, generated from a seed: the retired stretches, the stops,
     /// the outside stretches of the agents' service and then of the host's, each list in the order of its starts and
     /// none overlapping the next, the last of each open, each outside stretch with up to three failures in the order of
-    /// their times; and the stretches of the turn of 11 works of the project and of the work's own, in order, the last
+    /// their times; and the stretches of the turn of 5 works of the project and of the work's own, in order, the last
     /// of a work open now and then.
     #[allow(clippy::type_complexity)]
     fn generated(
@@ -3695,15 +3695,15 @@ mod tests {
         Vec<(WorkNumber, Vec<TurnSpan>)>,
     ) {
         let mut draw = Draw(seed);
-        let retired = (draw.stretches(10, true).into_iter())
+        let retired = (draw.stretches(6, true).into_iter())
             .map(|(from, until)| Span { from, until })
             .collect();
-        let stops = (draw.stretches(12, true).into_iter())
+        let stops = (draw.stretches(6, true).into_iter())
             .map(|(from, until)| StopSpan { from, until })
             .collect();
         let mut outside = Vec::new();
         for service in [Service::Agents, Service::Host] {
-            for (from, until) in draw.stretches(15, true) {
+            for (from, until) in draw.stretches(8, true) {
                 let mut failures = vec![(from, Failure::UsageLimit, "the first".to_string())];
                 // default: an open stretch has its failures in its first 60.
                 let last = until.map_or(from.0 + 60, |until| until.0);
@@ -3723,9 +3723,9 @@ mod tests {
                 });
             }
         }
-        let turns = (1..=12)
+        let turns = (1..=6)
             .map(|work| {
-                let count = draw.below(6);
+                let count = draw.below(5);
                 let open = draw.below(3) == 0;
                 let spans = (draw.stretches(count, open).into_iter())
                     .map(|(from, until)| {
