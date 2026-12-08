@@ -423,8 +423,10 @@ is given are in the data's table above; the page's are in part 2.
     answer. So each walk reads every version of the questions back to the latest answer that took another option.
     Keeping each version's meaning needs the flow, and is a piece of its own, after W2-6b7;
   - what the judgments of a flow's rounds and calls read (`judged::Part::of`, `judged::judged`): every round and call
-    of each work on the flow, worked out when the judgments are read, once for each time a work grew, and no longer by
-    its steps; each round and call is to be worked out once, as it ends (W2-8a2);
+    of each work on the flow, worked out when the judgments are read, once for each time a work grew: by the page and
+    the command line, and by the architect's watching as a step of a work it watches ends, which reads the works of
+    that work's flow and never the architect's own, on a flow of its own. Each round and call is to be worked out once,
+    as it ends (W2-8a2);
   - of a work that has ended, where it ended (`decide::ended_at`), which reads every finish, and, of a merge that
     landed, every return and abandon; and whether letting go of what it holds failed, read back through every pause
     (engine `letting_go_failed`): each read as the ended work takes a thing and as the driver works it out (W2-6a).
@@ -492,8 +494,9 @@ is given are in the data's table above; the page's are in part 2.
   not copied, and read again whole where the work is read again from the store. What is kept grows with each round: by
   its time; by the places it began and ended at, with whether it came back; by the account of its last try; and, for
   a round that did not come back, by an entry pointing to what came back of it. What the work adds to the judgments
-  of its flow (`judged::Part::of`) is worked out from its whole records when the judgments are read after it grew,
-  not by its steps; the sessions it keeps warm are worked out from its tally and the index kept of its records.
+  of its flow (`judged::Part::of`) is worked out from its whole records when the judgments of its flow are read after
+  it grew, which no step of its own does; the sessions it keeps warm are worked out from its tally and the index kept
+  of its records.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
