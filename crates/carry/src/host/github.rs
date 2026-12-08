@@ -747,6 +747,25 @@ impl<A: Api> Host for GitHub<A> {
         ))
     }
 
+    async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
+        use service::PullMerged::{Merged, NotMerged};
+        let main = &self.project.main;
+        let Some(pull) = self.api.pull(number).await? else {
+            return Ok(NotMerged(format!(
+                "GitHub has no pull request {number} in the repository"
+            )));
+        };
+        Ok(match pull.state {
+            State::Merged if pull.base == *main => Merged,
+            State::Merged => NotMerged(format!(
+                "pull request {number} merged into {}, not into {main}",
+                pull.base
+            )),
+            State::Open => NotMerged(format!("pull request {number} is still open")),
+            State::Closed => NotMerged(format!("pull request {number} was closed without a merge")),
+        })
+    }
+
     async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
         let mut said = BTreeMap::new();
         for some in commits.chunks(api::COMMITS) {

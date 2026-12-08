@@ -77,8 +77,8 @@ use work::{Ask, Halt, RanOn, Time};
 pub use carriers::{
     Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkBegins,
     ForkFailed, ForkLeft, Forked, Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping,
-    PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
-    Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
+    PingReply, Pull, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round,
+    RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -501,9 +501,50 @@ pub enum Refusal {
     Closed(String),
     /// The work is held at fault: nothing more is decided of it, and what was to happen to it was not kept.
     AtFault(WorkNumber),
+    /// Changes were asked, `asked` of them together, and each of these ends an item as merged outside the engine by a
+    /// pull request that the host of the item's project does not say is merged into its main: none of the changes was
+    /// made.
+    PullNotMerged { asked: usize, refused: Vec<PullNotMerged> },
     /// The loop has ended.
     Gone,
 }
+
+/// A change that ends an item as merged outside the engine, refused for its pull request: the place it was given at
+/// among the changes asked together, the first being 0, the item, the pull request, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullNotMerged {
+    pub at: usize,
+    pub item: ItemNumber,
+    pub pull: u64,
+    pub why: PullNot,
+}
+
+/// Why a pull request is not taken as merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PullNot {
+    /// The item belongs to no project, so there is no host to ask.
+    NoProject,
+    /// The host says it is not merged into the project's main, in its words.
+    NotMerged(String),
+    /// The host could not say, for this reason. Where it only could not answer for now, `after` is in how many seconds it
+    /// may be asked again; where no wait mends it, none.
+    Unasked { why: String, after: Option<u64> },
+}
+
+/// How long to wait before asking a host again, in seconds, where it could only not answer for now: as it said, which is
+/// in this many seconds or at a time of the clock, and a minute where it did not say; at least a second. None where no
+/// wait mends the failure.
+fn ask_again_in(hindrance: Option<decide::Hindrance>, now: Time) -> Option<u64> {
+    let hindrance = hindrance?;
+    Some(match hindrance.retry {
+        Some(decide::Retry::In(seconds)) => seconds.max(1),
+        Some(decide::Retry::At(at)) => at.saturating_sub(now.0 / 1000).max(1),
+        None => ASK_AGAIN,
+    })
+}
+
+/// How many seconds to wait before asking a host again that could not answer for now and did not say when to.
+const ASK_AGAIN: u64 = 60;
 
 /// The loop's channel, from which it takes what happens.
 pub struct Inbox(mpsc::UnboundedReceiver<Message>);
@@ -2477,6 +2518,7 @@ impl Handle {
         changes: Vec<(ItemNumber, Asked)>,
         by: Actor,
     ) -> Result<ItemsChanged, Refusal> {
+        self.pulls_are_merged(&changes).await?;
         let (reply, answer) = oneshot::channel();
         (self.to.send(Message::Change {
             why,
@@ -2486,6 +2528,81 @@ impl Handle {
         }))
         .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// Asks the host of each item's project, off the loop and all at once, whether the pull request that a change names
+    /// to end the item as merged outside the engine is merged into the project's main, and refuses all the changes, each
+    /// refused named by its place, where one is not. A change for an item that is not there, or with no pull request
+    /// number, is not asked about: the loop refuses it, and says why, as it does without this. No change that ends no
+    /// item so asks the host.
+    async fn pulls_are_merged(&self, changes: &[(ItemNumber, Asked)]) -> Result<(), Refusal> {
+        let named: Vec<(usize, ItemNumber, u64)> = (changes.iter().enumerate())
+            .filter_map(|(at, (item, asked))| match asked {
+                Asked::MergedOutside(pull) if *pull != 0 => Some((at, *item, *pull)),
+                _ => None,
+            })
+            .collect();
+        if named.is_empty() {
+            return Ok(());
+        }
+        let items: Vec<ItemNumber> = named.iter().map(|(_, item, _)| *item).collect();
+        let (projects, now) = self
+            .read_at(move |driver, now| {
+                (
+                    items
+                        .iter()
+                        .map(|item| driver.project_of_item(*item))
+                        .collect::<Vec<_>>(),
+                    now,
+                )
+            })
+            .await?;
+        let mut asked = Vec::new();
+        let mut refused = Vec::new();
+        for ((at, item, pull), project) in named.into_iter().zip(projects) {
+            match project {
+                // default: an item that is not there is refused by the loop, in its own words.
+                None => {}
+                Some(None) => refused.push(PullNotMerged {
+                    at,
+                    item,
+                    pull,
+                    why: PullNot::NoProject,
+                }),
+                Some(Some(project)) => {
+                    let carriers = self.carriers.clone();
+                    asked.push((
+                        (at, item, pull),
+                        tokio::spawn(async move { carriers.pull_merged(&project, pull).await }),
+                    ));
+                }
+            }
+        }
+        for ((at, item, pull), said) in asked {
+            let said = said.await.unwrap_or_else(|e| {
+                Err(PullUnasked {
+                    why: format!("it could not be asked: {e}"),
+                    hindrance: None,
+                })
+            });
+            let why = match said {
+                Ok(PullMerged::Merged) => continue,
+                Ok(PullMerged::NotMerged(why)) => PullNot::NotMerged(why),
+                Err(PullUnasked { why, hindrance }) => PullNot::Unasked {
+                    why,
+                    after: ask_again_in(hindrance, now),
+                },
+            };
+            refused.push(PullNotMerged { at, item, pull, why });
+        }
+        if refused.is_empty() {
+            return Ok(());
+        }
+        refused.sort_by_key(|refused| refused.at);
+        Err(Refusal::PullNotMerged {
+            asked: changes.len(),
+            refused,
+        })
     }
 
     /// Does what the owner does to a work, and says what came of it.
@@ -3526,5 +3643,30 @@ mod tests {
         // The step stays slow: it is not said again.
         assert!(!give(&mut going, 26, None, 4_000));
         assert_eq!(observations(&going).len(), 1);
+    }
+
+    // How long a host that could not answer for now is told to be asked again comes from one place: in so many seconds as
+    // it said, at the time it said less the time now (a second at least, where the time has come), a minute where it
+    // said nothing, and no wait where none mends the failure. Fails where any of them is worked out another way.
+    #[test]
+    fn a_host_that_could_not_answer_for_now_is_asked_again_when_it_said_or_after_a_minute() {
+        use decide::{Hindrance, Obstacle, Retry};
+        let hindered = |retry| {
+            Some(Hindrance {
+                obstacle: Obstacle::Limit,
+                retry,
+            })
+        };
+        let now = Time(1_800_000_000_000);
+        // Each case is worked out and all are compared at once, so that a wrong one shows beside the others.
+        let asked = [
+            ask_again_in(hindered(Some(Retry::In(120))), now),
+            ask_again_in(hindered(Some(Retry::In(0))), now),
+            ask_again_in(hindered(Some(Retry::At(1_800_000_090))), now),
+            ask_again_in(hindered(Some(Retry::At(1_799_999_000))), now),
+            ask_again_in(hindered(None), now),
+            ask_again_in(None, now),
+        ];
+        assert_eq!(asked, [Some(120), Some(1), Some(90), Some(1), Some(60), None]);
     }
 }

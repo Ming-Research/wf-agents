@@ -270,6 +270,13 @@ impl Host for Local {
         Ok(None)
     }
 
+    /// The local repository has no pull requests: none of any number is merged.
+    async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
+        Ok(service::PullMerged::NotMerged(format!(
+            "the project's repository is local and has no pull request {number}"
+        )))
+    }
+
     /// The local repository has no pull requests: it cannot say by which a commit of main came in.
     async fn main_pulls(&self, _: &[String]) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
         Ok(None)
@@ -312,6 +319,22 @@ mod tests {
             .main_pulls(&["a".repeat(40)])
             .await;
         assert_eq!(said, Ok(None));
+    }
+
+    // The local repository has no pull requests, so none of any number is merged: it says so in words, which the engine
+    // gives for a pull request named to end an item as merged outside it.
+    #[tokio::test]
+    async fn the_local_repository_says_no_pull_request_is_merged() {
+        let repo = Repo::new("true");
+        let said = Local::new(repo.project.clone(), repo.check.clone())
+            .pull_merged(12)
+            .await;
+        assert_eq!(
+            said,
+            Ok(service::PullMerged::NotMerged(
+                "the project's repository is local and has no pull request 12".to_string()
+            ))
+        );
     }
 
     /// The local host as the installation makes it, with the words of this repository's file of the tool.

@@ -39,6 +39,8 @@ struct Kept {
     refuses_reads: Option<String>,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
+    /// Why the read of one pull request by its number is refused, where it is.
+    refuses_pull: Option<String>,
     /// What an open pull request reads once a push puts its head on its base, as GitHub shows a pull request merged
     /// where it sees its head reach the base: merged where no test said, closed or open where a test says so.
     reaches: Option<State>,
@@ -534,6 +536,11 @@ impl Fake {
         self.kept().refuses_listing = Some(why.to_string());
     }
 
+    /// Refuses every read of one pull request by its number, with these words.
+    pub(crate) fn refuse_pull(&self, why: &str) {
+        self.kept().refuses_pull = Some(why.to_string());
+    }
+
     /// Refuses every close of a pull request, with these words, the pull request reading `then` from then on.
     pub(crate) fn refuse_closes(&self, why: &str, then: State) {
         self.kept().refuses_close = Some((why.to_string(), then));
@@ -849,6 +856,9 @@ impl Api for Fake {
     async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
         self.kept().calls.push("pull");
         self.kept().asked.push(Asked::Pull(number));
+        if let Some(why) = &self.kept().refuses_pull {
+            return Err(answered(why));
+        }
         let found = (self.kept().pulls.iter())
             .find(|(_, p)| p.number == number)
             .map(|(branch, _)| branch.clone());

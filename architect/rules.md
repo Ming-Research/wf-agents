@@ -271,10 +271,13 @@ most pressing first, at most twenty lines and the mark to ask the rest with:
 - An item that changes what the owner's page shows or how it looks is paused and never let on where a work cannot find
   in the code where it goes and what it shows, and the owner tunes it as he sees it. The owner and the architect talk
   it through and build it in their session, one at a time; once its pull request has merged, the item is ended with
-  `wf-agents change <item>:merged-outside=<number of the pull request>`, with `--why` saying what was done. The owner's
-  page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
-  for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
-  it needs no talk and runs in the engine as any other item.
+  `wf-agents change <item>:merged-outside=<number of the pull request>`, with `--why` saying what was done. The engine
+  asks the host of the item's project whether that pull request is merged into the project's main, and refuses
+  otherwise; it does not check that the item's result happened, which is the architect's to check first. Where the host
+  could not answer for now, the refusal says in how many seconds to ask again. The owner's page then shows it as
+  merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled for this. Where a design
+  document, the owner's word or the item itself already says where it goes and what it shows, it needs no talk and runs
+  in the engine as any other item.
 
 ## 10. What the session builds or measures
 

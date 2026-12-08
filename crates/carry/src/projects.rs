@@ -25,7 +25,8 @@ use std::sync::Arc;
 use flow::Compiled;
 use flow::agents::{Declaration, NoProject, fill};
 use service::{
-    CallReply, Changes, Diff, OfWork, OpenPull, Release, ReleaseReply, Round, RoundReply, Rounds, Seen, ToolCall, Tools,
+    CallReply, Changes, Diff, OfWork, OpenPull, PullMergedSaid, PullUnasked, Release, ReleaseReply, Round, RoundReply,
+    Rounds, Seen, ToolCall, Tools,
 };
 use store::Item;
 use work::Spent;
@@ -423,6 +424,21 @@ impl Rounds for ByProject<dyn Rounds> {
             None => {
                 let why = format!("the installation's settings do not name the project {project}");
                 Box::pin(async move { Err(why) })
+            }
+        }
+    }
+
+    // A project the settings do not name, or one held for its declaration, has no host to ask, and no wait mends that.
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        match self.of.get(project) {
+            Some(Ok(rounds)) => rounds.pull_merged(project, number),
+            Some(Err(why)) => {
+                let why = format!("the project {project} is held: {why}");
+                Box::pin(async move { Err(PullUnasked { why, hindrance: None }) })
+            }
+            None => {
+                let why = format!("the installation's settings do not name the project {project}");
+                Box::pin(async move { Err(PullUnasked { why, hindrance: None }) })
             }
         }
     }

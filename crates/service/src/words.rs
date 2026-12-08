@@ -7,7 +7,7 @@ use decide::{End, RecordFault};
 use driver::{Crowded, Failed, NotMade, Placing, Unchangeable};
 use store::{Continues, ItemNumber};
 
-use crate::{Fault, Missing, Refusal};
+use crate::{Fault, Missing, PullNot, PullNotMerged, Refusal};
 
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -66,8 +66,47 @@ impl fmt::Display for Refusal {
                 f,
                 "{work} is held at fault: nothing more is decided of it, and what was asked was not kept."
             ),
+            // One change asked is refused in its own words; of several, each refused is named by its place, and none was
+            // made, as the driver's refusals are.
+            Refusal::PullNotMerged { asked: 1, refused } if refused.len() == 1 => {
+                f.write_str(&sentence(&pull_not_merged_words(&refused[0])))
+            }
+            Refusal::PullNotMerged { refused, .. } => {
+                let said: Vec<String> = (refused.iter())
+                    .map(|refused| format!("change {}: {}", refused.at + 1, pull_not_merged_words(refused)))
+                    .collect();
+                f.write_str(&sentence(&format!(
+                    "{}; so none of the changes was made",
+                    said.join("; ")
+                )))
+            }
             Refusal::Gone => f.write_str("The engine is not running."),
         }
+    }
+}
+
+/// Why a pull request is not taken as ending an item as merged outside the engine, as a clause.
+fn pull_not_merged_words(refused: &PullNotMerged) -> String {
+    let PullNotMerged { item, pull, why, .. } = refused;
+    match why {
+        PullNot::NoProject => format!(
+            "{item} belongs to no project, so no host can say whether pull request {pull} is merged: it was not ended \
+             as merged outside the engine"
+        ),
+        PullNot::NotMerged(why) => format!(
+            "pull request {pull} is not merged into the main of the project of {item}, so it was not ended as merged \
+             outside the engine: {why}"
+        ),
+        PullNot::Unasked {
+            why,
+            after: Some(seconds),
+        } => format!(
+            "pull request {pull} was not checked, because the host could not answer for now ({why}), so {item} was \
+             not ended as merged outside the engine: ask again in {seconds} seconds"
+        ),
+        PullNot::Unasked { why, after: None } => format!(
+            "pull request {pull} could not be checked ({why}), so {item} was not ended as merged outside the engine"
+        ),
     }
 }
 
@@ -757,5 +796,86 @@ mod tests {
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
         assert!(works.contains("flow engineer has a cell of an agent's"), "{works}");
+    }
+
+    // Each reason a pull request is not taken as ending an item as merged outside the engine is said with the item and the
+    // pull request; a host that could not answer for now says how long to wait and that nothing was checked, and one
+    // asked among several changes is named by its place, with none of them made.
+    #[test]
+    fn each_reason_a_pull_request_is_not_taken_as_merged_is_said_with_the_item_and_the_pull_request() {
+        let refused = |at: usize, why: PullNot| PullNotMerged {
+            at,
+            item: ItemNumber(7),
+            pull: 559,
+            why,
+        };
+        let one = |why: PullNot| Refusal::PullNotMerged {
+            asked: 1,
+            refused: vec![refused(0, why)],
+        };
+        let unasked = |why: &str, after: Option<u64>| {
+            one(PullNot::Unasked {
+                why: why.to_string(),
+                after,
+            })
+        };
+        // Each refusal is said and every part it must say that it does not is collected, so that all that is missing
+        // shows at once.
+        let cases: Vec<(Refusal, Vec<&str>)> = vec![
+            (
+                one(PullNot::NoProject),
+                vec![
+                    "#7 belongs to no project",
+                    "pull request 559",
+                    "not ended as merged outside the engine",
+                ],
+            ),
+            (
+                one(PullNot::NotMerged("pull request 559 is still open".to_string())),
+                vec![
+                    "Pull request 559 is not merged into the main of the project of #7",
+                    "is still open",
+                ],
+            ),
+            (
+                unasked("HTTP 503", Some(90)),
+                vec![
+                    "was not checked",
+                    "could not answer for now",
+                    "HTTP 503",
+                    "ask again in 90 seconds",
+                ],
+            ),
+            (unasked("HTTP 401", None), vec!["could not be checked", "HTTP 401"]),
+            (
+                Refusal::PullNotMerged {
+                    asked: 3,
+                    refused: vec![
+                        refused(1, PullNot::NoProject),
+                        refused(2, PullNot::NotMerged("it is open".to_string())),
+                    ],
+                },
+                vec![
+                    "Change 2: #7 belongs",
+                    "change 3: pull request 559",
+                    "so none of the changes was made",
+                ],
+            ),
+        ];
+        let mut missing = Vec::new();
+        for (refusal, parts) in &cases {
+            let words = refusal.to_string();
+            missing.extend(
+                (parts.iter())
+                    .filter(|part| !words.contains(**part))
+                    .map(|part| format!("{part:?} is not in {words:?}")),
+            );
+        }
+        // A host that could not be asked at all says nothing of asking again.
+        let never = unasked("HTTP 401", None).to_string();
+        if never.contains("ask again") {
+            missing.push(format!("\"ask again\" is in {never:?}"));
+        }
+        assert_eq!(missing, Vec::<String>::new());
     }
 }

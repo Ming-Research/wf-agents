@@ -4546,6 +4546,13 @@ impl Driver {
         self.shown().map(Held::kept)
     }
 
+    /// The project the item of this number belongs to, as the installation's settings name it: none where there is no
+    /// such item, and inside, none where the item belongs to no project.
+    pub fn project_of_item(&self, item: ItemNumber) -> Option<Option<String>> {
+        let held = self.works.get(self.of_item.get(&item)?)?;
+        Some(held.item.project.clone())
+    }
+
     /// The work of this number.
     pub fn work(&self, number: WorkNumber) -> Option<Kept<'_>> {
         (self.works.get(&number))

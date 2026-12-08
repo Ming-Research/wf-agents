@@ -11,6 +11,7 @@
 
 use decide::run::Failure;
 use decide::{Hindrance, Obstacle};
+use service::PullUnasked;
 
 use crate::host::Failed;
 
@@ -27,6 +28,25 @@ pub(crate) fn told(failed: Failed) -> Failed {
         return Failed::held(failed.why, Obstacle::Network, None);
     }
     failed
+}
+
+/// A failure of the host to say whether a pull request is merged, as whoever asked is told it: one that only keeps the
+/// host from answering for now (held, or in passing) carries what keeps it and when it may be asked again where the host
+/// says, and any other carries none, as no wait mends it. A failure in passing says no more than that it passes, which
+/// is a fault of the host's.
+pub(crate) fn unasked(failed: Failed) -> PullUnasked {
+    let hindrance = match failed.kind {
+        Some(Failure::Held) => failed.hindrance,
+        Some(Failure::Passing) => Some(Hindrance {
+            obstacle: Obstacle::Fault,
+            retry: None,
+        }),
+        _ => None,
+    };
+    PullUnasked {
+        why: failed.why,
+        hindrance,
+    }
 }
 
 /// The kind of cause of a failed act, with what kept the host from it where that is [`Failure::Held`]: the one the act
@@ -190,8 +210,6 @@ fn answered_with_a_refusal(lower: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use decide::Hindrance;
-
     use super::*;
 
     // A connection to the host that fails is the network's; a missing permission, an unknown branch, a fault of the

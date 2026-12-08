@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use decide::{End, HaltId, RunId};
 use engine::Event;
 use flow::Compiled;
-use service::{CallReply, Message, OfWork, Release, ReleaseReply, Round, RoundReply, Rounds, ToolCall, Tools};
+use service::{
+    CallReply, Message, OfWork, PullMerged, Release, ReleaseReply, Round, RoundReply, Rounds, ToolCall, Tools,
+};
 use store::{First, Item, ItemNumber, WorkNumber};
 use tokio::sync::mpsc;
 use work::{Given, Spent, Work};
@@ -426,6 +428,39 @@ impl Rounds for Hosted {
             }]))
         })
     }
+
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        let said = if number == 7 {
+            PullMerged::Merged
+        } else {
+            PullMerged::NotMerged(format!("{project} has no pull request {number}"))
+        };
+        Box::pin(async move { Ok(said) })
+    }
+}
+
+// Whether a pull request is merged is asked of the named project's host alone; a project the settings do not name, or
+// one held for its declaration, is said not to be asked, with why and with no wait that would mend it.
+#[tokio::test]
+async fn a_pull_request_is_asked_of_the_named_projects_host_and_a_project_not_named_or_held_says_so() {
+    let rounds = by_project::<dyn Rounds>(Arc::new(Hosted));
+    let unasked = |why: String| Err(PullUnasked { why, hindrance: None });
+    // Each is asked and all are compared at once, so that a wrong answer to any shows beside the others.
+    let said = vec![
+        rounds.pull_merged("one", 7).await,
+        rounds.pull_merged("one", 8).await,
+        rounds.pull_merged("two", 7).await,
+        rounds.pull_merged("held", 7).await,
+    ];
+    assert_eq!(
+        said,
+        [
+            Ok(PullMerged::Merged),
+            Ok(PullMerged::NotMerged("one has no pull request 8".to_string())),
+            unasked("the installation's settings do not name the project two".to_string()),
+            unasked(format!("the project held is held: {HELD}")),
+        ]
+    );
 }
 
 // The pull requests open on a project's host are asked of that project's carriers alone; a project the settings do not

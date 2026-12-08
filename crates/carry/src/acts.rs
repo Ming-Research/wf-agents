@@ -30,7 +30,10 @@ use std::time::Duration;
 use decide::{BlockId, End, Finished, RunId};
 use engine::Came;
 use flow::Compiled;
-use service::{Changes, Diff, OfWork, OpenPull, Pull, Release, ReleaseReply, Round, RoundReply, Rounds, Seen, Teller};
+use service::{
+    Changes, Diff, OfWork, OpenPull, Pull, PullMergedSaid, Release, ReleaseReply, Round, RoundReply, Rounds, Seen,
+    Teller,
+};
 use store::{ItemNumber, WorkNumber};
 use tokio::sync::{Mutex, Notify};
 use work::{Handed, Question, Said, Spent, Work};
@@ -410,6 +413,14 @@ impl<H: Host> Rounds for Acts<H> {
     // The acts keep one project's repository, whatever name the loop asks by.
     fn open_pulls(&self, _: &str) -> Pin<Box<dyn Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send + '_>> {
         Box::pin(self.inner.host.open_pulls())
+    }
+
+    // What the host says is as the acts keep one project's repository: a failure it only gave for now says so, as the acts
+    // wait it out, and the words of a command that gave no answer are read for the network's.
+    fn pull_merged(&self, _: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        Box::pin(async move {
+            (self.inner.host.pull_merged(number).await).map_err(|failed| failing::unasked(failing::told(failed)))
+        })
     }
 
     fn changes(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
@@ -2164,6 +2175,10 @@ pub(crate) mod tests {
 
         async fn open_pulls(&self) -> Result<Option<Vec<service::OpenPull>>, String> {
             self.fake.open_pulls().await
+        }
+
+        async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
+            self.fake.pull_merged(number).await
         }
 
         async fn main_pulls(

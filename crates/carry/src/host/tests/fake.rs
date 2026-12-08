@@ -305,6 +305,12 @@ impl Host for Fake {
         Ok(None)
     }
 
+    async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
+        Ok(service::PullMerged::NotMerged(format!(
+            "the fake host has no pull request {number}"
+        )))
+    }
+
     async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
         lock(&self.asked).push(Asked::MainPulls(commits.to_vec()));
         if let Some(until) = &self.pulls_held {

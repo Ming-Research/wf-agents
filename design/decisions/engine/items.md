@@ -20,6 +20,7 @@ A cancel is refused while a round of the work's last cell is under way or a merg
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
 - rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
 
-### decision a-merge-outside-the-engine-is-refused-only-while-a-round-is-under-way-or-the-work-has-ended
-A work is ended as merged outside the engine unless a round of its last cell is under way or it has ended, as one whose own merge landed has; a work whose merge failed, waiting or paused, takes it.
+### decision a-merge-outside-the-engine-is-taken-only-for-a-merged-pull-request-and-while-no-round-of-the-work-is-under-way
+A work is ended as merged outside the engine only where the host says its pull request merged into main, and while no round of its last cell is under way and it has not ended.
 - replaced: Refusing it whenever the last cell had a run not abandoned was on main; the owner changed it, because that is wider than a merge under way: a work whose merge failed and waits for the owner could not be ended as merged outside the engine.
+- rejected: an agent proposed holding the request and asking GitHub again by itself for a few minutes; the owner rejected it, because the retries cannot be seen on the chart, the command may be cut by the command line's time limit, and it is a second way beside the engine's recorded waits.

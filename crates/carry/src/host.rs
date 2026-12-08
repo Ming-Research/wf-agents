@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use decide::run::Failure;
 use decide::{HaltId, Hindrance, Obstacle, Retry, RunId};
-use service::OpenPull;
+use service::{OpenPull, PullMerged};
 use store::{Continues, ItemNumber, WorkNumber};
 use tokio::sync::Mutex;
 
@@ -317,6 +317,12 @@ pub trait Host: Send + Sync + 'static {
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
 
+    /// Whether the pull request of this number, in the project's repository, is merged into the project's main, with the
+    /// reason in words where it is not: the host has none of that number, it is open, it was closed without a merge, or it
+    /// merged into another branch; a host with no pull requests says so. An `Err` is why the host could not say, which
+    /// says nothing of the pull request, and is [held](Failed::held) where the host only could not answer for now.
+    fn pull_merged(&self, number: u64) -> impl Future<Output = Result<PullMerged, Failed>> + Send;
+
     /// For each of these commits of main, the numbers of the pull requests merged into main that it is part of, as the
     /// host says them: none for a commit that was not merged by one (pushed to main alone). None where the host has no
     /// pull requests, as the local repository. An `Err` is why the host could not say, which says nothing of a commit
@@ -515,6 +521,10 @@ impl<H: Host> Host for Arc<H> {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         (**self).open_pulls().await
+    }
+
+    async fn pull_merged(&self, number: u64) -> Result<PullMerged, Failed> {
+        (**self).pull_merged(number).await
     }
 
     async fn main_pulls(

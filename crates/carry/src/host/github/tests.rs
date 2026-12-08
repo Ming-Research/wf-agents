@@ -1121,6 +1121,82 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
     assert!(refused.contains("API rate limit exceeded"), "{refused}");
 }
 
+// Whether a pull request is merged is what GitHub says of the number in the project's repository: merged into main it is,
+// and each other state is said in words: none of that number, still open, closed without a merge, merged into another
+// branch. Each of these says Merged on a host that does not read the state (a stub), so each fails there.
+#[tokio::test]
+async fn a_pull_request_is_merged_only_where_github_says_it_merged_into_main() {
+    use service::PullMerged::{Merged, NotMerged};
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    // Each state is read in turn and all are compared at once, so that a wrong reading of any shows beside the others.
+    let mut said = vec![hub.host.pull_merged(1).await];
+    hub.github().merged_by_a_person(1, &head);
+    said.push(hub.host.pull_merged(1).await);
+    said.push(hub.host.pull_merged(9).await);
+    hub.github().set_base(1, "other");
+    said.push(hub.host.pull_merged(1).await);
+    hub.github().set_base(1, "main");
+    hub.github().close(1);
+    said.push(hub.host.pull_merged(1).await);
+    let words = |words: &str| Ok(NotMerged(words.to_string()));
+    assert_eq!(
+        said,
+        [
+            words("pull request 1 is still open"),
+            Ok(Merged),
+            words("GitHub has no pull request 9 in the repository"),
+            words("pull request 1 merged into other, not into main"),
+            words("pull request 1 was closed without a merge"),
+        ]
+    );
+}
+
+// A host that cannot answer for now says so as the failure it is, with what keeps it and when to ask again where GitHub
+// says: a fault of GitHub's and its limit are held, and a refusal that no wait mends is not, so that the caller can tell
+// asking again later from being refused. Neither says anything of the pull request.
+#[tokio::test]
+async fn a_host_that_cannot_say_whether_a_pull_request_merged_says_why_and_whether_to_ask_again() {
+    use decide::run::Failure::{Held, Other};
+    use decide::{Hindrance, Obstacle, Retry};
+    let hub = Hub::new();
+    // What each answer of GitHub's is said as, all compared at once.
+    let mut said = Vec::new();
+    for why in [
+        "HTTP 503: Service Unavailable",
+        "HTTP 429: API rate limit exceeded",
+        "HTTP 401: Bad credentials",
+    ] {
+        hub.github().refuse_pull(why);
+        let failed = hub.host.pull_merged(1).await.expect_err("GitHub does not say");
+        said.push((failed.kind, failed.hindrance, failed.why.contains(&why[10..])));
+    }
+    assert_eq!(
+        said,
+        [
+            (
+                Some(Held),
+                Some(Hindrance {
+                    obstacle: Obstacle::Fault,
+                    retry: None
+                }),
+                true
+            ),
+            (
+                Some(Held),
+                Some(Hindrance {
+                    obstacle: Obstacle::Limit,
+                    retry: Some(Retry::In(60))
+                }),
+                true
+            ),
+            (Some(Other), None, true),
+        ]
+    );
+}
+
 // The host asks GitHub which pull requests commits of main came in by a hundred at a time, into main, and says each
 // commit asked, with the pull requests GitHub says and none where it says none: the first reading of 420 commits is
 // five requests, the reading of one new commit one, and a refusal is said with GitHub's words, never as none.

@@ -19,8 +19,10 @@
 //! merge may be on main, and what the engine records must be what main holds. A cancel is judged again once the request
 //! is answered as not landed, which the next round of the merge does by reading the pull request. A work whose merge
 //! request is known to have landed has ended as merged, and takes no change. An end as merged outside the engine is
-//! refused only while a round of the last cell is under way or the work has ended; a work whose merge failed, and
-//! waits for a retry or for the owner, or whose request is in doubt, takes it.
+//! refused here only while a round of the last cell is under way or the work has ended; a work whose merge failed, and
+//! waits for a retry or for the owner, or whose request is in doubt, takes it. That the pull request it names is merged
+//! into the project's main is not judged here, which reads no host: the handle that takes the change asks the project's
+//! host before the change reaches the loop (crate `service`, `Handle::change`).
 //!
 //! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is

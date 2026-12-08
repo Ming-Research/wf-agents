@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use service::{OpenPull, Teller};
+use service::{OpenPull, PullMerged, Teller};
 use store::Continues;
 use tokio::sync::Mutex;
 
@@ -118,5 +118,11 @@ impl<H: Host> Host for Answering<H> {
         let open = self.host.open_pulls().await;
         self.tell(open.is_ok());
         open
+    }
+
+    async fn pull_merged(&self, number: u64) -> Result<PullMerged, Failed> {
+        let said = self.host.pull_merged(number).await;
+        self.tell(said.is_ok());
+        said
     }
 }

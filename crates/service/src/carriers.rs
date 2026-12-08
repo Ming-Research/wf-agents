@@ -113,6 +113,18 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Whether the pull request of this number is merged into the main of this project's repository, as the carrier that
+    /// keeps the repository asks the host; why it could not say. Rounds that keep no repository cannot say, as by
+    /// default. It is called off the loop.
+    fn pull_merged(&self, _project: &str, _number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        Box::pin(async {
+            Err(PullUnasked {
+                why: "these rounds have no host to ask".to_string(),
+                hindrance: None,
+            })
+        })
+    }
+
     /// When a line begins a new session, for rounds carried out in sessions: what they run on, and whether a new session
     /// of a line would begin with another system prompt or form of return than its session began with. None, as by
     /// default, for rounds carried out in no session, whose lines the loop begins no session for itself.
@@ -612,6 +624,30 @@ pub struct OpenPull {
 /// requests, as the local repository, or why it could not say.
 pub type PullsSaid = Result<Option<Vec<OpenPull>>, String>;
 
+/// What the host of a project's repository says of one pull request that an item's end as merged outside the engine names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PullMerged {
+    /// It is merged into the project's main.
+    Merged,
+    /// It is not, for this reason, in words: the host has none of that number, it is open, it was closed without a
+    /// merge, it merged into another branch, or the host has no pull requests.
+    NotMerged(String),
+}
+
+/// Why the host of a project's repository could not say whether a pull request is merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullUnasked {
+    pub why: String,
+    /// Where the host only could not answer for now (its limit, a fault of its own, the network): what keeps it and when
+    /// it may be asked again where it says. None where no wait mends it: the project is not named or is held, or the host
+    /// refuses.
+    pub hindrance: Option<Hindrance>,
+}
+
+/// What the host of a project's repository says of a pull request: whether it is merged into the project's main, or why
+/// it could not say.
+pub type PullMergedSaid = Result<PullMerged, PullUnasked>;
+
 /// Each file a work changed, as [`Diffstat`] counts them, in the order of their paths; the commit where its branch left
 /// main and the head they are between.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1059,6 +1095,12 @@ impl Carriers {
     /// host.
     pub async fn open_pulls(&self, project: &str) -> PullsSaid {
         self.acts.open_pulls(project).await
+    }
+
+    /// Whether the pull request of this number is merged into the main of this project's repository, as the carrier of
+    /// the engine's acts asks the host.
+    pub async fn pull_merged(&self, project: &str, number: u64) -> PullMergedSaid {
+        self.acts.pull_merged(project, number).await
     }
 }
 

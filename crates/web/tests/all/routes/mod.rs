@@ -24,6 +24,7 @@ mod items;
 mod kept;
 mod listing;
 mod load;
+mod merging_outside;
 mod nightly;
 mod observations;
 mod other_sites;

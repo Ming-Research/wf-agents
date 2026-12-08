@@ -197,10 +197,11 @@ enum Command {
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
     /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
-    /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
-    /// among them. The changes together are judged by what they leave: they are refused where an item is left with no
-    /// item depending on it, or, where it has not ended, none that has not ended (give it another parent in the same
-    /// call).
+    /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
+    /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
+    /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by
+    /// what they leave: they are refused where an item is left with no item depending on it, or, where it has not
+    /// ended, none that has not ended (give it another parent in the same call).
     Change {
         #[command(flatten)]
         why: Why,
