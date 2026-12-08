@@ -9476,8 +9476,9 @@ pub(crate) mod tests {
             outside: Vec::new(),
             turns: Vec::new(),
         };
+        let lent = all.lent();
         let read = |since: Option<Time>| {
-            let went = TimeOf::of(kept, &all.lent(), &tally, Time(10_000), since);
+            let went = TimeOf::of(kept, &lent, &tally, Time(10_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
             (ran, went.from(), went.until())
         };
@@ -9539,8 +9540,9 @@ pub(crate) mod tests {
             outside: Vec::new(),
             turns: Vec::new(),
         };
+        let lent = all.lent();
         let read = |since: Option<Time>| {
-            let went = TimeOf::of(kept, &all.lent(), &tally, Time(20_000), since);
+            let went = TimeOf::of(kept, &lent, &tally, Time(20_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
             (ran, went.from(), went.until())
         };

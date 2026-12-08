@@ -244,7 +244,7 @@ fn a_work_paused_in_a_batch_is_drawn_paused_from_the_time_its_next_round_was_hel
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
-        &d.stop_spans(),
+        d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),
         Time(h.clock),

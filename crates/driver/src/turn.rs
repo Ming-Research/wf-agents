@@ -479,6 +479,7 @@ mod tests {
                 },
             }],
             seen: 0,
+            changed: None,
         };
         fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>); 2] {
             [(WorkNumber(1), held.now()), (WorkNumber(2), waiting.now())]
