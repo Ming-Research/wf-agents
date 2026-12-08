@@ -901,7 +901,7 @@ struct Held {
     /// Who did each thing a person did to the work, each once, as the work keeps them ([`Work::acted`]), with the place
     /// of the latest thing read: what an act of one of them reaching the work's item is read by. Caught up each time the
     /// work grows, and started over as it is read again from the store.
-    actors: (BTreeSet<work::Actor>, Option<Seq>),
+    actors: (decide::SharedMap<work::Actor, ()>, Option<Seq>),
     /// A number that changes each time anything the driver holds of the work changes, its records, its item or the
     /// version of its flow it is on, and is never given twice in the process: what a reader that keeps what it worked
     /// out of the work knows it by ([`Driver::revision`]).
@@ -3230,7 +3230,13 @@ impl Driver {
         let Some(policy) = &self.policy else {
             return judged::Judged::default();
         };
+        // The works of the flow of the work named, or of every flow where none is: the part of a work on another flow
+        // is no history of it, and is not worked out.
+        let flow = work
+            .and_then(|work| self.works.get(&work))
+            .map(|held| held.head.flow.as_str());
         let works: Vec<judged::Of<'_>> = (self.shown())
+            .filter(|held| flow.is_none_or(|flow| held.head.flow == flow))
             .map(|held| judged::Of {
                 number: held.head.number,
                 flow: &held.head.flow,
@@ -5375,7 +5381,7 @@ impl Held {
             warm: Vec::new(),
             part: OnceLock::new(),
             learned: prices::Learned::default(),
-            actors: (BTreeSet::new(), None),
+            actors: (decide::SharedMap::new(), None),
             revision: 0,
             launch,
             stored,
@@ -5401,7 +5407,7 @@ impl Held {
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
         self.warm.clear();
         self.learned = prices::Learned::default();
-        self.actors = (BTreeSet::new(), None);
+        self.actors = (decide::SharedMap::new(), None);
         self.actors_up();
         self.part = OnceLock::new();
         self.revision = next_revision();
@@ -5416,7 +5422,9 @@ impl Held {
         };
         for (at, acted) in self.work.acted.range((from, std::ops::Bound::Unbounded)) {
             *read = Some(*at);
-            actors.insert(acted.by.clone());
+            if !actors.contains_key(&acted.by) {
+                actors.insert(acted.by.clone(), ());
+            }
         }
     }
 
@@ -5443,13 +5451,13 @@ impl Held {
         }
     }
 
-    /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
     /// What the work adds to the judgments of its flow ([`Held::part`]), worked out where it was not since the work last
     /// grew.
     fn part(&self, model_of: prices::ModelOf<'_>) -> &judged::Part {
         self.part.get_or_init(|| self.part_of(model_of))
     }
 
+    /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
     fn part_of(&self, model_of: prices::ModelOf<'_>) -> judged::Part {
         let compiled = (!matches!(self.on, On::NotKept { .. })).then_some(&*self.flow);
         judged::Part::of(
@@ -5695,7 +5703,7 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.work = kept;
     held.tally = history::Tally::default();
     held.learned = prices::Learned::default();
-    held.actors = (BTreeSet::new(), None);
+    held.actors = (decide::SharedMap::new(), None);
     held.words = news::Words::default();
     held.card = news::Card::default();
     // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.

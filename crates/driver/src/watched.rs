@@ -959,7 +959,14 @@ impl Driver {
         let Some(policy) = &self.policy else {
             return past;
         };
+        // The works of the flows of those judged alone: the part of a work on another flow, as an architect's own, is no
+        // history of theirs, and is not worked out.
+        let flows: BTreeSet<&str> = (works.iter())
+            .filter_map(|work| self.works.get(work))
+            .map(|held| held.head.flow.as_str())
+            .collect();
         let of: Vec<judged::Of<'_>> = (self.shown())
+            .filter(|held| flows.contains(held.head.flow.as_str()))
             .map(|held| judged::Of {
                 number: held.head.number,
                 flow: &held.head.flow,
@@ -1023,7 +1030,7 @@ impl Driver {
     fn reached_by(&self, item: ItemNumber, by: &Actor) -> bool {
         self.held_of(item).is_some_and(|held| {
             // Who acted on the work, as the driver keeps them as the work grows; and the item's own changes.
-            held.actors.0.contains(by) || (held.item.changes().iter()).any(|change| change.by.as_ref() == Some(by))
+            held.actors.0.contains_key(by) || (held.item.changes().iter()).any(|change| change.by.as_ref() == Some(by))
         })
     }
 
