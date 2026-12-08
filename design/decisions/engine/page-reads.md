@@ -34,7 +34,7 @@ The page reads the runs of a work that did something a page at a time, the lates
 - replaced: The Rounds section drawing every run from the work's whole page, and reading each batch's answer by a request of its own, was on main; the owner changed it, because the architect's work never ends.
 
 ### decision a-works-usage-is-worked-out-by-the-engine
-The engine works out a work's usage: its totals and rows over its life kept as its rounds end, its time and context read over the recent span alone, and its sessions a page at a time.
+The engine works out a work's usage: its totals and rows over its life kept as its rounds begin and end, its time and context read over the recent span alone, and its sessions a page at a time.
 - replaced: Working the usage out from every run, round, try, ping and fork of the work at each read was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
 - replaced: The page working the usage out from every round the work's page sent was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs, and its line of time would draw its whole life.
 
