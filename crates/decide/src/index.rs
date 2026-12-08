@@ -35,8 +35,8 @@ pub use kept::KeptIndex;
 use crate::flow::{BlockId, CellId};
 use crate::questions;
 use crate::records::{
-    self, Cause, Finished, HaltId, Halted, Hurried, Outsider, Pause, PutIn, Questioned, RecordFault, Records, Returned,
-    RunId, Seq, Started,
+    self, Bearing, Cause, Finished, HaltId, Halted, Heard, Hurried, Outsider, Pause, PutIn, Questioned, Reach,
+    ReadMark, RecordFault, Records, Returned, RunId, Seq, Started,
 };
 use crate::shared::{Part, SharedMap, SharedVec};
 
@@ -129,6 +129,14 @@ pub(crate) struct Index {
     pauses: SharedVec<usize>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
     own_letting_on: Option<usize>,
+    /// The clears that read everything written up to their place, the conversation too, by their positions, in the
+    /// order of the list: what a message of the conversation is read by ([`Records::bearing_on`]).
+    everything: SharedVec<usize>,
+    /// Each message of the conversation the owner marked, with the position of its latest mark.
+    marks: SharedMap<Heard, usize>,
+    /// Each message whose latest mark says it is unread, with the position of that mark: the messages read otherwise
+    /// that the owner's mark makes unread.
+    marked_unread: SharedMap<Heard, usize>,
 }
 
 /// How many entries a copy of a part of the index copies: none of a shared structure, which a copy shares whole, and every
@@ -176,6 +184,9 @@ impl Copies for Index {
             questions,
             pauses,
             own_letting_on: _,
+            everything,
+            marks,
+            marked_unread,
         } = self;
         runs.copies()
             + did.copies()
@@ -184,6 +195,9 @@ impl Copies for Index {
             + halts.copies()
             + questions.copies()
             + pauses.copies()
+            + everything.copies()
+            + marks.copies()
+            + marked_unread.copies()
     }
 }
 
@@ -246,6 +260,7 @@ impl Copies for BlockAt {
             versions,
             people,
             empty,
+            spoken: _,
         } = self;
         versions.copies() + people.copies() + empty.copies()
     }
@@ -475,6 +490,9 @@ struct BlockAt {
     /// The positions among `versions` of those that hold nothing, in order: what a page of the versions that hold
     /// something counts and skips them by ([`Indexed::page_of`]).
     empty: SharedVec<usize>,
+    /// The latest place a person or the outside wrote the block with something in it: of a cell's words, the owner's
+    /// latest words, which read every reply of the cell before them ([`Records::bearing_on`]).
+    spoken: Option<Seq>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -626,16 +644,19 @@ impl Index {
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         // Each version with whether it holds nothing, as its write recorded it, read with the write.
-        let mut blocks: BTreeMap<BlockId, (Vec<Placed>, Vec<Seq>)> = BTreeMap::new();
+        let mut blocks: BTreeMap<BlockId, Gathered> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
-            let (versions, people) = named(&mut blocks, &w.block);
+            let gathered = named(&mut blocks, &w.block);
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
             };
-            versions.push((version, w.empty));
+            gathered.versions.push((version, w.empty));
             if w.by == Outsider::Person {
-                people.push(w.at);
+                gathered.people.push(w.at);
+            }
+            if !w.empty {
+                gathered.spoken = gathered.spoken.max(Some(w.at));
             }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
@@ -644,11 +665,16 @@ impl Index {
                     at: f.at,
                     write: WriteAt::Run(i, j),
                 };
-                named(&mut blocks, &w.block).0.push((version, w.empty));
+                named(&mut blocks, &w.block).versions.push((version, w.empty));
             }
         }
         index.blocks = (blocks.into_iter().enumerate())
-            .map(|(n, (block, (mut versions, mut people)))| {
+            .map(|(n, (block, gathered))| {
+                let Gathered {
+                    mut versions,
+                    mut people,
+                    spoken,
+                } = gathered;
                 versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
                 let empty: Vec<usize> = (versions.iter().enumerate())
@@ -661,6 +687,7 @@ impl Index {
                     versions: versions.into(),
                     people: people.into(),
                     empty: empty.into(),
+                    spoken,
                 };
                 (block, at)
             })
@@ -717,9 +744,76 @@ impl Index {
             .rev()
             .find(|&k| own_letting_on(records, index.pauses.all(), k))
             .map(|k| index.pauses[k]);
+        for (i, c) in records.clears.tail_from(0).iter().enumerate() {
+            if c.reach == Reach::Everything {
+                index.everything.push(i);
+            }
+        }
+        for (i, mark) in records.read_marks.tail_from(0).iter().enumerate() {
+            index.mark(records, i, mark);
+        }
         index.orderly = orderly(records, &index);
         index.asked_in_order = asked_in_order(records);
         index
+    }
+
+    /// What bears on whether the owner has read the message at the place `at` ([`Bearing`]): every clear of everything
+    /// is read, the engine writing none now, and the latest words to a reply's cell and the message's latest mark are
+    /// read as kept.
+    pub(crate) fn bearing_on(&self, records: &Records, of: &Heard, at: Seq) -> Bearing {
+        count_entries(self.everything.len() as u64);
+        let cleared = (self.everything.iter())
+            .map(|&i| records.clears.at(i))
+            .filter(|clear| at <= clear.upto)
+            .map(|clear| clear.at)
+            .max();
+        let spoken = match of {
+            Heard::Reply { block, .. } => self.spoken(block),
+            Heard::Talk { .. } => None,
+        };
+        let mark = self.marks.get(of).map(|&i| {
+            count_entries(1);
+            let mark = records.read_marks.at(i);
+            (mark.at, mark.read)
+        });
+        Bearing { cleared, spoken, mark }
+    }
+
+    /// The furthest place the clears of everything read up to: every message at or before it is read by one of them,
+    /// where nothing later says otherwise.
+    pub(crate) fn cleared_through(&self, records: &Records) -> Option<Seq> {
+        count_entries(self.everything.len() as u64);
+        (self.everything.iter()).map(|&i| records.clears.at(i).upto).max()
+    }
+
+    /// The latest place a person or the outside wrote the block with something in it.
+    pub(crate) fn spoken(&self, block: &BlockId) -> Option<Seq> {
+        count_entries(1);
+        self.blocks.get(block).and_then(|b| b.spoken)
+    }
+
+    /// The messages whose latest mark says they are unread, in the order of the messages.
+    pub(crate) fn marked_unread(&self) -> Vec<Heard> {
+        count_entries(self.marked_unread.len() as u64);
+        self.marked_unread.keys().cloned().collect()
+    }
+
+    /// Takes the owner's mark at this position of the read marks: the latest of the message's marks where it stands
+    /// after every mark of the message taken before.
+    pub(crate) fn mark(&mut self, records: &Records, i: usize, mark: &ReadMark) {
+        let later = (self.marks.get(&mark.of)).is_none_or(|&before| records.read_marks.at(before).at < mark.at);
+        if !later {
+            return;
+        }
+        self.marks.insert(mark.of.clone(), i);
+        match mark.read {
+            true => {
+                self.marked_unread.remove(&mark.of);
+            }
+            false => {
+                self.marked_unread.insert(mark.of.clone(), i);
+            }
+        }
     }
 }
 
@@ -850,6 +944,9 @@ impl PartialEq for Index {
             && self.questions == other.questions
             && self.pauses == other.pauses
             && self.own_letting_on == other.own_letting_on
+            && self.everything == other.everything
+            && self.marks == other.marks
+            && self.marked_unread == other.marked_unread
     }
 }
 
@@ -857,12 +954,25 @@ impl PartialEq for Index {
 /// number each index gave the block.
 impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
-        self.versions == other.versions && self.people == other.people && self.empty == other.empty
+        self.versions == other.versions
+            && self.people == other.people
+            && self.empty == other.empty
+            && self.spoken == other.spoken
     }
 }
 
 /// A version as the index is built, with whether it holds nothing as its write recorded it.
 type Placed = (VersionAt, bool);
+
+/// What a build of the index gathers of one block before it puts its versions in order: its versions, each with whether
+/// it holds nothing; the places a person wrote it; and the latest place a person or the outside wrote it with something
+/// in it.
+#[derive(Default)]
+struct Gathered {
+    versions: Vec<Placed>,
+    people: Vec<Seq>,
+    spoken: Option<Seq>,
+}
 
 /// The entry of the cell, block or other name, made where it has none. The name is copied only then: the map's entry
 /// would take a copy of it for every entry found under it.
@@ -1785,6 +1895,16 @@ impl<'a> Indexed<'a> {
         page.reverse();
         let earlier = holding - page.len();
         (page, earlier)
+    }
+
+    /// The place of the latest of the block's versions (`versions`) written at or before the place `through` that holds
+    /// something, as its write recorded it: found by halving, a run of versions that hold nothing passed as a page of
+    /// them passes it ([`Indexed::page_of`]).
+    pub(crate) fn latest_holding(&self, versions: Versions<'a>, through: Seq) -> Option<Seq> {
+        let end = versions.list.partition_point(|v| v.at <= through);
+        self.note();
+        let (page, _) = self.page_of(versions, Some(end as u64 + 1), 1);
+        page.first().and_then(|&k| versions.list.get(k)).map(|v| v.at)
     }
 
     /// The position among the block's versions (`versions`) of the version the write at this position of the list of
