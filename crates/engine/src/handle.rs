@@ -1825,7 +1825,16 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .filter(|r| r.run == run && r.at < at)
                 .count()
         });
-    run::Log { rounds, let_go, let_on }
+    // Whether the run's cell is an engine cell, as the flow says: an act of the engine's own carries it out.
+    let engine_cell = (work.records.started.iter())
+        .find(|s| s.run == run)
+        .is_some_and(|s| flow.cells.iter().any(|c| c.id == s.cell && c.act.is_some()));
+    run::Log {
+        rounds,
+        let_go,
+        let_on,
+        engine_cell,
+    }
 }
 
 /// The waits the engine made after the run's round at this place, counted from none, which failed in passing or which

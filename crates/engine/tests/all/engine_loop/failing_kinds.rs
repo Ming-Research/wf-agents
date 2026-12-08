@@ -297,6 +297,36 @@ fn a_cause_every_work_shares_pauses_nothing_and_the_shut_gate_holds_only_agents_
     assert_eq!(cell, "merge");
 }
 
+/// What keeps the host from the round's act: the network failed.
+fn network() -> Hindrance {
+    Hindrance {
+        obstacle: Obstacle::Network,
+        retry: None,
+    }
+}
+
+// A network that comes and goes: the engine's act is held while the look at the host reaches it, and waited out with
+// every work while it does not. Rounds of the engine's own cell spend nothing, so however many of them met the network
+// out of reach, in a row with the held ones between, the work is not paused; the same count of an agent's rounds
+// pauses it, as the test above shows. The flow, not the failure, says which cell is the engine's.
+#[test]
+fn a_network_out_of_reach_at_a_cell_of_the_engine_pauses_nothing_however_often_it_comes_and_goes() {
+    let (mut w, write, _) = W::requested();
+    w.lets_merge();
+    let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
+    let merge = round(&w.returns(judge, hands_in(&[("verdict", Some("yes"))]))).0;
+    for i in 0..2 * (PASSING as usize + 1) + 2 {
+        let effects = if i % 2 == 0 {
+            w.on(failed_as(merge, Failure::Offline))
+        } else {
+            let (call, ..) = wait_of(&w.on(kept_as(merge, network())));
+            w.done(call)
+        };
+        assert!(!decide::paused(&w.work.records), "{} rounds met the network", i + 1);
+        assert_eq!(round(&effects).1, "merge", "{} rounds met the network", i + 1);
+    }
+}
+
 #[test]
 fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_for_the_owner() {
     let (mut w, write, _) = W::requested();

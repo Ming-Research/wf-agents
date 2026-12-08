@@ -27,7 +27,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use decide::run::Failure;
 use decide::{BlockId, End, Finished, RunId};
 use engine::Came;
 use flow::Compiled;
@@ -361,7 +360,7 @@ impl<H: Host> Rounds for Acts<H> {
                             }
                         }
                     };
-                    let kind = failing::kind(&failed, look).await;
+                    let (kind, hindrance) = failing::kind(&failed, look).await;
                     // default: a lock poisoned by a panic still holds the whole `Option` it held, which is all that is
                     // read from it.
                     let broke = broke.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -372,9 +371,6 @@ impl<H: Host> Rounds for Acts<H> {
                         },
                         None => failed,
                     };
-                    // What kept the host from the act is told only of a round kept from running, not of one that
-                    // waits with every work because the look found the host out of reach.
-                    let hindrance = failed.hindrance.filter(|_| kind == Failure::Held);
                     match inner.held.fail(key) {
                         // An act of the engine's takes no cost and no tokens, failed or not.
                         Some(Failing::Fail(reply)) => {

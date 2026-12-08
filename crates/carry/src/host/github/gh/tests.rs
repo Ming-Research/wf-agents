@@ -2415,3 +2415,125 @@ fn a_job_ended_by_its_conclusion_says_its_time_and_its_wait_for_a_runner_as_a_co
     assert_eq!((seen.took, seen.queued), (Some(8), Some(2)));
     assert_eq!(seen, read("completed"));
 }
+
+// A `gh` command other than `api` says a failure to get any response in the Go library's shape, with the address in
+// quotes, as an artifact's download does: it only keeps what asked from being done for now, and is held as the
+// network's. A failure that gives a status says the host answered: a fault of GitHub's own stays one, and a refusal
+// no wait mends is none.
+#[test]
+fn a_gh_command_that_got_no_response_is_held_as_the_networks_and_one_that_got_a_status_is_not_taken_for_it() {
+    use decide::{Obstacle, run::Failure};
+    let gone = told_by_the_command(
+        "Get \"https://api.github.com/repos/o/r/actions/runs/7/artifacts\": unexpected EOF".to_string(),
+    );
+    assert_eq!(gone.kind, Some(Failure::Held), "{gone:?}");
+    assert_eq!(
+        gone.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Network),
+        "{gone:?}"
+    );
+    let fault =
+        told_by_the_command("HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/7)".to_string());
+    assert_eq!(
+        fault.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Fault),
+        "{fault:?}"
+    );
+    let refused =
+        told_by_the_command("HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/runs/7)".to_string());
+    assert_eq!((refused.kind, refused.hindrance), (None, None), "{refused:?}");
+}
+
+// A `gh` request that got no response is said by Go's net/http as `<Verb> "<address>": <cause>`, the verb being the
+// request's method in the form `urlErrorOp` gives (the first letter upper case, the rest lower), whatever method it
+// was: each is the connection's, and held. A cause only the Go library says (a client's own timeout) is told by the
+// shape as well. (Reference: Go's net/http, `Client.do` and `urlErrorOp`; the client timeout's words are
+// `context deadline exceeded (Client.Timeout exceeded while awaiting headers)`.)
+#[test]
+fn a_gh_request_of_any_method_that_got_no_response_is_held_whatever_its_cause() {
+    use decide::{Obstacle, run::Failure};
+    let causes = [
+        "unexpected EOF",
+        "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+        "net/http: HTTP/1.x transport connection broken: malformed HTTP response",
+        "read tcp 10.0.0.2:51234->140.82.112.5:443: read: connection reset by peer",
+    ];
+    let mut missed = Vec::new();
+    for verb in ["Get", "Post", "Put", "Patch", "Delete", "Head", "Options"] {
+        for cause in causes {
+            let why = format!("{verb} \"https://api.github.com/repos/o/r/pulls\": {cause}");
+            let told = told_by_the_command(why.clone());
+            if told.kind != Some(Failure::Held) || told.hindrance.map(|held| held.obstacle) != Some(Obstacle::Network) {
+                missed.push(why);
+            }
+        }
+    }
+    assert!(missed.is_empty(), "not held as the network's: {missed:#?}");
+}
+
+// Git says `unable to access '<path>': <cause>` for a file it cannot open as well (`warn_on_fopen_errors`, and the
+// dies of a repository's own files), with no host in it: a permission or a loop of links on the machine's own files
+// is no failure to connect, and no wait mends it, so the work is told of it. Neither the warning beside another
+// failure nor a bare one is held as the network's. (Reference: git's source, `wrapper.c` `warn_on_fopen_errors`:
+// `warning(_("unable to access '%s': %s"), path, strerror(errno))`.)
+#[test]
+fn a_git_file_that_cannot_be_opened_is_not_a_failure_to_connect() {
+    let said = [
+        "warning: unable to access '/home/o/.config/git/attributes': Permission denied\nfatal: couldn't find remote ref \
+         main",
+        "fatal: unable to access '/srv/work/.git/config': Permission denied",
+        "error: unable to access '/srv/work/.gitignore': Too many levels of symbolic links\nfatal: not a git repository",
+    ];
+    let held: Vec<&str> = said
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(held.is_empty(), "held as the network's: {held:#?}");
+}
+
+// Before git 2.2x, `remote-curl.c` said a failed RPC as `RPC failed; result=<curl code>, HTTP code = <status>`, and a
+// refusal of the host (a 4xx) is its answer, not a failure to connect: no wait mends it. The same words with a
+// connection that broke off (`result=56, HTTP code = 200`) stay the connection's. (Reference: the messages of
+// `remote-curl.c` as git's users report them, `error: RPC failed; result=22, HTTP code = 422` for a refusal and
+// `error: RPC failed; result=56, HTTP code = 200` for a cut transfer.)
+#[test]
+fn an_older_gits_refusal_of_an_rpc_is_not_a_failure_to_connect_and_its_cut_transfer_is() {
+    use decide::{Obstacle, run::Failure};
+    let refused = [
+        "error: RPC failed; result=22, HTTP code = 403\nfatal: the remote end hung up unexpectedly",
+        "error: RPC failed; result=22, HTTP code = 422",
+    ];
+    let taken: Vec<&str> = refused
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(taken.is_empty(), "held as the network's: {taken:#?}");
+    let cut = told_by_the_command("error: RPC failed; result=56, HTTP code = 200\nfatal: early EOF".to_string());
+    assert_eq!(cut.kind, Some(Failure::Held), "{cut:?}");
+    assert_eq!(
+        cut.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Network),
+        "{cut:?}"
+    );
+}
+
+// `curl` ends with 23 where it cannot write what it received and with 26 where it cannot read what it was to send:
+// both are a fault of the machine's own, which no wait mends, as `curl`'s manual gives them (`man curl`, EXIT CODES:
+// 23 "Failure writing output to destination", 26 "Read error"), and neither is a failure to connect.
+#[test]
+fn a_curl_that_could_not_write_or_read_on_the_machine_is_not_a_failure_to_connect() {
+    let said = [
+        "curl POST https://api.github.com/x gave no answer (exit status: 23): curl: (23) Failure writing output to \
+         destination",
+        "curl POST https://api.github.com/x gave no answer (exit status: 26): curl: (26) Failed to open/read local data \
+         from file/application",
+    ];
+    let taken: Vec<&str> = said
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(taken.is_empty(), "held as the network's: {taken:#?}");
+}

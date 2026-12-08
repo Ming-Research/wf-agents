@@ -20,6 +20,7 @@ fn let_on(rounds: Vec<Round>, let_on: usize) -> Log {
         rounds,
         let_go: 0,
         let_on,
+        engine_cell: false,
     }
 }
 
@@ -270,6 +271,42 @@ fn so_many_failures_in_a_row_for_a_cause_outside_every_work_pause_the_work() {
     // A round that came back between starts the row anew.
     let back = [outside(PASSING as usize), vec![wanting()], outside(1)].concat();
     assert_eq!(pausing(&let_on(back, 0)), None);
+}
+
+// A round of an engine cell spends nothing, and one that met a network out of reach is waited out with its cause: the
+// limit on rounds that failed for a cause outside every work, which keeps a round from writing its message into a
+// session again and again, does not count it, however the network comes and goes between the host's holds.
+#[test]
+fn a_network_that_comes_and_goes_never_pauses_a_work_at_a_cell_of_the_engine() {
+    let kept = Hindrance {
+        obstacle: Obstacle::Network,
+        retry: None,
+    };
+    // Out of reach and held by turns, nineteen rounds, ten out of reach, ending on an out of reach round.
+    let by_turns: Vec<Round> = (0..19)
+        .map(|i| match i % 2 {
+            0 => failed_as(Failure::Offline),
+            _ => kept_by(kept, &[(i as u64 + 1, true)]),
+        })
+        .collect();
+    let log = |rounds: Vec<Round>, engine_cell: bool| Log {
+        engine_cell,
+        ..let_on(rounds, 0)
+    };
+    assert_eq!(pausing(&log(by_turns.clone(), true)), None);
+    // A cell of an agent counts the same rounds, as it did: the ninth round out of reach pauses the work.
+    let ninth = by_turns[..(PASSING as usize + 1) * 2 - 1].to_vec();
+    assert_eq!(
+        pausing(&log(ninth, false)),
+        Some(Pausing::Outside { failed: PASSING + 1 })
+    );
+    // Other causes outside every work still count for an engine cell's run, and what makes it a cell of the engine
+    // says nothing of them.
+    let usage: Vec<Round> = (0..PASSING + 1).map(|_| failed_as(Failure::UsageLimit)).collect();
+    assert_eq!(
+        pausing(&log(usage, true)),
+        Some(Pausing::Outside { failed: PASSING + 1 })
+    );
 }
 
 /// What keeps the host from an act: its limit on requests, naming when it may be asked again as given.
