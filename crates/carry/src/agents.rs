@@ -916,10 +916,10 @@ impl Inner {
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
-                let calls = || needs.calls.iter().copied();
-                tools::keep_wholes(work, &of.beside.tools, &files, calls()).await?;
-                let mut results = tools::given(work, &of.beside.tools, &files, calls());
-                results.extend(tools::given_versions(flow, &of.beside, work, &files, calls()).await?);
+                let given_calls = || needs.calls.iter().copied();
+                tools::keep_wholes(work, &of.beside.tools, &files, given_calls()).await?;
+                let mut results = tools::given(work, &of.beside.tools, &files, given_calls());
+                results.extend(tools::given_versions(flow, &of.beside, work, &files, given_calls()).await?);
                 let told = main.as_ref().and_then(CaughtUp::told);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
@@ -2244,8 +2244,8 @@ impl Inner {
         // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
         // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
         let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), fork.work);
-        let calls = context::given_results(work, fork.run, fork.round);
-        tools::keep_wholes(work, &of.beside.tools, &files, calls).await?;
+        let given_calls = context::given_results(work, fork.run, fork.round);
+        tools::keep_wholes(work, &of.beside.tools, &files, given_calls).await?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
         if !texts.contains(&fork.into) {
