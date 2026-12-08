@@ -570,6 +570,10 @@ impl Crowd {
     }
 }
 
+/// A reading of the stretches of a part that can reach a span from a time on ([`Part::taking_from`],
+/// [`Part::running_from`]).
+type StretchesFrom = fn(&Part, Option<u64>) -> &[(u64, Option<u64>)];
+
 /// How many works held a slot, and how many ran, at each time: from the stretches of every work that kept them.
 struct Crowds {
     taking: Crowd,
@@ -581,7 +585,7 @@ impl Crowds {
     /// `since` ([`Part::taking_from`]). A stretch that ended before it is counted neither up nor down in such a window,
     /// so leaving it out changes no window from `since` on. Every stretch where `since` is none.
     fn of<'p>(parts: impl Iterator<Item = &'p Part> + Clone, since: Option<u64>, now: u64) -> Crowds {
-        let stretches = |pick: fn(&Part, Option<u64>) -> &[(u64, Option<u64>)]| {
+        let stretches = |pick: StretchesFrom| {
             Crowd::of(
                 parts.clone().flat_map(move |part| pick(part, since).iter().copied()),
                 now,

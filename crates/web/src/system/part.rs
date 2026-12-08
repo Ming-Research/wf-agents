@@ -2074,7 +2074,7 @@ mod tests {
                 separated,
             });
             let kept = stored.kept(&installed, &none, &work);
-            let (stops, live, _) = stops_of(
+            let (stops, _, live, _) = stops_of(
                 kept,
                 &tally_of(kept),
                 &held,
@@ -2097,7 +2097,7 @@ mod tests {
         }
         let work = Work::default();
         let kept = stored.kept(&installed, &none, &work);
-        let (stops, live, _) = stops_of(
+        let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
             &held,
@@ -2165,7 +2165,7 @@ mod tests {
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
-        let (stops, live, _) = stops_of(
+        let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
             &held,
