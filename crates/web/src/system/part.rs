@@ -2754,11 +2754,16 @@ mod tests {
             let in_span = part.in_span(Some(from));
             let (ci, queued) = (part.ci_from(from).len(), part.queued_from(from).len());
             let (taking, running) = (part.taking_from(Some(from)).len(), part.running_from(Some(from)).len());
+            let stops = part.stops_from(Some(from)).len();
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get) - before;
             assert_eq!(in_span.runs.len(), 6, "the latest three runs' rounds and calls");
             // Three keep-warm pings and the fork of the middle run's round; a wait for the CI and a job of it for each call.
             assert_eq!((in_span.beside.len(), ci, queued), (4, 3, 3));
             assert!(taking > 0 && running > 0, "the latest runs held a slot and ran");
+            assert_eq!(
+                stops, 0,
+                "a work on a version no longer installed has no stops read from the flow"
+            );
             read
         };
         assert_eq!(read(20), read(200));
