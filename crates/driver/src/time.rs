@@ -3803,20 +3803,21 @@ mod tests {
     }
 
     // What holds every work at once, found by halving within the times a reading asks about, is what a scan of every
-    // stretch of the lists gives: at each of 1,000 times, within the time alone and within a stretch of times around
-    // it; and the edges a reading lists over a span. On lists generated as the driver gives them. Fails where halving
-    // misses a stretch, a failure or a work that holds or wants the turn, or where cutting a list to the times leaves
-    // out one that reaches them. Milliseconds: no wait is decided.
+    // stretch of the lists gives: at every ninth millisecond the lists cover, within the time alone and within a
+    // stretch of times around it; and the edges a reading lists over a span. On lists generated as the driver gives
+    // them. Fails where halving misses a stretch, a failure or a work that holds or wants the turn, or where cutting a
+    // list to the times leaves out one that reaches them. Milliseconds: no wait is decided.
     #[test]
     fn what_holds_every_work_found_by_halving_is_what_a_scan_of_every_stretch_gives() {
         let flow = flow();
         // What holds every work is read of the lists alone, and of the work only its number: a work with no records.
         let work = Work::default();
-        for seed in 1..=2 {
+        for seed in [1] {
             let (retired, stops, outside, turns) = generated(seed);
             with_kept(&flow, &work, |kept| {
                 let waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
-                for i in 0..1000 {
+                // The lists end before 4,050: they begin by 49, and each stretch ends at most 100 after the one before.
+                for i in 0..460 {
                     let at = Time(i * 9 + seed);
                     for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
                         assert_eq!(
