@@ -317,10 +317,7 @@ pub fn catch_up_key<R: std::fmt::Debug>(records: &R, checked: bool, to: [u64; 24
     std::hash::Hash::hash(&format!("{records:?}"), &mut hasher);
     let content = std::hash::Hasher::finish(&hasher);
     count_n(51, to.iter().sum());
-    count_n(
-        52,
-        to.iter().zip(from).map(|(t, f)| t.saturating_sub(f)).sum(),
-    );
+    count_n(52, to.iter().zip(from).map(|(t, f)| t.saturating_sub(f)).sum());
     if checked {
         count(55);
     }
@@ -406,8 +403,7 @@ fn units() -> &'static [(u32, u64)] {
     static UNITS: std::sync::OnceLock<Vec<(u32, u64)>> = std::sync::OnceLock::new();
     UNITS.get_or_init(|| {
         let of = |unit: &str| {
-            let read =
-                std::fs::read_to_string(format!("/sys/bus/event_source/devices/{unit}/type"));
+            let read = std::fs::read_to_string(format!("/sys/bus/event_source/devices/{unit}/type"));
             match read.map(|kind| kind.trim().parse::<u32>()) {
                 Ok(Ok(kind)) => Some(kind),
                 // default: a processor with no unit of this name has one kind of core.
@@ -499,12 +495,7 @@ extern "C" fn at_exit() {
     totals(&mut text);
     let file = std::env::var_os("DEBUG_CODE_PROBE_PARENT").map(std::path::PathBuf::from);
     if !PRINTS.load(Ordering::Relaxed) {
-        let opened = file.map(|file| {
-            std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(file)
-        });
+        let opened = file.map(|file| std::fs::OpenOptions::new().append(true).create(true).open(file));
         // default: a program whose file is not named or cannot be opened leaves its totals out.
         if let Some(Ok(mut out)) = opened {
             // default: a write that fails leaves this program's totals out.
@@ -523,9 +514,7 @@ extern "C" fn at_exit() {
                 continue;
             }
             let mut words = line.split(' ');
-            let (Some("probe"), Some("final"), Some(name)) =
-                (words.next(), words.next(), words.next())
-            else {
+            let (Some("probe"), Some("final"), Some(name)) = (words.next(), words.next(), words.next()) else {
                 continue;
             };
             let Some(site) = NAMES.iter().position(|n| *n == name) else {
