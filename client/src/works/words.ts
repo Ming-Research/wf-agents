@@ -76,6 +76,16 @@ export function minuteOf(ms: number): string {
   return clock(ms).slice(6);
 }
 
+/// When what a view shows was read, where it is not read again by itself: its minute where it was read the day `now`
+/// is in, else its day too: `as of 14:32`, `as of 11-09 14:32`.
+export function asOf(ms: number, now: number): string {
+  return `as of ${new Date(ms).toDateString() === new Date(now).toDateString() ? minuteOf(ms) : clock(ms)}`;
+}
+
+/// What a press of the System view's "All time" does while it is the span shown: it is read once as it is picked, and
+/// again only as it is picked again.
+export const READ_ALL_TIME_AGAIN = 'All time — read again';
+
 /// How long something took, in its two largest units: `45s`, `4m 12s`, `2h 5m`, `3d 4h`.
 export function duration(ms: number): string {
   const n = Math.max(0, Math.round(ms / SECOND)) * SECOND;

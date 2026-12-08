@@ -845,8 +845,9 @@ pub struct WaitedFor {
     pub ci: CiWaited,
     /// How many works held a slot and how many ran, on average and at most, against how many slots there were.
     pub occupancy: Occupancy,
-    /// How many works the waits and the slots are not known of: those that ended on a version of their flow that is no
-    /// longer installed and kept nothing of what they waited for, or that are on no version kept.
+    /// How many of the works the span reaches the waits and the slots are not known of: those that ended on a version
+    /// of their flow that is no longer installed and kept nothing of what they waited for, or that are on no version
+    /// kept.
     pub uncounted: usize,
 }
 
