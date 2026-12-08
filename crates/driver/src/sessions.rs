@@ -40,6 +40,8 @@
 //! is filled with all its cell's data, the entries of the design tree that the work was worked from among them (design
 //! document `data-and-context`, 15, 25).
 
+use std::collections::BTreeMap;
+
 #[cfg(test)]
 use decide::run::Failure;
 use decide::{Cause, CellId, Decision, Outsider, RunId, decide};
@@ -80,8 +82,24 @@ pub struct Policy {
     /// that cannot be made: no where the session began with none kept. None where the carriers keep no sessions.
     #[allow(clippy::type_complexity)]
     pub changed: Option<Box<dyn Fn(&Compiled, WorkNumber, &Item, &CellSpec, u32) -> bool + Send>>,
-    /// How the sessions of lines that wait are kept warm; none where the agents' program keeps no prompt cache.
-    pub warm: Option<Warm>,
+    /// How the sessions of lines that wait are kept warm, by the name of the agents' program they ran with; a program
+    /// that keeps no prompt cache has none.
+    pub warm: BTreeMap<String, Warm>,
+}
+
+impl Policy {
+    /// The agents' program the rounds of the work of this item run with: the program of the account the item is pinned
+    /// to, else the one the installation names.
+    pub fn program_of<'a>(&'a self, item: &'a Item) -> &'a str {
+        // default: an item pinned to none runs with the program the installation names.
+        (item.account.as_ref()).map_or(self.program.as_str(), |pin| pin.program.as_str())
+    }
+
+    /// How the sessions of the work of this item are kept warm: as the program its rounds run with says; none where
+    /// that program keeps no prompt cache.
+    pub fn warm_of(&self, item: &Item) -> Option<&Warm> {
+        self.warm.get(self.program_of(item))
+    }
 }
 
 /// How the sessions of lines that wait for their next round are kept warm ([`crate::warm`]).
@@ -238,7 +256,7 @@ pub fn due(
     let session = tally.number_at(line, work.tick());
     let began = tally.began_on(work, line, session);
     if let Some(began) = began
-        && began.program != policy.program
+        && began.program != policy.program_of(item)
     {
         return Some(Event::Anew {
             line: line.to_string(),

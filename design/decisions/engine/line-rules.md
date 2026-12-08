@@ -14,7 +14,7 @@ Every start of the agents' program has GIT_ALLOW_PROTOCOL=none from refused.toml
 - rejected: an agent proposed refusing only the push direction of ssh, by `GIT_ALLOW_PROTOCOL=ssh` and a script the engine writes for `GIT_SSH_COMMAND`; the owner rejected it, because https and file reads are still refused, so it also needs the principle changed, and it adds a script to keep.
 
 ### decision the-flow-says-what-agents-may-do
-What agents may do is said in one file beside the flows, in words naming no program, which the agents' program in use turns into its own arguments each round; the installation gives none.
+What agents may do is said in one file beside the flows, in words naming no program, which the agents' program a round runs with turns into its own arguments each round; the installation gives none.
 - replaced: Giving the program arguments in the installation (`agents.args`) was on main; the owner changed it, because the set is the same on every machine, so each installation copied it, the copies drifted, and one held a machine's path.
 - rejected: an agent proposed a file beside the flows that writes the program's own tool names and rules; the owner rejected it, because the flow would carry one program's way of writing, and an installation that names another program would be wrong (Article 1).
 - rejected: an agent proposed the rules as constants in the carrier's code; the owner rejected it, because it breaks principle agents-get-only-what-the-flow-gives, and the rules could be seen only in code, outside the protected files.

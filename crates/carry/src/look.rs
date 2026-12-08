@@ -288,7 +288,13 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
                 ));
                 return looked;
             };
-            crate::login_keychain(&installation, &shown, &program, &settings.program().command)
+            crate::login_keychain(
+                &installation,
+                &shown,
+                &program,
+                &settings.program().command,
+                crate::named_programs(settings, programs),
+            )
         }
     };
     if let Err(e) = std::fs::create_dir_all(crate::account::home(&shown)) {
@@ -531,6 +537,7 @@ mod tests {
         service::Account {
             name: name.to_string(),
             kind: store::AccountKind::Token,
+            program: None,
         }
     }
 
@@ -700,6 +707,7 @@ mod tests {
         let login = service::Account {
             name: "../outside".to_string(),
             kind: store::AccountKind::Login,
+            program: None,
         };
         let looked = looked_under(installed, Account::Named(login), temp.path()).await;
         assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
@@ -773,6 +781,7 @@ mod tests {
             account: Account::Named(service::Account {
                 name: "plan".to_string(),
                 kind: store::AccountKind::Login,
+                program: None,
             }),
             temp: temp.path(),
             // The real keychain, which keeps no token of a login and is not asked for one.

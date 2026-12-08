@@ -325,13 +325,15 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
 
 /// What is wrong with the questions the return asks that its reading sees, in the order it wrote them: one that
 /// recommends none of its options, or has none; and one with the name of a question the engine itself asks, of a
-/// protected change or of a test of an answer of the flow, which is the engine's from before it is first asked.
+/// protected change, of a hold before the merge or of a test of an answer of the flow, which is the engine's from before
+/// it is first asked.
 fn questions(asked: &[Question], flow: &Compiled, words: &Agents, found: &mut Vec<Unmet>) {
     let of_tests =
         |name: &str| (flow.flow.tests().values()).any(|t| t.answer.as_ref().is_some_and(|a| a.question == name));
     for question in asked {
         let name = || question.name().to_string();
-        if question.name() == words.asks.protected.name || of_tests(question.name()) {
+        let engine = [&words.asks.protected.name, &words.asks.hold.name];
+        if engine.iter().any(|taken| question.name() == taken.as_str()) || of_tests(question.name()) {
             found.push(Unmet::QuestionTaken { name: name() });
             continue;
         }

@@ -711,6 +711,13 @@ pub(super) fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
             };
             said.text("course_continues", &[("continues", &continues)])
         }
+        ItemChanged::Account { account: Some(pin) } => said.text(
+            "course_account",
+            &[("account", &pin.account), ("program", &pin.program)],
+        ),
+        ItemChanged::Account { account: None } => said.text("course_no_account", &[]),
+        ItemChanged::HoldsBeforeMerge { holds: true } => said.text("course_holds", &[]),
+        ItemChanged::HoldsBeforeMerge { holds: false } => said.text("course_holds_not", &[]),
     }
 }
 

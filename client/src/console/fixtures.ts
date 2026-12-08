@@ -18,6 +18,7 @@ import type {
   Items,
   Now,
   Pauser,
+  Pin,
   Question,
   Region,
   Remark,
@@ -287,8 +288,16 @@ const BARS = [
 const begun = (now: Now, cells: CellNow[]) =>
   now.kind === 'round' || cells.some((c) => c.state !== 'notYet' && c.state !== 'skipped');
 
-/// A made-up item: its project is `wf-agents` where it names none.
-type Made = { title: string; project?: string | null; dependsOn: number[]; work: Omit<Summary, 'item' | 'flow'> };
+/// A made-up item: its project is `wf-agents` where it names none; it is pinned to no account and holds before its merge
+/// only where it says so.
+type Made = {
+  title: string;
+  project?: string | null;
+  account?: Pin;
+  holds?: boolean;
+  dependsOn: number[];
+  work: Omit<Summary, 'item' | 'flow'>;
+};
 
 /// The made-up items, as they stand when the page opens; `start` is the time it is taken from.
 export function fixtureItems(start = Date.now()): Items {
@@ -625,6 +634,8 @@ export function fixtureItems(start = Date.now()): Items {
     },
     35: {
       title: 'Try the tree as a flat list',
+      account: { account: 'gpt-2', program: 'codex' },
+      holds: true,
       dependsOn: [],
       work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
     },
@@ -640,6 +651,8 @@ export function fixtureItems(start = Date.now()): Items {
           added: m.work.added,
           dependsOn: m.dependsOn,
           mainDependent: null,
+          ...(m.account === undefined ? {} : { account: m.account }),
+          ...(m.holds === true ? { holdsBeforeMerge: true } : {}),
           work: { ...m.work, item: Number(n), flow: FLOW.name },
         }),
       ),

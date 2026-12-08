@@ -33,6 +33,8 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
         main_dependent: None,
         tags: tags.iter().map(|t| t.to_string()).collect(),
         continues: None,
+        account: None,
+        holds_before_merge: false,
         work: Summary {
             number,
             item: number,

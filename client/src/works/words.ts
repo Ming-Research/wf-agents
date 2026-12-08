@@ -840,6 +840,14 @@ export function changedPieces(what: ItemChanged): ChangePiece[] {
         : what.continues.kind === 'branch'
           ? ['Made it continue the branch ', { name: what.continues.name }]
           : ['Made it continue pull request ', { name: String(what.continues.number) }];
+    case 'account':
+      return what.account === null
+        ? ['Made it run under the account in use']
+        : ['Pinned it to the account ', { name: what.account.account }, ' of ', { name: what.account.program }];
+    case 'holdsBeforeMerge':
+      return what.holds
+        ? ['Made it stop before the check that precedes the merge']
+        : ['Made it no longer stop before the check that precedes the merge'];
   }
 }
 

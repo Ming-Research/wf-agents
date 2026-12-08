@@ -110,8 +110,8 @@ pub async fn credential_of(
     match account.kind {
         AccountKind::Token => token_of(tokens, Some(&account.name), none).await.map(Credential::Token),
         AccountKind::Login => {
-            let (kept, named) = (tokens.clone(), account.name.clone());
-            match tokio::task::spawn_blocking(move || kept.enter_login(&named)).await {
+            let (kept, named, program) = (tokens.clone(), account.name.clone(), account.program.clone());
+            match tokio::task::spawn_blocking(move || kept.enter_login_of(&named, program.as_deref())).await {
                 Ok(Ok(login)) => Ok(Credential::Login(login)),
                 Ok(Err(why)) => Err(format!(
                     "the login of the account {} cannot be run in: {why}",
@@ -139,6 +139,7 @@ pub fn recorded(accounts: &driver::Accounts, name: Option<&str>) -> Option<Accou
     Some(Account {
         name: name.to_string(),
         kind,
+        program: accounts.other_program_of(name).map(str::to_string),
     })
 }
 
@@ -551,6 +552,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind,
+            program: None,
         }
     }
 

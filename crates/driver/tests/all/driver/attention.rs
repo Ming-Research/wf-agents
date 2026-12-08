@@ -1503,7 +1503,7 @@ fn a_model() -> driver::Policy {
         compact_at: Box::new(|_, _| None),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     }
 }
 

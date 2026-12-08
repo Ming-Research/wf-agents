@@ -2128,7 +2128,7 @@ impl H {
             let rounds: Vec<driver::outage::Rounds> = (d.works())
                 .map(|k| {
                     // default: a work whose rounds cannot be read is held with none, as the driver holds a work at fault.
-                    driver::outage::Rounds::of(k.head.number, k.on.outline(), k.work).unwrap_or_default()
+                    driver::outage::Rounds::of(k.head.number, k.on.outline(), k.work, Some(k.item)).unwrap_or_default()
                 })
                 .collect();
             assert_eq!(

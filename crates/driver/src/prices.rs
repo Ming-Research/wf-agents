@@ -143,10 +143,17 @@ pub struct Learned {
 }
 
 impl Learned {
-    /// Reads the reports the work added since it was last caught up, in the service's shape, each round's model by the
-    /// name `model_of` gives, as the work's tally, caught up with it first, keeps them; reads them all anew where the
-    /// last round read is no longer the work's.
-    pub fn catch_up(&mut self, work: &Work, tally: &Tally, model_of: ModelOf<'_>, shape: &Shape) {
+    /// Reads the reports the work added since it was last caught up, each in the shape of the service of the program
+    /// it ran with as `shape_of` gives it, one of a program it gives none for read as no report, each round's model by
+    /// the name `model_of` gives, as the work's tally, caught up with it first, keeps them; reads them all anew where
+    /// the last round read is no longer the work's.
+    pub fn catch_up(
+        &mut self,
+        work: &Work,
+        tally: &Tally,
+        model_of: ModelOf<'_>,
+        shape_of: &dyn Fn(&str) -> Option<Shape>,
+    ) {
         let rounds: Vec<(&(RunId, usize), &Spent)> = match self.rounds {
             None => work.spent.in_order().collect(),
             Some(last) => match work.spent.after(&last) {
@@ -163,9 +170,11 @@ impl Learned {
             if !(tally.measures(work, run, round)).is_some_and(|m| !m.priced) {
                 continue;
             }
-            if let Some(ran) = tally.last_try(work, run, round) {
+            if let Some(ran) = tally.last_try(work, run, round)
+                && let Some(shape) = shape_of(&ran.on.program)
+            {
                 let priced = (ran.on.program.clone(), model_of(&ran.on.program, &ran.on.model));
-                self.reports.entry(priced).or_default().add(spent, shape);
+                self.reports.entry(priced).or_default().add(spent, &shape);
             }
         }
         for ping in work.pinged.after(self.pings) {
@@ -173,9 +182,11 @@ impl Learned {
             if ping.failed.is_some() {
                 continue;
             }
-            if let Some(on) = tally.began_on(work, &ping.line, ping.session) {
+            if let Some(on) = tally.began_on(work, &ping.line, ping.session)
+                && let Some(shape) = shape_of(&on.program)
+            {
                 let priced = (on.program.clone(), model_of(&on.program, &on.model));
-                self.reports.entry(priced).or_default().add(&ping.spent, shape);
+                self.reports.entry(priced).or_default().add(&ping.spent, &shape);
             }
         }
     }

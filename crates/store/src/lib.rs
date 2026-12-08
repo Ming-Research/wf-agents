@@ -90,7 +90,8 @@ pub use backups::{Backups, Failure, Kept, Records};
 pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
-    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad,
+    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Pin, TAG_CHARS, WorkHead, WorkNumber,
+    tag_is_bad,
 };
 pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};

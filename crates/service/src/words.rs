@@ -164,6 +164,14 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
         Failed::NotRead { after, latest } => format!(
             "the words say the overseer read the project's messages up to message {after}, but the latest is {latest}"
         ),
+        Failed::Pinned { name, items } => {
+            let items: Vec<String> = items.iter().map(ToString::to_string).collect();
+            format!(
+                "{name} is the account of {}, whose work has not ended: put it at another account or none first, \
+                 then remove it",
+                items.join(", ")
+            )
+        }
     }
 }
 

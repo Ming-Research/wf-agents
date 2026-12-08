@@ -53,7 +53,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
         model: Box::new(|_, _| Some(opus().model)),
         compact_at: Box::new(|_, _| None),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     };
     let (driver, _) = driver::Driver::open(
         Box::new(store),

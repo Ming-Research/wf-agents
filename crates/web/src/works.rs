@@ -246,6 +246,14 @@ pub struct Item {
     /// where it continues nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<Continues>,
+    /// The account every round of its work runs under, by the account's name; left out where it is pinned to none and
+    /// its work runs under the account in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Pin>,
+    /// Whether its work stops before the check that precedes the merge, until the owner lets it merge; left out where
+    /// it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_before_merge: bool,
     /// The one work done for it, which was added with it.
     pub work: Summary,
 }
@@ -329,6 +337,24 @@ impl Continues {
     }
 }
 
+/// The account an item is pinned to: its name, and the agents' program it was added for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pin {
+    pub account: String,
+    pub program: String,
+}
+
+impl Pin {
+    /// What the store keeps, as the pages read it.
+    pub fn of(kept: &store::Pin) -> Pin {
+        Pin {
+            account: kept.account.clone(),
+            program: kept.program.clone(),
+        }
+    }
+}
+
 /// An item as it was added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -382,6 +408,10 @@ pub enum ItemChanged {
     Untagged { tag: String },
     /// It came to continue this, or, with none, to continue nothing.
     Continues { continues: Option<Continues> },
+    /// Its work's rounds came to run under this account, or, with none, under the account in use.
+    Account { account: Option<Pin> },
+    /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
+    HoldsBeforeMerge { holds: bool },
 }
 
 /// A work in brief.
@@ -2319,6 +2349,11 @@ pub enum ChangeAsked {
     /// The item comes to continue this branch or pull request, or, with none, to continue nothing, until its work's
     /// branch is made.
     Continues { item: u64, continues: Option<Continues> },
+    /// The item is pinned to this account, by its name, or, with none, to none: every round of its work runs under it.
+    Account { item: u64, account: Option<String> },
+    /// The item's work stops, or stops no more, before the check that precedes the merge, until the owner lets it
+    /// merge.
+    HoldsBeforeMerge { item: u64, holds: bool },
     /// The item is cancelled: nothing of its work goes on.
     Cancel { item: u64 },
     /// The item is ended as merged by this pull request, which was merged outside the engine: nothing of its work goes
@@ -2351,6 +2386,8 @@ impl ChangeAsked {
             | ChangeAsked::Tag { item, .. }
             | ChangeAsked::Untag { item, .. }
             | ChangeAsked::Continues { item, .. }
+            | ChangeAsked::Account { item, .. }
+            | ChangeAsked::HoldsBeforeMerge { item, .. }
             | ChangeAsked::Cancel { item }
             | ChangeAsked::MergedOutside { item, .. }
             | ChangeAsked::Reopen { item } => *item,
@@ -2380,6 +2417,12 @@ impl ChangeAsked {
             ChangeAsked::Tag { tag, .. } => Asked::Item(C::Tagged(tag)),
             ChangeAsked::Untag { tag, .. } => Asked::Item(C::Untagged(tag)),
             ChangeAsked::Continues { continues, .. } => Asked::Item(C::Continues(continues.map(Continues::kept))),
+            // The program the account was added for is filled in by the loop, which knows the accounts.
+            ChangeAsked::Account { account, .. } => Asked::Item(C::Account(account.map(|account| store::Pin {
+                account,
+                program: String::new(),
+            }))),
+            ChangeAsked::HoldsBeforeMerge { holds, .. } => Asked::Item(C::HoldsBeforeMerge(holds)),
             ChangeAsked::Cancel { .. } => Asked::Cancel,
             ChangeAsked::MergedOutside { pull, .. } => Asked::MergedOutside(pull),
             ChangeAsked::Reopen { .. } => Asked::Reopen,
@@ -2996,6 +3039,8 @@ impl Item {
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             tags: kept.item.tags.clone(),
             continues: kept.item.continues.as_ref().map(Continues::of),
+            account: kept.item.account.as_ref().map(Pin::of),
+            holds_before_merge: kept.item.holds_before_merge,
             work,
         }
     }
@@ -3042,6 +3087,10 @@ impl ItemChanged {
             store::ItemChange::Continues(continues) => ItemChanged::Continues {
                 continues: continues.as_ref().map(Continues::of),
             },
+            store::ItemChange::Account(account) => ItemChanged::Account {
+                account: account.as_ref().map(Pin::of),
+            },
+            store::ItemChange::HoldsBeforeMerge(holds) => ItemChanged::HoldsBeforeMerge { holds: *holds },
         }
     }
 }
@@ -3894,8 +3943,12 @@ impl Now {
         // The wait that holds the rounds of a cell now: the agents' for an agent's, the host's for an act's.
         let holding = |cell: &CellId| {
             let agent = kept.cell(cell).is_some_and(|cell| cell.agent);
-            let outage = if agent { &outages.agents } else { &outages.host };
-            outage.as_ref().filter(|o| o.holds)
+            let outage = if agent {
+                outages.agents_of(kept.item)
+            } else {
+                outages.host.as_ref()
+            };
+            outage.filter(|o| o.holds)
         };
         let shared = |cell: &CellId| holding(cell).is_some();
         // Held by the stop of the engine, which holds every round while it stands.
@@ -6445,6 +6498,11 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
 pub struct Outages {
     pub agents: Option<Outage>,
     pub host: Option<Outage>,
+    /// The wait of each account an item is pinned to, by its name, where one stands: the wait of its works' rounds,
+    /// which the agents' wait above is not.
+    pub pinned: BTreeMap<String, Outage>,
+    /// The account in use, whose wait the works of the items pinned to none or to it share.
+    pub in_use: Option<String>,
     /// When the engine was asked to stop, where a stop stands; none where none does.
     pub stopping: Option<u64>,
 }
@@ -6457,7 +6515,20 @@ impl Outages {
         Outages {
             agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
+            pinned: (at_once.pinned.iter())
+                .map(|(account, outage)| (account.clone(), Outage::of(outage, outage.holds_now())))
+                .collect(),
+            in_use: at_once.in_use.clone(),
             stopping: at_once.stopping.map(|stop| stop.since.0),
+        }
+    }
+
+    /// The wait that holds the agents' rounds of the work of this item, if one stands: its account's, where the item
+    /// is pinned to an account that is not the one in use, else the one the works of the account in use share.
+    fn agents_of(&self, item: &store::Item) -> Option<&Outage> {
+        match &item.account {
+            Some(pin) if self.in_use.as_deref() != Some(pin.account.as_str()) => self.pinned.get(&pin.account),
+            _ => self.agents.as_ref(),
         }
     }
 }
@@ -10423,6 +10494,8 @@ pub(crate) mod tests {
             let outages = Outages {
                 agents: None,
                 host: None,
+                pinned: BTreeMap::new(),
+                in_use: None,
                 stopping,
             };
             let others = Others {
@@ -10458,6 +10531,8 @@ pub(crate) mod tests {
         let outages = Outages {
             agents: None,
             host: None,
+            pinned: BTreeMap::new(),
+            in_use: None,
             stopping: None,
         };
         let others = Others {
@@ -10520,6 +10595,8 @@ pub(crate) mod tests {
         let outages = Outages {
             agents: None,
             host: None,
+            pinned: BTreeMap::new(),
+            in_use: None,
             stopping: None,
         };
         let others = Others {

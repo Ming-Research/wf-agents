@@ -149,6 +149,13 @@ impl Accounts {
         }
     }
 
+    /// The program the account of this name was added for where it is not the program the engine runs: a call under it
+    /// then runs with that program. None for an account of the program in use, whose calls run with it as every call
+    /// does, and where no account of the name is live.
+    pub fn other_program_of(&self, name: &str) -> Option<&str> {
+        self.holder(name).filter(|program| *program != self.program)
+    }
+
     /// The account the agents run under: the latest taken that has not been removed since; none where none is, and no
     /// agent's call can be made.
     pub fn in_use(&self) -> Option<&str> {
@@ -210,11 +217,21 @@ impl Accounts {
         removed
     }
 
-    /// What the credential of the account of this name is, as it was added, the latest time it was; none where none of
-    /// the name was ever added. An account removed is still known by what its credential was, which is what is let go
-    /// of.
+    /// What the credential of the account of this name is, as it was added, the latest time it was, for whichever
+    /// program it was added; none where none of the name was ever added. An account removed is still known by what its
+    /// credential was, which is what is let go of.
     pub fn kind_of(&self, name: &str) -> Option<AccountKind> {
-        kind_before(&self.records, name)
+        kind_before(&self.all, name)
+    }
+
+    /// The account an item's work runs under: the one it is pinned to, of whichever program, where that is added and
+    /// not removed; none where it is pinned to an account that is not, whose rounds then have no credential to run
+    /// under. An item pinned to none runs under the account in use ([`Accounts::in_use`]).
+    pub fn of_item<'a>(&'a self, pin: Option<&'a str>) -> Option<&'a str> {
+        match pin {
+            Some(pin) => self.holder(pin).map(|_| pin),
+            None => self.in_use(),
+        }
     }
 
     /// The account a command of a session runs under at `now`, the session's last try having run under this one: that
@@ -226,9 +243,21 @@ impl Accounts {
     pub fn of_session(
         &self,
         account: Option<&str>,
+        pin: Option<&str>,
         limits: &BTreeMap<String, Limit>,
         now: Time,
     ) -> (Option<String>, Option<Instead>) {
+        // An item pinned to an account runs under that account alone, at its usage limit too: no other would serve.
+        if pin.is_some() {
+            let instead = match account {
+                None => Some(Instead::NoAccount),
+                Some(name) if Some(name) != pin && self.holder(name).is_none() => {
+                    Some(Instead::Removed(name.to_string()))
+                }
+                Some(_) => None,
+            };
+            return (self.of_item(pin).map(str::to_string), instead);
+        }
         let in_use = self.in_use().map(str::to_string);
         let at_limit = |name: &str| {
             (limits.get(name))
@@ -391,21 +420,21 @@ mod tests {
         accounts.push(record("old", AccountAct::Removed, 5));
         let (none, now) = (BTreeMap::new(), Time(100));
         assert_eq!(
-            accounts.of_session(Some("work"), &none, now),
+            accounts.of_session(Some("work"), None, &none, now),
             (Some("work".to_string()), None)
         );
         assert_eq!(
-            accounts.of_session(Some("old"), &none, now),
+            accounts.of_session(Some("old"), None, &none, now),
             (Some("home".to_string()), Some(Instead::Removed("old".to_string()))),
             "a removed account's session runs under the one in use, saying which was removed"
         );
         assert_eq!(
-            accounts.of_session(None, &none, now),
+            accounts.of_session(None, None, &none, now),
             (Some("home".to_string()), Some(Instead::NoAccount)),
             "a session last run under no account runs under the one in use, saying so"
         );
         assert_eq!(
-            empty().of_session(None, &none, now),
+            empty().of_session(None, None, &none, now),
             (None, Some(Instead::NoAccount)),
             "with none in use, under none: its token cannot be given"
         );
@@ -434,37 +463,82 @@ mod tests {
             BTreeMap::from([("work".to_string(), limit)])
         };
         assert_eq!(
-            accounts.of_session(Some("work"), &limit(Some(200)), Time(100)),
+            accounts.of_session(Some("work"), None, &limit(Some(200)), Time(100)),
             (Some("home".to_string()), Some(Instead::AtLimit("work".to_string()))),
             "its limit resets later: the one in use, saying the session's is at its limit"
         );
         assert_eq!(
-            accounts.of_session(Some("work"), &limit(Some(200)), Time(200)),
+            accounts.of_session(Some("work"), None, &limit(Some(200)), Time(200)),
             (Some("work".to_string()), None),
             "its limit has reset: its own, whose cache holds the session"
         );
         assert_eq!(
-            accounts.of_session(Some("work"), &limit(None), Time(100)),
+            accounts.of_session(Some("work"), None, &limit(None), Time(100)),
             (Some("work".to_string()), None),
             "when its limit resets was not said: its own, not known to be at its limit"
         );
         assert_eq!(
-            accounts.of_session(Some("home"), &limit(Some(200)), Time(100)),
+            accounts.of_session(Some("home"), None, &limit(Some(200)), Time(100)),
             (Some("home".to_string()), None),
             "another account's limit is no reason"
         );
         let home = BTreeMap::from([("home".to_string(), limit(Some(200))["work"])]);
         assert_eq!(
-            accounts.of_session(Some("home"), &home, Time(100)),
+            accounts.of_session(Some("home"), None, &home, Time(100)),
             (Some("home".to_string()), None),
             "the session's account is the one in use: no other would serve"
         );
         let mut none_in_use = empty();
         none_in_use.push(record("work", AccountAct::Added, 1));
         assert_eq!(
-            none_in_use.of_session(Some("work"), &limit(Some(200)), Time(100)),
+            none_in_use.of_session(Some("work"), None, &limit(Some(200)), Time(100)),
             (Some("work".to_string()), None),
             "with none in use, its own: none other would serve"
+        );
+    }
+
+    // An item pinned to an account runs under it, whichever program it was added for, and a session of such an item stays
+    // under it at its usage limit, where an unpinned session moves to the account in use; an account that is not added
+    // serves none. Fails where a pin to an account of another program is not honoured, or where a pinned session moves.
+    #[test]
+    fn an_item_pinned_to_an_account_runs_under_it_of_whichever_program_and_its_session_never_moves() {
+        let mut accounts = empty();
+        accounts.push(made_for("home", AccountAct::Added, "claude", 1));
+        accounts.push(record("home", AccountAct::Taken, 2));
+        accounts.push(made_for("gpt", AccountAct::Added, "codex", 3));
+        assert_eq!(accounts.of_item(None), Some("home"), "unpinned: the account in use");
+        assert_eq!(
+            accounts.of_item(Some("gpt")),
+            Some("gpt"),
+            "pinned to an account of another program"
+        );
+        assert_eq!(
+            accounts.of_item(Some("nobody")),
+            None,
+            "pinned to what is not added: no account serves"
+        );
+        let at_limit = BTreeMap::from([(
+            "gpt".to_string(),
+            Limit {
+                since: Time(50),
+                resets: Some(Time(200)),
+            },
+        )]);
+        let now = Time(100);
+        assert_eq!(
+            accounts.of_session(Some("gpt"), Some("gpt"), &at_limit, now),
+            (Some("gpt".to_string()), None),
+            "a pinned session stays at its account's limit"
+        );
+        assert_eq!(
+            accounts.of_session(None, Some("gpt"), &at_limit, now),
+            (Some("gpt".to_string()), Some(Instead::NoAccount)),
+            "a pinned session that ran under none goes on under the pinned account, saying so"
+        );
+        assert_eq!(
+            accounts.of_session(Some("home"), Some("gpt"), &at_limit, now),
+            (Some("gpt".to_string()), None),
+            "a session of the item that ran under the account in use before the pin goes on under the pin"
         );
     }
 
@@ -480,9 +554,9 @@ mod tests {
         (accounts.live().into_iter()).map(|l| l.name).collect()
     }
 
-    // Only the accounts added for the program the engine runs are live, in use, moved from and known by their
-    // credential; the rest are kept, and say whose they are. Fails where an account of another program is used, or is
-    // lost from the records as the program changes.
+    // Only the accounts added for the program the engine runs are live, in use and moved from; the rest are kept, say
+    // whose they are and are known by what their credential is, an item being pinned to one of them. Fails where an
+    // account of another program is used, or is lost from the records as the program changes.
     #[test]
     fn only_the_accounts_of_the_program_in_use_are_used_and_the_rest_are_kept_for_where_their_program_runs() {
         let engine = |name: &str, program: &str, at: u64| AccountRecord {
@@ -502,14 +576,15 @@ mod tests {
         assert_eq!((claude.in_use(), claude.moves()), (Some("key"), vec![]));
         assert_eq!(
             claude.kind_of("plan"),
-            None,
-            "an account of another program is not known to the program's"
+            Some(AccountKind::Token),
+            "an account of another program is known by its credential, for an item pinned to it"
         );
         let codex = Accounts::new(records.clone(), "codex");
         assert_eq!(live_names(&codex), ["plan", "api"]);
         assert_eq!(codex.in_use(), Some("api"), "the engine's take is the latest");
         assert_eq!(codex.moves().len(), 1);
-        assert_eq!(codex.kind_of("key"), None);
+        assert_eq!(codex.kind_of("key"), Some(AccountKind::Token));
+        assert_eq!(codex.kind_of("nobody"), None);
         let other = Accounts::new(records, "other");
         assert_eq!((other.live(), other.in_use(), other.moves()), (vec![], None, vec![]));
         assert_eq!(
