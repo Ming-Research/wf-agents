@@ -50,9 +50,9 @@ pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{
     CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
-    latest_version, latest_written, ruled_versions, ruled_versions_of_blocks, run_versions, seen_by, version_count,
-    version_number, version_page, version_places, version_view, versions, versions_of_blocks, view, view_in,
-    written_version,
+    latest_version, latest_written, place_of_number, ruled_versions, ruled_versions_of_blocks, run_versions, seen_by,
+    version_at_place, version_count, version_number, version_page, version_places, version_view, versions,
+    versions_of_blocks, view, view_in, written_version,
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,

@@ -296,6 +296,39 @@ pub fn version_page(
     })
 }
 
+/// The first version of the block written at this place, as [`ruled_versions_of_blocks`] gives it where the flow is
+/// given, else as [`versions_of_blocks`] does, with its number among the block's versions and its meaning's, as a page
+/// of the block's versions gives them ([`version_page`]): read through the records' index by halving, with its meaning
+/// read back. None where no version of the block was written there.
+pub fn version_at_place(flow: Option<&Flow>, records: &Records, block: &BlockId, at: Seq) -> Option<PagedVersion> {
+    records.with_index(|index, _, _| {
+        read_meanings(flow, records, index, |meanings, ruled| {
+            let b = meanings.ix.block(block)?;
+            let k = meanings.ix.first_at(b, at, b.count())?;
+            let version = view_of(meanings, block, b, k, &ruled);
+            let meaning = (version.meaning)
+                .and_then(|at| meanings.ix.first_at(b, at, b.count()))
+                .map(|first| first as u64 + 1);
+            Some(PagedVersion {
+                number: k as u64 + 1,
+                version,
+                meaning,
+            })
+        })
+    })
+}
+
+/// The place of the block's version of this number, its position among the block's versions counted from one, as a
+/// page of them numbers it ([`version_page`]): read through the records' index. None where the block has no version of
+/// that number.
+pub fn place_of_number(records: &Records, block: &BlockId, number: u64) -> Option<Seq> {
+    let k = usize::try_from(number.checked_sub(1)?).ok()?;
+    records.with_index(|index, _, _| {
+        crate::index::count_entries(1);
+        index.version_places(block, None).get(k).map(|v| v.at)
+    })
+}
+
 /// The version the write at this position of the records' list of writes wrote, as [`ruled_versions_of_blocks`] gives
 /// it where the flow is given, else as [`versions_of_blocks`] does: named by the write, read through the records'
 /// index with its meaning read back, not from every version of its block. None where there is no such write.

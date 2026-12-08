@@ -876,6 +876,9 @@ struct Held {
     /// what it spent and how long its rounds took in all, which the works of its flow are judged by. Caught up each time
     /// the work grows, and started over where its records are read again ([`history::Tally`]).
     tally: history::Tally,
+    /// What is said in each words block of the work: its replies, its messages and what its cell was told
+    /// ([`news::Words`]). Caught up with the tally, and started over with it.
+    words: news::Words,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Caught
@@ -3119,6 +3122,12 @@ impl Driver {
 
     /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
     /// of the work's whole life without reading every round. None for a work the driver does not hold.
+    /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for
+    /// a work the driver does not hold.
+    pub fn words(&self, work: WorkNumber) -> Option<&news::Words> {
+        self.works.get(&work).map(|held| &held.words)
+    }
+
     pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
         self.works.get(&work).map(|held| &held.tally)
     }
@@ -5314,6 +5323,7 @@ impl Held {
             standing: Standing::Going,
             stalled: false,
             tally: history::Tally::default(),
+            words: news::Words::default(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -5387,6 +5397,16 @@ impl Held {
     /// not change under a tally.
     fn tally_up(&mut self, policy: Option<&Policy>) {
         tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
+        let kept = Kept {
+            head: &self.head,
+            item: &self.item,
+            flow: &self.flow,
+            on: &self.on,
+            passed: &self.passed,
+            work: &self.work,
+        };
+        self.words
+            .catch_up(&kept, (self.on.version(), self.work.readings.len()));
     }
 
     /// Works out again how the work stands, the sessions it keeps warm and what it adds to the judgments of its flow,
