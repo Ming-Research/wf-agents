@@ -414,24 +414,20 @@ fn a_dependency_taken_away_that_was_the_last_parent_in_its_project_is_refused_wh
 }
 
 // What the driver keeps of when an item was last stopped being depended on, which says since when an item stands at a
-// root on the owner's page, is the latest such change of each project: an act refused keeps nothing of it; a change made
-// at a time before one kept, as a clock set back makes it, leaves the later time; and the driver opened again reads the
-// same from the items' changes. The harness holds it, after every call, to a pass over every change of every item.
-// Fails where the latest is taken as the last made, a refused act is kept, or the opening misses a change.
+// root on the owner's page, is the latest such change of each project: a change made at a time before one kept, as a
+// clock set back makes it, leaves the later time, and the driver opened again reads the same from the items' changes.
+// The harness holds it, after every call, a refused one included, to a pass over every change of every item. Fails
+// where the latest is taken as the last made, or the opening misses a change.
 #[test]
 fn the_latest_time_each_project_stopped_depending_on_an_item_is_kept_with_the_changes() {
     let mut h = H::new();
     let x = in_project(&mut h, "f", "x", &[]);
-    let p = in_project(&mut h, "f", "p", &[]);
-    let q = in_project(&mut h, "f", "q", &[]);
+    let p = in_project(&mut h, "f", "p", &[x]);
+    in_project(&mut h, "f", "q", &[x]);
     let home = h.homes[&x];
-    let leaves = (home, Asked::Item(ItemChange::NoLongerDependsOn(x)));
-    assert_eq!(refused(&mut h, vec![leaves.clone()]), orphaned(&[(x, true)]));
-    assert_eq!(h.d().released_since(x, Some("f")), None, "a refused act keeps nothing");
-    taken(&mut h, vec![leaves, (p, Asked::Item(ItemChange::DependsOn(x)))]);
+    taken(&mut h, vec![(home, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
     let first = (h.d().released_since(x, Some("f"))).expect("the home let go of x");
-    // q comes to depend on x; then p lets go of it at a time before the home did, as a clock set back gives it.
-    taken(&mut h, vec![(q, Asked::Item(ItemChange::DependsOn(x)))]);
+    // p lets go of x at a time before the home did, as a clock set back gives it.
     h.clock = first.0 - 10_000;
     taken(&mut h, vec![(p, Asked::Item(ItemChange::NoLongerDependsOn(x)))]);
     assert_eq!(
