@@ -98,15 +98,17 @@ fn text<'a>(beside: &'a Agents, name: &str) -> &'a str {
 /// What a round is given of each of the calls named of the tool the work holds a result of, and the whole of each it
 /// is given cut, written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as
 /// far as a message gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said
-/// it. The calls are those the round is given (`context::needs`), and the files are written for that round alone, as
-/// the other tools' are ([`super::keep_wholes`]).
+/// it; each with the sentence a round is given in its place where the round's results together pass the bytes the
+/// words allow, that it may be asked for again, the tool keeping no result ([`super::left_out_of`]). The calls are
+/// those the round is given (`context::needs`), and the files are written for that round alone, as the other tools'
+/// are ([`super::keep_wholes`]).
 pub async fn given(
     flow: &Compiled,
     beside: &Agents,
     work: &work::Work,
     dir: &Path,
     calls: impl IntoIterator<Item = HaltId>,
-) -> Result<BTreeMap<HaltId, String>, String> {
+) -> Result<BTreeMap<HaltId, context::GivenResult>, String> {
     let content_bytes = beside.given.bound.content_bytes;
     let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
@@ -157,8 +159,11 @@ pub async fn given(
                 .await
                 .map_err(|e| format!("{}: {e}", file.display()))?;
         }
-        let shown = super::cut(&whole, whole.len(), false, Some(&bound), &file.display().to_string());
-        out.insert(*call, shown);
+        let file = file.display().to_string();
+        let full = super::cut(&whole, whole.len(), false, Some(&bound), &file);
+        let filed = super::filed(work, *call, beside.tools.get(VERSION));
+        let left_out = super::left_out_of(&beside.results, filed, whole.len(), &file);
+        out.insert(*call, context::GivenResult { full, left_out });
     }
     Ok(out)
 }

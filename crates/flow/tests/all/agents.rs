@@ -286,6 +286,10 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     }
     assert_eq!(read.results.none, raw("message/results.toml")["none"].as_str().unwrap());
     assert_eq!(
+        read.results.left_out,
+        raw("message/results.toml")["left_out"].as_str().unwrap()
+    );
+    assert_eq!(
         read.results.not_given,
         raw("message/results.toml")["not_given"].as_str().unwrap()
     );
@@ -617,8 +621,9 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
     }
 }
 
-// The words of the results say how many bytes of tool results one message gives and the sentence that stands in place
-// of one the bound leaves out; a file without either, or with a key the words do not have, is refused with its path.
+// The words of the results say how many bytes of tool results a round is given whole and the sentences that stand in
+// place of one that is not, one naming the file that holds it and one telling it to be asked for again; a file without
+// any of them, or with a key the words do not have, is refused with its path.
 // Reference: the shape of the words (`Results`). Milliseconds.
 #[test]
 fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or_with_a_key_they_do_not_have() {
@@ -633,9 +638,15 @@ fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or
         (path.display().to_string(), refused)
     };
     let file = raw("message/results.toml");
-    let (bytes, not_given) = (file["bytes"].as_integer().unwrap(), file["not_given"].as_str().unwrap());
+    let (bytes, left_out) = (file["bytes"].as_integer().unwrap(), file["left_out"].as_str().unwrap());
+    let not_given = file["not_given"].as_str().unwrap();
     for (from, to, said) in [
         (format!("bytes = {bytes}\n"), String::new(), "missing field `bytes`"),
+        (
+            format!("left_out = {left_out:?}\n"),
+            String::new(),
+            "missing field `left_out`",
+        ),
         (
             format!("not_given = {not_given:?}\n"),
             String::new(),

@@ -107,13 +107,15 @@ A session is given the schema's opening and each table's columns; a query reads 
 - rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and every cell is given the same tools.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
-A tool's result is kept whole in the work's records only where the tool brings in what the store does not hold; a round given it cut is told the file that holds it whole.
+A result is kept whole only where its tool brings in what the store lacks; a round's results are given whole within a total from the latest, older ones as a sentence naming a file or to ask again.
 - replaced: Keeping every tool's result whole was on main; the owner changed it, because a result the engine works out from its own records is a second copy of what the store holds, and only what comes from outside is worth keeping.
+- replaced: Writing every tool's whole result to a file was on main; the owner changed it for results that can be worked out again, because the architect's work never ends and a file for each `look` would grow without end.
+- rejected: an agent proposed leaving out only results that can be worked out again, within 192 KB, keeping every kept result whole; the owner rejected it, because a kept result then had no bound and what a round does not use next is of no use later.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
 ### decision a-cut-results-file-is-for-the-round-it-is-given-to
-The file that holds a cut result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.
+The file that holds a result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.
 - replaced: Writing at every round the file of every cut result the work had, so that each stays as young as the work's last round, was on main; the owner changed it, because what comes back is used at once by the next round, and once that round has run it is of no use.
 - rejected: an agent proposed keeping the files the session's messages name, those of the calls the round is given and those the session holds; the owner rejected it, because a result the next round does not use will not be used later.
 - rejected: a reviewer agent proposed keeping the files named since the session's previous compaction; the owner rejected it, because a result the next round does not use will not be used later.

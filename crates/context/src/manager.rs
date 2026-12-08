@@ -64,7 +64,7 @@ pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
 /// what came of taking main in as the run started, where the cell takes main in and the branch did not hold it
 /// already; what changed in the data whose versions the carrier compares itself; what a version is given as in place
 /// of its own content; the settings the flow's words may name, with their values; and each result given otherwise than
-/// the records hold it, as a result of the tool `query` is given cut.
+/// the records hold it, as a result of the tool `query` is given cut ([`GivenResult`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Carried<'a> {
     pub about: For<'a>,
@@ -84,7 +84,17 @@ pub struct Carried<'a> {
     /// version given there that is not here is given in place of content the records do not hold.
     pub added: &'a Added,
     pub named: &'a flow::system::Settings,
-    pub results: &'a BTreeMap<HaltId, String>,
+    pub results: &'a BTreeMap<HaltId, GivenResult>,
+}
+
+/// What a round is given of the result of one call of a tool, which the carrier makes: the result as a round is given
+/// it, cut at its tool's bound, and the sentence that stands in its place where the round's results together would pass
+/// the bytes the words allow (`results.toml`): where its whole is, or, of a result worked out again when asked again,
+/// that it may be asked for again. The records hold the result whole where its tool keeps its results.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenResult {
+    pub full: String,
+    pub left_out: String,
 }
 
 /// What a round is sent as its cell is entered, and what that fills into its session.
@@ -476,8 +486,7 @@ fn entered(
             _ => {}
         }
     }
-    values.results = results.iter().map(|c| result(work, *c, carried.results)).collect();
-    leave_out(words, work, &results, &mut values.results);
+    values.results = results_within(work, &results, carried.results, &words.results);
     situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
@@ -1021,7 +1030,7 @@ fn last_worked_from(
 
 /// A halt whose result the round is given, as the carrier gives it, or else as the work reads it
 /// ([`Work::result_text`]).
-fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> message::Result {
+fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, GivenResult>) -> message::Result {
     let head = match work.halts.get(&halt) {
         Some(Halt::Asked(Ask::Tool { name, input })) => HaltHead::Tool {
             name: name.clone(),
@@ -1034,40 +1043,41 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
     };
     message::Result {
         halt: head,
-        result: (given.get(&halt).cloned()).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
-        left_out: false,
+        result: (given.get(&halt).map(|g| g.full.clone())).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
     }
 }
 
-/// Marks as left out, where the results a round is given come to more than a message gives of them
-/// (`agents/message/results.toml`), the results the store keeps no text of, the earliest calls' first, until the rest
-/// fit or only kept results are left: asked again, such a result is worked out again from the engine's records. A
-/// result the store keeps is never left out, though the rest are then past the bound: one of a tool whose file keeps
-/// its results, as a run of the tests or a fork, which asking again would run again, and one of a call that brought in
-/// what the records hold nowhere else, as a view that read the project's host, which asking again would read again
-/// (principle what-grows-is-read-in-bounded-parts). One exception stands until the mark of such a call is kept with the
-/// work: a work read back from the store marks no call so ([`Work::brought`]), and after the engine starts again a view
-/// that read the host before is left out as any result of its tool is, and read from the host again when asked again.
-/// `calls` are the calls of `results`, in the same order.
-fn leave_out(words: &Agents, work: &Work, calls: &[HaltId], results: &mut [message::Result]) {
-    // default: a call with no result is given the words that say so, which are short.
-    let size = |r: &message::Result| r.result.as_ref().map_or(0, String::len);
-    let mut total: usize = results.iter().map(size).sum();
-    let not_kept = |call: &HaltId, r: &message::Result| match &r.halt {
-        HaltHead::Tool { name, .. } => {
-            !work.brought.contains_key(call) && words.tools.get(name).is_some_and(|tool| !tool.kept)
+/// The results of these calls, oldest first, as a round is given them within `words.bytes`: counted from the latest,
+/// each is given whole as long as the whole given so far is within `words.bytes`, and the latest always is; the first
+/// that would pass it and every older one stands as the sentence the carrier made of it, where the carrier made one:
+/// where its whole is, or that it may be asked for again. A call the carrier gave no result of (the owner's word at a
+/// limit, a call the work does not hold) is always given and counts by its text.
+fn results_within(
+    work: &Work,
+    halts: &[HaltId],
+    given: &BTreeMap<HaltId, GivenResult>,
+    words: &flow::agents::Results,
+) -> Vec<message::Result> {
+    let (mut total, mut over) = (0usize, false);
+    let mut latest_first: Vec<message::Result> = Vec::with_capacity(halts.len());
+    for (n, halt) in halts.iter().rev().enumerate() {
+        let mut whole = result(work, *halt, given);
+        // What is given of a call with no result is the words that say it has none.
+        let size = match &whole.result {
+            Some(text) => text.len(),
+            None => words.none.len(),
+        };
+        match given.get(halt) {
+            Some(g) if over || (n > 0 && total + size > words.bytes) => {
+                over = true;
+                whole.result = Some(g.left_out.clone());
+            }
+            _ => total += size,
         }
-        HaltHead::AtLimit | HaltHead::Unknown(_) => false,
-    };
-    for (call, r) in calls.iter().zip(results.iter_mut()) {
-        if total <= words.results.bytes {
-            break;
-        }
-        if not_kept(call, r) {
-            total -= size(r);
-            r.left_out = true;
-        }
+        latest_first.push(whole);
     }
+    latest_first.reverse();
+    latest_first
 }
 
 /// What a session holds as a round of it begins.

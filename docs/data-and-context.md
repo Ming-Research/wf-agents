@@ -178,11 +178,14 @@ new session lacks it.
     is given the same way, with the file that holds the whole result. The records hold every version whole, and each
     test's output whole.
 
-    The results of tools a round is given are bounded together too (`agents/message/results.toml`): where they come to
-    more than `bytes`, the results the store keeps no text of, of tools whose files keep none, are left out, the earliest
-    calls' first, until the rest fit or only kept results are left, each said in its place; asked again, such a result
-    is worked out again. A result the store keeps, of a run of the tests or a fork, or of a call that read the project's
-    host, is never left out, since asking again would run or read it again, so a round may pass the bound.
+    The results of tools a round is given are bounded together too (`agents/message/results.toml`): counted from the
+    latest, each is given whole as long as the whole given so far is within `bytes`, and the latest always is; the
+    first that would pass it and every older one is given under its own heading as one sentence. A result whose tool
+    keeps its results, as a run of the tests or a fork, or whose call read the project's host, is written whole to a
+    file for the round, and its sentence says how many bytes its whole is and which file holds it. A result of a tool
+    that keeps none (`look`, `query`, `version`), which is worked out again when asked again, is written to no file
+    unless it is cut, and its sentence says to ask for it again. A result left out counts as given: the session holds
+    it, and a later round of it is not given it again.
 
     An entry may name an item, as each entry of the owner's words in the talks of a project's items does. Where the
     datum's file says so (`names_item`), a round given an entry new to its cell is given the item whole after the

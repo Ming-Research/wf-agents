@@ -262,18 +262,19 @@ async fn entries_given(
 }
 
 /// What a round is given of the results of the calls its run's rounds are given (`context::needs`), as a message gives
-/// each, the whole of each it is given cut written to its file in `files` for this round alone
-/// (decision a-cut-results-file-is-for-the-round-it-is-given-to): the file of no other call is written.
+/// each, with the sentence that stands in its place where the round's results together pass the bound, and the whole of
+/// each that `tools::wholes` names written to its file in `files` for this round alone (decision
+/// a-cut-results-file-is-for-the-round-it-is-given-to): the file of no other call is written.
 async fn calls_given(
     flow: &flow::Compiled,
     beside: &Beside,
     work: &Work,
     needs: &context::Needs,
     files: &Path,
-) -> Result<BTreeMap<HaltId, String>, String> {
+) -> Result<BTreeMap<HaltId, context::GivenResult>, String> {
     let given_calls = || needs.calls.iter().copied();
     tools::keep_wholes(work, &beside.tools, files, given_calls()).await?;
-    let mut results = tools::given(work, &beside.tools, files, given_calls());
+    let mut results = tools::given(work, &beside.tools, &beside.results, files, given_calls());
     results.extend(tools::given_versions(flow, beside, work, files, given_calls()).await?);
     Ok(results)
 }
@@ -2313,8 +2314,8 @@ impl Inner {
             )
             .into());
         }
-        // The round's message named the files that hold its cut results whole, which the fork may read again: each is
-        // written again, from what the work holds, as a cut result's file is kept for the round it is given to alone.
+        // The round's message named the files that hold its results whole, which the fork may read again: each is
+        // written again, from what the work holds, as a result's file is kept for the round it is given to alone.
         // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
         // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
         let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);

@@ -3340,10 +3340,15 @@ pub struct Results {
     pub none: String,
     /// What follows the results.
     pub after: String,
-    /// The most bytes of results one message gives, so that a round, which after a new session is given every result
-    /// of its run again, is given a bounded share (principle what-grows-is-read-in-bounded-parts).
+    /// The most bytes of tool results a round is given whole, counted from the latest, which is always given whole, so
+    /// that a round, which after a new session is given every result of its run again, is given a bounded share
+    /// (principle what-grows-is-read-in-bounded-parts).
     pub bytes: usize,
-    /// What stands in place of a result the bound leaves out: `{most}` the bound.
+    /// What stands in place of the result of a tool that would pass `bytes`, where its whole is written to a file:
+    /// `{size}` the bytes it is whole, `{file}` the file that holds it whole.
+    pub left_out: String,
+    /// What stands in place of such a result of a tool that keeps none, which is worked out again when asked again and
+    /// written to no file: `{most}` the bound.
     pub not_given: String,
 }
 
