@@ -6,8 +6,8 @@
 use decide::questions::{Standing, questions_before};
 use decide::{
     Answered, CellId, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, Writer, decide_in,
-    entries_read, indexes_built, latest_by_cell, latest_letting_on, latest_ruled, lettings_on, runs_on, seen_by,
-    streaks, told, told_before, version_from_end, version_places, versions, versions_from, view,
+    entries_read, indexes_built, latest_by_cell, latest_letting_on, latest_ruled, latest_version, lettings_on, runs_on,
+    seen_by, streaks, told, told_before, version_from_end, version_places, versions, versions_from, view,
 };
 
 use super::*;
@@ -216,6 +216,29 @@ fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item
                 version_places(copy, block, None),
                 "the places of {block}'s versions"
             );
+        }
+    }
+}
+
+// The latest version of each block before each place of a work's second time round, and of records with an entry of
+// every kind, is that of a copy of the records made at the place: read twice, so that the second reading's debug check
+// reads the copy kept with the index for the place, and at a place past the next one, where the check makes a copy
+// anew. Fails where a copy kept with the index for a place holds other entries than the records before it.
+#[test]
+fn the_latest_version_before_each_place_is_that_of_a_copy_made_at_the_place() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    super::bounded::time_round(&mut w);
+    let every = super::before::every_kind();
+    for full in [&w.records, &every] {
+        for before in (0..=full.next_place().0 + 1).map(Seq) {
+            let copy = full.before(before);
+            for block in versions(full).keys() {
+                let latest = latest_version(&copy, block, None);
+                let what = format!("of {block} before {before:?}");
+                assert_eq!(latest_version(full, block, Some(before)), latest, "{what}");
+                assert_eq!(latest_version(full, block, Some(before)), latest, "{what}, read again");
+            }
         }
     }
 }
