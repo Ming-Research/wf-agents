@@ -8,5 +8,6 @@ extern crate test_support;
 mod support;
 
 mod run;
+mod shared;
 mod view;
 mod walk;
