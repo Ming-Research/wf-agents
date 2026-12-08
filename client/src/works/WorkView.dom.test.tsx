@@ -1161,14 +1161,11 @@ describe("a work's history read a part at a time", () => {
 
   // The chart draws the latest 50 runs and, above them, how many came before, which a press reads and puts above,
   // saying on pointing at it how many it reads; the row chosen stays chosen as rows come above it, and once every run is
-  // read the row is gone. As the work goes on a run, the part right before the latest fills the gap the latest leaves
-  // above the parts read; as it goes on past a part's runs, the parts read are dropped. The parts read 50 runs at a time
-  // are the placing's and the browser's tests'. Fails where the chart draws every run at first, where a press reads
-  // anything but the part before those read, where a part read above moves the choice to another row, or where a run
-  // goes missing between the parts read and the latest.
+  // read the row is gone. The parts read 50 runs at a time are the placing's test's. Fails where the chart draws every
+  // run at first, where a press reads anything but the part before those read, or where a part read above moves the
+  // choice to another row.
   it('draws the latest 50 runs and the runs before them as a row that reads them at a press, keeping the row chosen', async () => {
-    const now = Date.now();
-    const whole = { page: manyRuns(70, now) };
+    const whole = { page: manyRuns(70) };
     const all = runsOf(whole.page).length;
     const { source, before } = partsSource(whole);
     const page = draw(<WorkView work={900} />, source);
@@ -1184,15 +1181,29 @@ describe("a work's history read a part at a time", () => {
     expect(earlierRow(page)).toBeNull();
     expect(chosenKey(page), 'the same step stays chosen').toBe(chosen);
     expect(before).toHaveLength(1);
-    // The work goes on a run: no run goes missing between the parts read and the latest.
-    whole.page = manyRuns(71, now + 30 * 60_000);
+  });
+
+  // As the work goes on a run, its latest part moves on: the part right before it is read, and fills the gap the latest
+  // leaves above the parts read; as the work goes on past a part's runs, that part reaches none of those read, and they
+  // are dropped. Fails where a run goes missing between the parts read and the latest, or where a gap is drawn shut.
+  it('fills the gap the latest part leaves above the parts read as the work goes on, and drops them past a part', async () => {
+    const now = Date.now();
+    const whole = { page: manyRuns(55, now) };
+    const all = runsOf(whole.page).length;
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    await click(earlierRow(page));
+    expect(runRows(page)).toHaveLength(all);
+    // A run on: no run goes missing between the part read and the latest.
+    whole.page = manyRuns(56, now + 30 * 60_000);
     act(() => source.changed(quiet));
     await settle();
     await settle();
     expect(runRows(page)).toHaveLength(all + 1);
     expect(before, 'the part right before the latest').toHaveLength(2);
-    // The work goes on past a part's runs: the parts read are dropped, and the latest 50 drawn.
-    whole.page = manyRuns(140, now + 70 * 30 * 60_000);
+    // Past a part's runs: the parts read are dropped, and the latest 50 drawn.
+    whole.page = manyRuns(110, now + 55 * 30 * 60_000);
     act(() => source.changed(quiet));
     await settle();
     await settle();

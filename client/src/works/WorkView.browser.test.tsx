@@ -247,9 +247,9 @@ const frames = async (n = 2) => {
 describe("a work's history read a part at a time", () => {
   it('reads the runs before those drawn at a press of their row, by the keys too, leaving the rows in view where they stood', async () => {
     await browserPage.viewport(1280, 600);
-    // A work of 130 runs, and the same work one run on, its runs before alike.
+    // A work of 70 runs, and the same work one run on, its runs before alike.
     const start = Date.now();
-    const whole = { page: manyRuns(130, start) };
+    const whole = { page: manyRuns(70, start) };
     // Every part of the view that listens to the stream of changes, each told of a change.
     const listening = new Set<(c: Changed) => void>();
     const changed = (c: Changed) => listening.forEach((l) => l(c));
@@ -289,10 +289,11 @@ describe("a work's history read a part at a time", () => {
     // The chart opens at its end; the owner goes to its top, where the row is.
     expect(frame.scrollHeight).toBeGreaterThan(frame.clientHeight);
     frame.scrollTop = 0;
-    await frames();
+    await frames(1);
     const button = row() as HTMLButtonElement;
+    const all = whole.page.steps.filter((s) => s.kind === 'run').length;
     // Pointed at, it says what a press reads, in the catalogue's words.
-    expect(button.title).toBe(EARLIER_RUNS_WORDS.press(50));
+    expect(button.title).toBe(EARLIER_RUNS_WORDS.press(all - 50));
     // Reached by the keys, it shows its focus in the accent's outline.
     button.focus();
     await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
@@ -306,21 +307,19 @@ describe("a work's history read a part at a time", () => {
     const oldest = steps()[0];
     const stood = oldest.getBoundingClientRect().top;
     await userEvent.keyboard('{Enter}');
-    await expect.poll(() => steps().length).toBe(100);
-    await frames();
+    await expect.poll(() => steps().length).toBe(all);
     expect(oldest.isConnected).toBe(true);
     expect(Math.abs(oldest.getBoundingClientRect().top - stood), 'the oldest run read before stays where it stood').toBeLessThanOrEqual(1);
     expect(frame.scrollTop).toBeGreaterThan(0);
     // At the chart's end, a run that comes is followed.
     frame.scrollTop = frame.scrollHeight;
-    await frames();
-    whole.page = manyRuns(131, start + 30 * 60_000);
+    await frames(1);
+    whole.page = manyRuns(71, start + 30 * 60_000);
     const reads = read.latest;
     changed({ works: [900], items: false, copies: false, accounts: false, observations: false });
     // The latest part is read again, and no run goes missing between the part read and the latest.
     await expect.poll(() => read.latest).toBe(reads + 1);
-    await expect.poll(() => steps().length).toBe(101);
-    await frames();
+    await expect.poll(() => steps().length).toBe(all + 1);
     expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
   });
 });
