@@ -23,6 +23,7 @@ fn begun(todos: &[Todo]) -> Vec<(WorkNumber, String, usize)> {
 #[test]
 fn a_stop_waits_for_the_round_under_way_and_begins_no_other() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, a) = h.add(new_item("a", &[], "plain"));
     let (_, b) = h.add(new_item("b", &[], "plain"));
     assert_eq!(begun(&h.let_on(a)), vec![(a, "write".to_string(), 1)]);
@@ -57,6 +58,7 @@ fn a_stop_waits_for_the_round_under_way_and_begins_no_other() {
 #[test]
 fn a_stop_at_once_lets_the_engine_end_with_a_round_under_way() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, a) = h.add(new_item("a", &[], "plain"));
     h.let_on(a);
     let asked = h.now();
@@ -82,6 +84,7 @@ fn a_stop_at_once_lets_the_engine_end_with_a_round_under_way() {
 #[test]
 fn the_start_after_a_stop_ends_it_and_keeps_where_it_ended() {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, a) = h.add(new_item("a", &[], "plain"));
     h.let_on(a);
     let asked = h.now();
