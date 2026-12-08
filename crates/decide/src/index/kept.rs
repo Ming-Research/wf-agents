@@ -243,6 +243,15 @@ impl Records {
         })
     }
 
+    /// The number of the round of the run that began at this place, counting from one, as the index kept of the records
+    /// finds it among the run's rounds; none where no round of the run began there.
+    pub fn round_number(&self, run: RunId, at: Seq) -> Option<usize> {
+        self.with_index(|index, _, _| {
+            let rounds = &index.runs.runs.get(&run)?.rounds;
+            rounds.iter().position(|place| *place == at).map(|i| i + 1)
+        })
+    }
+
     /// The first start of the run, where it started: found through the index kept of the records where their check
     /// finds no fault, and so no run started twice, and else by looking through the starts.
     pub fn started_of(&self, run: RunId) -> Option<&Started> {
