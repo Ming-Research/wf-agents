@@ -110,6 +110,20 @@ pub(crate) async fn said(purpose: Git, dir: &Path, args: &[&str]) -> Result<Said
     said_with(purpose, dir, &With::default(), args).await
 }
 
+/// The text of a file of a commit, `spec` being `<commit>:<path>`, as it is; or why it cannot be read.
+pub(crate) async fn blob(dir: &Path, spec: &str) -> Result<String, String> {
+    let output = crate::process::output(
+        command(Git::Read, dir, &With::default(), &["cat-file", "blob", spec]),
+        LIMIT,
+    )
+    .await?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{spec} cannot be read: {}", said.trim()));
+    }
+    String::from_utf8(output.stdout).map_err(|_| format!("{spec} is not UTF-8"))
+}
+
 /// How long a git command may take before it is given up: a fetch or a push of a large repository over a slow
 /// connection, at the most. A connection that stalls is given up sooner, by the low-speed limit pushes and fetches
 /// are given.
@@ -358,13 +372,8 @@ pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, S
 /// line; a line git would read as another is refused.
 async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncWriteExt;
-    // Git ends a line of its input at a line break, ends a name at a NUL and drops a carriage return that ends a line,
-    // so that such a name would be read as another.
-    let unreadable = |line: &str| line.contains('\n') || line.contains('\0') || line.ends_with('\r');
     if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
-        return Err(format!(
-            "git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return"
-        ));
+        return Err(unreadable_said(line));
     }
     let mut reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
     reading
@@ -400,9 +409,68 @@ async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<
     Ok(output.stdout)
 }
 
+/// Whether git would read this line of its input as another: it ends a line at a line break, ends a name at a NUL and
+/// drops a carriage return that ends a line.
+fn unreadable(line: &str) -> bool {
+    line.contains('\n') || line.contains('\0') || line.ends_with('\r')
+}
+
+/// What is said of a line [`unreadable`] says git would read as another.
+fn unreadable_said(line: &str) -> String {
+    format!("git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return")
+}
+
+/// An object `git cat-file --batch` gave for a name.
+#[derive(Debug)]
+pub(crate) struct Found {
+    /// Its id, whole.
+    pub id: String,
+    /// What it is: `blob`, `commit`, `tree` or `tag`.
+    pub kind: String,
+    pub content: Vec<u8>,
+}
+
+/// The objects these names name, each with what it is and its content, in their order, as one run of
+/// `git cat-file --batch` in the directory gives them, waited for in the thread that calls as [`blocking`] is; none for
+/// a name that names no object, or more than one. The names are given on git's input, which they must fit in the pipe
+/// before git is read from: a few short names do. One start of git answers every name.
+pub(crate) fn blocking_found(purpose: Git, dir: &Path, names: &[&str]) -> Result<Vec<Option<Found>>, String> {
+    use std::io::Write;
+    if let Some(name) = names.iter().find(|name| unreadable(name)) {
+        return Err(unreadable_said(name));
+    }
+    let mut reading = build(purpose, dir, &With::default(), &["cat-file", "--batch"]);
+    reading
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
+    let input: String = names.iter().map(|name| format!("{name}\n")).collect();
+    stdin
+        .write_all(input.as_bytes())
+        .map_err(|e| format!("git cat-file: {e}"))?;
+    // Closed once written, so that git ends.
+    drop(stdin);
+    let output = child.wait_with_output().map_err(|e| format!("git cat-file: {e}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
+        return Err(format!("git cat-file --batch failed in {}: {said}", dir.display()));
+    }
+    found(&output.stdout, names.len())
+}
+
 /// The objects a run of `git cat-file --batch` gave for this many lines of its input, in their order: each one's
 /// content after the line `<id> <type> <size>`, and none of one it said was missing.
 fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
+    Ok(found(out, count)?
+        .into_iter()
+        .map(|found| found.map(|found| found.content))
+        .collect())
+}
+
+/// The objects a run of `git cat-file --batch` gave as [`batch`] reads them, with what each is.
+fn found(out: &[u8], count: usize) -> Result<Vec<Option<Found>>, String> {
     let mut objects = Vec::with_capacity(count);
     let mut rest = out;
     for _ in 0..count {
@@ -413,13 +481,19 @@ fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
             objects.push(None);
             continue;
         }
-        let size = (header.rsplit(' ').next())
-            // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
-            // that ends early, is an error.
-            .and_then(|size| size.parse::<usize>().ok())
-            .ok_or_else(|| format!("git cat-file --batch said {header:?}, which gives no size"))?;
+        let [id, kind, size] = header.split(' ').collect::<Vec<_>>()[..] else {
+            return Err(format!(
+                "git cat-file --batch said {header:?}, which is not `<id> <type> <size>`"
+            ));
+        };
+        let size = (size.parse::<usize>())
+            .map_err(|_| format!("git cat-file --batch said {header:?}, which gives no size"))?;
         let content = rest.get(..size).ok_or("git cat-file --batch ended within an object")?;
-        objects.push(Some(content.to_vec()));
+        objects.push(Some(Found {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            content: content.to_vec(),
+        }));
         // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
         // that ends early, is an error.
         rest = rest.get(size + 1..).unwrap_or_default();
@@ -629,6 +703,10 @@ pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     }
     // A worktree whose directory was taken away by hand is named by the repository until it is pruned.
     git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
+    // The commit the check made to be landed is of no more use: merged, main holds it; not merged, nothing lands it.
+    // Git deletes a reference that is not there as nothing.
+    let checked = checked_reference(place);
+    git(Git::Change, &project.repo, &["update-ref", "-d", &checked]).await?;
     Ok(())
 }
 
@@ -835,36 +913,46 @@ fn verbatim() -> With {
     }
 }
 
-/// The words the check's merge of main into a work's branch is made with, as the project's `commits` says: a run's
-/// merge has words of its own, so that neither takes the other's for its own.
-fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
-    let words = fill(&project.commits.check, &[("main", &project.main), ("head", main)]);
-    whose.ending(&project.commits, &words)
+/// The reference of the project's repository under which the engine keeps the commit the check of the work made to be
+/// landed, `refs/wf-agents/checked/<branch>`, so that git does not prune it while it waits for the merge: nothing else
+/// in the repository holds it until it is on main. [`remove`] takes it away with the work's worktree.
+pub(crate) fn checked_reference(place: &Place) -> String {
+    format!("refs/wf-agents/checked/{}", place.branch)
 }
 
-/// Merges main's head into the branch checked out in the worktree, which merges it without a conflict, as a commit
-/// of the engine's ([`merge_as`], which sets aside what stands in its way), and gives the branch's head after it and
-/// whether the check made that commit; where the branch holds main's head already, its head as it is, so that a merge
-/// done before the engine stopped is not done again.
-pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
-    let message = taking_in(project, main, whose);
-    if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"])
-        .await?
-        .ok
-    {
-        // The check's own merge of this main, made by a check that stopped before it was recorded, is still its own.
-        let (head, ours) = head_merged_as(dir, main, &message).await?;
-        return Ok((head, ours.is_some()));
+/// Makes the commit a merge of the work lands, with the tree `tree` (main's head at `main` and the work's head at
+/// `head` merged), main's head as its first parent and, where `landing` says so, the work's head as its second, in
+/// the words `landing` gives, by the installation's identity as author and committer, both dated `at`. Made of the
+/// same, it is the same commit: a round of the check tried again makes the commit the round before it made, and finds
+/// the runs that round asked for on it. Keeps it under [`checked_reference`], and gives it.
+pub(crate) async fn land(
+    project: &Project,
+    place: &Place,
+    (main, head, tree): (&str, &str, &str),
+    landing: &crate::host::Landing,
+    at: work::Time,
+) -> Result<String, String> {
+    let mut with = With::by(&project.identity);
+    // Git reads `@<seconds> <zone>` as a time given in seconds since 1970.
+    let date = format!("@{} +0000", at.0 / 1000);
+    with.env.push(("GIT_AUTHOR_DATE".to_string(), date.clone()));
+    with.env.push(("GIT_COMMITTER_DATE".to_string(), date));
+    let mut args = vec!["commit-tree", tree, "-p", main];
+    if landing.merges {
+        args.extend(["-p", head]);
     }
-    Ok((merge_as(dir, main, &message, &project.identity).await?, true))
+    args.extend(["-m", landing.message.as_str()]);
+    let commit = git_with(Git::Change, &project.repo, &with, &args).await?;
+    let reference = checked_reference(place);
+    git(Git::Change, &project.repo, &["update-ref", &reference, &commit]).await?;
+    Ok(commit)
 }
 
 /// The head of the branch checked out in the worktree and its first parent, where the head is the engine's merge of
 /// main's head at `main` made with this message, whole and not its first line alone; none where it is not. Every
-/// commit of a work is by the installation's identity, so who made it tells nothing: the message names the run, or
-/// the check, that made it. It says only that a run, or the check, made the merge before the engine stopped, which what
-/// the round is told of it rests on: whether a merge brings only main's code is known by its content alone
-/// (`crate::head`).
+/// commit of a work is by the installation's identity, so who made it tells nothing: the message names the run that
+/// made it. It says only that a run made the merge before the engine stopped, which what the round is told of it rests
+/// on: whether a merge brings only main's code is known by its content alone (`crate::head`).
 pub(crate) async fn merged_as(dir: &Path, main: &str, message: &str) -> Result<Option<(String, String)>, String> {
     Ok(head_merged_as(dir, main, message).await?.1)
 }
@@ -1084,14 +1172,50 @@ pub(crate) async fn work_messages(repo: &Path, base: &str, head: &str) -> Result
         .collect())
 }
 
-/// Merges the work's branch into the main branch in the repository's own checkout, which must be on the main branch,
-/// hold no uncommitted change and no merge under way, by a commit named `name` in the words of the project's
-/// `commits` and ending with the lines that name the item and the work, by the installation's identity, and gives the
-/// head of the main branch after it: the merge commit, or, where the branch holds nothing the main branch does not, the
-/// head as it was. A branch that holds a commit not on main by anyone else is refused. Where
-/// `checked` names the commit the check passed, the branch's head must be that commit, and it is what is merged. A
-/// merge is refused while the repository's own configuration names a program git could run ([`configuration`]), as
-/// every act is. Where the merge fails, the merge it began is taken back.
+/// Where the commit the check made to be landed, `checked`, stands against main's head `now`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// Main's line of first parents holds it: it landed.
+    Landed,
+    /// Its first parent is main's head: it lands as it is.
+    Next,
+    /// Neither: main moved since the check made it, or it is no commit made to be landed, as the branch's head with
+    /// main merged in that a check of an earlier engine wrote. Landed, it would put on main what nothing checked as the
+    /// commit that lands.
+    Apart,
+}
+
+/// Where `checked` stands against main's head `now` ([`Standing`]), read in the repository. A commit main holds only
+/// as a later parent of one of its own, as a merge of an earlier engine held the commit it checked, did not land.
+pub(crate) async fn standing(repo: &Path, now: &str, checked: &str) -> Result<Standing, String> {
+    let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
+    if parent == now {
+        return Ok(Standing::Next);
+    }
+    if !said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now])
+        .await?
+        .ok
+    {
+        return Ok(Standing::Apart);
+    }
+    // The line of first parents from main's head down to the commit's own first parent, which main's history holds.
+    let range = format!("{parent}..{now}");
+    let line = git(Git::Read, repo, &["rev-list", "--first-parent", &range]).await?;
+    Ok(match line.lines().any(|commit| commit == checked) {
+        true => Standing::Landed,
+        false => Standing::Apart,
+    })
+}
+
+/// Merges the work into the main branch in the repository's own checkout, which must be on the main branch, hold no
+/// uncommitted change and no merge under way, and gives the head of the main branch after it. Where `checked` names
+/// the commit the check made to be landed and passed, that very commit is landed, main moving on to it, only where its
+/// first parent is main's head ([`Standing`]); one main holds already is found landed, as a merge made before the engine
+/// stopped. With none, the flow has no check, and the branch is merged by a commit named `name` in the words of the
+/// project's `commits` and ending with the lines that name the item and the work, by the installation's identity: the
+/// merge commit, or, where the branch holds nothing the main branch does not, the head as it was. A commit not on main
+/// by anyone else is refused either way. A merge is refused while the repository's own configuration names a program
+/// git could run ([`configuration`]), as every act is. Where the merge fails, the merge it began is taken back.
 pub async fn merge(
     project: &Project,
     place: &Place,
@@ -1129,16 +1253,28 @@ pub async fn merge(
             repo.display()
         )));
     }
-    let head = git(Git::Read, repo, &["rev-parse", &place.reference()]).await?;
-    if let Some(checked) = checked
-        && head != checked
-    {
-        return Err(NotMerged::refused(format!(
-            "the branch {} is at {head}, not at {checked}, the commit the check passed: the work is checked again \
-             before it merges",
-            place.reference()
-        )));
+    if let Some(checked) = checked {
+        let now = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
+        return match standing(repo, &now, checked).await? {
+            Standing::Landed => Ok(checked.to_string()),
+            Standing::Apart => Err(NotMerged::Moved {
+                main: now,
+                checked: checked.to_string(),
+            }),
+            Standing::Next => {
+                // No commit by another than the installation's identity goes into main (decision
+                // every-commit-is-by-the-installations-identity).
+                let found = not_by(repo, "HEAD", checked, &project.identity).await?;
+                if let Some(why) = refused_not_by(&format!("the commit {checked}"), &found, &project.identity) {
+                    return Err(NotMerged::refused(why));
+                }
+                // Main's head is the commit's first parent, so the merge moves main on to the commit itself.
+                git(Git::Change, repo, &["merge", "--ff-only", "--quiet", checked]).await?;
+                Ok(checked.to_string())
+            }
+        };
     }
+    let head = git(Git::Read, repo, &["rev-parse", &place.reference()]).await?;
     if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
         .await?
         .ok
@@ -1154,14 +1290,6 @@ pub async fn merge(
             Some(merge) => Ok(merge),
             None => Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?),
         };
-    }
-    if checked.is_some()
-        && !said(Git::Read, repo, &["merge-base", "--is-ancestor", "HEAD", &head])
-            .await?
-            .ok
-    {
-        let main = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
-        return Err(NotMerged::Moved { main, checked: head });
     }
     // No commit by another than the installation's identity goes into main (decision
     // every-commit-is-by-the-installations-identity).

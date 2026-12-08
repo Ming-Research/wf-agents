@@ -39,6 +39,7 @@ use store::{HoldEnd, MachineHold, WorkNumber};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use work::Time;
 
+use super::fast::HOSTED;
 use crate::held::Stop;
 use crate::host::Failed;
 
@@ -102,6 +103,27 @@ impl Accounts {
     }
 }
 
+/// What the engine knows of the runners a machine has idle, as `choose` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Idle {
+    /// No limit: GitHub's own machines give each run a machine of its own.
+    Unlimited,
+    /// How many runners of it are known to be idle, those the engine has just placed runs on not counted: at least that
+    /// many where a list of its runners could not be read or a runner does not say whether it is busy. None known is
+    /// none: a machine whose runners could not be told is not taken for one that has an idle runner.
+    Known(u32),
+}
+
+impl Idle {
+    /// Whether a runner is known to be idle.
+    fn has_one(self) -> bool {
+        match self {
+            Idle::Unlimited => true,
+            Idle::Known(idle) => idle > 0,
+        }
+    }
+}
+
 /// Why the engine placed a run on the machine it did, as the work's records keep it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
@@ -109,9 +131,10 @@ pub(crate) enum Why {
     BuildHere,
     /// It is the first of those declared that is open and has an idle runner.
     First,
-    /// None had an idle runner: the run queues on the machine of the work's build, or the first open.
+    /// None was known to have an idle runner: the run queues on the machine of the work's build, or the first open.
     Queued,
-    /// It is the only machine declared.
+    /// It is the only machine the run may be placed on: the only one declared, or the one left of those declared where a
+    /// fault of a step keeps the measurement from the others.
     Only,
     /// A run asked for before the engine started again was on it already, which its title says.
     Found,
@@ -136,23 +159,25 @@ pub(crate) struct Candidate<'a> {
     pub machine: &'a str,
     /// A measurement holds it closed.
     pub closed: bool,
-    /// How many runners of it are idle, those the engine has just placed runs on not counted; none where it has no limit
-    /// (GitHub's own machines), or where the runners could not be told.
-    pub idle: Option<u32>,
+    /// What is known of the runners of it that are idle.
+    pub idle: Idle,
 }
 
-/// The machine a run is placed on, the work's build on `built_on` where it is: among the machines declared that are
-/// not closed, the one the work's build is on where it has an idle runner, else the first with an idle runner; where
-/// none has one, the one the work's build is on where it is open, else the first open. The place in `declared` and
-/// why; none where every machine is closed.
+/// The machine a run is placed on, `built_on` being the machine of the work's latest run: among the machines declared
+/// that are not closed, the one the work's build is on where it has an idle runner, else the first with an idle runner;
+/// where none has one, the one the work's build is on where it is open, else the first open. GitHub's own machines
+/// (`github`) keep no build between runs, so a work whose latest run was there has no build machine: its run goes to
+/// the first with an idle runner, which is a machine of the owner's again as soon as one declared before `github` has
+/// an idle runner. The place in `declared` and why; none where every machine is closed.
 pub(crate) fn choose(declared: &[Candidate<'_>], built_on: Option<&str>) -> Option<(usize, Why)> {
     let open: Vec<usize> = (0..declared.len()).filter(|&n| !declared[n].closed).collect();
     let first = *open.first()?;
     if declared.len() == 1 {
         return Some((first, Why::Only));
     }
-    let built = built_on.and_then(|machine| open.iter().copied().find(|&n| declared[n].machine == machine));
-    let idle = |n: &usize| declared[*n].idle.is_none_or(|idle| idle > 0);
+    let built = (built_on.filter(|machine| *machine != HOSTED))
+        .and_then(|machine| open.iter().copied().find(|&n| declared[n].machine == machine));
+    let idle = |n: &usize| declared[*n].idle.has_one();
     if let Some(built) = built.filter(|n| idle(n)) {
         return Some((built, Why::BuildHere));
     }
@@ -446,13 +471,13 @@ impl Machines {
     }
 
     /// Places a run on one of the machines declared, in one step with the check that the machine is open: the machine
-    /// [`choose`] gives, or why none can be. `idle` says how many runners of a machine are idle as GitHub lists them,
-    /// none where it has no limit or cannot say.
+    /// [`choose`] gives, or why none can be. `idle` says what is known of the runners of a machine that are idle, as
+    /// GitHub lists them.
     pub(crate) fn place(
         &self,
         declared: &[String],
         built_on: Option<&str>,
-        idle: &dyn Fn(&str) -> Option<u32>,
+        idle: &dyn Fn(&str) -> Idle,
     ) -> Result<Placed, Wait> {
         let mut account = self.accounts.lock();
         let candidates: Vec<Candidate<'_>> = (declared.iter())
@@ -461,9 +486,13 @@ impl Machines {
                 Candidate {
                     machine,
                     closed: kept.is_some_and(|kept| kept.closed > 0),
-                    idle: idle(machine.as_str())
-                        // default: a machine with no account has no run placed on it that has not started.
-                        .map(|idle| idle.saturating_sub(kept.map_or(0, |kept| kept.unstarted as u32))),
+                    idle: match idle(machine.as_str()) {
+                        Idle::Known(idle) => {
+                            // default: a machine with no account has no run placed on it that has not started.
+                            Idle::Known(idle.saturating_sub(kept.map_or(0, |kept| kept.unstarted as u32)))
+                        }
+                        Idle::Unlimited => Idle::Unlimited,
+                    },
                 }
             })
             .collect();
@@ -526,15 +555,28 @@ impl Machines {
             .is_some_and(|machine| machine.turn.available_permits() == 0)
     }
 
-    /// A project measures on the machine of this label, and `busy` lists its runs there.
+    /// How many projects measure on the machine of this label, as they said; none where no project named it.
+    #[cfg(test)]
+    pub(crate) fn sharing(&self, label: &str) -> usize {
+        // default: a poisoned lock is taken over to count, which is sound.
+        let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
+        of.get(label).map_or(0, |machine| {
+            machine.sharing.lock().unwrap_or_else(PoisonError::into_inner).len()
+        })
+    }
+
+    /// A project measures on the machine of this label, and `busy` lists its runs there. A project that says it again, as
+    /// its declaration is read again, is listed once.
     pub fn share(&self, label: &str, busy: Weak<dyn Busy>) {
         let machine = self.machine(label);
-        machine
+        let mut sharing = machine
             .sharing
             .lock()
             // default: a poisoned lock is taken over to add to the list of projects sharing a machine, which is sound.
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(busy);
+            .unwrap_or_else(PoisonError::into_inner);
+        if !sharing.iter().any(|listed| Weak::ptr_eq(listed, &busy)) {
+            sharing.push(busy);
+        }
     }
 
     /// Waits for the turn on the machine of this label for the measurement of this work, saying that it waits for it,
@@ -992,7 +1034,7 @@ mod tests {
     }
 
     /// A machine as `choose` sees it.
-    fn open(machine: &str, idle: Option<u32>) -> Candidate<'_> {
+    fn open(machine: &str, idle: Idle) -> Candidate<'_> {
         Candidate {
             machine,
             closed: false,
@@ -1001,40 +1043,67 @@ mod tests {
     }
 
     // Where the machines are chosen from: the work's build first where it has an idle runner, else the first that has
-    // one; where none has one the run queues on the work's build, else on the first; a closed machine is never chosen,
-    // and where every one is closed there is none. Pure, so each rule is one case; the one test of the rule.
+    // one; where none has one the run queues on the work's build, else on the first; GitHub's own machines are never
+    // the work's build; a closed machine is never chosen, and where every one is closed there is none. Pure, so each
+    // rule is one case; the one test of the rule.
     #[test]
     fn a_run_is_placed_on_the_machine_of_the_works_build_that_has_an_idle_runner_else_the_first_that_has_one() {
         let (a, b) = ("a", "b");
         // The only machine declared is the only one chosen, whatever it has idle.
-        assert_eq!(choose(&[open(a, Some(0))], None), Some((0, Why::Only)));
+        assert_eq!(choose(&[open(a, Idle::Known(0))], None), Some((0, Why::Only)));
+        // A machine whose idle runners are not known is none that has one, though it is the work's build: the run goes
+        // to GitHub's own machines, which have no limit, and to the build again where it has an idle runner.
+        assert_eq!(
+            choose(&[open(a, Idle::Known(0)), open(HOSTED, Idle::Unlimited)], Some(a)),
+            Some((1, Why::First))
+        );
+        assert_eq!(
+            choose(&[open(a, Idle::Known(2)), open(HOSTED, Idle::Unlimited)], Some(a)),
+            Some((0, Why::BuildHere))
+        );
         // The work's build is on the second and it has an idle runner: it is chosen over the first, which has one too.
         assert_eq!(
-            choose(&[open(a, Some(2)), open(b, Some(1))], Some(b)),
+            choose(&[open(a, Idle::Known(2)), open(b, Idle::Known(1))], Some(b)),
             Some((1, Why::BuildHere))
         );
         // The work's build has no idle runner: the first that has one.
         assert_eq!(
-            choose(&[open(a, Some(2)), open(b, Some(0))], Some(b)),
+            choose(&[open(a, Idle::Known(2)), open(b, Idle::Known(0))], Some(b)),
             Some((0, Why::First))
         );
         // No build known: the first with an idle runner; a machine with no limit counts as idle.
-        assert_eq!(choose(&[open(a, Some(0)), open(b, None)], None), Some((1, Why::First)));
+        assert_eq!(
+            choose(&[open(a, Idle::Known(0)), open(b, Idle::Unlimited)], None),
+            Some((1, Why::First))
+        );
         // None has an idle runner: the run queues where the work's build is, else on the first.
         assert_eq!(
-            choose(&[open(a, Some(0)), open(b, Some(0))], Some(b)),
+            choose(&[open(a, Idle::Known(0)), open(b, Idle::Known(0))], Some(b)),
             Some((1, Why::Queued))
         );
         assert_eq!(
-            choose(&[open(a, Some(0)), open(b, Some(0))], None),
+            choose(&[open(a, Idle::Known(0)), open(b, Idle::Known(0))], None),
             Some((0, Why::Queued))
+        );
+        // The work's latest run was on GitHub's own machines, which keep no build and, with no limit, are always idle:
+        // the first with an idle runner takes the run, so the owner's machine where it has one, else GitHub's own.
+        assert_eq!(
+            choose(&[open(a, Idle::Known(1)), open(HOSTED, Idle::Unlimited)], Some(HOSTED)),
+            Some((0, Why::First))
+        );
+        assert_eq!(
+            choose(&[open(a, Idle::Known(0)), open(HOSTED, Idle::Unlimited)], Some(HOSTED)),
+            Some((1, Why::First))
         );
         // A closed machine is never chosen, the work's build or not.
         let closed = Candidate {
             closed: true,
-            ..open(b, Some(5))
+            ..open(b, Idle::Known(5))
         };
-        assert_eq!(choose(&[open(a, Some(0)), closed], Some(b)), Some((0, Why::Queued)));
+        assert_eq!(
+            choose(&[open(a, Idle::Known(0)), closed], Some(b)),
+            Some((0, Why::Queued))
+        );
         assert_eq!(choose(&[closed], None), None, "every machine closed");
         assert_eq!(choose(&[], None), None, "no machine");
     }
@@ -1045,8 +1114,8 @@ mod tests {
     }
 
     /// Where the runners of every machine are idle.
-    fn plenty(_: &str) -> Option<u32> {
-        Some(8)
+    fn plenty(_: &str) -> Idle {
+        Idle::Known(8)
     }
 
     // The account counts the runs placed on a machine until each is dropped, and the idle runners a machine is chosen by
@@ -1055,15 +1124,15 @@ mod tests {
     fn the_account_counts_the_runs_placed_until_each_is_dropped_and_takes_those_not_started_from_the_idle_runners() {
         let machines = engine_only_nuc();
         let declared = ["14900k".to_string(), "nuc".to_string()];
-        let first = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        let first = machines.place(&declared, None, &|_| Idle::Known(1)).expect("placed");
         assert_eq!((first.machine(), first.why()), ("14900k", Why::First));
         assert_eq!(machines.placed("14900k"), 1);
         // Its one idle runner is taken by the run just placed, which has not started: the next goes where one is idle.
-        let second = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        let second = machines.place(&declared, None, &|_| Idle::Known(1)).expect("placed");
         assert_eq!(second.machine(), "nuc");
         // A run that has started no longer takes an idle runner from the count GitHub's list gives.
         first.started();
-        let third = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        let third = machines.place(&declared, None, &|_| Idle::Known(1)).expect("placed");
         assert_eq!((third.machine(), third.why()), ("14900k", Why::First));
         drop((first, second, third));
         assert_eq!((machines.placed("14900k"), machines.placed("nuc")), (0, 0));

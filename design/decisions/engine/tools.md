@@ -83,6 +83,11 @@ An agent reads the engine's records through `query`, a read-only SQL query asked
 - replaced: Giving cells the list of every item as an input was on main; the owner changed it, because the whole flow was to drop the list in favour of the tool, since a list of every item grows with the items.
 - replaced: Giving a query's rows as one escaped JSON string was on main; the owner changed it, because the form belongs to the flow and the engine follows it: the engine once changed it on its own and stopped a work by disagreeing with the flow.
 
+### decision a-stored-value-over-the-bound-is-read-in-parts-by-part
+A stored value longer than a value may be is read by `part(table, column, rowid, from, length)`, on a connection of its own; the query's own bound on every value stays.
+- rejected: an agent proposed raising the bound on every value; the owner rejected it, because it only moves the wall and a call of `instr` or `replace` takes 0.88 s at 256 KiB and, by a guess, 14 s at 1 MiB, past the 5 s stop (data: `research/query-value-read-measured.md`).
+- replaced: Failing every row that held a stored value over 64 KiB, even for `substr`, was on main; the owner changed it, because the 72,291-byte conclusion of an item could not be read at all, so two works asked the owner and the architect copied sections into their backgrounds.
+
 ### decision a-cell-reads-its-datas-versions-by-version
 An agent asks `version` in its return for a version of a datum its cell is given, by the datum's name and number, and is given it as a message gives a datum's latest.
 - replaced: Reading an earlier version only through `query`, by its place in the records, was on main; the owner changed it, because a review in a new session spent four rounds of queries finding the version it last reviewed and stopped at its limit of calls.

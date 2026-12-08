@@ -1,55 +1,11 @@
-// What the Load part of the system's view says, apart from how it draws it: the words of its tiles and table heads, and
-// the figures they are made of, worked out of what the engine says of each day and each route.
+// What the Load part of the system's view says, apart from how it draws it: the figures its tiles and table are made of,
+// worked out of what the engine says of each day and each route. Its words are in the catalogue.
 
-import { duration } from '../works/words';
+import { crowdWords, duration, LOAD_WORDS, loopCellWords, processorCellWords, SYSTEM_SHARED_WORDS } from '../works/words';
 import type { LoadDay, Recorded, RouteLoad } from './api';
-import { crowdWords } from './waited';
 
 /// How many days the table lists, the latest first: the earlier days of a long span are counted in the tiles above.
 export const LOAD_DAYS_SHOWN = 14;
-
-/// The words the part says: its tiles, the heads of its tables and what it says where it does not know.
-export const LOAD_WORDS = {
-  requests: 'Requests',
-  requestsTitle: "The requests the pages made of the engine in the sampled minutes, answered, failed (answered with a fault of the engine's) and given up before any answer",
-  failed: 'failed',
-  failedHead: 'Failed',
-  longestHead: 'Longest',
-  longestTitle: 'How long the slowest answered request of the route took, from the engine taking it to giving the answer',
-  givenUp: 'given up',
-  answer: 'Answer',
-  answerTitle: 'How long an answered request took on average, from the engine taking it to giving the answer, which includes what it waited for in the engine\'s loop; a page that reads and draws it takes longer',
-  longest: 'longest',
-  processor: 'Processor',
-  processorTitle: "The processor the engine's own process used, as a share of one core, on average over the sampled minutes; the programs it runs are not counted",
-  busiest: 'in the busiest minute',
-  loop: 'Loop busy',
-  loopTitle: 'How much of the sampled time the engine\'s loop was busy taking what came to it, and the longest it took one thing in a minute: the pages\' reads wait in its one queue',
-  longestThing: 'longest thing',
-  routes: 'Routes',
-  routesTitle: 'The routes the pages asked of the engine in the span; press the tile to list them with how each went',
-  routesLabel: 'Routes asked of',
-  daysHead: 'Day by day',
-  none: 'none',
-  avg: 'avg',
-  busy: 'busy',
-  atMost: 'at most',
-  plus: '+',
-  day: 'Day',
-  slots: 'Slots taken',
-  running: 'Works running',
-  runningTitle: 'How many works had a round or a tool running on the day, on average and at most at once',
-  failedTitle: 'How many requests were answered with a fault of the engine\'s, and how many were given up before any answer was given',
-  notKept: 'not kept',
-  noRoutes: 'No route was asked of in the sampled minutes.',
-  unreadable: 'The samples of the engine\'s load could not be read',
-  route: 'Route',
-  method: 'Method',
-  more: 'the earliest',
-  partial: 'Minutes with no sample, where the engine did not run, are in none of these figures; a day says how many it was sampled for.',
-  minutes: 'Sampled',
-  minutesTitle: 'How many minutes of the day the engine sampled itself: it keeps no sample of a minute it did not run',
-};
 
 /// A count of milliseconds, in its own unit: `12 ms`, `4.7 s`, and then as a duration.
 export function millis(ms: number): string {
@@ -60,7 +16,7 @@ export function millis(ms: number): string {
 
 /// A share of a whole, in whole percents; a part of no whole is none, not nought.
 export function percent(part: number, whole: number): string {
-  return whole === 0 ? LOAD_WORDS.notKept : `${Math.round((part / whole) * 100)}%`;
+  return whole === 0 ? SYSTEM_SHARED_WORDS.notKept : `${Math.round((part / whole) * 100)}%`;
 }
 
 /// How long an answered request took on average, where any was answered.
@@ -96,22 +52,12 @@ export function summed(days: LoadDay[]): Recorded | null {
 
 /// The processor in a cell: the share of one core on average, and in the busiest minute.
 export function processorWords(r: Recorded): string {
-  return `${percent(r.cpuMs, r.spanMs)} ${LOAD_WORDS.avg}, ${Math.round(r.busiestCpuMilli / 10)}% ${LOAD_WORDS.atMost}`;
+  return processorCellWords(percent(r.cpuMs, r.spanMs), `${Math.round(r.busiestCpuMilli / 10)}%`);
 }
 
 /// The loop in a cell: the share of the sampled time it was busy, and the longest it took one thing in a minute.
 export function loopWords(r: Recorded): string {
-  return `${percent(r.loopBusyMs, r.spanMs)} ${LOAD_WORDS.busy}, ${millis(r.loopLongestMs)} ${LOAD_WORDS.atMost}`;
-}
-
-/// The note under the day table of the days it leaves out: how many, and that they are the earliest.
-export function moreDaysWords(count: number): string {
-  return `and ${count} more days, ${LOAD_WORDS.more}`;
-}
-
-/// What failed in a cell: how many were answered with a fault, and how many were given up before any answer.
-export function failedWords(failures: number, aborted: number): string {
-  return aborted === 0 ? `${failures}` : `${failures} ${LOAD_WORDS.plus} ${aborted} ${LOAD_WORDS.givenUp}`;
+  return loopCellWords(percent(r.loopBusyMs, r.spanMs), millis(r.loopLongestMs));
 }
 
 /// The routes with the slowest on average first, which is the one to look at; those with the same mean in the order of

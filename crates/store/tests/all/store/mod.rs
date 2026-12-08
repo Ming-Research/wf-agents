@@ -7,6 +7,7 @@ mod asked_at_finish;
 mod bridge_and_refusals;
 mod cache_written;
 mod changes;
+mod declarations;
 mod diverged;
 mod everything;
 mod halted;
@@ -639,6 +640,7 @@ fn history(d: &mut Driver) {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: vec![
             work::timed::Job {
@@ -650,6 +652,7 @@ fn history(d: &mut Driver) {
                 machine: None,
                 runner: None,
                 created_at: None,
+                failed_step: None,
             },
             work::timed::Job {
                 name: "lint".to_string(),
@@ -660,6 +663,7 @@ fn history(d: &mut Driver) {
                 machine: None,
                 runner: None,
                 created_at: None,
+                failed_step: None,
             },
         ],
         tests: vec![
@@ -694,6 +698,7 @@ fn history(d: &mut Driver) {
             machine: None,
             runner: None,
             created_at: None,
+            failed_step: None,
         }],
         tests: Vec::new(),
         ..reading.clone()

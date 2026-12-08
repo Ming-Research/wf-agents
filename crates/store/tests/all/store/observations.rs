@@ -3,8 +3,8 @@
 //! with a reason, taken in by an item or deleted.
 
 use store::{
-    FromRound, ItemNumber, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
-    TagCount,
+    FromRound, ItemNumber, LayerKind, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
+    Observations, Refusal, RunnerLayer, Selection, TagCount,
 };
 use work::Said;
 
@@ -355,6 +355,16 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     // A job seen beside a measurement is a kind of its own: the latest observation of the other kinds does not hold it.
     assert_eq!(say(&mut store, "14900k", "beside", 15), Ok(Some(7)));
     assert_eq!(say(&mut store, "14900k", "beside", 16), Ok(None));
+    // The fast requests of a project that took more of the machine than its history is a kind of its own too, read as the
+    // engine's own, and kept once until it is handled.
+    assert_eq!(say(&mut store, "14900k", "requests", 17), Ok(Some(8)));
+    assert_eq!(say(&mut store, "14900k", "requests", 18), Ok(None));
+    assert!(
+        store.engine_observations().expect("read").iter().any(|o| o.number == 8),
+        "the engine reads it as its own, so that `wait` counts it"
+    );
+    change(8, ObservationChange::Deleted, 19);
+    assert_eq!(say(&mut store, "14900k", "requests", 20), Ok(Some(9)));
 }
 
 // A looped session said in an observation is kept with its work, line and session, in one transaction: the same session
@@ -1238,4 +1248,215 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
         }
     }
     assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
+}
+
+// Reference: the schema's own words (db/schema.sql, `reported_machine_faults`): the engine adds no second observation of
+// a machine, workflow, job and step while the latest of them is not handled; and the decision's: once it is handled,
+// another is added only for a failure after it was handled, a failure created while the first stood being one that the
+// handling answered. Handled is deleted, as the observations' own change says. A fault of another step is a key of its
+// own. Fails where it is said twice while unhandled, where a handled one is followed at once by another for a failure
+// that was created before the handling, where a newer failure after the handling is not said, or where the unhandled
+// faults list a handled one.
+#[test]
+fn a_machine_fault_is_said_once_while_it_stands_unhandled_and_again_only_for_a_failure_after_it_was_handled() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let key = |step: &str| MachineFaultKey {
+        machine: "nuc".to_string(),
+        workflow: "measure.yml".to_string(),
+        job: "measure".to_string(),
+        step: step.to_string(),
+    };
+    let fault = adding("The step failed for two works.");
+    assert_eq!(store.unhandled_machine_faults(), Ok(Vec::new()));
+    // Said at time 10_000, for a failure created at 9_000.
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(10_000), &key("Prepare"), 9_000),
+        Ok(Some(1))
+    );
+    // The same step, unhandled, is not said again, a newer failure or not; another step is a key of its own.
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(11_000), &key("Prepare"), 10_500),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(11_000), &key("Link"), 10_500),
+        Ok(Some(2))
+    );
+    assert_eq!(
+        store.unhandled_machine_faults(),
+        Ok(vec![(key("Link"), 2), (key("Prepare"), 1)])
+    );
+    // Handled, the first lists no more; with no failure after it was handled, nothing is said again: not one created
+    // before it was said, nor one created while it stood (the job a measurement of another name ran meanwhile), nor one
+    // created at the very time it was handled; one created after it was handled is said, as a new observation.
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(12_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(store.unhandled_machine_faults(), Ok(vec![(key("Link"), 2)]));
+    for failed_at in [9_500, 10_000, 11_500, 12_000] {
+        assert_eq!(
+            store.add_machine_fault_observation(&fault, Time(13_000), &key("Prepare"), failed_at),
+            Ok(None),
+            "a failure created at {failed_at}"
+        );
+    }
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(13_000), &key("Prepare"), 12_500),
+        Ok(Some(3))
+    );
+    assert_eq!(
+        store.unhandled_machine_faults(),
+        Ok(vec![(key("Link"), 2), (key("Prepare"), 3)])
+    );
+    // The engine's own observations list them, though they name no work.
+    let numbers: Vec<u64> = (store.engine_observations().expect("read").iter())
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(numbers, [3, 2]);
+
+    // Taken in by an item is handled too, from the time of the taking in: a failure created before it is the same as one
+    // created while the observation stood, and one after it is said.
+    assert_eq!(
+        observations.change(
+            "Taken in.",
+            &[(2, ObservationChange::TakenIn(ItemNumber(1)))],
+            Time(14_000)
+        ),
+        Ok(Ok(vec![true]))
+    );
+    for failed_at in [10_500, 13_500, 14_000] {
+        assert_eq!(
+            store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), failed_at),
+            Ok(None),
+            "a failure created at {failed_at}"
+        );
+    }
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), 14_500),
+        Ok(Some(4))
+    );
+}
+
+/// A list of runners the engine could not read, of this kind and name.
+fn unread(kind: LayerKind, name: &str) -> RunnerLayer {
+    RunnerLayer {
+        kind,
+        name: name.to_string(),
+    }
+}
+
+// Reference: the schema's own words (db/schema.sql, `reported_runner_layers`): the engine adds no second observation of a
+// machine's unread lists of runners while the latest of them is not handled, and, once it is handled, adds another only
+// for a list that latest observation did not name; a list is told by its kind and name, so that an organisation whose
+// name is the front of a repository's full name is a list of its own, and the lists of another machine are another key.
+// Each observation names every list that was unread when it was said, and counts among the engine's. Fails where it is
+// said twice while unhandled, where a handled one is followed at once by another for the lists it named, where a list is
+// taken for one already named because its name is part of a name said, where another machine's lists are taken for this
+// one's, where a list is left out of the rows kept, or where the observation is not the engine's.
+#[test]
+fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_not_named() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let said = adding("A list of runners could not be read.");
+    let repository = || unread(LayerKind::Repository, "acme/widgets");
+    let organisation = || unread(LayerKind::Organisation, "acme");
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(10_000), "14900k", &[repository()]),
+        Ok(Some(1))
+    );
+    // Unhandled, nothing is said again, a list more or not.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository()]),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository(), organisation()]),
+        Ok(None)
+    );
+    // Another machine is a key of its own.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(11_000), "nuc", &[repository()]),
+        Ok(Some(2))
+    );
+    // Handled, the lists it named are not said again, the whole of them or a part.
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(12_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository()]),
+        Ok(None)
+    );
+    // The organisation's list is not the repository's: its name is the front of the repository's full name, which a
+    // search of the text of the observation would find, and it is said, with every list not read now.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository(), organisation()]),
+        Ok(Some(3))
+    );
+    // That one names both, so that the repository's list alone is no new list, and one of another repository is.
+    assert_eq!(
+        observations.change("Handled.", &[(3, ObservationChange::Deleted)], Time(14_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(15_000), "14900k", &[organisation()]),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(
+            &said,
+            Time(15_000),
+            "14900k",
+            &[unread(LayerKind::Repository, "acme/other")]
+        ),
+        Ok(Some(4))
+    );
+    // The reverse: after an observation that named only the organisation, the repository whose full name begins with it is
+    // a new list.
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(16_000), "third", &[organisation()]),
+        Ok(Some(5))
+    );
+    assert_eq!(
+        observations.change("Handled.", &[(5, ObservationChange::Deleted)], Time(17_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.add_unread_runners_observation(&said, Time(18_000), "third", &[repository()]),
+        Ok(Some(6))
+    );
+    // Every list an observation named is kept, with its machine, by its kind and name.
+    let rows = |sql: &str| -> Vec<(String, String, String, u64)> {
+        let file = Connection::open(&db.path).expect("the database opens");
+        let mut query = file.prepare(sql).expect("the query is made");
+        let rows = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .expect("the rows are read");
+        rows.map(|row| row.expect("a row")).collect()
+    };
+    assert_eq!(
+        rows("SELECT machine, layer, name, observation FROM reported_runner_layers ORDER BY observation, layer, name"),
+        [
+            ("14900k", "repository", "acme/widgets", 1),
+            ("nuc", "repository", "acme/widgets", 2),
+            ("14900k", "organisation", "acme", 3),
+            ("14900k", "repository", "acme/widgets", 3),
+            ("14900k", "repository", "acme/other", 4),
+            ("third", "organisation", "acme", 5),
+            ("third", "repository", "acme/widgets", 6),
+        ]
+        .map(|(machine, layer, name, observation)| (
+            machine.to_string(),
+            layer.to_string(),
+            name.to_string(),
+            observation
+        ))
+    );
+    // The engine's own observations list them, though they name no work: the ones not handled.
+    let numbers: Vec<u64> = (store.engine_observations().expect("read").iter())
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(numbers, [6, 4, 2]);
 }

@@ -206,5 +206,5 @@ took = { ms = 8000 }
 hands_in = [{ block = "checked", value = "yes" }]
 
 [[flows.engineer.rounds]]
-cell = "M2"
+cell = "M3"
 took = { ms = 1000 }

@@ -63,11 +63,13 @@ pub mod head;
 mod held;
 mod host;
 mod kept;
+pub mod live;
 pub mod look;
 pub mod outside;
 mod process;
 pub mod projects;
 mod protected;
+pub mod refresh;
 pub mod system;
 mod tests_only;
 mod tools;
@@ -82,6 +84,7 @@ pub use carry_base::{
     account, cli, comparing, failure, guard, keychain, permissions, programs, returns, session, settings,
 };
 use host::Host;
+use live::Swap;
 pub use program::Registry;
 use projects::ByProject;
 use service::{Carriers, Rounds, Tools as ToolsTrait};
@@ -113,7 +116,7 @@ pub fn carriers(
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
 ) -> Result<Carriers, String> {
-    carry(settings, programs, data, beside, flows).map(|(carriers, _, _)| carriers)
+    carry(settings, programs, data, beside, flows).map(|carried| carried.carriers)
 }
 
 /// The carriers [`carriers`] gives, the tokens of the accounts kept by what is given here in place of the login
@@ -126,7 +129,7 @@ pub fn carriers_keeping(
     flows: &[flow::Compiled],
     tokens: Arc<dyn service::Tokens>,
 ) -> Result<Carriers, String> {
-    carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
+    carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|carried| carried.carriers)
 }
 
 /// The watches of a project's acts: of main's head, and of main's first-parent commits.
@@ -141,6 +144,19 @@ pub struct ProjectWatch {
     /// The watch of main's first-parent commits, with the pull requests the host says each came in by.
     pub line: LineWatch,
     pub nightly: Option<Nightly>,
+    /// The refresh of the project's declaration, which the watch of main asks for a reading at each head it finds.
+    pub refresh: Arc<refresh::Refresh>,
+}
+
+/// What [`carry`] gives beside the carriers.
+pub struct Carried {
+    pub carriers: Carriers,
+    pub watches: Vec<ProjectWatch>,
+    /// Each project's declaration as the carriers go on with it, or why the project is held, which the owner's page
+    /// shows: a refresh replaces what a project's entry says.
+    pub shown: Arc<refresh::Shown>,
+    /// The reading of each project's declaration the engine made as it started, for the loop to keep.
+    pub readings: Vec<store::DeclarationReading>,
 }
 
 /// The carriers of these settings, as [`carriers`] gives them; the watch of main of each project's acts, which
@@ -153,7 +169,7 @@ pub fn carry(
     data: &Path,
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
-) -> Result<(Carriers, Vec<ProjectWatch>, projects::Declarations), String> {
+) -> Result<Carried, String> {
     carry_keeping(settings, programs, data, beside, flows, None)
 }
 
@@ -227,7 +243,7 @@ fn carry_keeping(
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
     tokens: Option<Arc<dyn service::Tokens>>,
-) -> Result<(Carriers, Vec<ProjectWatch>, projects::Declarations), String> {
+) -> Result<Carried, String> {
     let programs = settings.in_use(programs)?;
     let program = programs.in_use().clone();
     let words = beside.acts.clone();
@@ -257,7 +273,10 @@ fn carry_keeping(
     let tag = git::tag(&installation);
     let query = querying(&beside, &data);
     let (mut acts, mut tools, mut watches, mut of) = (BTreeMap::new(), BTreeMap::new(), Vec::new(), BTreeMap::new());
-    let mut declarations = projects::Declarations::new();
+    // What the page shows of each project's declaration, which a refresh of a project's declaration replaces.
+    let shown = refresh::Shown::of(projects::Declarations::new());
+    // The files beside the flows as they are for every project, which each refresh judges its project's declaration by.
+    let installed = beside.clone();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
     // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires; and
@@ -268,7 +287,9 @@ fn carry_keeping(
         Arc::new(host::github::Machines::new(clock.clone()).engine_only(settings.machines.engine_only.clone()));
     // The engine's GitHub App, once a project on GitHub has made it, which every project on GitHub shares.
     let mut github_app: Option<Arc<host::github::App>> = None;
-    let (declared, faults) = projects::declared(&settings, programs.registered(), &beside, flows);
+    // The reading the engine makes of each project's declaration as it starts, which the loop keeps.
+    let (declared, faults, readings) =
+        projects::declared_with_readings(&settings, programs.registered(), &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
     }
@@ -279,32 +300,39 @@ fn carry_keeping(
             Err(why) => {
                 acts.insert(name.clone(), Err(why.clone()));
                 tools.insert(name.clone(), Err(why.clone()));
-                declarations.insert(name.clone(), Err(why.clone()));
+                shown.show(&name, Err(why.clone()));
                 of.insert(name, Err(why));
                 continue;
             }
         };
-        declarations.insert(name.clone(), Ok(declared.text));
+        let started = declared.text.clone();
+        shown.show(&name, Ok(declared.text));
         let declaration = declared.declaration;
         let mut project = declared.settings;
         project.commits = beside.commits.clone();
         project.identity = settings.commits.clone();
         let beside = declared.beside;
-        project.tree = declaration.tree.clone();
         let tool = beside.tools.get(tools::RUN_TESTS).cloned();
         let said = tools::Said::of(&beside).map_err(|why| format!("projects.{name}: {why}"))?;
-        // The check before the merge holds a change to what the project protects until the owner lets it merge.
-        let protecting = acts::Protecting {
+        // What the carriers of the project take of its declaration, each in a cell a refresh of the declaration
+        // replaces. The check before the merge holds a change to what the project protects until the owner lets it
+        // merge.
+        let of_cell = Swap::new(agents::OfDeclaration::of(&settings, &beside, declaration.clone()));
+        let protecting = Swap::new(acts::Protecting {
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
-        };
-        let lock = tools::Locking::of(&declaration, &beside, &settings);
-        let (rounds, answers, watch, main, nightly) = match &project.github {
+            tree: declaration.tree.clone(),
+            judging: None,
+        });
+        let lock = Swap::new(tools::Locking::of(&declaration, &beside, &settings));
+        let (rounds, answers, watch, main, nightly, host_cells, swapped) = match &project.github {
             None => {
                 let check = (declaration.local.as_ref())
                     .map(|local| local.check.clone())
                     .ok_or_else(|| format!("projects.{name}: {} has no [local] check", flow::agents::DECLARATION))?;
-                let host = host::Local::new(project.clone(), check)
+                let check = Swap::new(check);
+                let host = host::Local::new(project.clone(), check.get().to_string())
+                    .checking(check.clone())
                     .giving(settings.agents.env.clone())
                     .saying(tool.as_ref());
                 let (rounds, answers, watch, main) = on(
@@ -312,11 +340,20 @@ fn carry_keeping(
                     &project,
                     &data,
                     &tag,
-                    (words.clone(), protecting, None),
-                    (query.clone(), said, lock),
+                    (words.clone(), protecting.clone(), None),
+                    (query.clone(), said, lock.clone()),
                     clock.clone(),
                 );
-                (rounds, answers, watch, main, None)
+                let swapped: Box<dyn Fn() + Send + Sync> = Box::new(|| {});
+                (
+                    rounds,
+                    answers,
+                    watch,
+                    main,
+                    None,
+                    refresh::HostCells::Local(check),
+                    swapped,
+                )
             }
             Some(github) => {
                 let gh_dir = data.join("gh");
@@ -325,8 +362,22 @@ fn carry_keeping(
                 let app = (shared_app(&mut github_app, settings.github_app.as_ref(), &clock))
                     .map_err(|why| format!("projects.{name}: {why}"))?;
                 let host = github_host(&name, (github, app), at, &words.check, (&data, &gh_dir), ids)?;
+                // The reading the host goes on with, which a refusal that comes of the declaration says.
+                let given = host.given_cell();
+                let mut first = (*given.get()).clone();
+                first.read = Some(host::github::Read {
+                    commit: started.commit.clone(),
+                    at: (clock.now())
+                        .map(|time| engine_log::utc(time.0))
+                        // default: a clock that cannot tell the time at the start says so in the reading's words.
+                        .unwrap_or_else(|why| format!("a time the clock could not tell ({why})")),
+                    behind: None,
+                });
+                given.set(first);
                 let host = Arc::new(host);
                 host::GitHub::share_machines(&host);
+                // The machines a new declaration names are told of this project as it is read.
+                let swapped = host::GitHub::resharing(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
                     .clone();
                 let nightly = host::GitHub::nightly(&host, &name, clock.clone(), host::github::NIGHTLY_EVERY);
@@ -335,13 +386,36 @@ fn carry_keeping(
                     &project,
                     &data,
                     &tag,
-                    (words.clone(), protecting, Some(look)),
-                    (query.clone(), said, lock),
+                    (words.clone(), protecting.clone(), Some(look)),
+                    (query.clone(), said, lock.clone()),
                     clock.clone(),
                 );
-                (rounds, answers, watch, main, nightly)
+                (
+                    rounds,
+                    answers,
+                    watch,
+                    main,
+                    Some(nightly),
+                    refresh::HostCells::GitHub(given),
+                    swapped,
+                )
             }
         };
+        let cells = refresh::Cells {
+            of: of_cell.clone(),
+            protecting,
+            locking: lock,
+            host: host_cells,
+        };
+        let refreshing = refresh::Refresh::new(
+            &name,
+            (&settings, programs.registered(), &installed, flows),
+            &settings.projects[&name],
+            cells,
+            (shown.clone(), clock.clone()),
+            swapped,
+            (&started.commit, Some(started.text.clone()), true),
+        );
         acts.insert(name.clone(), Ok(rounds));
         tools.insert(name.clone(), Ok(answers));
         let (watch, line) = watch;
@@ -351,8 +425,9 @@ fn carry_keeping(
             watch,
             line,
             nightly,
+            refresh: refreshing,
         });
-        of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
+        of.insert(name, Ok(agents::Of::sharing(project, beside, of_cell, main)));
     }
     let slots = settings.slots();
     let children = Some(settings.items.children());
@@ -389,7 +464,12 @@ fn carry_keeping(
         views: None,
         acting: None,
     };
-    Ok((carriers, watches, declarations))
+    Ok(Carried {
+        carriers,
+        watches,
+        shown,
+        readings,
+    })
 }
 
 /// The host on GitHub of the project of this name, as the settings (`github`, and the App they name) and the project's
@@ -435,8 +515,8 @@ fn on<H: Host>(
     project: &Project,
     data: &Path,
     tag: &str,
-    given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
-    with: (Querying, tools::Said, tools::Locking),
+    given: (Words, Arc<Swap<acts::Protecting>>, Option<Arc<dyn service::Network>>),
+    with: (Querying, tools::Said, Arc<Swap<tools::Locking>>),
     clock: Arc<dyn service::Clock>,
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
     let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
@@ -450,8 +530,8 @@ fn parts<H: Host>(
     project: &Project,
     data: &Path,
     tag: &str,
-    (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
-    (query, said, lock): (Querying, tools::Said, tools::Locking),
+    (words, protecting, look): (Words, Arc<Swap<acts::Protecting>>, Option<Arc<dyn service::Network>>),
+    (query, said, lock): (Querying, tools::Said, Arc<Swap<tools::Locking>>),
     clock: Arc<dyn service::Clock>,
 ) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
     let main = host.kept_main();
@@ -463,13 +543,18 @@ fn parts<H: Host>(
         tag.to_string(),
         words,
     )
-    .protecting(protecting);
+    .declared_by(protecting);
     let acts = match look {
         Some(look) => acts.looking(look),
         None => acts,
     };
     let watch = (acts.watch(WATCH), acts.line_watch(WATCH, clock));
-    let locking = lock.holding(acts.repository());
+    // The commands of a request for the lock files are replaced as the declaration is read again; the lock of the
+    // repository the acts hold, which they take as they make a checkout, stays.
+    lock.set(tools::Locking {
+        repository: acts.repository(),
+        ..(*lock.get()).clone()
+    });
     let tools = Tools::new(
         host,
         project.clone(),
@@ -479,7 +564,7 @@ fn parts<H: Host>(
         query,
         said,
     )
-    .locking(locking);
+    .declared_by(lock);
     (acts, tools, watch, main)
 }
 
@@ -628,6 +713,58 @@ mod tests {
         assert!(!tests.paths.is_empty() && !tests.expected.is_empty());
     }
 
+    // The test paths take in the Python tests of the CI scripts, the docs and the nightly groups, and the flow tests,
+    // and no script beside them. Git is started because the matching must be git's pathspec semantics, the same the
+    // engine's look at a tester's change uses (`tests_only::outside`): a matcher written here would drift from it.
+    #[test]
+    fn the_declared_test_paths_take_in_the_python_and_flow_tests_and_no_ci_script() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
+        let project = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
+            .expect("the repository's own declaration is one");
+        let paths = project.tests.expect("it declares its tests").paths;
+        let names = |out: &[u8]| -> Vec<String> {
+            out.split(|b| *b == 0)
+                .filter(|name| !name.is_empty())
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect()
+        };
+        let listed = |args: &[&str]| -> Vec<String> {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["ls-files", "-z", "--"])
+                .args(args)
+                .output()
+                .expect("git lists the files");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            names(&out.stdout)
+        };
+        let specs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let taken = listed(&specs);
+        let tracked = listed(&[]);
+        let missed: Vec<&String> = tracked
+            .iter()
+            .filter(|file| file.ends_with("_test.py") || (file.starts_with("flow/") && file.contains("/tests/")))
+            .filter(|file| !taken.contains(*file))
+            .collect();
+        assert!(missed.is_empty(), "the test paths leave out these tests: {missed:?}");
+        let scripts: Vec<&String> = tracked
+            .iter()
+            .filter(|file| {
+                file.ends_with(".py")
+                    && (file.starts_with("ci/") || file.starts_with(".config/") || file.starts_with("docs/"))
+                    && !file.ends_with("_test.py")
+            })
+            .filter(|file| taken.contains(*file))
+            .collect();
+        assert!(
+            scripts.is_empty(),
+            "the test paths take in these scripts, which are not tests: {scripts:?}"
+        );
+    }
+
     // The lock commands of a project are run as its own declaration, the files beside the flows and the installation's
     // settings give them: the declaration's `[environment]` and what every agent's program is given (`refused.toml`) are
     // in their environment, the names of the engine's variables the installation keeps for the agents are theirs to
@@ -657,10 +794,7 @@ mod tests {
         crate::git::start(&repo.project, &repo.place(work), "main", "main")
             .await
             .unwrap();
-        let protecting = crate::acts::Protecting {
-            paths: Vec::new(),
-            words: None,
-        };
+        let protecting = crate::live::Swap::new(crate::acts::Protecting::default());
         let (_, answering, _, _) = super::on(
             Fake::new("main"),
             &repo.project,
@@ -670,7 +804,7 @@ mod tests {
             (
                 super::querying(&beside, &repo.data),
                 crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
-                lock,
+                crate::live::Swap::new(lock),
             ),
             Arc::new(service::SystemClock),
         );

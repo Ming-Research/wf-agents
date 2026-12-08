@@ -18,20 +18,40 @@ Before every fetch, push and listing that carries the token, the GitHub host rea
 The engine merges a work's pull request itself once the check before the merge passes; the owner reviews no pull request.
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
-### decision the-check-takes-main-in
-The check merges main's head into the work's branch in a commit of the engine's own and judges that commit, and the merge lands only a commit that holds the version of main the check took in.
+### decision the-check-judges-the-commit-that-lands
+The check makes, outside the work's branch, the commit the merge would land, main's head its first parent and its tree main merged with the work's head, and the merge lands that very commit.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
+- replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
+- rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
+
+### decision a-commit-that-cannot-land-is-made-again-by-the-check
+A look between the check and the merge sends the work back to the check where the commit the check passed has not main's head as its parent and main does not hold it; the check makes it again.
+- replaced: The merge refusing such a commit and trying again after a wait, the check running again only once main moved, was on main; the owner changed it, because with main unmoved the work held the project's turn through merges that could not land, and the others waited.
+
+### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
+On GitHub the check pushes the commit it judges, forced, to a branch only the engine writes, `wf-check/<the work's branch>/run/<run>`, and deletes it once it has a verdict.
+- rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check before the merge runs the project's full workflows together, each once, by hand, on the exact commit to merge, and judges them all by their JUnit and their jobs' conclusions.
+The check runs the full workflows together on the exact commit, each once or twice, judged by JUnit and jobs, and the declared first checks beside them; a first check red cancels them.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
+- replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
+- rejected: the owner proposed running the first checks before the full workflows, and these only once they pass; the owner rejected it, because each check that passes would wait about 111 s more, 448 s becoming about 559 s (data: `research/premerge-first-checks-measured.md`).
 
 ### decision a-run-is-found-by-the-time-its-call-began
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
 - replaced: Reading every page of the workflow's list of runs was on main; the owner changed it, because main held 2,500 runs and GitHub gives only the latest 1,000, so the read failed and no `run_tests` or check could run.
 - replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
+
+### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
+A round tried again reads the runs earlier rounds asked for, asks for workflows with none, none once a first check is red; a run is named by work, check run, workflow, commit, run again and first.
+- replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
+
+### decision a-fault-on-a-look-at-a-run-ends-the-round
+A fault of GitHub's on any look at a run ends that workflow's wait and so the round, which the engine tries again after a wait.
+- rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
@@ -41,8 +61,14 @@ Where only tests and checks run by name failed, or new tests ran over the limit,
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.
 - rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
 
+### decision a-workflow-red-with-no-failed-test-to-explain-it-runs-again-once
+Where a full workflow's job is red with no failed test of its own to explain it, the check runs that workflow again once on the commit when its run ends, and judges the new run in its place.
+- replaced: A job red with no failed test of its own failing the commit at once was on main; the owner changed it, because reds no work made, such as a time budget just passed or a toolchain that failed to install, sent works back, and one such red holds a whole batch a round.
+- rejected: the owner proposed rerunning the red jobs in the same GitHub run; the owner rejected it, because GitHub keeps each attempt's results under one name, and gh and the merge step take the highest id, not the newest, so only jobs were judged (data: `research/rerun-in-the-same-run-read.md`).
+- rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
+
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
-A merge is kept with the commit the check judged where the commit it landed has the same tree, and main's new head then has the passes of the judged commit's full run, which end a red of main.
+A merge is kept with the commit the check judged where the commit it landed has the same tree; main's new head then has the passes of the judged commit's full and first runs, which end a red of main.
 - replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
 - rejected: an agent proposed waiting only for the nightly full run on main to give a new head its pass; the owner rejected it, because a red between a fix and the next night would not be reported for up to a day.
 - rejected: an agent proposed that the engine run the fast workflow on the new head after a merge that fixes main, as a cell of the flow; the owner rejected it, because every such merge would cost another CI run, and the step needs a cell of its own in the protected flow.
@@ -59,13 +85,19 @@ A measurement on a machine the installation names engine-only closes it and wait
 - replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
+### decision a-measurement-clears-only-its-own-runners-scratch-directory
+The scratch directory of a measurement job is named by its runner, and the job removes only that one when it begins.
+- replaced: The job removed every measurement scratch directory of the machine when it began was on main; the owner changed it, because the NUC has two runners and a job on the other runner lost its directory.
+
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
-The engine places each fast, full and measurement run on a declared machine: the work's build machine if it has an idle runner, else the first declared with one, else the build machine.
+The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
+- replaced: A machine whose runners could not be listed was taken as having an idle runner, was on main; the owner changed it, because 14900K, whose runners could not be listed, stayed picked: all of the latest 200 fast requests of 12-07 went to it and none to github, 143 as build_here.
+- rejected: an agent proposed giving the App the repository permission Administration (read), to read the repository's list of runners; the owner rejected it, because it widens the App to a repository's administration settings and needs the installation approved again.
 
 ### decision the-engine-reads-the-nightly-workflows-of-a-project
-The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.
+The engine reads the latest runs on main of each `[ci.nightly]` workflow its declaration names, as it starts and hourly, one request each, and runs none; they are kept in the installation's records.
 - rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
 
@@ -86,13 +118,24 @@ The engine keeps the step seconds of each fast run and nightly commit, and says 
 - rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
 
 ### decision a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs
-The engine judges a CI machine's load from its own waits, jobs and turns, reading on no timer, a run's wait counted as a job's; a queue or a hold is judged only by a history met in 19 separate hours.
+The engine judges a CI machine's load from its own waits, jobs and turns on no timer, each from 19 separate hours: a queue by its worst wait, a hold by its stretches, fast requests by their seconds.
 - rejected: an agent proposed also reading the machine's runners every 5 minutes, to keep each runner's busy history for the whole day; the owner rejected it, because it costs 24 to 144 more GitHub requests an hour (0.5% to 2.9% of 5,000), a timer loop, two tables and some permissions.
 - rejected: an agent proposed also listing every run of the repository and reading their jobs, to put other pull requests and workflows on runs and jobs; the owner rejected it, because it costs about 400 requests an hour at the busiest (over 8% of 5,000) and reads other projects' repositories.
 - replaced: A history of 19 values met over any span was on main; the owner changed it, because 220 waits from 38 readings fell within 4 separate hours, so the count said little of how many occasions drew the line (data: `research/ci-queue-wait-measured.md`).
+- replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
+
+### decision a-step-failing-for-several-works-on-a-machine-is-said-once-and-refused
+The engine says once, in an observation, a step of a job that failed on a machine for two works, and keeps the measurements that failed there from that machine until the observation is handled.
+- rejected: an agent proposed saying it once and running the measurements as before, with a line in the failed result; the owner rejected it, because every request would still run in vain for seconds to minutes and each work would still ask the owner once.
+- rejected: an agent proposed checking, as the engine starts, the tools the project declares by a probe job on each measurement machine; the owner rejected it, because the list and the prepare step would be kept twice and drift, it finds only what the list holds, and each start sends one more job.
+- rejected: an agent proposed telling a fault by the measurement's name, the same measurement failing at the same step for two works; the owner rejected it, because one machine fault would be said once for each name and each would need two works to fail first, so the records may reach none.
+
+### decision a-runner-list-that-cannot-be-read-is-said-once-and-counts-no-idle-runner
+The engine counts a machine's idle runners from the lists it can read, takes none uncounted as idle, and says a list it cannot read once, and again after it is taken in only for a list not named.
+- rejected: an agent proposed only adding the reason to the queue, hold and beside observations, with no observation of its own; the owner rejected it, because runs go to github and no longer queue, so those observations would seldom appear and the fault would be unseen again.
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
-On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.
+The engine makes the commit a merge lands, by the installation's identity, before the check judges it, and the merge puts that very commit on main, never forced; only main settles a merge request.
 - replaced: Asking GitHub to merge the pull request (`merge-async`) was on main; the owner changed it, because GitHub's API takes no author or committer, and its merge commit is by the App and committed by `GitHub <noreply@github.com>`.
 - rejected: an agent proposed keeping GitHub's merge, so that the App needs no bypass of the rules of main; the owner rejected it, because every merge commit on main would stay GitHub's, and the identity would hold for the works' branches alone.
 - replaced: Accepting `rebase` as a project's merge method was on main; the owner changed it, because a rebase may land a tree other than the one the check judged, and GitHub's rebase writes itself as every commit's committer.

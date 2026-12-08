@@ -832,8 +832,8 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
     // The runs kept before the commit of main a run stood on was known have none: its three columns are null. The runs
     // kept before the readings of main were are numbered in the order of their works and places, and have no project. The
     // runs kept before measurements were have no measurement: its column is the empty text. The runs kept before the
-    // slices of a measurement were are each slice 0, and the runs kept before the machine a run was placed on was kept
-    // have that machine and its reason null.
+    // slices of a measurement were are each slice 0, the runs kept before the machine a run was placed on was kept have
+    // that machine and its reason null, and the runs kept before the number GitHub gives a run was kept have no number.
     assert_eq!(
         after["timed"],
         with_reading_numbers(with_nulls_added(
@@ -841,7 +841,7 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
                 with_a_zero_added(&before["timed"]),
                 3
             ))),
-            2
+            3
         )),
         "each run is kept, as the first of its commit, as one that stood on no known commit of main, of no measurement and on no known machine"
     );
@@ -859,6 +859,7 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
         again: 1,
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         tests: (first.tests.iter().cloned())
             .map(|test| work::timed::Test {

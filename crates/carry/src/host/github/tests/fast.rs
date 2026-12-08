@@ -2,6 +2,7 @@
 //! and with none named, run by nothing: a workflow run by hand on main's file with the commit given, whose JUnit
 //! results say each test's own result and time, and whose jobs' logs say why a job failed that no test of its own says.
 
+use driver::machine_fault::NotPlaced;
 use driver::red_main::{RedCheck, RedTest};
 
 use std::collections::BTreeMap;
@@ -128,6 +129,26 @@ impl Hub {
                 &mut Stop::never(),
             )
             .await
+    }
+
+    /// As [`Hub::named_check`], with these measurements not placed on the machines named, as a step that failed there
+    /// for several works keeps them.
+    pub(super) async fn named_check_not_placed(
+        &self,
+        named: &Named,
+        not_placed: Vec<NotPlaced>,
+    ) -> Result<Option<String>, String> {
+        let place = self.place();
+        self.host
+            .run_tests(
+                &branch(&place),
+                named,
+                self.call(),
+                &tokio::sync::Mutex::new(()),
+                &mut Stop::never().machine_faults(not_placed),
+            )
+            .await
+            .map_err(|failed| failed.why)
     }
 
     /// The runs by hand GitHub was asked for.
@@ -1671,6 +1692,188 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
     assert!(hub.trials().is_empty());
 }
 
+// A measurement that failed at a step of a job on a machine for several works, which an observation says that nobody has
+// taken in, is not placed on that machine: a request naming it is refused before anything is pushed or asked for, in
+// words that name the machine, the job, the step and the observation as O<n>, where that is every machine it may run
+// on; where it may run on another, it is placed there; and a measurement of another name is placed as it was. Fails
+// where the request is run on the machine, where the refusal names no observation or a bare number, where the other
+// machine is not used, or where another measurement is refused. Milliseconds alone; the one test of what keeps a
+// measurement from a machine.
+#[tokio::test]
+async fn a_measurement_kept_from_its_only_machine_is_refused_and_from_one_of_two_is_placed_on_the_other() {
+    let step = |measure: &str, machine: &str| NotPlaced {
+        workflow: "measure.yml".to_string(),
+        measure: measure.to_string(),
+        machine: machine.to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+        observation: 2499,
+    };
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let said = hub
+        .named_check_not_placed(&measured(&["compare"]), vec![step("compare", "14900k")])
+        .await
+        .unwrap()
+        .expect("said");
+    assert_eq!(
+        said,
+        "Nothing was run: the measurement compare failed at the step Prepare the compiler of the job measure on the \
+         machine 14900k for several works, which O2499 says and nobody has taken in; it is not run there until it is \
+         taken in. Nothing was pushed."
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+    assert!(hub.trials().is_empty());
+
+    // Kept from a name this request does not name, or from another machine, it is no refusal.
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        let compare = ci.measure.get_mut("compare").expect("compare");
+        compare.runners = vec!["14900k".to_string(), "nuc".to_string()];
+        config.runners.push("nuc".to_string());
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let place = hub.place();
+    let call = hub.call();
+    let (stop, mut heard) = hosted(call, &[]);
+    let mut stop = stop.machine_faults(vec![step("compare", "14900k"), step("startup", "nuc")]);
+    let said = (hub
+        .host
+        .run_tests(
+            &branch(&place),
+            &measured(&["compare"]),
+            call,
+            &tokio::sync::Mutex::new(()),
+            &mut stop,
+        )
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    assert!(said.contains("The measurement compare ran measure.yml"), "{said}");
+    // Two machines were declared and one is left: the record says it is the only one the run could be placed on, not the
+    // first of several.
+    let events = super::ends::heard(&mut heard);
+    let picked: Vec<(&str, &str)> = (timed_of(&events).into_iter())
+        .filter(|reading| reading.source == work::Source::Measure)
+        .filter_map(|reading| reading.picked.as_ref())
+        .map(|picked| (picked.machine.as_str(), picked.why.as_str()))
+        .collect();
+    assert_eq!(picked, [("nuc", "only")]);
+    let runners: Vec<String> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { inputs, .. } => inputs.into_iter().find(|(name, _)| name == "runner"),
+            _ => None,
+        })
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(runners, ["nuc"], "placed on the machine it is not kept from");
+}
+
+// A request that names a measurement kept from its only machine and another that is not kept is refused as a whole, with
+// the words of the kept one alone and nothing pushed, and a reason of another kind in the same request is said with it at
+// once. Reference: the doc of `GitHub::measurements` ("every reason at once, each once", "refused where every machine of it
+// is") and the words `Nothing was pushed`. Fails where the request that names both runs the one not kept, where the
+// words name the one not kept, or where the other reason is left out. Milliseconds alone.
+#[tokio::test]
+async fn a_request_naming_a_kept_measurement_and_another_is_refused_as_a_whole_with_every_reason() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        let startup = ci.measure.get("compare").expect("compare").clone();
+        ci.measure.insert("startup".to_string(), startup);
+    });
+    hub.committed().await;
+    let kept = NotPlaced {
+        workflow: "measure.yml".to_string(),
+        measure: "compare".to_string(),
+        machine: "14900k".to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+        observation: 2499,
+    };
+    let said = hub
+        .named_check_not_placed(&measured(&["compare", "startup"]), vec![kept.clone()])
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.contains("the measurement compare failed at the step Prepare the compiler"),
+        "{said}"
+    );
+    assert!(said.contains("O2499"), "{said}");
+    assert!(!said.contains("startup"), "the one not kept is no reason: {said}");
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+
+    let said = hub
+        .named_check_not_placed(&measured(&["compare", "nonsense"]), vec![kept])
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.contains("O2499") && said.contains("nonsense"),
+        "every reason at once: {said}"
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+}
+
+// A refusal that comes of the project's declaration says which reading of the declaration the engine made it from: the
+// commit of main and when it was read, and, where main holds a newer one the engine cannot use, which commit and why; a
+// host that holds no reading says the refusal as it is. A refusal that is not of the declaration says no reading.
+// Milliseconds alone; the one test of the words that name the reading, with the fault the item's own request met: a
+// measurement named that the reading the engine goes on with does not declare.
+#[tokio::test]
+async fn a_refusal_that_comes_of_the_declaration_says_which_reading_it_was_made_from_and_which_newer_one_it_cannot_use()
+{
+    use crate::host::github::{Behind, Given, Read};
+    let hub = Hub::new();
+    hub.committed().await;
+    let refused = "Nothing was run: the project declares no measurement, so none can be named. Nothing was pushed.";
+    let named = Named {
+        tests: vec!["tools::tests::a".to_string()],
+        ..measured(&["compare"])
+    };
+    assert_eq!(hub.named_check(&named).await.unwrap().expect("said"), refused);
+    let cell = hub.host.given_cell();
+    let read_at = |behind: Option<Behind>| Given {
+        read: Some(Read {
+            commit: "1111111".to_string(),
+            at: "2026-12-06 11:00:00".to_string(),
+            behind,
+        }),
+        ..(*cell.get()).clone()
+    };
+    cell.set(read_at(None));
+    let said = hub.named_check(&named).await.unwrap().expect("said");
+    assert_eq!(
+        said,
+        format!(
+            "{refused}\nThe engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00."
+        )
+    );
+    cell.set(read_at(Some(Behind {
+        commit: "2222222".to_string(),
+        why: "unknown key `nonsense`.".to_string(),
+    })));
+    let said = hub.named_check(&named).await.unwrap().expect("said");
+    assert_eq!(
+        said,
+        format!(
+            "{refused}\nThe engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00.\n\
+             Main holds a newer declaration, at the commit 2222222, which this engine cannot use: unknown key \
+             `nonsense`. Start the engine again, on a program that reads it, to use it."
+        )
+    );
+    // A request that is refused for something else says no reading.
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(!said.contains("2222222") && !said.contains("1111111"), "{said}");
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+}
+
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
 // goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The wait passes on
 // the stopped clock; the one test of the limit of a measurement's run and of one cancelled.
@@ -2026,11 +2229,12 @@ async fn the_check_gives_the_full_workflows_the_works_number_where_the_declarati
 #[test]
 fn a_call_has_its_projects_budget_or_else_the_tools_and_a_round_of_the_check_has_none() {
     let hub = Hub::new();
-    assert_eq!(hub.host.budget(hub.call()), Ok(Some(600)), "run_tests.toml's 10m");
-    assert_eq!(hub.host.budget(hub.round()), Ok(None));
+    let budget = |hub: &Hub, asking: Asking| hub.host.budget(&hub.host.given(), asking);
+    assert_eq!(budget(&hub, hub.call()), Ok(Some(600)), "run_tests.toml's 10m");
+    assert_eq!(budget(&hub, hub.round()), Ok(None));
     let hub = hub.with(|config| config.ci.as_mut().expect("a declaration").fast.budget = Some("90s".to_string()));
-    assert_eq!(hub.host.budget(hub.call()), Ok(Some(90)));
-    assert_eq!(hub.host.budget(hub.round()), Ok(None));
+    assert_eq!(budget(&hub, hub.call()), Ok(Some(90)));
+    assert_eq!(budget(&hub, hub.round()), Ok(None));
 }
 
 // A request is refused where the medians of its tests' times in earlier fast runs, one alone or together, are over the
@@ -2565,4 +2769,192 @@ fn the_work_a_merge_names_is_read_from_the_last_line_of_its_message() {
     assert_eq!(work_line("Item: 36\nWork: Wnone"), None);
     assert_eq!(work_line("A commit of the owner's"), None);
     assert_eq!(work_line(""), None);
+}
+
+// What is done once a reading of the declaration has replaced what the host goes on with: the machines the new
+// declaration names are told that the project measures there, once however often it is read. Fails where it does
+// nothing, or lists the project again each time. Milliseconds alone; the one test of that closure, which the engine gives
+// the refresh of each project on GitHub.
+#[tokio::test]
+async fn a_declaration_read_again_that_names_a_machine_has_the_project_listed_there_once() {
+    let hub = Hub::new();
+    let machines = hub.host.config.machines.clone();
+    GitHub::share_machines(&hub.host);
+    let reshare = GitHub::resharing(&hub.host);
+    assert_eq!(machines.sharing("newbox"), 0);
+    let mut given = (*hub.host.given()).clone();
+    given
+        .ci
+        .as_mut()
+        .expect("workflows")
+        .fast
+        .runners
+        .push("newbox".to_string());
+    hub.host.given.set(given);
+    assert_eq!(machines.sharing("newbox"), 0, "the host's own reading tells no machine");
+    reshare();
+    assert_eq!(machines.sharing("newbox"), 1);
+    reshare();
+    assert_eq!(machines.sharing("newbox"), 1);
+}
+
+/// What a request of the fast workflow, whose one job `test` took 60 s and waited 5 s for a runner of the machine
+/// `github`, tells the agent that asked for these tests, the results of its run being these files, when the project's
+/// earlier fast requests usually take what `usual` says and the machines' lines of waits are these (milliseconds). The
+/// commit the run was on is written `<head>`.
+async fn told_of_time(
+    usual: driver::requests::FastUsual,
+    queue_lines: &[(&str, u64)],
+    files: Vec<(String, Vec<u8>)>,
+    asked: &Named,
+) -> String {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let test = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        created: Some(super::super::fake::CLOCK_START),
+        ..job("test", Outcome::Passed, 5)
+    };
+    hub.github().fast(&head, vec![test], Some(("test-results", files)));
+    let place = hub.place();
+    let call = hub.call();
+    let (stop, _) = hosted(call, &[]);
+    let lines: BTreeMap<String, u64> = (queue_lines.iter())
+        .map(|(machine, line)| (machine.to_string(), *line))
+        .collect();
+    let mut stop = stop.fast_usual(std::sync::Arc::new(usual), std::sync::Arc::new(lines));
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    result.replace(&head, "<head>")
+}
+
+/// What the earlier fast requests of a project took, as a call is given it: the line of their run times and their
+/// median, in milliseconds, and for each test how many asked for it and the median run time of those.
+fn usual(line: f64, median: f64, names: &[(&str, usize, f64)]) -> driver::requests::FastUsual {
+    driver::requests::FastUsual {
+        line: Some(line),
+        median: Some(median),
+        names: (names.iter())
+            .map(|(name, requests, with)| (name.to_string(), (*requests, *with)))
+            .collect(),
+    }
+}
+
+/// The result with the lines of a request's time put after what it opens with, as the result of a request whose time was
+/// as usual has no such lines.
+fn with_time_after_the_head(ordinary: &str, said: &str) -> String {
+    let (head, rest) = ordinary.split_once("\n\n").expect("the result has more than its head");
+    format!("{head}\n\n{said}\n\n{rest}")
+}
+
+// The result of a request whose run took longer than the line the project's earlier requests draw says how long it ran
+// against the line and the median, and, for each test it named that earlier requests asked for, the median run time of
+// those requests and how many they were, right after the head; any other part of the result is as it is where the host
+// is given no history. Fails where the lines are missing, put elsewhere, or tell something else.
+#[tokio::test]
+async fn the_result_of_a_request_that_ran_past_the_projects_line_says_what_the_requests_that_asked_for_its_tests_took()
+{
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let past = usual(
+        30_000.0,
+        12_000.0,
+        &[("tools::tests::a", 3, 45_000.0), ("tools::tests::other", 2, 9_000.0)],
+    );
+    let said = told_of_time(past, &[], junit_green(), &asked).await;
+    let slow = "This request ran 60 s. This project's earlier fast requests rarely ran past 30 s; their median is 12 s.\n\
+                Earlier fast requests that asked for the tests you named:\n\
+                - tools::tests::a: 3 request(s) that asked for it ran a median of 45 s";
+    assert_eq!(said, with_time_after_the_head(&ordinary, slow));
+}
+
+// The result of a request that waited for a runner longer than the line of the machine's worst waits of earlier hours
+// says so, whatever its run time, right after the head; the rest is as it is where the host is given no line of waits.
+// Fails where a wait past the line is not said.
+#[tokio::test]
+async fn the_result_of_a_request_that_waited_past_its_machines_line_says_so() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let past = told_of_time(
+        usual(120_000.0, 12_000.0, &[]),
+        &[("github", 2_000)],
+        junit_green(),
+        &asked,
+    )
+    .await;
+    let slow = "It waited 5 s for a runner. On this machine the worst waits of earlier hours rarely passed 2 s.";
+    assert_eq!(past, with_time_after_the_head(&ordinary, slow));
+}
+
+// A request that ran within the project's line and waited no longer than the line of its machine (a wait at the line is
+// within it, and the line of a machine the job did not run on says nothing of it) gets the result it gets where the host is
+// given no history. Fails where a request within its lines is told anything.
+#[tokio::test]
+async fn the_result_of_a_request_within_both_its_lines_is_as_it_is_without_a_history() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let ordinary = told_of_time(driver::requests::FastUsual::default(), &[], junit_green(), &asked).await;
+    let within = usual(120_000.0, 12_000.0, &[("tools::tests::a", 3, 45_000.0)]);
+    let said = told_of_time(within, &[("github", 5_000), ("14900k", 1)], junit_green(), &asked).await;
+    assert_eq!(said, ordinary);
+}
+
+// Where the results of a request past the line give no test a time, the result says so, and that the seconds it names are
+// those of the requests that asked for the tests. Fails where the note is missing, or is said where a test has a time.
+#[tokio::test]
+async fn the_result_of_a_slow_request_says_where_its_results_give_no_test_a_time() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let untimed = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite></testsuites>"#;
+    let files = vec![("test.xml".to_string(), untimed.as_bytes().to_vec())];
+    let past = || usual(30_000.0, 12_000.0, &[("tools::tests::a", 3, 45_000.0)]);
+    let said = told_of_time(past(), &[], files, &asked).await;
+    assert!(
+        said.contains(
+            "- tools::tests::a: 3 request(s) that asked for it ran a median of 45 s\n\
+             The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
+        ),
+        "{said}"
+    );
+    let timed = told_of_time(past(), &[], junit_green(), &asked).await;
+    assert!(!timed.contains("give no test a time"), "{timed}");
+}
+
+// A result names at most the bound of tests the existing lists of tests use, the ones whose requests took longest, and
+// says how many it left out and where to read all of them. Fails where it names more, or does not say how many it left.
+#[tokio::test]
+async fn the_result_of_a_slow_request_names_no_more_tests_than_the_bound_and_says_how_many_it_left_out() {
+    let names: Vec<String> = (0..25).map(|n| format!("tools::tests::t{n:02}")).collect();
+    let cases: String = (names.iter())
+        .map(|name| format!(r#"<testcase name="{name}" time="0.1"/>"#))
+        .collect();
+    let xml = format!(r#"<testsuites><testsuite name="carry">{cases}</testsuite></testsuites>"#);
+    let files = vec![("test.xml".to_string(), xml.into_bytes())];
+    let each: Vec<(&str, usize, f64)> = (names.iter().enumerate())
+        .map(|(n, name)| (name.as_str(), 1, 1_000.0 * (n as f64 + 1.0)))
+        .collect();
+    let asked = named(&names.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let said = told_of_time(usual(30_000.0, 12_000.0, &each), &[], files, &asked).await;
+    let listed = said
+        .lines()
+        .filter(|line| line.contains(" request(s) that asked for it"))
+        .count();
+    assert_eq!(listed, driver::timed::LISTED, "{said}");
+    assert!(
+        said.contains("- tools::tests::t24: 1 request(s) that asked for it ran a median of 25 s"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("- tools::tests::t04: 1 request(s) that asked for it ran a median of 5 s"),
+        "the five that took least are left out: {said}"
+    );
+    assert!(
+        said.contains(
+            "5 more tests you named are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of \
+             the project's fast runs, with `query`."
+        ),
+        "{said}"
+    );
 }

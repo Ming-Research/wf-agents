@@ -18,7 +18,7 @@ import type {
 import type { Chosen } from './Chart';
 import { FormTree } from './FormTree';
 import { type ConditionRow, type LineRow, type Matrix, canRun, kindOf, namesItself, where } from './matrix';
-import { Arrow, Attr, ListRow, Panel, PanelPart, StatusLine } from './parts';
+import { Arrow, Attr, ListRow, Panel, PanelPart, ReadFailed, StatusLine } from './parts';
 import {
   charactersWords,
   conditionWords,
@@ -32,6 +32,7 @@ import {
   thereWhen,
   writersBesideCells,
 } from './words';
+import { toolFileUnreadable } from './works/words';
 
 /// What the named tests among these keys say, each as its file writes it; none where no key is a test.
 function testsSay(keys: Condition[]): string | undefined {
@@ -861,9 +862,7 @@ export function ToolPanel(props: {
           ))}
         </ul>
       ) : unreadable !== undefined ? (
-        <p className="read-failed" role="alert">
-          The tool's file could not be read: {unreadable}
-        </p>
+        <ReadFailed>{toolFileUnreadable(unreadable)}</ReadFailed>
       ) : (
         <p className="muted">The page was not given the tool's file</p>
       )}

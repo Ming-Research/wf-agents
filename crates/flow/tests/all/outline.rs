@@ -31,7 +31,7 @@ fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
@@ -77,7 +77,8 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(
         ids,
         [
-            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2"
+            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2",
+            "M3"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -98,6 +99,23 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert!(
         look.must_write.is_empty(),
         "the look writes only where it finds something"
+    );
+    // The look at whether the commit the check passed lands is an act of the engine's between the check and the merge,
+    // which sends the work back to the check by a block the check watches, and takes no turn: it continues the check's.
+    let (landing, merge) = (spec_of("M2"), spec_of("M3"));
+    assert_eq!(landing.act.as_deref(), Some("landable"));
+    assert_eq!(merge.act.as_deref(), Some("merge"));
+    assert!(
+        !landing.takes_turn && merge.takes_turn,
+        "only the check and the merge take the turn"
+    );
+    assert_eq!(
+        landing.watches.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
+        ["checked", "main"]
+    );
+    assert!(
+        check.watches.iter().any(|w| w.name == "not_landed"),
+        "the check runs again on what the look found"
     );
     assert!(
         implementation.watches.iter().any(|w| w.name == "mergeable_found"),
@@ -217,12 +235,13 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
             CardEntry::Datum(BlockId::from("plan_owner"))
         ]
     );
-    assert_eq!(outline.earlier_ids, Vec::new());
+    assert_eq!(outline.earlier_ids, [renumbering(&[("M2", "M3")], &[])]);
     assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions", "{cell}_words"]);
     // The merge alone ends a work, as its act's file says, and every other cell says that it does not; the engineer's
     // items stand under others, at no root.
-    assert_eq!(outline.ending(), [CellId::from("M2")]);
-    assert_eq!(cell("M2").ends, Some(true));
+    assert_eq!(outline.ending(), [CellId::from("M3")]);
+    assert_eq!(cell("M3").ends, Some(true));
+    assert_eq!(cell("M2").ends, Some(false));
     assert_eq!(cell("M1").ends, Some(false));
     assert!(!outline.root);
     // Kept as JSON, it reads back as it was.

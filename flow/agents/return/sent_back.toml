@@ -104,6 +104,9 @@ unanswered = "`{block}` is dealt with, but nothing the engine's act after it rea
 # version of it, none of what that side watches (`{watched}`, each between backticks, joined by `between`) and no
 # question the work waits for.
 word_owed = "`{name}` is named in `dealt_with`, but the return answers none of its points in `{name}`, changes none of {watched}, and asks no question the work waits for. Answer each point there, change what it is about, or ask the owner."
+# The same, where the other side watches nothing the cell's round can change, so that only an answer or a question meets
+# it.
+word_owed_alone = "`{name}` is named in `dealt_with`, but the return answers none of its points in `{name}` and asks no question the work waits for. Answer each point there, or ask the owner."
 # A verdict, `{block}`, written with `{value}`, which does not pass, and no version of its dialogue, `{name}`.
 no_point = "`{block}` is `{value}`, but the return gives no `{name}`: give there the points that still stand."
 # The return meets everything else, and with it taken the work could not go on, and a version of one of these blocks the

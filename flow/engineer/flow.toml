@@ -1,7 +1,7 @@
 name = "engineer"
 
 # The order of the walk, from the first cell to the merge.
-order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2"]
+order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2", "M3"]
 
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`,
@@ -26,7 +26,7 @@ tools = ["fork", "query", "run_tests", "version"]
 # among them, as `{ ids = { T2 = "T4" } }` or `{ ids = { T4 = "T3" }, taken_out = ["T3"] }`. What a work recorded on an
 # earlier version reads through the renumberings after that version's own, a datum made for a cell following its cell
 # (decision the-table-of-earlier-ids-is-a-list-of-renumberings). Only added to.
-earlier_ids = []
+earlier_ids = [{ ids = { M2 = "M3" } }]
 
 # What every agent cell of the flow reads beside what its own file names, given first: every cell's questions and every
 # cell's words, so that what was asked, answered and said is known to the whole work (design document

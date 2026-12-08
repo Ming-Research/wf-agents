@@ -214,7 +214,7 @@ async fn a_held_wait_is_answered_as_the_engine_reads_a_nightly_run_that_ended_be
     pass(1000).await;
     assert!(!held.is_finished(), "answered with nothing standing");
     handle.nightly(failed(START + 1000, START - 2 * HOUR));
-    // Well within the time set for what stands to come again (five minutes in these tests).
+    // Seconds, with no time passed for anything but the reading itself.
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert!(
         held.is_finished(),

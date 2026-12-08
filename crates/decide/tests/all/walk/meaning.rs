@@ -190,6 +190,25 @@ fn a_write_said_not_to_matter_by_a_run_that_did_not_see_what_it_wrote_over_is_no
     );
 }
 
+// A run that began with no version of the block, and wrote it as changing nothing over one the outside wrote as
+// changing nothing, did not see a meaning to keep: its write stands as a change, which is new to the cell that reads it.
+#[test]
+fn a_write_said_not_to_matter_by_a_run_told_of_no_version_changes_the_meaning_over_one_that_changes_nothing() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["background"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.person_writes("background");
+    w.start("research");
+    w.outside_writes_not_mattering("plan");
+    w.finish("research", &[("plan", DoesNotMatter)]);
+    let decision = w.decide();
+    assert!(
+        matches!(decision, Decision::Run { ref cell, .. } if cell.as_str() == "implement"),
+        "{decision:?}"
+    );
+}
+
 // A round told of the version a person wrote while it was under way, which is put in to it, saw the meaning it writes
 // over: its write said not to matter keeps that meaning, as it does where the round began with it.
 #[test]

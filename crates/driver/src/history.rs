@@ -2471,8 +2471,8 @@ pub struct Lines {
     /// project, which the check before a merge reads before it runs anything on main ([`crate::red_main::Known`]).
     pub on_main: Vec<crate::red_main::Known>,
     /// For the engine's own rounds: the machine the work's latest run of the fast or the full workflows was placed on,
-    /// where the work's checkout and build are kept ([`crate::Driver::built_on`]), which the check before a merge is
-    /// placed by; none where the work has had no such run.
+    /// where the work's checkout and build are kept if it is the owner's ([`crate::Driver::built_on`]), which the check
+    /// before a merge is placed by; none where the work has had no such run.
     pub built_on: Option<String>,
 }
 

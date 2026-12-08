@@ -2,11 +2,12 @@
 # run: `{branch}` the work's branch, `{main}` the main branch's name, `{head}` the head of main the merge made.
 text = "The branch {branch} is merged into {main}, whose head is now {head}."
 
-# Why the merge is not made where main has moved since the check passed the commit, which does not hold it: merged, it
-# would land what nothing checked. The round fails in passing and is tried again after a wait, while the watch of main
-# writes its new head into the work, which runs the check again. Filled in a run: `{main}` the main branch's name,
-# `{head}` its head now, `{checked}` the commit the check passed.
-moved = "{main} has moved to {head} since the check passed {checked}, and {checked} does not contain it. The check runs again on {main}'s new head, and the merge is tried again after that."
+# Why the merge is not made where main's head is not the first parent of the commit the check passed, and main does not
+# hold that commit either: main moved since the check made it, or it is no commit made to be landed. Landed, it would
+# put on main what nothing checked. The round fails in passing and is tried again after a wait, while the watch of main
+# writes a new head into the work, which runs the check again. Filled in a run: `{main}` the main branch's name, `{head}`
+# its head now, `{checked}` the commit the check passed.
+moved = "{checked}, the commit the check passed, does not have {main} at {head} as its parent, so the merge cannot land it as it is. The check runs again when the engine reads a new head of {main}, and the merge is tried again after that."
 
 # Why the merge is not made where the work's head moved since the check passed. Filled in a run: `{head}` the work's
 # head.

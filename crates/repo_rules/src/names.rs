@@ -5,9 +5,11 @@
 //! what it has, its data beside the flows and their values, every place the words beside the flows fill, the kinds its
 //! page's interface tags what it sends with, and the directories of the format), and fails where a source that is not a
 //! test holds one of the rest: as a string literal whole, inside a longer one, or as a key of an object written in the
-//! page's code, in each Rust file of a crate's `src` outside its items marked `#[cfg(test)]` and the files they
-//! declare, and in the page's code without its tests, fixtures, mocks and made-up data, but for those a module of it
-//! imports.
+//! page's code, in each Rust file of a crate's `src` outside its items marked `#[cfg(test)]` and the files the
+//! project's declaration names as tests (`tests.rs` and `tests/`), and in the page's code without its tests, fixtures,
+//! mocks and made-up data, but for those a module of it imports. It reads no module declaration: the check of test
+//! modules (in `silent`) holds that each file a test module names is one of those test files, and it is the one place
+//! that reads a declaration. Inside a Rust file, only the literal `#[cfg(test)]` marks an item as a test.
 //!
 //! Its limit: what the engine declares as its own, its acts, sources, tools and the places its words fill, is the
 //! engine's vocabulary, which its code may name, so a flow's name that is also one of them (the block `check` and the
@@ -37,17 +39,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, LINES_DIR, OF_A_CELL, TESTS_DIR};
+use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, Has, LINES_DIR, OF_A_CELL, TESTS_DIR};
 
-use super::has;
-
-#[cfg(test)]
-mod tests;
-
-/// The repository's root.
-pub(crate) fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
-}
+use crate::{root, silent};
 
 /// A string literal of a source: what stands between its quotes, the line it begins on, counted from one, and the
 /// marker of an external format whose item it stands in, as its place in `Scanned::external`.
@@ -66,13 +60,12 @@ pub(crate) struct External {
 }
 
 /// What a source holds that the guard reads: its string literals outside its comments and, in Rust, outside each item
-/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; the modules it declares
-/// as tests, each by its name, whose files are tests whole; and its markers of an external format.
+/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; and its markers of an
+/// external format.
 #[derive(Debug, Default)]
 pub(crate) struct Scanned {
     pub(crate) literals: Vec<Literal>,
     keys: Vec<Literal>,
-    tests: Vec<String>,
     external: Vec<External>,
 }
 
@@ -152,6 +145,28 @@ impl Scanner {
         self.lines.partition_point(|&start| start <= i)
     }
 
+    /// The index past the block comment that starts at `i`, a `/*`. A block comment nests, as Rust reads it, so it ends
+    /// at the `*/` that closes its outermost `/*`; one that is never closed runs to the end.
+    fn block_comment_end(&self, mut i: usize) -> usize {
+        let mut depth = 0usize;
+        loop {
+            if self.starts_at(i, "/*") {
+                depth += 1;
+                i += 2;
+            } else if self.starts_at(i, "*/") {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return i;
+                }
+            } else if self.get(i).is_some() {
+                i += 1;
+            } else {
+                return i;
+            }
+        }
+    }
+
     fn found(&mut self, text: String, start: usize) {
         if self.test.is_none() {
             let (line, region) = (self.line(start), self.region());
@@ -191,7 +206,10 @@ impl Scanner {
         });
     }
 
-    /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it.
+    /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it. Only the literal
+    /// `#[cfg(test)]` marks test code here: a `cfg(all(test, ..))` item is read as code, which can add a name to check,
+    /// never hide one. The silent guard's `is_test` counts that cfg too; no crate has such an item outside the guard's
+    /// own samples, so the two readings agree on the repository.
     fn code(&mut self, in_template: bool) {
         let mut open = 0usize;
         while let Some(c) = self.get(self.at) {
@@ -202,14 +220,18 @@ impl Scanner {
                 }
                 self.marker(begins);
             } else if self.starts("/*") {
-                self.at += 2;
-                while self.get(self.at).is_some() && !self.starts("*/") {
-                    self.at += 1;
+                if self.rust {
+                    self.at = self.block_comment_end(self.at);
+                } else {
+                    // A page's TypeScript block comment does not nest.
+                    self.at += 2;
+                    while self.get(self.at).is_some() && !self.starts("*/") {
+                        self.at += 1;
+                    }
+                    self.at += 2;
                 }
-                self.at += 2;
             } else if self.rust && self.starts("#[cfg(test)]") {
                 self.at += "#[cfg(test)]".len();
-                self.test_module();
                 if self.test.is_none() {
                     self.test = Some(Marked {
                         base: self.open.len(),
@@ -436,57 +458,87 @@ impl Scanner {
         }
     }
 
-    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole.
-    fn test_module(&mut self) {
-        let mut i = self.at;
-        let blank = |i: &mut usize, s: &Scanner| {
-            while s.get(*i).is_some_and(char::is_whitespace) {
-                *i += 1;
+    /// In a Rust file, the string whose opening quote stands at `start`: its text, which is none when it is never
+    /// closed, and the index past its closing quote (the end of the file when it is never closed).
+    fn rust_string(&self, start: usize) -> (Option<String>, usize) {
+        let mut text = String::new();
+        let mut i = start + 1;
+        while let Some(c) = self.get(i) {
+            if c == '\\' {
+                i = self.escape(i, &mut text);
+            } else if c == '"' {
+                return (Some(text), i + 1);
+            } else {
+                text.push(c);
+                i += 1;
             }
-        };
-        let word = |i: &mut usize, s: &Scanner, w: &str| {
-            let fits = s.starts_at(*i, w);
-            if fits {
-                *i += w.chars().count();
+        }
+        (None, self.chars.len())
+    }
+
+    /// The index past the character literal or lifetime mark whose `'` stands at `quote`: a character is passed whole,
+    /// and a lifetime is only its mark.
+    fn character_end(&self, quote: usize) -> usize {
+        if self.get(quote + 1) == Some('\\') {
+            let mut i = quote + 3;
+            while self.get(i).is_some_and(|c| c != '\'') {
+                i += 1;
             }
-            fits
-        };
-        blank(&mut i, self);
-        if word(&mut i, self, "pub(crate)") || word(&mut i, self, "pub ") {
-            blank(&mut i, self);
-        }
-        if !word(&mut i, self, "mod ") {
-            return;
-        }
-        blank(&mut i, self);
-        let begins = i;
-        while self.get(i).is_some_and(ident) {
-            i += 1;
-        }
-        let name: String = self.chars[begins..i].iter().collect();
-        blank(&mut i, self);
-        if self.get(i) == Some(';') && !name.is_empty() {
-            self.scanned.tests.push(name);
+            i + 1
+        } else if self.get(quote + 2) == Some('\'') {
+            quote + 3
+        } else {
+            quote + 1
         }
     }
 
-    /// A string between two `quote`s, a `\` taking the character after it; in the page's code one not closed on its
-    /// line is none, and reading goes on after its quote.
+    /// The raw string whose `r` stands at `r` (`r"..."`, `r#"..."#` and so on), read as Rust reads it: its text, which
+    /// is none when it is never closed, and the index past it (the end of the file when it is never closed). None where
+    /// no raw string begins there. A raw string has no escapes: it ends at a `"` followed by as many `#` as it opened
+    /// with.
+    fn raw_string(&self, r: usize) -> Option<(Option<String>, usize)> {
+        let mut hashes = 0;
+        while self.get(r + 1 + hashes) == Some('#') {
+            hashes += 1;
+        }
+        if self.get(r + 1 + hashes) != Some('"') {
+            return None;
+        }
+        let begins = r + 2 + hashes;
+        let mut i = begins;
+        while let Some(c) = self.get(i) {
+            if c == '"' && (1..=hashes).all(|k| self.get(i + k) == Some('#')) {
+                let text = self.chars[begins..i].iter().collect();
+                return Some((Some(text), i + 1 + hashes));
+            }
+            i += 1;
+        }
+        Some((None, self.chars.len()))
+    }
+
+    /// A string between two `quote`s. In a Rust file it is read by `rust_string`. In the page's code a `\` takes the
+    /// character after it, and a string not closed on its line is none, and reading goes on after its quote.
     fn string(&mut self, quote: char) {
         let start = self.at;
+        if self.rust {
+            let (text, past) = self.rust_string(start);
+            self.at = past;
+            if let Some(text) = text {
+                self.found(text, start);
+            }
+            return;
+        }
         let mut text = String::new();
         let mut i = self.at + 1;
         while let Some(c) = self.get(i) {
-            if c == '\\' && self.rust {
-                i = self.escape(i, &mut text);
-            } else if c == '\\' {
+            if c == '\\' {
                 text.extend(self.get(i + 1));
                 i += 2;
             } else if c == quote {
                 self.at = i + 1;
                 self.found(text, start);
                 return;
-            } else if c == '\n' && !self.rust {
+            } else if c == '\n' {
                 self.at = start + 1;
                 return;
             } else {
@@ -519,6 +571,8 @@ impl Scanner {
             }
             'x' => {
                 let digits: String = (i + 2..i + 4).filter_map(|k| self.get(k)).collect();
+                // default: an escape that is no character is kept as the letter after the backslash; rustc rejects
+                // such a source, and the literal is still read.
                 if let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32) {
                     text.push(c);
                     return i + 4;
@@ -534,6 +588,8 @@ impl Scanner {
                 }
                 digits.retain(|c| c != '_');
                 if self.get(j) == Some('}')
+                    // default: an escape that is no character is kept as the letter after the backslash; rustc
+                    // rejects such a source, and the literal is still read.
                     && let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
                 {
                     text.push(c);
@@ -548,52 +604,30 @@ impl Scanner {
 
     /// In Rust, `'`: a character, whose quotes are passed over whole, or a lifetime, whose mark alone is.
     fn character(&mut self) {
-        if self.get(self.at + 1) == Some('\\') {
-            let mut i = self.at + 3;
-            while self.get(i).is_some_and(|c| c != '\'') {
-                i += 1;
-            }
-            self.at = i + 1;
-        } else if self.get(self.at + 2) == Some('\'') {
-            self.at += 3;
-        } else {
-            self.at += 1;
-        }
+        self.at = self.character_end(self.at);
     }
 
-    /// Whether an `r` here begins a raw string: it stands alone or after a `b` that does, and a `"` or a `#` follows.
+    /// Whether an `r` here begins a raw string: it stands alone or after a `b` (a byte string) or a `c` (a C string)
+    /// that does, and a `"` or a `#` follows.
     fn raw_begins(&self) -> bool {
         let alone = |i: usize| i == 0 || !self.get(i - 1).is_some_and(ident);
-        let after_b = self.at >= 1 && self.get(self.at - 1) == Some('b') && alone(self.at - 1);
-        (alone(self.at) || after_b) && matches!(self.get(self.at + 1), Some('"' | '#'))
+        let after_prefix = self.at >= 1 && matches!(self.get(self.at - 1), Some('b' | 'c')) && alone(self.at - 1);
+        (alone(self.at) || after_prefix) && matches!(self.get(self.at + 1), Some('"' | '#'))
     }
 
-    /// A raw string, from its `r` to its closing `"` and as many `#` as opened it; an `r#` with no `"` after its marks
-    /// begins a raw name, which is no literal.
+    /// A raw string, from its `r` to its closing `"` and as many `#` as opened it, read by `raw_string`. An `r#` with
+    /// no `"` after its marks begins a raw name, which is no literal.
     fn raw(&mut self) {
         let start = self.at;
-        let mut i = self.at + 1;
-        let mut hashes = 0;
-        while self.get(i) == Some('#') {
-            hashes += 1;
-            i += 1;
-        }
-        if self.get(i) != Some('"') {
-            self.at += 1;
-            return;
-        }
-        i += 1;
-        let begins = i;
-        while i < self.chars.len() {
-            if self.get(i) == Some('"') && (1..=hashes).all(|k| self.get(i + k) == Some('#')) {
-                let text = self.chars[begins..i].iter().collect();
-                self.at = i + 1 + hashes;
-                self.found(text, start);
-                return;
+        match self.raw_string(start) {
+            None => self.at += 1,
+            Some((text, past)) => {
+                self.at = past;
+                if let Some(text) = text {
+                    self.found(text, start);
+                }
             }
-            i += 1;
         }
-        self.at = self.chars.len();
     }
 
     /// A template of the page's code, each `${` in it read as code up to its closing brace and standing in the text as
@@ -673,8 +707,8 @@ impl Scanner {
     }
 }
 
-/// The entries of a directory, each by its path, in order; none where the directory is not there. A directory or an entry
-/// that cannot be read stops the guard: what it holds is not passed over as if it held nothing wrong.
+/// The entries of a directory, each by its path, in order; none where the directory is not there. A directory or an
+/// entry that cannot be read stops the guard: what it holds is not passed over as if it held nothing wrong.
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let read = match fs::read_dir(dir) {
         Ok(read) => read,
@@ -793,6 +827,7 @@ fn camel_cased(name: &str) -> String {
     chars
         .next()
         .map(|c| c.to_ascii_lowercase().to_string() + chars.as_str())
+        // default: a name with no first letter has the empty text for its lowered first letter.
         .unwrap_or_default()
 }
 
@@ -820,8 +855,8 @@ fn listened(lines: &[&str], literal: &Literal) -> bool {
 }
 
 /// The names the flows give that are not the engine's own: each cell, line, group and block of every flow the
-/// repository defines, without what the engine declares.
-fn flow_names() -> BTreeSet<String> {
+/// repository defines, without what the engine declares, which `has` gives for the directory of each flow.
+fn flow_names(has: &dyn Fn(&Path) -> Has) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut engines = places();
     engines.extend(interface_kinds());
@@ -857,38 +892,28 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
     names
 }
 
-/// The Rust files of the crates that are no tests, each read: each under a crate's `src`, but the file of a module
-/// marked `#[cfg(test)]` and every file under it.
+/// The Rust files of the crates that are no tests, each read: each file under a crate's `src` that the guard of
+/// defaults reads, which are the tracked sources of the crates less the files the project's declaration names as
+/// tests, a test module's file being one of them. The check of test modules holds that each file a `#[cfg(test)] mod`
+/// names is such a test, so this guard takes no module declaration from the sources itself.
 pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
-    let mut all = Vec::new();
-    for krate in entries(&root().join("crates")) {
-        files(&krate.join("src"), &["rs"], &mut all);
-    }
-    let scanned: Vec<(PathBuf, Scanned)> = (all.into_iter())
-        .map(|p| {
-            let text = text_of(&p);
-            let scanned = Scanner::scan(&text, true);
-            (p, scanned)
+    rust_sources_of(&root())
+}
+
+/// `rust_sources` for the repository at `root`.
+fn rust_sources_of(root: &Path) -> Vec<(PathBuf, Scanned)> {
+    let crates = root.join("crates");
+    (silent::sources(root).into_iter())
+        .filter(|path| {
+            // A file is under a crate's `src` when its path from `crates/` is `<crate>/src/..`; the sources are Rust
+            // files, so the second part is a directory.
+            path.strip_prefix(&crates)
+                .is_ok_and(|rest| rest.components().nth(1).is_some_and(|c| c.as_os_str() == "src"))
         })
-        .collect();
-    let mut tests: Vec<PathBuf> = Vec::new();
-    for (path, s) in &scanned {
-        let root_of_its_own = path
-            .file_name()
-            .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs");
-        let base = if root_of_its_own {
-            path.parent().map(Path::to_path_buf)
-        } else {
-            path.parent().zip(path.file_stem()).map(|(p, s)| p.join(s))
-        };
-        let Some(base) = base else { continue };
-        for module in &s.tests {
-            tests.push(base.join(format!("{module}.rs")));
-            tests.push(base.join(module));
-        }
-    }
-    (scanned.into_iter())
-        .filter(|(p, _)| !tests.iter().any(|t| p.starts_with(t)))
+        .map(|path| {
+            let scanned = Scanner::scan(&text_of(&path), true);
+            (path, scanned)
+        })
         .collect()
 }
 
@@ -900,6 +925,7 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
     let name = |p: &Path| {
         p.file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
+            // default: a path with no last part has no name, and the empty name is no name of a file.
             .unwrap_or_default()
     };
     let test = |p: &Path| name(p).contains("test");
@@ -908,6 +934,7 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
     let mut i = 0;
     while i < sources.len() {
         let text = text_of(&sources[i]);
+        // default: a source with no parent directory is read as from the empty path, the directory of nothing.
         let dir = sources[i].parent().map(Path::to_path_buf).unwrap_or_default();
         for imported in imports(&text) {
             let path = dir.join(&imported);
@@ -988,27 +1015,6 @@ fn named<'a>(text: &str, names: &'a BTreeSet<String>) -> Vec<&'a str> {
     out
 }
 
-// A directory the guard cannot read stops it, naming the directory: what it holds is not passed over as if it held
-// nothing wrong. A directory that is not there holds nothing and is no fault.
-#[test]
-#[should_panic(expected = "Cargo.toml")]
-fn a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over() {
-    entries(&root().join("Cargo.toml"));
-}
-
-// A file the guard cannot read stops it, naming the file: its text is not taken as empty. Here the path is a directory,
-// which no program reads as a file.
-#[test]
-#[should_panic(expected = "crates: ")]
-fn a_file_that_cannot_be_read_stops_the_guard_and_is_not_taken_as_empty() {
-    text_of(&root().join("crates"));
-}
-
-#[test]
-fn a_directory_that_is_not_there_holds_nothing() {
-    assert!(entries(&root().join("crates").join("no-such-crate").join("src")).is_empty());
-}
-
 /// What a source names that the guard finds fault with, each as `<path>:<line>: <what>`: each name of the flows it
 /// writes in a literal, or as a key of an object where that is a name with a digit or an `_`, but a name its marker of
 /// an external format lists, in the item the marker stands before; and each word a marker lists that stops no such
@@ -1058,27 +1064,6 @@ fn faults(at: &str, text: &str, scanned: &Scanned, names: &BTreeSet<String>) -> 
     found
 }
 
-#[test]
-fn no_source_names_a_cell_line_group_or_block_of_a_flow() {
-    let names = flow_names();
-    assert!(
-        names.contains("plan_owner"),
-        "the flows' names are collected: {names:?}"
-    );
-    let root = root();
-    let mut found = Vec::new();
-    for (path, scanned) in rust_sources().into_iter().chain(page_sources()) {
-        let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-        found.extend(faults(&at, &text_of(&path), &scanned, &names));
-    }
-    assert!(
-        found.is_empty(),
-        "these sources name a cell, a line, a group or a block of a flow, which the code reads from the flow's \
-         definition instead, or mark a word of an external format that they do not need:\n{}",
-        found.join("\n")
-    );
-}
-
 /// Whether a text puts a number after the noun it numbers with a place that names nothing, as `work {}` or `Items {}`:
 /// a number the engine writes in words is written by one writer (`store::WorkNumber`, `store::ItemNumber`), named for
 /// what it is where the place stands, as `{work}` or `{item}` is.
@@ -1092,18 +1077,42 @@ fn written_bare(text: &str) -> bool {
 /// Whether a text writes by hand the letter a work's or an item's number is written with, before a place: `W{}` or
 /// `#{item}`, which the one writer of each number does (`store::WorkNumber`, `store::ItemNumber`).
 fn written_by_hand(text: &str) -> bool {
-    text.contains("#{") || (text.match_indices("W{")).any(|(at, _)| !text[..at].ends_with(ident))
+    // The letters are looked for before each brace, so that the check holds no text of the kind it finds.
+    text.match_indices('{').any(|(at, _)| {
+        let before = &text[..at];
+        before.ends_with('#') || before.strip_suffix('W').is_some_and(|rest| !rest.ends_with(ident))
+    })
 }
 
 /// The file of the one writer of a work's number and of an item's, which is the one place that writes their letters.
 const WRITER: &str = "crates/store/src/items.rs";
 
-#[test]
-fn no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing() {
+/// What the guard finds in the sources of the repository: each place a source that is no test names a cell, a line, a
+/// group or a block of a flow, or marks a word of an external format that it does not need, as `<path>:<line>: <what>`.
+/// `has` gives, for the directory of each flow, what the engine itself declares, which the names do not count. It
+/// stops (panics) where a directory or a file cannot be read.
+pub fn findings(has: &dyn Fn(&Path) -> Has) -> Vec<String> {
+    let names = flow_names(has);
+    assert!(names.len() > 20, "the flows' names are collected: {names:?}");
+    let root = root();
+    let mut found = Vec::new();
+    for (path, scanned) in rust_sources().into_iter().chain(page_sources()) {
+        // default: a path outside the root is shown whole.
+        let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
+        found.extend(faults(&at, &text_of(&path), &scanned, &names));
+    }
+    found
+}
+
+/// Each literal of a source of the crates that writes the number of a work or of an item into a sentence by a place
+/// that names nothing, or writes its letter by hand where it is not the one writer's file, as
+/// `<path>:<line>: "<text>"`. It stops (panics) where too few literals are read for the sources to have been read.
+pub fn numbers() -> Vec<String> {
     let root = root();
     let mut found = Vec::new();
     let mut read = 0;
     for (path, scanned) in rust_sources() {
+        // default: a path outside the root is shown whole.
         let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
         read += scanned.literals.len();
         let by_hand = at != WRITER;
@@ -1113,340 +1122,8 @@ fn no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_t
         }
     }
     assert!(read > 1000, "the sources are read: {read} literals");
-    assert!(
-        found.is_empty(),
-        "these sentences write a number bare or with its letter by hand, which the engine writes as `W5` and `#5` by \
-         one writer, whatever is filled in:\n{}",
-        found.join("\n")
-    );
+    found
 }
 
-#[test]
-fn the_letter_of_a_number_written_by_hand_before_a_place_is_found_and_other_uses_are_not() {
-    for by_hand in ["W{} is paused.", "of W{work}: it", "#{item} cancelled", "see (#{})"] {
-        assert!(written_by_hand(by_hand), "{by_hand}");
-    }
-    for fine in ["{work} is paused.", "{item} cancelled", "NEW{}", "a {w} b"] {
-        assert!(!written_by_hand(fine), "{fine}");
-    }
-}
-
-#[test]
-fn a_noun_followed_by_a_place_that_names_nothing_is_found_and_a_named_place_is_not() {
-    for bare in [
-        "Work {} is paused.",
-        "the items {} merged",
-        "of item {}: it",
-        "no WORK {}",
-    ] {
-        assert!(written_bare(bare), "{bare}");
-    }
-    for fine in [
-        "Work {work} is paused.",
-        "a network {}",
-        "{} has no version",
-        "the item {item} merged",
-        "framework {}",
-    ] {
-        assert!(!written_bare(fine), "{fine}");
-    }
-}
-
-#[test]
-fn a_name_is_found_in_rust_code_and_not_in_its_comments_its_tests_or_its_characters() {
-    let text = r####"
-// "plan_owner" in a comment
-/* "plan_owner" in another */
-fn a() -> &'static str { let q = '"'; let e = '\''; "plan_owner" }
 #[cfg(test)]
-mod tests { fn t() { let x = "in_a_test"; } }
-#[cfg(test)]
-mod more;
-#[cfg(test)]
-fn helper() { "in_a_helper"; }
-fn b() { let raw = r#"raw "quoted""#; let x = br"bytes"; "after" }
-"####;
-    let scanned = Scanner::scan(text, true);
-    let texts: Vec<(&str, usize)> = scanned.literals.iter().map(|l| (l.text.as_str(), l.line)).collect();
-    assert_eq!(
-        texts,
-        [("plan_owner", 4), (r#"raw "quoted""#, 11), ("bytes", 11), ("after", 11)]
-    );
-    assert_eq!(scanned.tests, ["more"]);
-}
-
-#[test]
-fn a_name_is_found_in_the_pages_code_and_not_in_an_apostrophe_or_a_comment() {
-    let text = "// 'plan_owner' in a comment\n\
-                const a = <p>The owner's words</p>;\n\
-                const b = current('plan_owner');\n\
-                const c = `${x ? 'inside' : `deeper`}after`;\n\
-                const d = /[\"']/;\n\
-                const e = \"double\";\n";
-    let scanned = Scanner::scan(text, false);
-    let texts: Vec<(&str, usize)> = scanned.literals.iter().map(|l| (l.text.as_str(), l.line)).collect();
-    assert_eq!(
-        texts,
-        [
-            ("plan_owner", 3),
-            ("inside", 4),
-            ("deeper", 4),
-            ("${}after", 4),
-            ("double", 6)
-        ]
-    );
-}
-
-#[test]
-fn a_regular_expression_in_the_pages_code_opens_no_text_and_a_division_is_none() {
-    let text = "for (const m of t.matchAll(/`([^`\\n/]+)`/g)) f(m);\n\
-                const a = `x${y}`;\n\
-                const b = n / 2 + m / 3;\n\
-                const c = \"after\";\n\
-                return /\"[']/.test(s) ? 'yes' : 'no';\n";
-    let scanned = Scanner::scan(text, false);
-    let texts: Vec<(&str, usize)> = scanned.literals.iter().map(|l| (l.text.as_str(), l.line)).collect();
-    assert_eq!(texts, [("x${}", 2), ("after", 4), ("yes", 5), ("no", 5)]);
-}
-
-#[test]
-fn a_flow_gives_its_own_name_beside_those_of_its_cells_lines_groups_and_blocks() {
-    let source = flow::Source {
-        flow: "name = \"greeting\"\norder = [\"say\"]\n\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n".to_string(),
-        files: test_support::texts(&[
-            ("blocks/request.toml", "from = \"owner\"\n"),
-            ("blocks/said.toml", "from = \"owner\"\n"),
-        ]),
-        cells: [(
-            "say".to_string(),
-            "title = \"Say\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"request\", \"said\"]\n".to_string(),
-        )]
-        .into_iter()
-        .collect(),
-    };
-    let has = flow::Has {
-        acts: ["merge".to_string()].into(),
-        ..Default::default()
-    };
-    let compiled = flow::compile(&source, &has).expect("the flow compiles");
-    assert_eq!(
-        given(&compiled),
-        ["greeting", "request", "said", "say"]
-            .map(String::from)
-            .into_iter()
-            .collect()
-    );
-}
-
-/// What the guard finds fault with in a made-up source, where `found`, `conclusion`, `plan_owner` and `plan_a` are the
-/// names the flows give.
-fn faults_of(text: &str, rust: bool) -> Vec<String> {
-    let names: BTreeSet<String> = ["found", "conclusion", "plan_owner", "plan_a"]
-        .map(String::from)
-        .into_iter()
-        .collect();
-    faults("x", text, &Scanner::scan(text, rust), &names)
-}
-
-#[test]
-fn a_word_a_marker_lists_passes_in_its_item_only_and_the_same_word_elsewhere_is_found() {
-    let text = "// external-format(found): a made-up file\nfn a() { f(\"found\"); }\nfn b() { f(\"found\"); }\n";
-    assert_eq!(faults_of(text, true), ["x:3: found in \"found\""]);
-}
-
-#[test]
-fn a_name_in_a_marked_item_that_the_marker_does_not_list_is_found() {
-    let text = "// external-format(found): a made-up file\nfn a() { f(\"found\"); g(\"plan_owner\"); }\n";
-    assert_eq!(faults_of(text, true), ["x:2: plan_owner in \"plan_owner\""]);
-}
-
-#[test]
-fn a_comment_that_lists_no_word_or_says_no_format_or_is_a_doc_comment_is_no_marker() {
-    for marker in [
-        "// external-format(): a made-up file",
-        "// external-format(found):",
-        "// external-format(found):   ",
-        "// external-format(found, ): a made-up file",
-        "// external-format(fo und): a made-up file",
-        "// external-format found: a made-up file",
-        "/// external-format(found): a made-up file",
-    ] {
-        let text = format!("{marker}\nfn a() {{ f(\"found\"); }}\n");
-        assert_eq!(faults_of(&text, true), ["x:2: found in \"found\""], "{marker}");
-    }
-}
-
-#[test]
-fn a_marker_before_a_struct_covers_its_attributes_and_ends_with_it() {
-    let text = "// external-format(found): a made-up file\n#[derive(Deserialize)]\nstruct Item {\n    \
-                #[serde(rename = \"found\")]\n    seen: String,\n}\nfn b() { f(\"found\"); }\n";
-    assert_eq!(faults_of(text, true), ["x:7: found in \"found\""]);
-}
-
-#[test]
-fn a_marker_covers_the_item_after_the_doc_comment_whether_it_stands_above_or_below_it() {
-    let text = "// external-format(found): a made-up file\n/// Reads it.\nfn a() { f(\"found\"); }\n\
-                /// Reads it.\n// external-format(found): a made-up file\nfn b() { f(\"found\"); }\n\
-                // external-format(found): a made-up file\n/// Reads it.\nfn c<T, U>(x: T, y: U) { f(\"found\"); }\n";
-    assert_eq!(faults_of(text, true), Vec::<String>::new());
-}
-
-#[test]
-fn a_marker_covers_what_follows_it_and_not_what_stands_before_it_or_beside_the_end_of_its_item() {
-    let before = "fn a() { f(\"found\"); } // external-format(found): a made-up file\nfn b() { f(\"found\"); }\n";
-    assert_eq!(faults_of(before, true), ["x:1: found in \"found\""]);
-    let beside = "// external-format(found): a made-up file\nfn a() { f(\"found\"); } fn b() { f(\"found\"); }\n";
-    assert_eq!(faults_of(beside, true), ["x:2: found in \"found\""]);
-}
-
-#[test]
-fn a_marker_inside_a_test_item_or_inside_the_item_of_another_marker_is_no_marker() {
-    let nested = "// external-format(found): a made-up file\nfn a() {\n\
-                  \x20   // external-format(plan_owner): a made-up file\n    \
-                  f(\"found\");\n    g(\"plan_owner\");\n}\n";
-    assert_eq!(faults_of(nested, true), ["x:5: plan_owner in \"plan_owner\""]);
-    let in_a_test = "#[cfg(test)]\nfn t() {\n    // external-format(found): a made-up file\n    f(\"found\");\n}\n\
-                     fn b() { f(\"found\"); }\n";
-    assert_eq!(faults_of(in_a_test, true), ["x:6: found in \"found\""]);
-}
-
-#[test]
-fn a_marker_works_in_the_pages_code_for_a_literal_and_for_a_key_that_is_no_plain_word() {
-    let literal = "// external-format(found): a made-up file\nfunction f(x: any) { return x['found']; }\n\
-                   function g(x: any) { return x['found']; }\n";
-    assert_eq!(faults_of(literal, false), ["x:3: found in \"found\""]);
-    let key = "// external-format(plan_a): a made-up file\nconst a = { plan_a: 1, plan_owner: 2 };\n";
-    assert_eq!(faults_of(key, false), ["x:2: plan_owner, a key"]);
-}
-
-#[test]
-fn a_word_a_marker_lists_that_stops_no_finding_is_a_fault_of_the_marker() {
-    let nowhere = "which stands nowhere in its item where it would be found";
-    let absent = "// external-format(found): a made-up file\nfn a() { f(1); }\n";
-    assert_eq!(
-        faults_of(absent, true),
-        [format!("x:1: the external-format marker lists found, {nowhere}")]
-    );
-    let no_item = "// external-format(found): a made-up file\n";
-    assert_eq!(
-        faults_of(no_item, true),
-        [format!("x:1: the external-format marker lists found, {nowhere}")]
-    );
-    let plain_key = "// external-format(found): a made-up file\nconst a = { found: 1 };\n";
-    assert_eq!(
-        faults_of(plain_key, false),
-        [format!("x:1: the external-format marker lists found, {nowhere}")]
-    );
-    let no_name = "// external-format(nothing): a made-up file\nfn a() { f(\"nothing\"); }\n";
-    assert_eq!(
-        faults_of(no_name, true),
-        ["x:1: the external-format marker lists nothing, which is no name a flow gives"]
-    );
-    let one_of_two = "// external-format(found, conclusion): a made-up file\nfn a() { f(\"found\"); }\n";
-    assert_eq!(
-        faults_of(one_of_two, true),
-        [format!("x:1: the external-format marker lists conclusion, {nowhere}")]
-    );
-}
-#[test]
-fn a_key_of_an_object_written_without_quotes_is_found_in_the_pages_code() {
-    let text =
-        "const w = { R1: 'Research', plan?: 1 };\nfunction f(x: number, y: { z: number }) { return x ? a : b; }\n";
-    let scanned = Scanner::scan(text, false);
-    let keys: Vec<(&str, usize)> = scanned.keys.iter().map(|k| (k.text.as_str(), k.line)).collect();
-    assert_eq!(keys, [("R1", 1), ("plan", 1), ("z", 2)]);
-}
-
-#[test]
-fn a_name_inside_a_longer_text_is_found_where_it_is_written_as_a_name_or_is_no_word() {
-    let names: BTreeSet<String> = ["M1", "plan", "plan_owner"].map(String::from).into_iter().collect();
-    assert_eq!(named("waits at M1 now", &names), ["M1"]);
-    assert_eq!(named("the plan holds", &names), Vec::<&str>::new());
-    assert_eq!(named("`plan` is new", &names), ["plan"]);
-    assert_eq!(named("M1.75 2.5h10", &names), Vec::<&str>::new());
-    assert_eq!(
-        named("M1 6c1.4-2.3 3-3.5 5-3.5S2.4 8.3 1 6z", &names),
-        Vec::<&str>::new()
-    );
-    assert_eq!(named("see plan_owner.", &names), ["plan_owner"]);
-    assert_eq!(named("plan", &names), ["plan"]);
-}
-
-#[test]
-fn a_place_is_a_name_in_braces_the_words_write_and_none_a_comment_writes() {
-    let toml = filled(
-        Path::new("words.toml"),
-        "# {gone} is said in a comment\nkey = \"{kept}\"\n",
-    );
-    assert!(toml.contains("{kept}") && !toml.contains("{gone}"), "{toml}");
-    let words = filled(Path::new("how.md"), "Fill {this} in.");
-    assert!(words.contains("{this}"));
-}
-
-#[test]
-fn a_file_of_made_up_data_a_module_of_the_page_imports_is_read_with_it() {
-    let text = "import { a } from './mock';\nimport {\n  b,\n} from '../works/fake';\nimport { c } from 'react';\nconst d = await import('./fixtures');\n";
-    assert_eq!(imports(text), ["./mock", "../works/fake"]);
-    let read: Vec<PathBuf> = page_sources().into_iter().map(|(p, _)| p).collect();
-    assert!(read.iter().any(|p| p.ends_with("console/mock.ts")), "{read:?}");
-    assert!(read.iter().any(|p| p.ends_with("console/fake.ts")), "{read:?}");
-}
-
-// The scan of names is what the guard of where git is started reads, so a literal it does not see is a start of git
-// the guard does not find. The Rust Reference ("Conditional compilation") lets `#[cfg(test)]` stand on an enum variant,
-// a field of a struct, a match arm and a statement, as on an item, and takes away only what it stands on.
-
-/// The texts of the literals the scan of names reads in a Rust source that is no test, in order.
-fn literals_of(source: &str) -> Vec<String> {
-    (Scanner::scan(source, true).literals.into_iter())
-        .map(|literal| literal.text)
-        .collect()
-}
-
-#[test]
-fn what_follows_a_variant_a_field_an_arm_or_a_statement_marked_as_a_test_is_still_read() {
-    for source in [
-        "enum E { #[cfg(test)] A, B }\nfn g() { run(\"seen\"); }\n",
-        "struct S { #[cfg(test)] a: u8, b: u8 }\nfn g() { run(\"seen\"); }\n",
-        "fn f(x: u8) -> u8 { match x { #[cfg(test)] 0 => 1, _ => 2 } }\nfn g() { run(\"seen\"); }\n",
-        "fn f(x: &str) -> u8 { match x { #[cfg(test)] \"in_test\" => 1, _ => 2 } }\nfn g() { run(\"seen\"); }\n",
-        "fn f() { #[cfg(test)] let x = \"in_test\"; run(\"seen\"); }\n",
-    ] {
-        assert_eq!(literals_of(source), ["seen"], "{source}");
-    }
-}
-
-#[test]
-fn an_item_marked_as_a_test_is_passed_over_whole_whatever_its_type_or_its_arguments_hold() {
-    for source in [
-        "#[cfg(test)]\nstatic NAMES: [&str; 1] = [\"in_test\"];\nfn g() { run(\"seen\"); }\n",
-        "#[cfg(test)]\nfn t(x: [u8; 2]) { run(\"in_test\"); }\nfn g() { run(\"seen\"); }\n",
-        "#[cfg(test)]\nconst LIMITS: [u8; 2] = [1, 2];\nfn g() { run(\"seen\"); }\n",
-    ] {
-        assert_eq!(literals_of(source), ["seen"], "{source}");
-    }
-}
-
-// The Rust Reference ("Tokens", string literals): a quote escape, an ASCII escape, a Unicode escape and a `\` before a
-// line break (which takes the break and the blanks after it) all stand for the characters they name.
-#[test]
-fn a_string_written_with_escapes_is_read_as_the_text_it_stands_for() {
-    let escaped = r#"fn f() { run("g\u{69}t"); run("\x67it"); run("g\x69t"); }"#;
-    assert_eq!(literals_of(escaped), ["git", "git", "git"], "{escaped}");
-    let continued = "fn f() { run(\"gi\\\n      t\"); }\n";
-    assert_eq!(literals_of(continued), ["git"], "{continued}");
-}
-
-// The Rust Reference ("Conditional compilation"): a statement or a match arm marked `#[cfg(test)]` is taken away whole,
-// whatever blocks its expression holds, so a literal in a branch after the first block is no code of the sources.
-#[test]
-fn a_statement_marked_as_a_test_is_passed_over_whole_with_each_block_of_its_expression() {
-    let source = "fn f(a: bool) { #[cfg(test)] let x = if a { 1 } else { \"in_test\" }; run(\"seen\"); }\n";
-    assert_eq!(literals_of(source), ["seen"], "{source}");
-}
-
-#[test]
-fn an_arm_marked_as_a_test_is_passed_over_whole_with_each_block_of_its_expression() {
-    let source = "fn f(a: bool) -> u8 { match 1 { #[cfg(test)] 0 => if a { 1 } else { \"in_test\".len() as u8 }, _ => run(\"seen\") } }\n";
-    assert_eq!(literals_of(source), ["seen"], "{source}");
-}
+mod tests;

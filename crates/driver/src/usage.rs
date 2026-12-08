@@ -10,8 +10,10 @@
 //! none in use as well, that being when the owner chooses one. Each look that ends says whether it failed, and why.
 //!
 //! No record holds it: it is what the outside says at a moment, kept only in memory, as where a round stands is
-//! ([`crate::along`]), and nothing that decides reads it. Lost in a stop, it is said again at the next call under the
-//! account, or the next look.
+//! ([`crate::along`]), and nothing that decides what a work does reads it: only the engine's choice of the account to
+//! move to at a usage limit does, by when the window a quota lapses at resets ([`Usages::resets_of`]). Lost in a stop,
+//! it is said again at the next call under the account, or the next look, and every account is checked again before
+//! one is moved to, which says it.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +37,9 @@ pub struct Window {
     pub resets: Option<Time>,
     /// Whether the service lets the account's calls through in it without a warning.
     pub allowed: bool,
+    /// Whether it is the window an unused quota is lost at, as the program says it: the one the accounts are compared
+    /// by where the engine chooses the account to move to.
+    pub lapses: bool,
 }
 
 /// What the service said of an account's usage in one rate limit event that said anything of it.
@@ -133,6 +138,22 @@ impl Usages {
         *usage != was
     }
 
+    /// When the usage of the account of this name resets, as of its window that the program says a quota lapses at, in
+    /// what the service last said of it: none where it said nothing, named no such window, or that reset is not after
+    /// `now`. Accounts are compared by this one window alone: another window's reset says nothing of when the account's
+    /// quota lapses.
+    pub fn resets_of(&self, name: &str, now: Time) -> Option<Time> {
+        let (_, said) = self.0.get(name)?.seen.as_ref()?;
+        match said {
+            Said::Windows(windows) => (windows.iter())
+                .filter(|window| window.lapses)
+                .filter_map(|window| window.resets)
+                .filter(|resets| *resets > now)
+                .max(),
+            Said::Limit { .. } => None,
+        }
+    }
+
     /// Lets go of what is known of every account that is no longer added.
     pub fn keep_only(&mut self, accounts: &Accounts) {
         self.0.retain(|name, _| accounts.is_live(name));
@@ -152,11 +173,13 @@ mod tests {
                     name: name.to_string(),
                     what: AccountAct::Added,
                     kind: Some(store::AccountKind::Token),
+                    program: Some("claude".to_string()),
                     at: Time(0),
                     taker: AccountTaker::Owner,
                     left_resets: None,
                 })
                 .collect(),
+            "claude",
         )
     }
 
@@ -166,6 +189,7 @@ mod tests {
             utilization: Some(utilization),
             resets: Some(Time(9_000_000)),
             allowed,
+            lapses: true,
         }])
     }
 
@@ -175,6 +199,22 @@ mod tests {
             why: why.to_string(),
             resets: None,
         }
+    }
+
+    // The accounts added for another program are looked under by none: a look runs the program under the account, and
+    // an account of another program is no credential of it. Fails where a look is taken under an account of the program
+    // the engine does not run.
+    #[test]
+    fn a_look_is_taken_under_no_account_of_another_program() {
+        let mut records = accounts(&["work", "home"]).every_record().to_vec();
+        records[1].program = Some("codex".to_string());
+        let mixed = |program: &str| Accounts::new(records.clone(), program);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("claude"), Time(1_000)), ["work"]);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("codex"), Time(1_000)), ["home"]);
+        let mut usages = Usages::default();
+        assert_eq!(usages.looks(&mixed("other"), Time(1_000)), Vec::<String>::new());
     }
 
     // Microseconds, nothing run: what decides when a look spends a request, and what a look leaves known.
@@ -258,5 +298,58 @@ mod tests {
         usages.heard(&accounts(&["work", "home"]), Time(1), "home", week(0.1, true));
         usages.keep_only(&accounts(&["work"]));
         assert_eq!(usages.of("home"), None);
+    }
+
+    fn window(name: &str, resets: u64, lapses: bool) -> Window {
+        Window {
+            name: name.to_string(),
+            utilization: Some(0.5),
+            resets: Some(Time(resets)),
+            allowed: true,
+            lapses,
+        }
+    }
+
+    // Microseconds, nothing run: what the engine compares the accounts by when it chooses which to move to. Fails where
+    // a window the program does not say a quota lapses at gives the reset, or where a reset already past or a limit with
+    // no window gives one.
+    #[test]
+    fn the_reset_of_an_account_is_that_of_the_window_a_quota_lapses_at_and_after_now() {
+        let accounts = accounts(&["work", "home", "away", "gone"]);
+        let mut usages = Usages::default();
+        let windows = |list: Vec<Window>| Said::Windows(list);
+        usages.heard(
+            &accounts,
+            Time(1),
+            "work",
+            windows(vec![window("long", 8_000, true), window("short", 2_000, false)]),
+        );
+        assert_eq!(
+            usages.resets_of("work", Time(1_000)),
+            Some(Time(8_000)),
+            "the window that lapses, not the sooner one that does not"
+        );
+        assert_eq!(
+            usages.resets_of("work", Time(8_000)),
+            None,
+            "a reset not after now is no reset"
+        );
+        usages.heard(&accounts, Time(1), "home", windows(vec![window("short", 2_000, false)]));
+        assert_eq!(
+            usages.resets_of("home", Time(1_000)),
+            None,
+            "no window that lapses was named"
+        );
+        usages.heard(
+            &accounts,
+            Time(1),
+            "away",
+            Said::Limit {
+                resets: Some(Time(5_000)),
+            },
+        );
+        assert_eq!(usages.resets_of("away", Time(1_000)), None, "a limit names no window");
+        assert_eq!(usages.resets_of("gone", Time(1_000)), None, "nothing was said of it");
+        assert_eq!(usages.resets_of("nobody", Time(1_000)), None, "no such account");
     }
 }

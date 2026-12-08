@@ -1,7 +1,10 @@
 //! What the walk reads to decide: as many entries of a work with a long history as of one with a short history that
 //! ends the same, since it reads its records through their index and asks it only for what is not settled.
 
-use decide::{Held, Obstacle, Room, decide_and_count, told_and_count};
+use decide::{
+    Finished, Held, Obstacle, Outsider, Returned, Room, Round, RunId, Started, Write, Written, decide_and_count,
+    told_and_count,
+};
 
 use super::*;
 
@@ -327,5 +330,220 @@ fn the_questions_not_answered_are_read_of_as_many_entries_after_many_questions_a
         asked(&long),
         asked(&short),
         "entries read after {TIMES} questions answered and after two"
+    );
+}
+
+/// How many writes the short and the long history of the next tests hold.
+const FEW: usize = 10;
+const MANY: usize = 1_000;
+
+/// What the walk reads to decide the work that `build` makes of this many writes: as many entries after [`MANY`] writes
+/// as after [`FEW`], and the same kind of decision. It gives the decision of the long work. Each work is decided once
+/// before it is counted, so that the entries the index kept with the records is brought up by are not counted.
+fn reads_alike_after_writes(build: impl Fn(usize) -> World) -> Decision {
+    let (few, many) = (build(FEW), build(MANY));
+    let counted = |w: &World| {
+        decide_and_count(&w.flow, &w.records, Room::FREE);
+        decide_and_count(&w.flow, &w.records, Room::FREE)
+    };
+    let (short, read_short) = counted(&few);
+    let (long, read_long) = counted(&many);
+    assert_eq!(
+        std::mem::discriminant(&short),
+        std::mem::discriminant(&long),
+        "{short:?} against {long:?}"
+    );
+    assert!(read_short > 0, "the walk read nothing");
+    assert_eq!(
+        read_long, read_short,
+        "entries read after {MANY} writes and after {FEW}"
+    );
+    long
+}
+
+/// A work whose first cell, which runs on `request`, no one has run, with this many writes of `request` by a person,
+/// each followed by a pause and its letting on.
+fn first_cell_never_run(writes: usize) -> World {
+    let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+    for _ in 0..writes {
+        w.person_writes("request");
+        w.pause();
+        w.resume();
+    }
+    w
+}
+
+// Deciding a work whose first cell has not run, while its block is written again and again and the work is paused and
+// let on, reads as many entries after a thousand writes as after ten.
+#[test]
+fn a_decision_on_a_first_cell_never_run_reads_as_many_entries_after_a_thousand_writes_as_after_ten() {
+    let decision = reads_alike_after_writes(first_cell_never_run);
+    assert!(
+        matches!(decision, Decision::Run { ref cell, .. } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}
+
+#[test]
+fn a_decision_on_a_paused_first_cell_never_run_reads_as_many_entries_after_a_thousand_writes_as_after_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = first_cell_never_run(writes);
+        w.pause();
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Paused { ref cell } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}
+
+// A choice a person sets to the same value again and again gives its readers no new meaning after the first.
+#[test]
+fn a_choice_set_to_one_value_a_thousand_times_is_read_as_cheaply_as_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+        for _ in 0..writes {
+            w.person_sets("request", "yes");
+        }
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Run { ref cell, .. } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}
+
+// An empty text over an empty one says nothing, so a thousand of them after a text change its meaning only once.
+#[test]
+fn an_empty_text_written_a_thousand_times_is_read_as_cheaply_as_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+        w.person_writes("request");
+        for _ in 0..writes {
+            let at = w.tick();
+            w.records.written.push(Written {
+                block: "request".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                said_to: None,
+                empty: true,
+                at,
+            });
+        }
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Run { ref cell, .. } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}
+
+// What the outside writes as changing nothing for the works under way never changes a block's meaning.
+#[test]
+fn what_the_outside_writes_as_changing_nothing_a_thousand_times_is_read_as_cheaply_as_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+        for _ in 0..writes {
+            w.outside_writes_not_mattering("request");
+        }
+        w
+    });
+    assert_eq!(decision, resting());
+}
+
+// A note a person writes to a cell it has not run is the owner's word to it, and a paused work still answers it.
+#[test]
+fn a_note_written_a_thousand_times_to_a_first_cell_is_read_as_cheaply_as_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+        w.notes(&["request"]);
+        for _ in 0..writes {
+            w.person_writes("request");
+        }
+        w.pause();
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Paused { ref cell } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}
+
+/// Runs of this cell that start, take their return and finish, each writing the block as a change that matters, as
+/// many as `times`: written into the records directly, since a run started through the helper decides the work whole.
+fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
+    for _ in 0..times {
+        let run = RunId(w.id());
+        let at = w.tick();
+        w.records.started.push(Started {
+            run,
+            cell: cell.into(),
+            at,
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        let at = w.tick();
+        w.records.rounds.push(Round { run, at });
+        let at = w.tick();
+        w.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+            ended: decide::Ending::CameBack,
+        });
+        let at = w.tick();
+        w.records.finished.push(Finished {
+            run,
+            at,
+            writes: vec![Write {
+                block: block.into(),
+                meaning_unchanged: false,
+                value: None,
+                empty: false,
+            }],
+            dealt_with: Some(Vec::new()),
+            waits_for: None,
+        });
+    }
+}
+
+// A cell the work reaches only once its condition holds, which no run of it has dealt with the block that others wrote
+// a thousand times, is read as cheaply as one of ten: what it wrote itself and what the owner ruled on are found
+// where its runs wrote, not among every version of the block.
+#[test]
+fn a_cell_whose_condition_holds_late_reads_the_block_others_wrote_a_thousand_times_as_cheaply_as_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![
+            cell("make", &["start"], &["code"]),
+            when("mode", "on", cell("side", &["code"], &[])),
+        ]);
+        runs_writing(&mut w, "make", "code", writes);
+        w.person_sets("mode", "on");
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Run { ref cell, .. } if cell.as_str() == "side"),
+        "{decision:?}"
+    );
+}
+
+// A paused work whose cell ran and then had an ordinary block, one that is neither a note nor the owner's words,
+// written a thousand times, decides whether those writes are the owner's words to the cell without reading them.
+#[test]
+fn a_paused_cell_that_ran_before_a_thousand_writes_of_an_ordinary_block_is_read_as_cheaply_as_after_ten() {
+    let decision = reads_alike_after_writes(|writes| {
+        let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+        w.person_writes("request");
+        w.run("plan", &[("plan", Matters)]);
+        for _ in 0..writes {
+            w.person_writes("request");
+        }
+        w.pause();
+        w
+    });
+    assert!(
+        matches!(decision, Decision::Paused { ref cell } if cell.as_str() == "plan"),
+        "{decision:?}"
     );
 }

@@ -12,7 +12,7 @@ use work::Time;
 
 use super::GitHub;
 use super::api::{Api, RateLimit, Run, WINDOW};
-use super::fast::Online;
+use super::fast::{Online, unread_said};
 use super::gh::PAGE;
 use super::nightly::Seen;
 
@@ -53,7 +53,8 @@ impl<A: Api> GitHub<A> {
     /// Every read of GitHub the engine makes of this project, made once, as of the time `now`.
     pub async fn look(&self, now: Time) -> Vec<Looked> {
         let main = self.project.main.as_str();
-        let ci = self.config.ci.as_ref();
+        let given = self.given();
+        let ci = given.ci.as_ref();
         let mut looked = Vec::new();
         // The workflows the engine runs by hand on main.
         let mut by_hand: Vec<&str> = Vec::new();
@@ -143,9 +144,21 @@ impl<A: Api> GitHub<A> {
             let what = format!("whether a runner labelled {runner} is online");
             let (online, seen) = self.online_seen(&runner).await;
             looked.push(match online {
-                // The count is what the engine says of the machine's runners where it judges the machine's load.
+                // The count is what the engine says of the machine's runners where it judges the machine's load: where a
+                // list was not read, it is of the lists read, so that it says at least that many.
                 Online::Yes => match seen {
-                    Some(seen) => Looked::found(what, format!("{} online, {} busy", seen.online, seen.busy)),
+                    Some(seen) if seen.unread.is_empty() => {
+                        Looked::found(what, format!("{} online, {} busy", seen.online, seen.busy))
+                    }
+                    Some(seen) => Looked::found(
+                        what,
+                        format!(
+                            "at least {} online, at least {} busy; not read: {}",
+                            seen.online,
+                            seen.busy,
+                            unread_said(&seen.unread)
+                        ),
+                    ),
                     None => Looked::found(what, "one is online; how many are busy cannot be told"),
                 },
                 Online::No => Looked::unreadable(what, "no runner of that label is online"),

@@ -20,8 +20,8 @@ use store::WorkNumber;
 
 use crate::Projects;
 use crate::carriers::{
-    CallReply, Carriers, Heard, KeptTokens, Network, OpenPull, Outside, Round, RoundReply, Rounds, Token, ToolCall,
-    Tools,
+    CallReply, Carriers, Heard, KeptTokens, Network, OpenPull, Outside, PullMerged, PullMergedSaid, Round, RoundReply,
+    Rounds, Token, ToolCall, Tools,
 };
 use crate::script::{Ends, Planned, Script};
 
@@ -135,6 +135,22 @@ impl Rounds for Scripted {
             })
             .collect();
         Box::pin(async move { Ok(Some(open)) })
+    }
+
+    // The script's host says which pull requests are merged, by the project they are in, and which are open.
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        let script = &self.inner.script;
+        let said = if let Some(merged) = (script.merged.iter()).find(|m| m.project == project && m.number == number) {
+            match &merged.into {
+                None => PullMerged::Merged,
+                Some(branch) => PullMerged::NotMerged(format!("it merged into {branch}, not into main")),
+            }
+        } else if (script.pulls.iter()).any(|p| p.project == project && p.number == number) {
+            PullMerged::NotMerged(format!("pull request {number} is still open"))
+        } else {
+            PullMerged::NotMerged(format!("the host has no pull request {number}"))
+        };
+        Box::pin(async move { Ok(said) })
     }
 
     fn give(&self, round: Round, reply: RoundReply) {

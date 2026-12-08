@@ -92,6 +92,9 @@ pub fn settings_file_faults(profile: &Path) -> Vec<String> {
     faults
 }
 
+/// The window of the service's usage that an unused quota is lost at: its weekly one, which resets last.
+const LAPSING_WINDOW: &str = "seven_day";
+
 /// What a line of the program's stream says of the usage of the account it runs under, where it is a rate limit event
 /// that says anything of it: each window of its `unifiedWindows`, by the name the service gives it, with its
 /// `utilization`, its `resetsAt` (in seconds) and whether its `status` is `allowed`, in the order of their names; where
@@ -108,6 +111,7 @@ pub fn said(line: &Value) -> Option<UsageSaid> {
         utilization: of["utilization"].as_f64(),
         resets: (of["resetsAt"].as_u64()).map(|at| at.saturating_mul(1000)),
         allowed: of["status"] == "allowed",
+        lapses: name == LAPSING_WINDOW,
     };
     let mut named: Vec<Window> = (info["unifiedWindows"].as_object().into_iter().flatten())
         .map(|(name, of)| window(name, of))
@@ -127,6 +131,31 @@ pub fn said(line: &Value) -> Option<UsageSaid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Microseconds, nothing run: of what a rate limit event says, only the weekly window is marked as the one an unused
+    // quota is lost at, whether the event names its windows or only the one its own type names. Fails where another
+    // window is marked, or the weekly one is not.
+    #[test]
+    fn only_the_weekly_window_of_a_rate_limit_event_is_said_to_be_the_one_a_quota_lapses_at() {
+        let lapses = |line: Value| match said(&line) {
+            Some(UsageSaid::Windows(windows)) => windows.into_iter().map(|w| (w.name, w.lapses)).collect::<Vec<_>>(),
+            other => panic!("not windows: {other:?}"),
+        };
+        let named = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.1, "resetsAt": 1_000, "status": "allowed"},
+            "seven_day": {"utilization": 0.4, "resetsAt": 9_000, "status": "allowed"},
+        }}});
+        assert_eq!(
+            lapses(named),
+            [("five_hour".to_string(), false), ("seven_day".to_string(), true)]
+        );
+        let alone = |kind: &str| {
+            serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {
+                "rateLimitType": kind, "utilization": 0.2, "resetsAt": 1_000, "status": "allowed"}})
+        };
+        assert_eq!(lapses(alone("seven_day")), [("seven_day".to_string(), true)]);
+        assert_eq!(lapses(alone("five_hour")), [("five_hour".to_string(), false)]);
+    }
 
     // Microseconds: a settings file that cannot be read, here a directory of its name, is one fault that names it, and
     // not taken for no file or for one with no credential, which would let a credential in it pass. Fails where it is

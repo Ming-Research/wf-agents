@@ -609,7 +609,7 @@ export interface Going {
 }
 
 /// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
-/// agents' programs the file gives a table of, or a number of dollars a million tokens, none below nothing.
+/// agents' programs the engine knows, or a number of dollars a million tokens, none below nothing.
 export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' } | { kind: 'price' };
 
 export interface SettingsKey {
@@ -638,11 +638,8 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
-  /// The agents' programs the file gives a table of, for the program the rounds run with.
-  programs: string[];
-  /// The agents' programs that report no cost of their rounds, whose levels' models the file gives the prices of: a
-  /// level of one is changed to a model together with its prices, where the file gives none of it.
-  priced: string[];
+  /// The agents' programs the engine knows, for the program the rounds run with.
+  programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The file each project declares what is its own in, at the root of its repository.
@@ -650,6 +647,22 @@ export interface SettingsPage {
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
   /// runs that it leaves out.
   projects: ProjectSettings[];
+}
+
+/// An agents' program the engine knows, with what the page needs to take it into use.
+export interface ProgramFacts {
+  name: string;
+  /// Whether the file gives its table `[agents.programs.<name>]`. Where it does not, the page asks for the table's
+  /// keys when the program is chosen: its command, the model and the context of each level, and, where the program
+  /// reports no cost, the prices of each model.
+  tabled: boolean;
+  /// Whether the program reports no cost of its rounds, so that the file gives the prices of each of its levels'
+  /// models: a level of one is changed to a model together with its prices, where the file gives none of it.
+  priced: boolean;
+  /// The least and the most tokens the program takes as the context at which it compacts a session.
+  compactRange: [number, number];
+  /// Whether the program has accounts that are a login, besides those that are a token.
+  logins: boolean;
 }
 
 /// A project's settings: its tables of the installation's file, `[projects.<name>]` and those under it, and what the
@@ -660,9 +673,10 @@ export interface ProjectSettings {
   declaration: DeclarationRead;
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main only as it starts: the
-/// declaration as it read it, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or why it holds the
-/// project, whose works pause, in its words; or none, the file not naming the project as the engine started.
+/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
+/// main moves: the declaration it went on with, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or
+/// why it holds the project, whose works pause, in its words; or none, the file not naming the project as the engine
+/// started.
 export type DeclarationRead =
   | { kind: 'read'; at: string; tables: SettingsTable[] }
   | { kind: 'held'; why: string }

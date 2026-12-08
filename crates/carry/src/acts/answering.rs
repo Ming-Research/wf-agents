@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use service::{OpenPull, Teller};
+use service::{OpenPull, PullMerged, Teller};
 use store::Continues;
 use tokio::sync::Mutex;
 
 use crate::held::Stop;
-use crate::host::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict};
+use crate::host::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Verdict};
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
 /// tells the round that the host answered it ([`Teller::answered`]), as an agent's round tells the first message of the
@@ -44,6 +44,12 @@ impl<H: Host> Host for Answering<H> {
         let main = self.host.main().await;
         self.tell(main.is_ok());
         main
+    }
+
+    async fn landing(&self, branch: &Branch<'_>, main: &str, head: &str, stop: &mut Stop) -> Result<Landing, Failed> {
+        let landing = self.host.landing(branch, main, head, stop).await;
+        self.tell(landing.is_ok());
+        landing
     }
 
     async fn verdict(
@@ -130,5 +136,11 @@ impl<H: Host> Host for Answering<H> {
         let closed = self.host.close_pull(number, said).await;
         self.tell(closed.is_ok());
         closed
+    }
+
+    async fn pull_merged(&self, number: u64) -> Result<PullMerged, Failed> {
+        let said = self.host.pull_merged(number).await;
+        self.tell(said.is_ok());
+        said
     }
 }

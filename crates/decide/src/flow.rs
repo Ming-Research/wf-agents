@@ -80,9 +80,12 @@ pub struct Outsiders {
     pub by_owner: bool,
     /// A new version of it is the owner turning to the cells it runs: the owner's words to a cell, or an answer that
     /// takes another option than the one the work goes by (design document `data-and-context`, 32, 35). It stops a
-    /// round under way of a cell after the one it runs, enters a cell that waits for the results of its calls or for the
-    /// answer to its question, and is answered while the work is paused, as a note is.
+    /// round under way of a cell after the one it runs, and enters a cell that waits for the results of its calls or for
+    /// the answer to its question. A paused work answers it only where it is the owner's words ([`Outsiders::words`]).
     pub interrupts: bool,
+    /// It is the owner's words to a cell, which a paused work answers as it answers a note, while it holds an answer
+    /// back until it is let on (decision a-paused-work-holds-an-answer-and-answers-words).
+    pub words: bool,
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
     /// source's, is an entry added beside those before it, and replaces none.
     pub entries: bool,
@@ -243,6 +246,12 @@ impl Flow {
     /// Whether a new version of the block is the owner turning to the cells it runs ([`Outsiders::interrupts`]).
     pub fn interrupts(&self, block: &BlockId) -> bool {
         self.outsiders.get(block).is_some_and(|o| o.interrupts)
+    }
+
+    /// Whether a new version of the block is the owner's words to a cell, which a paused work answers
+    /// ([`Outsiders::words`]).
+    pub fn is_words(&self, block: &BlockId) -> bool {
+        self.outsiders.get(block).is_some_and(|o| o.words)
     }
 
     /// Whether a version of the block is an entry added to a record, which replaces none before it

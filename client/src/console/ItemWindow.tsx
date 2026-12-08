@@ -404,7 +404,7 @@ export type ItemPanelProps = {
   /// Whether the window is out, which lets F follow the item.
   open?: boolean;
   /// Told with the item's number once its body and its talk are drawn, read or failed, and with none when it is not
-  /// drawn any more: the window keeps where it is scrolled only for what it has drawn.
+  /// drawn any more: the window brings back where it was scrolled only to what it has drawn.
   onDrawn?: (item: number | null) => void;
   /// Tells the messages of the item's conversation that are unread once the owner turned one, by a press on its mark or
   /// by words said to the one who wrote it, to stand in the page until the engine says them too; told again with none

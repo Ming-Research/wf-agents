@@ -18,10 +18,12 @@ name: measure
 # It runs in two steps. The prepare step runs the measurement once in each checkout, untimed, for what it must have
 # before it times, such as a build from nothing. In each round the step that times runs each piece once in each
 # checkout, in an order that rotates by the round's number, so that no side always runs first. It runs on a machine the
-# installation names engine-only, one with no job but the engine's: the engine sent no new run to the machine from the
-# moment it was asked for this slice, and dispatched this slice once the runs it had sent there had ended, so the
-# machine is the slice's alone and no gate is taken. The engine runs one slice at a time on the machine, so measurements
-# do not wait for each other within a slice, and one that waits takes its turn between two slices of another.
+# installation names engine-only: the engine sends no new run to the machine from the moment it is asked for this slice,
+# and dispatches this slice once the runs it sent there have ended, so no run of the engine's is beside the slice and no
+# gate is taken. The engine runs one slice at a time on the machine, so measurements do not wait for each other within a
+# slice, and one that waits takes its turn between two slices of another. A job the engine did not start can still take
+# the machine's label and run there, a workflow started by a push for instance, so the scratch directory is named by the
+# runner that runs the job, and the job removes only its own runner's directory.
 #
 # It uploads what it measured as `measurement.csv` in the artifact `measurement`, which the engine reads by the
 # measurement's declaration (crates/carry/src/host/github/metrics.rs): the columns `side,round,piece,took` and then each
@@ -109,9 +111,11 @@ jobs:
           sparse-checkout: ci/measure.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # The two checkouts of the base, and the scratch directory the measurement keeps its files under. A scratch
-      # directory an earlier run left, when it was stopped before it could remove it, is removed: the engine runs one
-      # measurement at a time on the machine, so none is in use.
+      # The two checkouts of the base, and the scratch directory the measurement keeps its files under. The scratch
+      # directory is named by this job's runner, and a runner runs one job at a time: a directory under that name that is
+      # there when the job begins was left by an earlier job of this runner, when it was stopped before it could remove
+      # it, and is removed. The directories of the other runners of the machine, and of other projects, are never
+      # touched, since a job on another runner may be using one.
       - name: Make the checkouts of the base and the scratch directory
         working-directory: candidate
         run: |
@@ -119,15 +123,12 @@ jobs:
           git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null || { echo "::error::$BASE is no commit of this repository"; exit 1; }
           git worktree add --detach -q "$RUNNER_TEMP/base" "$BASE"
           git worktree add --detach -q "$RUNNER_TEMP/twin" "$BASE"
-          for left in "$SCRATCH_ROOT"/wf-agents-measure-*; do
-            [ -e "$left" ] || continue
-            echo "Removing $left, which an earlier run left."
-            rm -rf "$left"
-          done
-          scratch="$SCRATCH_ROOT/wf-agents-measure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          scratch="$SCRATCH_ROOT/wf-agents-measure-${RUNNER_NAME:?}"
+          if [ -e "$scratch" ]; then echo "Removing $scratch, which an earlier job of this runner left."; fi
+          rm -rf "$scratch"
           mkdir -p "$scratch"
           echo "SCRATCH=$scratch" >> "$GITHUB_ENV"
-          printf 'base %s\ncandidate %s\nrounds %s to %s\npieces %s\nrunner %s, %s processors\n' "$BASE" "$COMMIT" "$FIRST" "$((FIRST + ROUNDS - 1))" "${PIECES:-all}" "$(uname -srm)" "$(nproc)"
+          printf 'base %s\ncandidate %s\nrounds %s to %s\npieces %s\nrunner %s, %s, %s processors\n' "$BASE" "$COMMIT" "$FIRST" "$((FIRST + ROUNDS - 1))" "${PIECES:-all}" "$RUNNER_NAME" "$(uname -srm)" "$(nproc)"
       - name: Prepare the measurement
         run: |
           set -euo pipefail -f

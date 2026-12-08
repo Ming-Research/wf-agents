@@ -4,13 +4,13 @@
 // have moved. The engine says which looks failed and why (`crates/driver`, `Driver::unreadable_main`), so the view works
 // out none of its own, and a project whose head is read has no row from this.
 
-import { clock } from '../works/words';
+import { headUnreadableWords } from '../works/words';
 import type { RedMain, UnreadableMain } from './api';
 import { redMainWords } from './redMain';
 
 /// Since when the looks at main's head have failed, and why the latest did.
 export function unreadableMainWords(unreadable: UnreadableMain): string {
-  return `the head has not been read since ${clock(unreadable.since)}: ${unreadable.why}`;
+  return headUnreadableWords(unreadable.since, unreadable.why);
 }
 
 /// What the System view says of each project's main, once for a project, in the order of the names: its red tests and checks, and

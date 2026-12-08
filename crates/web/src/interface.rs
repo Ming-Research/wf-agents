@@ -1150,6 +1150,13 @@ pub(crate) fn refused(refusal: &service::Refusal) -> Response {
         service::Refusal::Failed(Failed::NoSuchWork(_)) => (StatusCode::NOT_FOUND, None),
         service::Refusal::Failed(Failed::Stopped { kept, .. }) => (StatusCode::SERVICE_UNAVAILABLE, Some(*kept)),
         service::Refusal::Gone => (StatusCode::SERVICE_UNAVAILABLE, None),
+        // A host that could not answer for now says nothing of the pull request: asked again later, it may be taken.
+        service::Refusal::PullNotMerged { refused, .. }
+            if (refused.iter())
+                .any(|refused| matches!(refused.why, service::PullNot::Unasked { after: Some(_), .. })) =>
+        {
+            (StatusCode::SERVICE_UNAVAILABLE, None)
+        }
         _ => (StatusCode::UNPROCESSABLE_ENTITY, None),
     };
     let error = refusal.to_string();

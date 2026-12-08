@@ -6,6 +6,7 @@
 
 use crate::support;
 
+mod accounts_by_program;
 mod acting;
 mod adding;
 mod attention;
@@ -13,6 +14,7 @@ mod batches;
 mod changing;
 mod children;
 mod continuing;
+mod declarations;
 mod delivering;
 mod dependencies;
 mod detours;
@@ -28,11 +30,13 @@ mod kept;
 mod launches;
 mod lines;
 mod loads;
+mod machine_faults;
 mod moving_on;
 mod opening;
 mod outage;
 mod outside;
 mod refusals;
+mod requests;
 mod roots;
 mod scheduling;
 mod sessions;

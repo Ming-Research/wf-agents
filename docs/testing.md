@@ -68,7 +68,7 @@ of each part.
 
    Two tests read the source itself, not what it does (principle nothing-passes-for-normal): no source that is not a
    test takes a missing or failed value for another without saying why beside the code. For Rust it is the test
-   `silent` of the command crate, which parses each source with `syn`; for the page it is the test
+   `silent` of the crate `repo_rules`, which parses each source with `syn`; for the page it is the test
    `default-reason.test.ts`, which runs the rule of `default-reason.ts` through ESLint's `Linter` with the comments
    that switch rules off ignored, so that none can hide a place. Both find `unwrap_or`, `unwrap_or_default`,
    `unwrap_or_else`, `map_or`, `map_or_else`, any `.ok()` (also written `Option::unwrap_or(..)`,
@@ -82,10 +82,60 @@ of each part.
    `Err(..)`, or in a `throw`, refuses the failure and needs nothing; any other place needs a comment `// default:
    <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
    doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
-   `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read or
-   parsed, and no source at all, fail the guard, and no file or function is exempt by name. Each guard has tests on
-   small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
-   empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
+   `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read, a source
+   that the default check cannot parse, a source with a `cfg` of more than twelve atoms, and no source at all, fail the
+   guard, and no file or
+   function is exempt by name. The checks of the four guards of the repository (defaults, names, third-party crates
+   and test programs) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
+   only tests may make cannot change a guard; its `tests.rs` files run each check on the repository and on small
+   samples, and the engine's own test `names` gives the guard of names what the engine declares. The silent test,
+   `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons. Its
+   sibling `every_test_module_is_a_declared_test_path` checks that each test module the crates declare by
+   `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
+   under it) is named `tests.rs` or lies under a `tests/` directory; any other fails it. A test module declared with a
+   `#[path]` fails it too, unless its file is a test path by that name, and such a `#[path]` is read from every Rust
+   file, test paths included. The modules a test whole declares are test modules too, so the same rules hold for them.
+   A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares it. A `cfg` counts when it
+   holds in a test build and in no other build, read with Rust's meaning of `not`, `all` and `any`: `test`, `any(test)`,
+   `not(not(test))` and `all(test, ..)` count, `not(test)` and `any(test, ..)` do not. A predicate that holds in no
+   build, such as `all(test, feature = "x", not(feature = "x"))`, does not count either. The guard reads a `cfg` by
+   searching over its atoms, `test` counted, and a predicate of more than twelve atoms fails the guard, which names its
+   file. The search takes time in two to the power of the atoms: on the test binary, one reading each, the worst shape
+   took 0.45 s at thirteen atoms, 0.96 s at fourteen, 2.0 s at fifteen and 4.4 s at sixteen, and seventeen atoms ran
+   past 9 s. At the limit the worst shape took 0.216 s at twelve atoms and 0.023 s at eight (run 47456676515; one
+   reading each). A doubling estimate had put eight atoms at about 0.014 s; that estimate was too low, since a small
+   predicate carries a fixed cost. Cargo's target directories (`examples`, `benches`, `tests` and `src/bin`) count as
+   roots only beside a `Cargo.toml`, and `src/lib.rs` and `src/main.rs` are crate roots only where their `src` lies in
+   a package. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a
+   test context is a test module too: a test item, a test impl or trait item, or a statement, expression, match arm,
+   struct-expression field or enum variant that a test attribute marks. The sibling reads only the sources that a
+   text prefilter passes, which holds every source that declares a test module, is a test whole or may call
+   `include!`, and each file a test context includes. It reads each from its tokens and parses the top-level items
+   that hold the word `mod` or `include`. A source whose tokens or items it cannot read stops the guard, which names
+   its file.
+   A `mod` the parser leaves unread, in the tokens of a macro that does not parse as a list of expressions or of a node
+   the parser keeps as tokens, fails both guards and names its file: whether that module is a test is not read from
+   those tokens. A `cfg` of more than twelve atoms anywhere in a source, in the tokens of a macro too, fails both
+   guards. The sibling also reads the tokens of an item the parser keeps as tokens, which the default check does not
+   visit, so a file the default check passes can stop the sibling; the stop names the file. A syntax error in an item
+   the sibling does not parse is not reported by it; the build reports it in any source a crate compiles.
+   Both also stop, naming the file, on a `cfg_attr` that gives a `path`, a `cfg` or another `cfg_attr` (the module's
+   file or its test-ness would be under a condition they do not follow; `cfg_attr(test, allow(..))` is read as any
+   attribute), on a `mod $name;` of a macro, and on an `include!` whose path is no string literal, but for
+   `concat!(env!("OUT_DIR"), ..)`, which names a file outside the repository, or whose file is no Rust source under
+   `crates/`. Each `include!` is read from every Rust source of the crates that calls it, test paths included. An
+   `include!("file")` brings the file in as rustc does: the modules it declares lie in the included file's directory,
+   as a `mod.rs`'s do, whatever its name. Where every `include!` of a file stands in a test context (a test item, a
+   source that is a test whole, a source that is a test path by its name, or a file such a context includes), a plain
+   `mod x;` of the included file is a test module and must follow the names; a file that a non-test context includes
+   too holds code modules. The default check still reads the included file as code, since the build scripts compile
+   the same files. The guard of names reads no module declaration: it
+   reads the tracked Rust sources under a crate's `src` that the declaration does not name as tests, the list the default
+   check reads, and relies on the sibling for the file of each declared test module being one of the files left out.
+   Inside a file it marks an item as a test only by a literal `#[cfg(test)]`.
+   Each guard has
+   tests on small sources: each way to default or to drop a failure found with no reason and passed with one, a reason
+   too far, empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a
    program costs milliseconds, and a command of git that a repository's configuration can make run a program (a

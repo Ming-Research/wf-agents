@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LoadDay, Recorded, RouteLoad } from './api';
-import { failedWords, loopWords, meanWords, millis, percent, processorWords, slowestFirst, summed } from './load';
+import { failedCellWords } from '../works/words';
+import { loopWords, meanWords, millis, percent, processorWords, slowestFirst, summed } from './load';
 
 const recorded = (over: Partial<Recorded> = {}): Recorded => ({
   minutes: 10,
@@ -58,8 +59,8 @@ describe('what the Load part says', () => {
   it('says the processor and the loop of a day as shares of the time sampled, and what failed with what was given up', () => {
     expect(processorWords(recorded())).toBe('50% avg, 150% at most');
     expect(loopWords(recorded())).toBe('25% busy, 2.4 s at most');
-    expect(failedWords(3, 0)).toBe('3');
-    expect(failedWords(3, 1)).toBe('3 + 1 given up');
+    expect(failedCellWords(3, 0)).toBe('3');
+    expect(failedCellWords(3, 1)).toBe('3 + 1 given up');
   });
 
   it('puts the route that took longest on average first, those alike by name, and a route none was answered of last', () => {

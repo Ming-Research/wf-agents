@@ -249,7 +249,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         Some(policy),
         driver::ToolWords::default(),
         now,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .expect("the driver opens again");
     if driver.paused_together().by_engine > 0 {
@@ -346,7 +346,7 @@ impl S {
             Some(policy),
             driver::ToolWords::default(),
             Time(START),
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         )
         .unwrap();
         let home = NewItem {
@@ -2010,7 +2010,7 @@ fn opened_again(s: &mut S, policy: Policy) {
         Some(policy),
         driver::ToolWords::default(),
         Time(s.clock),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .expect("the driver opens again");
     s.driver = driver;

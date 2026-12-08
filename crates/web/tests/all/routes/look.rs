@@ -62,7 +62,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
         Some(policy),
         driver::ToolWords::default(),
         work::Time(START),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     (dir, driver)

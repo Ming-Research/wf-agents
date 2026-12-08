@@ -2,6 +2,32 @@
 
 use super::*;
 
+// The step that failed a job is the first of its steps whose conclusion is a failure, by the name GitHub gives it; a job
+// that passed, and one whose steps list no failure, name none.
+#[test]
+fn a_job_names_the_first_step_that_failed_it() {
+    let steps = json!([
+        { "name": "Set up job", "conclusion": "success", "number": 1 },
+        { "name": "Prepare the compiler", "conclusion": "failure", "number": 2 },
+        { "name": "Time it", "conclusion": "skipped", "number": 3 },
+        { "name": "Upload", "conclusion": "failure", "number": 4 },
+    ]);
+    let read = |conclusion: &str, steps: Value| {
+        job(
+            &json!({ "id": 2, "name": "measure", "status": "completed", "conclusion": conclusion,
+            "completed_at": "2026-12-07T01:00:00Z", "steps": steps }),
+        )
+        .expect("a job")
+    };
+    assert_eq!(
+        read("failure", steps.clone()).failed_step.as_deref(),
+        Some("Prepare the compiler")
+    );
+    assert_eq!(read("failure", json!([])).failed_step, None);
+    let passed = json!([{ "name": "Set up job", "conclusion": "success", "number": 1 }]);
+    assert_eq!(read("success", passed).failed_step, None);
+}
+
 #[test]
 fn a_job_is_read_by_its_conclusion_and_one_that_did_not_run_is_skipped() {
     let job = |status: &str, conclusion: Option<&str>| {
@@ -1040,7 +1066,8 @@ async fn a_look_at_the_latest_runs_that_holds_a_run_it_cannot_read_or_no_list_of
         let dir = tempfile::tempdir().unwrap();
         let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
         match gh.latest_runs("nightly.yml", "main", None).await {
-            Err(refused) if refused.why.contains("1 of its 2") => {}
+            Err(refused)
+                if refused.why.contains("1 of its 2") && refused.kind == Some(decide::run::Failure::Passing) => {}
             other => accepted.push(format!("with no `{left_out}`: {other:?}")),
         }
     }
@@ -1240,6 +1267,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         labels: labels.iter().map(|label| label.to_string()).collect(),
         runner: None,
         created: None,
+        failed_step: None,
         unsettled: None,
     };
     assert_eq!(
@@ -1350,7 +1378,9 @@ async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refu
 }
 
 // A job that gives no status is not one that passed or is pending: it is broken, saying so; one that gives no name is
-// not read at all, and the list that holds it is refused. Fails where such a job is left out of the list.
+// not read at all, and the list that holds it is refused as a failure in passing, which GitHub gives of a job just
+// begun and gives whole a moment later, and the round is tried again. Fails where such a job is left out of the list, or
+// the refusal is of a kind no wait mends.
 #[tokio::test]
 async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_list() {
     let dir = tempfile::tempdir().unwrap();
@@ -1366,6 +1396,8 @@ async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_l
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
     let refused = gh.jobs(9, None).await.expect_err("a job with no name");
     assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The jobs of a response that lists a job as in progress with its conclusion and the time it completed at are read as
@@ -1401,6 +1433,8 @@ async fn a_list_of_runs_that_holds_a_run_with_no_status_is_refused() {
         .await
         .expect_err("a run with no status");
     assert!(refused.why.contains("1 of its 1"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // A layer of runners whose answer holds no `runners` is unread, saying so, and is not a layer with none.
@@ -1477,6 +1511,7 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_runners(dir.path(), "Organization", &none_listed(), &listed_runners());
     let runners = gh.runners().await;
+    assert_eq!(runners.named, "o/r", "the listing says the repository it is of");
     assert_eq!(runners.repository, Ok(Vec::new()));
     let busy = Runner {
         name: "a".to_string(),
@@ -1902,6 +1937,8 @@ async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
         "{}",
         refused.why
     );
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The latest runs of a workflow are one page of them, whatever the total GitHub says, which is the number of all that
@@ -2195,6 +2232,8 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let gh = gh_with_body(dir.path(), &no_time);
     let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The question of which pull requests commits are part of is one GraphQL request, with an aliased lookup of each commit
@@ -2376,4 +2415,126 @@ fn a_job_ended_by_its_conclusion_says_its_time_and_its_wait_for_a_runner_as_a_co
     let seen = read("in_progress");
     assert_eq!((seen.took, seen.queued), (Some(8), Some(2)));
     assert_eq!(seen, read("completed"));
+}
+
+// A `gh` command other than `api` says a failure to get any response in the Go library's shape, with the address in
+// quotes, as an artifact's download does: it only keeps what asked from being done for now, and is held as the
+// network's. A failure that gives a status says the host answered: a fault of GitHub's own stays one, and a refusal
+// no wait mends is none.
+#[test]
+fn a_gh_command_that_got_no_response_is_held_as_the_networks_and_one_that_got_a_status_is_not_taken_for_it() {
+    use decide::{Obstacle, run::Failure};
+    let gone = told_by_the_command(
+        "Get \"https://api.github.com/repos/o/r/actions/runs/7/artifacts\": unexpected EOF".to_string(),
+    );
+    assert_eq!(gone.kind, Some(Failure::Held), "{gone:?}");
+    assert_eq!(
+        gone.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Network),
+        "{gone:?}"
+    );
+    let fault =
+        told_by_the_command("HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/7)".to_string());
+    assert_eq!(
+        fault.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Fault),
+        "{fault:?}"
+    );
+    let refused =
+        told_by_the_command("HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/runs/7)".to_string());
+    assert_eq!((refused.kind, refused.hindrance), (None, None), "{refused:?}");
+}
+
+// A `gh` request that got no response is said by Go's net/http as `<Verb> "<address>": <cause>`, the verb being the
+// request's method in the form `urlErrorOp` gives (the first letter upper case, the rest lower), whatever method it
+// was: each is the connection's, and held. A cause only the Go library says (a client's own timeout) is told by the
+// shape as well. (Reference: Go's net/http, `Client.do` and `urlErrorOp`; the client timeout's words are
+// `context deadline exceeded (Client.Timeout exceeded while awaiting headers)`.)
+#[test]
+fn a_gh_request_of_any_method_that_got_no_response_is_held_whatever_its_cause() {
+    use decide::{Obstacle, run::Failure};
+    let causes = [
+        "unexpected EOF",
+        "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+        "net/http: HTTP/1.x transport connection broken: malformed HTTP response",
+        "read tcp 10.0.0.2:51234->140.82.112.5:443: read: connection reset by peer",
+    ];
+    let mut missed = Vec::new();
+    for verb in ["Get", "Post", "Put", "Patch", "Delete", "Head", "Options"] {
+        for cause in causes {
+            let why = format!("{verb} \"https://api.github.com/repos/o/r/pulls\": {cause}");
+            let told = told_by_the_command(why.clone());
+            if told.kind != Some(Failure::Held) || told.hindrance.map(|held| held.obstacle) != Some(Obstacle::Network) {
+                missed.push(why);
+            }
+        }
+    }
+    assert!(missed.is_empty(), "not held as the network's: {missed:#?}");
+}
+
+// Git says `unable to access '<path>': <cause>` for a file it cannot open as well (`warn_on_fopen_errors`, and the
+// dies of a repository's own files), with no host in it: a permission or a loop of links on the machine's own files
+// is no failure to connect, and no wait mends it, so the work is told of it. Neither the warning beside another
+// failure nor a bare one is held as the network's. (Reference: git's source, `wrapper.c` `warn_on_fopen_errors`:
+// `warning(_("unable to access '%s': %s"), path, strerror(errno))`.)
+#[test]
+fn a_git_file_that_cannot_be_opened_is_not_a_failure_to_connect() {
+    let said = [
+        "warning: unable to access '/home/o/.config/git/attributes': Permission denied\nfatal: couldn't find remote ref \
+         main",
+        "fatal: unable to access '/srv/work/.git/config': Permission denied",
+        "error: unable to access '/srv/work/.gitignore': Too many levels of symbolic links\nfatal: not a git repository",
+    ];
+    let held: Vec<&str> = said
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(held.is_empty(), "held as the network's: {held:#?}");
+}
+
+// Before git 2.2x, `remote-curl.c` said a failed RPC as `RPC failed; result=<curl code>, HTTP code = <status>`, and a
+// refusal of the host (a 4xx) is its answer, not a failure to connect: no wait mends it. The same words with a
+// connection that broke off (`result=56, HTTP code = 200`) stay the connection's. (Reference: the messages of
+// `remote-curl.c` as git's users report them, `error: RPC failed; result=22, HTTP code = 422` for a refusal and
+// `error: RPC failed; result=56, HTTP code = 200` for a cut transfer.)
+#[test]
+fn an_older_gits_refusal_of_an_rpc_is_not_a_failure_to_connect_and_its_cut_transfer_is() {
+    use decide::{Obstacle, run::Failure};
+    let refused = [
+        "error: RPC failed; result=22, HTTP code = 403\nfatal: the remote end hung up unexpectedly",
+        "error: RPC failed; result=22, HTTP code = 422",
+    ];
+    let taken: Vec<&str> = refused
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(taken.is_empty(), "held as the network's: {taken:#?}");
+    let cut = told_by_the_command("error: RPC failed; result=56, HTTP code = 200\nfatal: early EOF".to_string());
+    assert_eq!(cut.kind, Some(Failure::Held), "{cut:?}");
+    assert_eq!(
+        cut.hindrance.map(|held| held.obstacle),
+        Some(Obstacle::Network),
+        "{cut:?}"
+    );
+}
+
+// `curl` ends with 23 where it cannot write what it received and with 26 where it cannot read what it was to send:
+// both are a fault of the machine's own, which no wait mends, as `curl`'s manual gives them (`man curl`, EXIT CODES:
+// 23 "Failure writing output to destination", 26 "Read error"), and neither is a failure to connect.
+#[test]
+fn a_curl_that_could_not_write_or_read_on_the_machine_is_not_a_failure_to_connect() {
+    let said = [
+        "curl POST https://api.github.com/x gave no answer (exit status: 23): curl: (23) Failure writing output to \
+         destination",
+        "curl POST https://api.github.com/x gave no answer (exit status: 26): curl: (26) Failed to open/read local data \
+         from file/application",
+    ];
+    let taken: Vec<&str> = said
+        .iter()
+        .copied()
+        .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
+        .collect();
+    assert!(taken.is_empty(), "held as the network's: {taken:#?}");
 }

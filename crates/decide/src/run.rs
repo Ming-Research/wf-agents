@@ -49,6 +49,10 @@ pub struct Log {
     /// How many of the rounds had ended when the owner last let the work on after a pause; none at first. The failures
     /// counted in a row start anew from there.
     pub let_on: usize,
+    /// Whether the run's cell is one of the engine's own, which an act carries out: the flow says so. Its rounds spend
+    /// nothing, so that the limit on rounds that failed for a cause outside every work, which keeps a round from
+    /// writing its message into a session again and again, does not count them.
+    pub engine_cell: bool,
 }
 
 /// How many failures in passing in a row are tried again, and as many for a cause outside every work: the next one
@@ -127,7 +131,8 @@ pub enum Failure {
     /// refused, or the program is missing or ended before it began, having reached nothing. No agent round of any work
     /// begins until it runs.
     CannotRun,
-    /// The network cannot be reached: no agent round of any work begins until it can be.
+    /// The network cannot be reached: no agent round of any work begins until it can be. A round of an engine cell
+    /// that met it is waited out and counts toward no pause ([`Log::engine_cell`]).
     Offline,
     /// The agents' service did not serve the round: it failed, was overloaded, throttled the account's requests or did
     /// not answer in time. No agent round of any work begins until it serves again.
@@ -510,6 +515,9 @@ pub enum Unmet {
     /// the dialogue as dealt with and writes no version of it, none of `watched`, what the other side watches, and no
     /// question the work waits for: the next word stays owed (design document `data-and-context`, 41, 42).
     WordOwed { name: BlockId, watched: Vec<BlockId> },
+    /// The same where the other side watches nothing the cell's round can change, so that only an answer in the
+    /// dialogue or a question the work waits for meets it, as the adversarial testing's `testing` is met.
+    WordOwedAlone { name: BlockId },
     /// The return hands in the verdict, `block`, with the value that does not pass, `value`, and no version of its
     /// dialogue, `name`: a judge's fail brings the points that still stand (design document `data-and-context`, 41,
     /// 42).
@@ -657,6 +665,7 @@ impl Unmet {
             Unmet::UnchangedDialogue { .. } => "unchanged_dialogue",
             Unmet::UnchangedFirst { .. } => "unchanged_first",
             Unmet::AsksAndWorks => "asks_and_works",
+            Unmet::WordOwedAlone { .. } => "word_owed_alone",
             Unmet::WordOwed { .. } => "word_owed",
             Unmet::NoPoint { .. } => "no_point",
             Unmet::NotWatched { .. } => "not_watched",
@@ -735,6 +744,7 @@ impl Unmet {
                 values.extend(watched.iter().map(|b| ("watched", Recorded::Text(b.to_string()))));
                 values
             }
+            Unmet::WordOwedAlone { name } => vec![("name", Recorded::Text(name.to_string()))],
             Unmet::NoPoint { block: b, value, name } => {
                 vec![
                     block(b),
@@ -870,6 +880,7 @@ impl Unmet {
             | Unmet::DealtWithNothing
             | Unmet::AsksAndWorks
             | Unmet::WordOwed { .. }
+            | Unmet::WordOwedAlone { .. }
             | Unmet::NotWatched { .. }
             | Unmet::NotATool { .. }
             | Unmet::TooManyRequests { .. }
@@ -1291,9 +1302,13 @@ fn held_in_a_row(log: &Log) -> u32 {
     failures_in_a_row(log).filter(|f| *f == Failure::Held).count() as u32
 }
 
-/// How many of the run's last rounds in a row failed for a cause outside every work ([`failures_in_a_row`]).
+/// How many of the run's last rounds in a row failed for a cause outside every work ([`failures_in_a_row`]). A round of
+/// an engine cell that failed out of the host's reach is not counted: it spends nothing, and is waited out with its
+/// cause said, so that a network that comes and goes for hours never pauses the work.
 fn outside_in_a_row(log: &Log) -> u32 {
-    failures_in_a_row(log).filter(|f| f.shared()).count() as u32
+    failures_in_a_row(log)
+        .filter(|f| f.shared() && !(log.engine_cell && *f == Failure::Offline))
+        .count() as u32
 }
 
 /// Why the engine pauses the work as the run's last round fails, if it does: the failure is of a kind running again
@@ -1306,6 +1321,8 @@ fn outside_in_a_row(log: &Log) -> u32 {
 /// A round of the run begins after one that failed for a cause outside every work only once the engine has found the
 /// outside well, so that a row of them says the rounds meet what the engine's check does not find, as a limit of the
 /// model the rounds run on alone; each wrote its message into its session, and the row is bounded as one in passing is.
+/// A round of an engine cell writes none: where the network is out of the host's reach, it is waited out and never
+/// pauses the work ([`Log::engine_cell`]).
 pub fn pausing(log: &Log) -> Option<Pausing> {
     let mut row = failures_in_a_row(log);
     match row.next()? {
@@ -1465,19 +1482,23 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             let over = standing.map(|s| s.value.as_deref());
             let saw = standing.is_none_or(|s| s.added || s.saw);
             let nothing =
-                crate::walk::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
+                crate::meaning::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
             // A mark that is sent back for stands for nothing: the write is read as the version it is.
             let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
-            crate::walk::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
+            crate::meaning::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
         };
         let said = || (writes.iter()).filter(|w| changes(w)).map(|w| &w.block);
         for (dialogue, watched) in requires.dialogues {
             let woken = told.points.contains(dialogue) && dealt_with.contains(dialogue);
             let answered = (said().chain(read)).any(|b| b == dialogue || watched.contains(b));
             if woken && !answered && !waits {
-                unmet.push(Unmet::WordOwed {
-                    name: dialogue.clone(),
-                    watched: watched.clone(),
+                unmet.push(if watched.is_empty() {
+                    Unmet::WordOwedAlone { name: dialogue.clone() }
+                } else {
+                    Unmet::WordOwed {
+                        name: dialogue.clone(),
+                        watched: watched.clone(),
+                    }
                 });
             }
         }

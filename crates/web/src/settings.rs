@@ -1,8 +1,8 @@
 //! The installation's settings on the page: its file shown as it writes them, table by table, each key with its value,
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
 //! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
-//! engine read it from the project's main as it started, table by table as it writes them, or why the engine holds the
-//! project: the engine reads a declaration only as it starts, and the page shows what the engine runs with.
+//! engine goes on with, read from the project's main as it started and again as main moved, table by table as it writes
+//! them, or why the engine holds the project: the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
@@ -19,13 +19,16 @@
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`).
 //!
 //! The owner changes on the page what is tuned while works go on: the language the agents write in for the owner, the
-//! model of each level, the context at which the agents' program compacts a session of each level, what a model's
-//! tokens cost for a program that reports no cost, the highest level an item may be at, the highest level one round
-//! may run at, and how many rounds of each project's works run at once, its slots. The rest only the file
-//! changes. The accounts the agents' program runs under are no key of the file: they are the engine's own state, which
-//! takes a change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own
-//! reading of the file refuses. A change is written into the file with its comments and its layout kept, only where the
-//! file it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
+//! agents' program the rounds run with, which may be any program the engine's binary registers, the file giving no
+//! table of it yet, in which case its table is written with the choice (the command that starts it, the model and the
+//! context of each level, and what each model's tokens cost for a program that reports no cost); for each program the
+//! command, the model of each level, the context at which it compacts a session of each level and, for a program that
+//! reports no cost, what a model's tokens cost; the highest level an item may be at, the highest level one round may
+//! run at, and how many rounds of each project's works run at once, its slots. The rest only the file changes. The
+//! accounts the agents' program runs under are no key of the file: they are the engine's own state, which takes a
+//! change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own reading
+//! of the file refuses. A change is written into the file with its comments and its layout kept, only where the file
+//! it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
 //! directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing is written
 //! onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what it read
 //! until it starts again, but for the slots of each project: once a change of a project's slots is written, the engine
@@ -69,15 +72,32 @@ pub struct Install {
     pub read: ReadSettings,
     /// The settings the engine runs with: those it read as it started.
     pub running: JsonValue,
-    /// Each project's declaration as the engine read it as it started, by the project's name, or why the engine holds
-    /// the project. A project the engine did not start with has none.
-    pub declarations: BTreeMap<String, Result<DeclarationText, String>>,
+    /// Each project's declaration as the engine goes on with it, by the project's name, or why the engine holds the
+    /// project, as the engine has it now: it reads a declaration as it starts and again as main moves. A project the
+    /// engine did not start with has none.
+    pub declarations: ShownDeclarations,
     /// How git is run, as the engine runs its own, so that nothing the repository's configuration names is run.
     pub git: RunGit,
-    /// The agents' programs the engine's binary registers that report no cost of their rounds, by their names: the file
-    /// gives the prices of each of their levels' models.
-    pub priced: Vec<String>,
+    /// The agents' programs the engine's binary registers, in the order of their names.
+    pub programs: Vec<Registered>,
 }
+
+/// What the engine's binary says of an agents' program it registers, which the page asks of it and holds no copy of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registered {
+    pub name: String,
+    /// Whether the program reports no cost of its rounds, so that the file gives the prices of each of its levels'
+    /// models.
+    pub priced: bool,
+    /// The least and the most tokens the program takes as the context at which it compacts a session.
+    pub compact_range: (u64, u64),
+    /// Whether the program has accounts that are a login, besides those that are a token.
+    pub logins: bool,
+}
+
+/// What the engine goes on with of each project's declaration, as it has it when the page asks.
+pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, Result<DeclarationText, String>> + Send + Sync>;
 
 /// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,11 +122,9 @@ pub struct SettingsPage {
     /// The names of the levels the file gives, for the highest level an item may be at and the highest one round may
     /// run at.
     pub levels: Vec<String>,
-    /// The names of the agents' programs the file gives a table of, for the program the rounds are run with.
-    pub programs: Vec<String>,
-    /// The names of the agents' programs that report no cost of their rounds, whose levels' models the file gives the
-    /// prices of: a level of one is changed to a model together with its prices, where the file gives none of it.
-    pub priced: Vec<String>,
+    /// The agents' programs the engine's binary registers, for the program the rounds are run with; each says whether
+    /// the file gives a table of it, and what it takes in the table.
+    pub programs: Vec<ProgramFacts>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The file each project declares what is its own in, at the root of its repository.
@@ -114,6 +132,18 @@ pub struct SettingsPage {
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
     /// runs that it leaves out.
     pub projects: Vec<ProjectSettings>,
+}
+
+/// An agents' program the engine's binary registers, as the page is given it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramFacts {
+    #[serde(flatten)]
+    pub program: Registered,
+    /// Whether the file gives a table `[agents.programs.<name>]` of it. One it does not is given when the program is
+    /// chosen: its command, the model and the context of each level, and, where the program reports no cost, the
+    /// prices of each model.
+    pub tabled: bool,
 }
 
 /// A project's settings: what the installation's file holds of it, and what it declares itself.
@@ -128,7 +158,8 @@ pub struct ProjectSettings {
     pub declaration: DeclarationRead,
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main only as it starts.
+/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
+/// main moves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DeclarationRead {
@@ -176,7 +207,7 @@ pub enum Change {
     Count,
     /// One of the levels.
     Level,
-    /// One of the agents' programs the file gives a table of.
+    /// One of the agents' programs the engine knows.
     Program,
     /// A number of dollars a million tokens, none below nothing.
     Price,
@@ -356,12 +387,15 @@ pub struct AccountDone {
     pub not_let_go: Option<String>,
 }
 
-/// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the model of
-/// any level, where a session of the level is compacted, and what a model's tokens cost; and the slots of each project.
+/// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the command
+/// that starts it, the model of any level, where a session of the level is compacted, and what a model's tokens cost;
+/// and the slots of each project.
 fn change_of(path: &[String]) -> Option<Change> {
     let parts: Vec<&str> = path.iter().map(String::as_str).collect();
     match parts.as_slice() {
-        ["owner", "language"] | ["agents", "programs", _, "models", _] => Some(Change::Name),
+        ["owner", "language"] | ["agents", "programs", _, "command"] | ["agents", "programs", _, "models", _] => {
+            Some(Change::Name)
+        }
         [PROJECTS, _, SLOTS] | ["agents", "programs", _, "compact_at", _] => Some(Change::Count),
         ["items", "highest_level"] | ["agents", "highest_level"] => Some(Change::Level),
         ["agents", "program"] => Some(Change::Program),
@@ -730,19 +764,28 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         }
     }
     left_out(&running, &mut Vec::new(), &doc, &mut tables);
-    let projects = projects_of(&mut tables, &install.declarations)?;
+    let projects = projects_of(&mut tables, &(install.declarations)())?;
     Ok(SettingsPage {
         file: install.file.display().to_string(),
         base: digest(&text),
         unreadable: read.err(),
         tables,
         levels: named_under(&doc, "levels"),
-        programs: named_under(&doc, "programs"),
-        priced: install.priced.clone(),
+        programs: programs_of(install, &named_under(&doc, "programs")),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
     })
+}
+
+/// The agents' programs the engine knows, each with whether the file gives a table of it.
+fn programs_of(install: &Install, tabled: &[String]) -> Vec<ProgramFacts> {
+    (install.programs.iter())
+        .map(|program| ProgramFacts {
+            tabled: tabled.contains(&program.name),
+            program: program.clone(),
+        })
+        .collect()
 }
 
 /// The table of the file that names the projects, each by a table of its own under it.
@@ -803,23 +846,16 @@ fn declaration_read(held: Option<&Result<DeclarationText, String>>) -> Result<De
     })
 }
 
-/// A key's parts as written: split at the dots that are not inside quotes.
+/// A key's parts as written: the parts the TOML parser reads of the dotted key, a quoted part with its escapes read
+/// (the page quotes a part as JSON quotes a string, which is a TOML basic string). A key the parser does not read has
+/// no parts, and so is no key the page may change.
 fn path_of(written: &str) -> Vec<String> {
     if written.is_empty() {
         return Vec::new();
     }
-    let mut parts = vec![String::new()];
-    let mut quoted: Option<char> = None;
-    for c in written.chars() {
-        match (quoted, c) {
-            (None, '"' | '\'') => quoted = Some(c),
-            (Some(q), c) if c == q => quoted = None,
-            (None, '.') => parts.push(String::new()),
-            (None, ' ') => {}
-            _ => parts.last_mut().expect("there is a part").push(c),
-        }
-    }
-    parts
+    // default: a key the parser does not read has no parts, which `change_of` refuses.
+    let keys = toml_edit::Key::parse(written).unwrap_or_default();
+    keys.iter().map(|key| key.get().to_string()).collect()
 }
 
 /// A key as TOML writes it: bare where it may be, else quoted.
@@ -1044,7 +1080,10 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e| refused(format!("the file is not TOML: {e}")))?;
-    let (levels, programs) = (named_under(&doc, "levels"), named_under(&doc, "programs"));
+    let (levels, programs) = (
+        named_under(&doc, "levels"),
+        install.programs.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+    );
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);
@@ -1080,8 +1119,8 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     Ok((saved, slots))
 }
 
-/// The value asked for a key, checked against what the key may be, of the levels and the programs the file names; or
-/// why it may not be that.
+/// The value asked for a key, checked against what the key may be, of the levels the file names and the programs the
+/// engine knows; or why it may not be that.
 fn valued(
     key: &str,
     kind: &Change,
@@ -1105,7 +1144,7 @@ fn valued(
             Ok(Value::from(program.as_str()))
         }
         (Change::Program, _) => Err(format!(
-            "{key} is one of the agents' programs the file gives a table of: {}",
+            "{key} is one of the agents' programs the engine knows: {}",
             programs.join(", ")
         )),
         (Change::Price, JsonValue::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {

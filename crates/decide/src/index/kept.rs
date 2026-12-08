@@ -923,14 +923,25 @@ impl Kept {
                 grown.entry(&w.block).or_default().push((version, w.empty));
             }
         }
-        for (block, mut versions) in grown {
+        for (name, mut versions) in grown {
             versions.sort_by_key(|(v, _)| v.at);
-            if let Some(block) = index.blocks.get_mut(block) {
+            if let Some(block) = index.blocks.get_mut(name) {
                 let from = block.versions.len();
                 let empty = (versions.iter().enumerate())
                     .filter(|(_, (_, empty))| *empty)
                     .map(|(k, _)| from + k);
                 block.empty.extend(empty);
+                // Whether each can give the block a meaning is read against the version before it, the last read for
+                // the first of them.
+                let over = block.versions.last().map(|v| v.write);
+                let writes = versions.iter().map(|(version, _)| version.write);
+                block.candidates.extend(super::candidates_of(r, over, writes, from));
+                // Where the runs that finished wrote, by the cell of each.
+                for (k, (version, _)) in versions.iter().enumerate() {
+                    if let Some(cell) = super::writer(r, &index.runs, version.write) {
+                        super::wrote(named(&mut index.cells, cell), name, from + k);
+                    }
+                }
                 block.versions.extend(versions.into_iter().map(|(version, _)| version));
             }
         }

@@ -57,6 +57,12 @@ the one before it held; the first three change nothing:
    is; see [the decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it fails, saying so
    and where the kept program is. It does not roll back.
 
+A work whose check passed a commit made as an earlier build makes it, which the new build does not land, is found by
+the look at whether the commit lands, which runs between the check and the merge: it sends the work back to the check at
+once, which makes the commit again on main's head and checks it, with main as it is. The work keeps the project's turn
+for that check, as it does where main moves after a check. A build can be installed while works stand between a check
+and a merge; it costs those works one more check.
+
 The store is not copied by the command: the program makes a copy of the store as it first opens one that its migrations
 change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
@@ -110,7 +116,11 @@ fault. A red run of the head is one: the commit does not build on macOS, and the
 ## The agents' accounts
 
 The agents' program runs under no credential but the accounts added on the Settings view (decision
-no-default-credential). An account is a name and one of two credentials:
+no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the engine
+ran when it was added: the engine uses only the accounts of the program it runs, and keeps the others as they are, to
+be used again where their program is run again. A name is one account's, whichever program it belongs to. Switching the
+program on the Settings view takes effect as the engine starts again, which holds every work as it starts; the program
+then has no account in use until one is added for it, which can be done only once the engine runs it, and taken.
 
 - A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
   `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys
@@ -128,6 +138,19 @@ A login's calls are counted in dollars at API prices, as an API key's are: a sub
 so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
 and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
 
+Where the Settings view's switch lets the engine move at a usage limit, it checks every other account with a short
+request, in the order they were added, and takes none until each has been checked. Of those found able to run it takes
+the one whose usage resets first, since what an account has left unused is lost at its reset. Accounts are compared by
+one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as Codex's never
+is, comes after those whose reset is, and accounts that reset together go in the order they were added. The engine says
+each move once in `wf-agents wait`: from which account to which, why, and when the account it left resets, where that
+is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a
+usage limit says, since the owner may have reset it, does not move on from it before that check, and keeps using it
+until it reaches its limit again, after a restart too. A check that finds an account able to run ends the usage limit
+that account met before the check, at once and for every work: every round begins, none goes first and none waits for
+it, and the Settings view and `wf-agents wait` say the limit no more. A limit otherwise lapses once a round under the
+account comes back.
+
 ## The engine's GitHub App
 
 The engine acts on GitHub as a GitHub App of its own, never with a person's sign-in: every call it makes there, through
@@ -140,6 +163,21 @@ are on GitHub, and is set up once, by the owner of the account that holds those 
    give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, and
    Checks and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
    a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps.
+
+   The engine lists a machine's runners in two lists: the repository's, and, where an organisation owns the
+   repository, the organisation's. GitHub's table of the permissions an App needs (docs.github.com, REST API,
+   "Permissions required for GitHub Apps") gives the repository's list (`GET /repos/{owner}/{repo}/actions/runners`)
+   the repository permission Administration, read, and the organisation's list (`GET /orgs/{org}/actions/runners`) the
+   organisation permission Self-hosted runners, read. The list above gives the App the second and not the first, so the
+   repository's list is expected to be refused. That is from the table and has not yet been confirmed by a real
+   listing: `wf-agents settings check` reads both lists as the App and prints, for each list that cannot be read, whose
+   it is and GitHub's own words.
+
+   Where a list cannot be read, the engine counts the runners of the lists it can read as at least that many, and does
+   not take a machine whose idle runners it cannot count as having one: a fast request goes to the next machine its
+   workflow may run on. It says the lists it cannot read once, in an observation of the engine's own, and says them
+   again, once the observation is taken in, only for a list that observation did not name. To read the repository's
+   list, give the App the repository permission Administration, read, and approve it again for the installation.
 2. Install it on the account, for every repository the engine reaches: each project's, and the one the copies are kept
    in.
 3. Make a private key on the App's page, and keep the file on the machine the engine runs on, readable by the user the
@@ -159,17 +197,30 @@ Every commit of the works is by one identity, the table `[commits]` of the insta
 committer (`crates/carry/install.sample.toml`): the engine does not start without it, nor with a name or an email git
 would not write as it is, as no commit would ever be by it. The engine gives every agents' round its git's
 `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, which no git configuration and no
-`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files, a
-local project's merge into main, and the commit each work's merge lands on main on GitHub. The end of every round of a
+`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files,
+the commit the check before a work's merge makes for that merge to land on main, and a local project's merge into main
+where its flow has no check. The end of every round of a
 line that may change the work reads who made each commit of the work's branch that main does not hold, and sends the
 return back where one is by another. Before it pushes a commit to GitHub, or merges a branch into a local main, the
 engine refuses one that holds such a commit. The engine's git reads each commit as it is stored, never through a
 replacement (`git replace`), so what it reads of a commit is what a push sends.
 
-The engine lands a work's merge on main itself: it makes the commit, with the tree the check judged, and pushes it to
-main, never forced, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
+The engine lands a work's merge on main itself, and what lands is the commit the check before the merge judged. The
+check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
+project merges by `merge` or the repository is local, and its tree is the two merged. On GitHub the check pushes it to
+a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the
+branch once it has the verdict; a workflow of the project that runs on every push runs on that branch too, as on the
+`wf-try/…` branches of `run_tests`. The merge pushes that very commit to main, never forced, only while main's head is
+still its parent, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
 request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
 `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
+
+A project may name checks of its fast workflow that the check runs first, beside the full workflows
+(`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them
+by name on the same commit as the full workflows start. Once one of them fails, the engine cancels the full runs that go
+on, runs what failed again on the commit and on main's head, and fails or holds the work by that; where it passes when
+run again, each full run that was cancelled is asked for anew, a full run that had ended stands, and they judge the
+commit. A project that names none runs the full workflows alone.
 
 On each project's repository, a rule of main that only pull requests or passing checks may change it, kept by branch
 protection or by a ruleset, refuses that push: give the engine's GitHub App the right to bypass each such rule. A rule
@@ -218,9 +269,13 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   `runners`, in the order of preference) is placed by the engine and given the machine as its input `runner`; the
   workflow's `runs-on` and its `run-name` use that input. A project's declaration puts a machine on the list only if its
   workflows take the input.
-- The engine places a run on the machine where the work's build is, if that machine has an idle runner, else on the
-  first machine declared that has one, else, where none has, on the machine of the build, where it waits for a runner.
-  Each placement and why is kept with the run's reading (`timed.picked_machine`, `timed.picked_why`).
+- The engine places a run on the machine where the work's build is, if that machine is known to have an idle runner,
+  else on the first machine declared that is, else, where none is known to, on the machine of the build, where it waits
+  for a runner. A machine whose runners cannot be counted is not known to have an idle runner, and a runner that does not
+  say whether it is busy is not counted idle. GitHub's own machines (`github`) keep no build between runs and have no
+  limit, so a work whose latest run was there has no build machine, and its next run goes to the first machine declared
+  that is known to have an idle runner. Each placement and why is kept
+  with the run's reading (`timed.picked_machine`, `timed.picked_why`).
 - Each slice of a measurement closes the machine from the moment it asks for its turn, so that no new run is placed
   there; it waits until the runs the engine placed there have ended and no runner of the machine is busy, and only then
   dispatches. The machine opens again when the slice's run has been read, or has failed or been stopped, so that between

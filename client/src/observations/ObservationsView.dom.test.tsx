@@ -335,6 +335,19 @@ describe('the observations', () => {
     expect(groupOf(groupsOf(page)[2]).rows).toEqual(['6', '5']);
   });
 
+  it('says that the list could not be read again, with why, and that what is shown is from before', async () => {
+    const e = engine([]);
+    const page = await drawn(e);
+    e.observations.load = async () => {
+      throw new Error('the server went away');
+    };
+    act(() => e.changed({ works: [], items: false, copies: false, accounts: false, observations: true }));
+    await settle();
+    expect(page.querySelector('.read-failed')?.textContent).toBe(
+      'The observations could not be read again: the server went away. What is shown is from before.',
+    );
+  });
+
   it('draws the number of an item in the text as a link to the item, where the page has read the item', async () => {
     const e = engine();
     const text = 'Item #46 and #9999 both say it; the test of #46 is missing.';

@@ -5,6 +5,7 @@
 
 mod attention;
 #[cfg(test)]
+#[path = "talk/tests/fixtures.rs"]
 mod fixtures;
 mod forks;
 mod items;

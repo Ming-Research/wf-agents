@@ -25,6 +25,7 @@
 //! for its span with what the driver keeps of the judgments and the merged checks.
 
 #[cfg(test)]
+#[path = "system/tests/fixtures.rs"]
 mod fixtures;
 mod part;
 mod span;
@@ -1477,7 +1478,6 @@ mod tests {
         let red = driver::red_main::Red {
             project: "Firn-wf".to_string(),
             since: work::Time(1_700_000_000_000),
-            came: work::Time(1_700_000_000_000),
             tests: vec![driver::red_main::RedTest {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
@@ -1535,7 +1535,6 @@ mod tests {
                 },
             }),
             since: work::Time(1_700_000_000_000),
-            heard: work::Time(1_700_000_200_000),
         };
         let red = NightlyRed::of(&failure);
         let expected = serde_json::json!({

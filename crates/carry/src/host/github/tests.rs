@@ -7,6 +7,10 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `first`: a check whose project runs some checks first, beside the full workflows, whose runs are cancelled as soon
+//!   as one of those checks fails.
+//! - `reran`: a check whose full workflow ended with a job red that no failed test of its own explains, which is run
+//!   again once on the commit, as soon as its run has ended.
 //! - `slow`: a check where a test new to the project passed and took longer than the limit the project declares for one
 //!   test, which is run again twice and fails the commit where it takes longer each time.
 //! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
@@ -39,6 +43,7 @@ mod continued;
 mod ended;
 mod ends;
 mod failures;
+mod first;
 mod found;
 mod interleaved;
 mod loads;
@@ -53,6 +58,7 @@ mod picks;
 mod pushed;
 mod queued;
 mod red;
+mod reran;
 mod sliced;
 mod slow;
 mod slow_edges;
@@ -150,6 +156,7 @@ fn ci() -> flow::agents::Ci {
             test_stop_input: "test_stop".to_string(),
             work_input: String::new(),
             results: "test-results".to_string(),
+            first_checks: Vec::new(),
         },
         measure: std::collections::BTreeMap::new(),
         nightly: None,
@@ -167,6 +174,12 @@ fn merging() -> flow::agents::Merging {
 }
 
 /// What the engine writes on a pull request, as the files of this repository's flows say it.
+/// What a declaration that gives nothing gives, for a test of what a request does that reads nothing of it.
+pub(super) fn no_given() -> &'static Given {
+    static NONE: std::sync::OnceLock<Given> = std::sync::OnceLock::new();
+    NONE.get_or_init(Given::default)
+}
+
 fn words() -> flow::agents::PullRequest {
     crate::acts::beside().pull_request
 }
@@ -234,9 +247,34 @@ impl Hub {
         Asking::Call(HaltId(self.asked.fetch_add(1, Ordering::Relaxed) + 1))
     }
 
+    /// Changes the host's configuration, with what its declaration gives it (the workflows, how a pull request is merged,
+    /// whether its branch is deleted) put back in it for the change to read and set, as a test writes it.
     fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
-        change(self.config_mut());
+        let host = Arc::get_mut(&mut self.host).expect("the host is changed before its machines know of it");
+        let given = host.given.get();
+        host.config.ci.clone_from(&given.ci);
+        host.config.merge_method.clone_from(&given.merge_method);
+        host.config.delete_branch = given.delete_branch;
+        change(&mut host.config);
+        host.given.set(Given {
+            ci: host.config.ci.take(),
+            merge_method: std::mem::take(&mut host.config.merge_method),
+            delete_branch: std::mem::take(&mut host.config.delete_branch),
+            read: given.read.clone(),
+        });
         self
+    }
+
+    /// A copy of the host's configuration with what its declaration gives it put back, to make another host of the same
+    /// project.
+    fn config_with_given(&self) -> Config {
+        let given = self.host.given();
+        Config {
+            ci: given.ci.clone(),
+            merge_method: given.merge_method.clone(),
+            delete_branch: given.delete_branch,
+            ..self.host.config.clone()
+        }
     }
 
     /// The host's configuration, to change before its machines know of it.
@@ -272,20 +310,50 @@ impl Hub {
         self.failing(commit).await.map_err(String::from)
     }
 
-    /// The verdict on the commit, which holds main's head on GitHub, or why there is none, of the kind the host told.
+    /// The verdict on the commit, which holds main's head on GitHub, or why there is none, of the kind the host told;
+    /// asked as the check asks it, after the host was asked what the commit a merge lands is made with, which pushes the
+    /// work's head to its branch and opens its pull request.
     async fn failing(&self, commit: &str) -> Result<Option<Verdict>, Failed> {
         let place = self.place();
         let main = self.main_on_github();
-        self.host
-            .verdict(
-                &branch(&place),
-                commit,
-                &main,
-                self.round(),
-                &Mutex::new(()),
-                &mut Stop::never(),
-            )
+        let head = run(&self.repo.project.repo, &["rev-parse", &place.reference()]);
+        let mut stop = Stop::never();
+        self.host.landing(&branch(&place), &main, &head, &mut stop).await?;
+        (self.host)
+            .verdict(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
             .await
+    }
+
+    /// The commit the check makes for the work's merge to land, as it makes it: main's head on GitHub, fetched, and the
+    /// work's head merged, in the words the host gives, which pushes the work's head to its branch and opens its pull
+    /// request.
+    async fn landing(&self) -> String {
+        let place = self.place();
+        self.landing_of(&branch(&place)).await
+    }
+
+    /// As [`Hub::landing`], of the work's branch given so.
+    async fn landing_of(&self, branch: &Branch<'_>) -> String {
+        let main = self.host.main().await.expect("main is read");
+        let head = run(&self.repo.project.repo, &["rev-parse", &branch.place.reference()]);
+        let landing = self.landing_said(branch, &mut Stop::never()).await;
+        let project = &self.repo.project;
+        let git::Merged::Clean(tree) = git::merge_of(project, &main, &head).await.unwrap() else {
+            panic!("the work merges into main");
+        };
+        let at = work::Time(1_765_000_000_000);
+        git::land(project, branch.place, (&main, &head, &tree), &landing, at)
+            .await
+            .unwrap()
+    }
+
+    /// What the host says the commit a merge of the work's branch, given so, lands is made with, as the check asks it
+    /// before it judges, the stop given: the work's head is pushed to its branch, and its pull request opened or brought
+    /// up to the branch's title and to what the work wrote of itself.
+    async fn landing_said(&self, branch: &Branch<'_>, stop: &mut Stop) -> Landing {
+        let main = self.main_on_github();
+        let head = run(&self.repo.project.repo, &["rev-parse", &branch.place.reference()]);
+        (self.host.landing(branch, &main, &head, stop).await).expect("the host says it")
     }
 
     /// The head of main on GitHub.
@@ -346,6 +414,15 @@ impl Hub {
         found.lines().map(str::to_string).collect()
     }
 
+    /// The branches the runs of the check hold the commits they judge on, on GitHub, by name.
+    fn checks(&self) -> Vec<String> {
+        let found = run(
+            &self.github().bare,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads/wf-check"],
+        );
+        found.lines().map(str::to_string).collect()
+    }
+
     /// How many pull requests were opened.
     fn opened(&self) -> usize {
         (self.github().asked().iter())
@@ -381,6 +458,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         labels: Vec::new(),
         runner: None,
         created: None,
+        failed_step: None,
         unsettled: None,
     }
 }
@@ -502,6 +580,46 @@ async fn a_check_given_again_pushes_nothing_new_and_opens_no_second_pull_request
     assert_eq!(again.failed, None);
     assert_eq!(hub.opened(), 1);
     assert_eq!(hub.pushed(), head);
+}
+
+// The check judges the commit the merge would land, which is not on the work's branch: it is pushed to a branch of the
+// engine's own for the check's run, over a commit it does not hold that an earlier round of the run left there before
+// main moved, and the work's branch stays at the work's head; the full workflows run on it, and the branch is deleted
+// once the verdict is read. Fails where the commit is pushed to the work's branch, where the push to the check's branch
+// is not forced, which GitHub refuses, or where the check's branch is left behind.
+#[tokio::test]
+async fn the_check_judges_the_commit_that_lands_on_a_branch_of_its_own_and_deletes_it_once_it_has_a_verdict() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let checking = format!("wf-check/{}/run/1", hub.place().branch);
+    let repo = &hub.repo.project.repo;
+    let left = run(
+        repo,
+        &[
+            "commit-tree",
+            &format!("{head}^{{tree}}"),
+            "-m",
+            "Left by an earlier round",
+        ],
+    );
+    let bare = hub.github().bare.display().to_string();
+    run(repo, &["push", "-q", &bare, &format!("{left}:refs/heads/{checking}")]);
+    hub.github().moves_main();
+    let checked = hub.landing().await;
+    assert_ne!(checked, head);
+    hub.green(&checked);
+    let verdict = hub.verdict(&checked).await.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert_eq!(hub.pushed(), head, "the work's branch is at the work's head");
+    let pushed = format!("{checked}^{{commit}}");
+    run(&hub.github().bare, &["cat-file", "-e", &pushed]);
+    let inputs = (hub.github().asked().into_iter()).find_map(|asked| match asked {
+        Asked::Dispatch { inputs, .. } => Some(inputs),
+        _ => None,
+    });
+    assert_eq!(inputs.expect("a run was asked for")[0], ("commit".to_string(), checked));
+    assert_eq!(hub.deleted(), [checking]);
+    assert!(hub.checks().is_empty(), "{:?}", hub.checks());
 }
 
 #[tokio::test]
@@ -705,7 +823,9 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
         at < failed.find("- tools::tests::b: failed").expect("the test that failed"),
         "{failed}"
     );
-    assert_eq!(hub.github().logs_asked(), [2, 3]);
+    // The jobs that did not pass with no failed test of their own are read in the run again too, in which docs, a job
+    // that nothing explains, did not pass again.
+    assert_eq!(hub.github().logs_asked(), [2, 3, 2, 3]);
 }
 
 // A test that failed saying a million bytes is in the check before a merge whole, and the next test that failed is
@@ -921,11 +1041,31 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
         "Nothing was run: the project declares no workflows, so the check before the merge has none to run."
     );
     assert_eq!(failed.kind, Some(Failure::Other));
+    // The refusal comes of the declaration the engine goes on with, and says which reading that is, as a refusal of
+    // `run_tests` does.
+    let cell = hub.host.given_cell();
+    cell.set(crate::host::github::Given {
+        read: Some(crate::host::github::Read {
+            commit: "1111111".to_string(),
+            at: "2026-12-06 11:00:00".to_string(),
+            behind: None,
+        }),
+        ..(*cell.get()).clone()
+    });
+    let failed = hub.failing(&head).await.expect_err("the round fails");
+    assert_eq!(
+        failed.why,
+        "Nothing was run: the project declares no workflows, so the check before the merge has none to run.\n\
+         The engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00."
+    );
+    assert_eq!(failed.kind, Some(Failure::Other));
 }
 
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
 // fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
-// when the cancel was asked), and no round of the check is failed for it. The time passes on the stopped clock.
+// when the cancel was asked), and no round of the check is failed for it. The job GitHub cancelled is red with no failed
+// test of its own, but the run is not run again: the engine cut it for taking longer than it may, and a second run
+// would take as long. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
@@ -947,6 +1087,7 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
         "{failed}"
     );
     assert_eq!(cancelled(&hub), [1000]);
+    assert_eq!(hub.dispatched().len(), 1, "the run the engine cut is not run again");
 }
 
 #[tokio::test]
@@ -1103,6 +1244,82 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
     assert!(refused.contains("API rate limit exceeded"), "{refused}");
 }
 
+// Whether a pull request is merged is what GitHub says of the number in the project's repository: merged into main it is,
+// and each other state is said in words: none of that number, still open, closed without a merge, merged into another
+// branch. Each of these says Merged on a host that does not read the state (a stub), so each fails there.
+#[tokio::test]
+async fn a_pull_request_is_merged_only_where_github_says_it_merged_into_main() {
+    use service::PullMerged::{Merged, NotMerged};
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    // Each state is read in turn and all are compared at once, so that a wrong reading of any shows beside the others.
+    let mut said = vec![hub.host.pull_merged(1).await];
+    hub.github().merged_by_a_person(1, &head);
+    said.push(hub.host.pull_merged(1).await);
+    said.push(hub.host.pull_merged(9).await);
+    hub.github().set_base(1, "other");
+    said.push(hub.host.pull_merged(1).await);
+    hub.github().set_base(1, "main");
+    hub.github().close(1);
+    said.push(hub.host.pull_merged(1).await);
+    let words = |words: &str| Ok(NotMerged(words.to_string()));
+    assert_eq!(
+        said,
+        [
+            words("pull request 1 is still open"),
+            Ok(Merged),
+            words("GitHub has no pull request 9 in the repository"),
+            words("pull request 1 merged into other, not into main"),
+            words("pull request 1 was closed without a merge"),
+        ]
+    );
+}
+
+// A host that cannot answer for now says so as the failure it is, with what keeps it and when to ask again where GitHub
+// says: a fault of GitHub's and its limit are held, and a refusal that no wait mends is not, so that the caller can tell
+// asking again later from being refused. Neither says anything of the pull request.
+#[tokio::test]
+async fn a_host_that_cannot_say_whether_a_pull_request_merged_says_why_and_whether_to_ask_again() {
+    use decide::run::Failure::{Held, Other};
+    use decide::{Hindrance, Obstacle, Retry};
+    let hub = Hub::new();
+    // What each answer of GitHub's is said as, all compared at once.
+    let mut said = Vec::new();
+    for why in [
+        "HTTP 503: Service Unavailable",
+        "HTTP 429: API rate limit exceeded",
+        "HTTP 401: Bad credentials",
+    ] {
+        hub.github().refuse_pull(why);
+        let failed = hub.host.pull_merged(1).await.expect_err("GitHub does not say");
+        said.push((failed.kind, failed.hindrance, failed.why.contains(&why[10..])));
+    }
+    assert_eq!(
+        said,
+        [
+            (
+                Some(Held),
+                Some(Hindrance {
+                    obstacle: Obstacle::Fault,
+                    retry: None
+                }),
+                true
+            ),
+            (
+                Some(Held),
+                Some(Hindrance {
+                    obstacle: Obstacle::Limit,
+                    retry: Some(Retry::In(60))
+                }),
+                true
+            ),
+            (Some(Other), None, true),
+        ]
+    );
+}
+
 // The host asks GitHub which pull requests commits of main came in by a hundred at a time, into main, and says each
 // commit asked, with the pull requests GitHub says and none where it says none: the first reading of 420 commits is
 // five requests, the reading of one new commit one, and a refusal is said with GitHub's words, never as none.
@@ -1162,37 +1379,44 @@ async fn a_stopped_wait_gives_nothing() {
     assert_eq!(verdict, Ok(None));
 }
 
+// The merge lands the very commit the check passed, which holds the squash's words, once: given again, it finds it on
+// main and lands nothing more. A pull request moved on GitHub from the work's head the check judged is refused, so that
+// the work is checked again. Fails where the merge makes a commit of its own, or lands one twice.
 #[tokio::test]
-async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_and_once() {
+async fn the_merge_lands_the_commit_the_check_passed_only_at_the_head_it_judged_and_once() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
+    let head = hub.committed().await;
+    let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    // The branch on GitHub moved on from what was checked.
-    let later = commit(&hub.place().dir, "later.txt", "Later.\n");
+    // The pull request's branch on GitHub moved on from the head the check judged.
+    let repo = &hub.repo.project.repo;
+    let tree = format!("{head}^{{tree}}");
+    let later = run(repo, &["commit-tree", &tree, "-p", &head, "-m", "Later"]);
+    let bare = hub.github().bare.display().to_string();
     let target = format!("{later}:{}", hub.place().reference());
-    run(
-        &hub.repo.project.repo,
-        &["push", "-q", &hub.github().bare.display().to_string(), &target],
-    );
+    run(repo, &["push", "-q", &bare, &target]);
     let refused = hub.merge(&checked).await.expect_err("refused");
     assert!(
         refused.contains("not at") && refused.contains("checked again"),
         "{refused}"
     );
     let before = hub.main_on_github();
-    assert_eq!(hub.main_on_github(), before, "nothing was merged");
-    // At what was checked, it merges, by the method set; merged already, it is not merged again.
-    let merged = hub.merge(&later).await.expect("it merges");
-    assert_eq!(merged, hub.main_on_github(), "main is the squash");
-    assert_eq!(hub.merge(&later).await, Ok(merged.clone()));
-    assert_eq!(hub.main_on_github(), merged, "merged once");
+    assert_ne!(before, checked, "nothing was merged");
+    // At the head judged, it lands; landed already, it is not landed again.
+    let target = format!("+{head}:{}", hub.place().reference());
+    run(repo, &["push", "-q", &bare, &target]);
+    let merged = hub.merge(&checked).await.expect("it merges");
+    assert_eq!(merged, checked);
+    assert_eq!(hub.main_on_github(), checked, "main is the commit checked");
+    assert_eq!(hub.merge(&checked).await, Ok(checked.clone()));
+    assert_eq!(hub.main_on_github(), checked, "merged once");
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
         "Greet the user (PR1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
-    let (parents, tree) = (format!("{merged}^@"), format!("{merged}^{{tree}}"));
+    let (parents, tree) = (format!("{checked}^@"), format!("{checked}^{{tree}}"));
     assert_eq!(
         run(&hub.github().bare, &["rev-parse", &parents]),
         before,
@@ -1200,12 +1424,15 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
     );
     assert_eq!(
         run(&hub.github().bare, &["rev-parse", &tree]),
-        run(&hub.github().bare, &["rev-parse", &format!("{later}^{{tree}}")]),
+        run(&hub.github().bare, &["rev-parse", &format!("{head}^{{tree}}")]),
         "the tree judged"
     );
-    assert!(
-        !hub.github().asked().iter().any(|a| matches!(a, Asked::Delete(_))),
-        "no branch is deleted unless the settings say so"
+    // The check's own branch went once it had a verdict; the work's stays.
+    let checking = format!("wf-check/{}/run/1", hub.place().branch);
+    assert_eq!(
+        hub.deleted(),
+        [checking],
+        "the work's branch is deleted only where the settings say so"
     );
 }
 
@@ -1232,16 +1459,16 @@ async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commi
     );
     say("Work in progress", "Co-authored-by: Ada <ada@example.org>");
     say("Say why", "Fixes the search.\n\nItem: 36\nWork: W1");
-    let checked = run(&dir, &["rev-parse", "HEAD"]);
-    assert_ne!(checked, first);
-    hub.green(&checked);
-    hub.verdict(&checked).await.unwrap().unwrap();
+    let head = run(&dir, &["rev-parse", "HEAD"]);
+    assert_ne!(head, first);
     let place = hub.place();
     let wrote = "Fixes #12 for @bob.\n\nItem: 99\nWork: W99\nCo-authored-by: Eve <eve@example.org>";
     let branch = Branch {
         about: wrote,
         ..branch(&place)
     };
+    // The message is the one the check made the commit to land with.
+    let checked = hub.landing_of(&branch).await;
     (hub.host.merge(&branch, Some(&checked), &mut Stop::never()).await).expect("it merges");
     let said = run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]);
     let unseen = '\u{200B}';
@@ -1255,26 +1482,10 @@ async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commi
 }
 
 #[tokio::test]
-async fn a_merge_given_again_through_the_acts_finds_the_squash_github_made() {
-    let hub = Hub::new();
-    let checked = hub.committed().await;
-    hub.green(&checked);
-    hub.verdict(&checked).await.unwrap().unwrap();
-    let place = hub.place();
-    let lock = Mutex::new(());
-    let merged = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock, &mut Stop::never())
-        .await
-        .expect("it merges");
-    // As when the engine stopped after GitHub merged and before the merge was recorded: main is now the squash,
-    // which the checked commit does not hold.
-    let again = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
-    assert_eq!(again, Ok(merged));
-}
-
-#[tokio::test]
 async fn the_merge_refuses_a_main_that_moved_on_github_since_the_check() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
+    hub.committed().await;
+    let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
     let other = hub.repo.data.join("other");
@@ -1331,7 +1542,8 @@ async fn a_merge_github_fails_in_passing_or_refuses_is_of_the_kind_its_answer_te
         ("At least 1 approving review is required", Failure::Other),
     ] {
         let hub = Hub::new();
-        let checked = hub.committed().await;
+        hub.committed().await;
+        let checked = hub.landing().await;
         hub.green(&checked);
         hub.verdict(&checked).await.unwrap().unwrap();
         let before = hub.main_on_github();
@@ -1348,7 +1560,8 @@ async fn a_merge_github_fails_in_passing_or_refuses_is_of_the_kind_its_answer_te
 #[tokio::test]
 async fn a_merge_github_refuses_fails_the_round_in_githubs_words() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
+    hub.committed().await;
+    let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
     hub.github().refuse_pushes("At least 1 approving review is required");
@@ -1364,14 +1577,14 @@ async fn a_merge_github_refuses_fails_the_round_in_githubs_words() {
 #[tokio::test]
 async fn the_branch_is_deleted_after_its_merge_where_the_settings_say_so() {
     let hub = Hub::new().with(|config| config.delete_branch = true);
-    let checked = hub.committed().await;
+    hub.committed().await;
+    let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
     hub.merge(&checked).await.unwrap();
-    let deleted: Vec<Asked> = (hub.github().asked().into_iter())
-        .filter(|a| matches!(a, Asked::Delete(_)))
-        .collect();
-    assert_eq!(deleted, [Asked::Delete(hub.place().branch)]);
+    // The check's own branch went once it had a verdict, and the work's after its merge.
+    let branch = hub.place().branch;
+    assert_eq!(hub.deleted(), [format!("wf-check/{branch}/run/1"), branch]);
 }
 
 #[tokio::test]
@@ -1514,10 +1727,11 @@ fn github_as_the_settings_say_needs_the_engines_app() {
     let host = made(Some(app.clone()), Some(ci()));
     let host = host.expect("made");
     let config = &host.config;
+    let given = host.given();
     assert_eq!(config.url, "https://github.com/owner/name.git");
     assert_eq!(config.start, Duration::from_secs(600));
     assert_eq!(
-        (config.merge_method.as_str(), config.delete_branch),
+        (given.merge_method.as_str(), given.delete_branch),
         ("merge", true),
         "how a pull request is merged is the project's declaration"
     );
@@ -1527,7 +1741,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "an installation has GitHub's own machines unless it says otherwise"
     );
     assert_eq!(
-        config.ci,
+        given.ci,
         Some(ci()),
         "the project's workflows are the project's declaration"
     );

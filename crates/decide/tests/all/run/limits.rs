@@ -61,6 +61,7 @@ fn letting_the_run_go_on_at_its_limit_of_returns_sends_the_return_back_and_start
         rounds: vec![wanting(), wanting(), wanting()],
         let_go: 3,
         let_on: 0,
+        engine_cell: false,
     };
     assert_eq!(next(&log, s.requires(), Hold::Nothing), send_back(wanting_unmet()));
     log.rounds.push(wanting());

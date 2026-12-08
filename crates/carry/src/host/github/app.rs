@@ -340,6 +340,7 @@ pub(crate) fn base64url(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+#[path = "app/tests/stand_in.rs"]
 pub(crate) mod stand_in;
 
 #[cfg(test)]

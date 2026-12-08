@@ -43,27 +43,45 @@ async fn the_start_of_a_new_work_on_github() {
     made(&starts, &[("git read", 4), ("git change", 2), ("git remote", 1)]);
 }
 
-/// The verdict on a work's commit, whose full workflows pass: who made the commits not on main, the push, the pull
-/// request, the workflows' runs.
+/// What the check asks the host before it judges: who made the commits the work's head brings, the repository's
+/// configuration and the push of the head to its branch, its pull request, and the messages of the work's commits read
+/// for the commit to land.
+#[tokio::test]
+async fn the_landing_on_github() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let place = hub.place();
+    let (landing, starts) = counted(&hub.repo, hub.landing_said(&branch(&place), &mut Stop::never())).await;
+    assert!(landing.message.starts_with("Greet the user (PR1)"), "{landing:?}");
+    made(&starts, &[("git read", 3), ("git remote", 1)]);
+}
+
+/// The verdict on the commit to land, whose full workflows pass: who made the commits it brings, the repository's
+/// configuration and its push to the check's own branch, the workflows' runs.
 #[tokio::test]
 async fn the_verdict_of_github() {
     let hub = Hub::new();
-    let head = hub.committed().await;
-    hub.green(&head);
-    let (verdict, starts) = counted(&hub.repo, hub.verdict(&head)).await;
+    hub.committed().await;
+    let checked = hub.landing().await;
+    hub.green(&checked);
+    let (place, main, mut stop) = (hub.place(), hub.main_on_github(), Stop::never());
+    let (branch, repository) = (branch(&place), Mutex::new(()));
+    let verdict = (hub.host).verdict(&branch, &checked, &main, hub.round(), &repository, &mut stop);
+    let (verdict, starts) = counted(&hub.repo, verdict).await;
     verdict.expect("the commit is judged").expect("it is not stopped");
     made(&starts, &[("git read", 2), ("git remote", 1)]);
 }
 
-/// The merge of a checked work's pull request: main fetched and found held by the commit checked, the message, the
-/// commit that lands made and who made it read, and its push; the repository's configuration read before the fetch and
-/// before the push.
+/// The merge of a checked work's pull request: the work's head read, main fetched and the commit checked found to have
+/// it as its parent, who made the commits it brings read, and its push; the repository's configuration read before the
+/// fetch and before the push.
 #[tokio::test]
 async fn the_merge_on_github() {
     let hub = Hub::new();
-    let checked = hub.committed().await;
+    hub.committed().await;
+    let checked = hub.landing().await;
     hub.pushed_and_checked_after(checked.clone()).await;
     let (merged, starts) = counted(&hub.repo, hub.merge(&checked)).await;
     merged.expect("it merges");
-    made(&starts, &[("git read", 5), ("git change", 1), ("git remote", 2)]);
+    made(&starts, &[("git read", 5), ("git remote", 2)]);
 }

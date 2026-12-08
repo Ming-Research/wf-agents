@@ -61,7 +61,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
@@ -272,7 +272,7 @@ fn the_testers_system_prompt_says_it_changes_only_the_projects_tests() {
     assert!(tester.contains(told), "{tester}");
     assert!(
         tester.contains(
-            "`:(glob)client/**/fixtures.ts` match. If a test must go into another file, say so in what you hand in. \
+            "`:(glob)flow/**/tests/**` match. If a test must go into another file, say so in what you hand in. \
              The project's expected values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The \
              project protects `AGENTS.md`, "
         ),

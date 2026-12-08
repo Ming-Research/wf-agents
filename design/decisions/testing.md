@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request, and what it measures each night.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, and what it measures each night.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -36,6 +36,55 @@ After a merge, main's directory for each role becomes the merged work's that its
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
 The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.
 - rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).
+
+### decision a-test-module-is-a-test-path-by-its-name
+A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the test every_test_module_is_a_declared_test_path fails on any other.
+- rejected: an agent proposed the engine take test modules from their `#[cfg(test)]` attribute; the owner rejected it, because that is a new mechanism in the engine (principle solve-within-the-design-first).
+- rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need the owner's yes on a protected file.
+- replaced: a `#[cfg(test)]` module that took build-script code by a `#[path]` attribute was on main; the owner changed it, because the rule keeps only the names, so a test file includes that code with `include!` instead.
+- rejected: an agent proposed amending principle solve-within-the-design-first to allow a listed exception to the name rule, deleted once the modules are renamed; the owner rejected it, because a list would return and the exception could stay long, and the rule keeps only the names.
+
+### decision the-test-module-check-is-a-test-of-its-own
+The test-module check reads each source's tokens, stops on one it cannot read or an unread `mod`, and checks each `mod name;` in a test context; inline `#[cfg(test)] mod` bodies are not checked.
+- rejected: an agent proposed one test that checks both the default reasons and the test modules; the owner rejected it, because one name would carry two meanings (principle one-name-one-meaning).
+- rejected: an agent proposed a separate test with its time limit raised for it alone; the owner rejected it, because the limit would then change for every new test, or one test would be an exception to the rule (principle solve-within-the-design-first).
+- rejected: an agent proposed amending principle one-name-one-meaning to let one test check both claims until the rename; the owner rejected it, because the name should say one thing and the principle stays as it is.
+- rejected: an agent proposed parsing only the sources whose test modules carry an attribute, which leaves gaps (modules in inline test modules and test fn bodies are unchecked); the owner rejected it, because every `mod name;` in a test context must be checked, even in an inline test module.
+- rejected: an agent proposed prefiltering only the test-path sources that hold a `#[path]` module; the owner rejected it, because it saves at most an estimated 0.03 s, from timing probes not kept in the repository (good to about 0.04 s), and cannot guarantee the check under the limit.
+- rejected: an agent proposed keeping the full check and raising the time limit of every new test to 0.25 s; the owner rejected it, because that changes the rule for all new tests, which the owner decides, and the owner kept 200 ms.
+- rejected: an agent proposed running this check as a program that CI starts, outside the nextest run; the owner rejected it, because that needs new CI wiring and a change to the protected workflows.
+- rejected: an agent proposed one source read shared by this check and the default-reason check, through a cache; the owner rejected it, because a memory cache cannot pass between tests (one process each) and a disk cache depends on test order, though the owner had first chosen it.
+- rejected: an agent proposed parsing a source with syn as a whole when its tokens cannot be read; the owner rejected it, because the two readings would then have to keep the same result, and that path's speed would be bounded by no one.
+- rejected: an agent proposed moving the inline `#[cfg(test)] mod` bodies of the sources outside the test paths, about 116 files, into test files; the owner rejected it, because it is a separate large work that changes the references and paths of each file.
+- rejected: an agent proposed that the check also read those inline `#[cfg(test)] mod` bodies and fail each source outside the test paths that holds one; the owner rejected it, because 116 files would fail until the bodies were moved.
+
+### decision a-cfg-is-read-exactly-up-to-twelve-atoms-and-a-larger-one-stops-the-guard
+The guard reads whether a `cfg` holds only in test builds by a search over its distinct atoms, `test` counted; a predicate of more than twelve atoms stops the guard, which names its file.
+- replaced: A test module read only by a literal `#[cfg(test)]` was on main; the owner changed it, because a module under another test-only cfg, such as `cfg(all(test, ..))`, could otherwise lie outside the test paths unseen.
+- rejected: an agent proposed no bound, the search exact for any number of atoms; the owner rejected it, because the search takes two to the power of the atoms, 4.4 s at sixteen and over 9 s at seventeen (data: `docs/testing.md`).
+- rejected: an agent proposed a bound of eight atoms; the owner rejected it, because every cfg of nine to twelve atoms would then have to be rewritten.
+- rejected: an agent proposed a SAT solver as a new dependency, with no bound; the owner rejected it, because the guard would then depend on that dependency's result, and deciding satisfiability stays exponential in the worst case.
+
+### decision the-names-guard-reads-only-a-literal-test-cfg
+The names guard marks an inline test item only by a literal `#[cfg(test)]`, and leaves out the files the declared test names give, which the test-module check holds each test module's file to be.
+- rejected: an agent proposed that the names guard read every cfg that holds only in test builds, as the module check does; the owner rejected it, because names reads text and would then need the cfg judgment, a larger change.
+- replaced: The names guard read the module declarations itself from text, to leave out test files, was on main; the owner changed it, because the project defines a test file by its name and the test-module check holds that, so a second reading in names is a second way to do what one way does.
+- rejected: an agent proposed one reader of the module declarations shared by the two guards; the owner rejected it, because no guard needs what it would give, the names of test modules already say it.
+
+### decision which-files-are-test-paths
+Test paths: `tests.rs` files and `tests/` directories under `crates/`, `flow/` tests, `_test.py` files, client test and fixture files. Not: `test_support`'s `src/`, runner config, other scripts.
+- rejected: an agent proposed counting `test_support` as tests; the owner rejected it, because the default-reason check would then stop reading its code.
+- rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without the owner's yes, these files being unprotected.
+- rejected: an agent proposed taking the two new entries back out of `[tests].paths`, so these files stay out of the test paths; the owner rejected it, because a line that changes only tests must be able to change these tests, or a change to them is sent back.
+
+### decision the-checks-of-the-four-guards-are-the-code-of-a-crate-outside-the-test-paths
+The checks of the four guards are non-test code of the crate `repo_rules`, a dev-dependency of the engine; its `tests.rs` files run them, and the engine's test gives the names check its vocabulary.
+- replaced: The checks of the four guards as code in test files, under the test paths, was on main; the owner changed it, because a line that changes only tests could then change what judges the code, and the party checked could loosen its own check unseen.
+- rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
+
+### decision the-python-test-steps-run-only-in-the-full-workflow
+Eight `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
+- rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
 Each night this repository measures the whole rebuild at each commit main took since the last measured run, under the build machine's gate taken once, one build each, and reports its step seconds.

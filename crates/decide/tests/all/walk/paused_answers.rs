@@ -1,8 +1,8 @@
 //! A paused work still answers a note, a person's words to a cell: while it is paused, a run starts only for a cell
 //! one of whose reasons is a note that runs it, written by a person since the cell last ran: since the run of its
 //! record started, or with no record since its first run started; a cell no run of which has started waits. Nothing
-//! else starts, whatever else a person writes, the order of the walk is kept, and what that run writes waits for the
-//! work to be let on.
+//! else starts, whatever else a person writes and an answer to a question included, the order of the walk is kept, and
+//! what that run writes waits for the work to be let on.
 
 use decide::run::Hold;
 
@@ -357,4 +357,87 @@ fn a_persons_choice_runs_nothing_while_the_work_is_paused() {
     assert!(matches!(w.decide(), Decision::Paused { .. }));
     w.resume();
     assert_eq!(reasons(&w.decide()), ("use".into(), vec![("choice".into(), false)]));
+}
+
+/// A research that the brief, the owner's answers to its questions and the owner's words to it run, which ran and asked
+/// the questions `which` and `how`, waiting for each, and an implementation of its plan. Returns the versions of the
+/// two questions.
+fn asked() -> (World, Seq, Seq) {
+    let mut w = World::with_gate(vec![
+        cell(
+            "research",
+            &["brief", "research answered", "spoken to research"],
+            &["plan"],
+        ),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.turning("spoken to research");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    let which = w.questions("research", "which", true);
+    let how = w.questions("research", "how", true);
+    (w, which, how)
+}
+
+// An answer is the owner's act on the questions, not words to the cell: a paused work records it and keeps it for when
+// it is let on, then runs the cell once for every answer given meanwhile. Fails where an answer passes the pause.
+#[test]
+fn a_paused_work_keeps_an_answer_and_runs_the_cell_once_for_every_answer_when_it_is_let_on() {
+    let (mut w, which, how) = asked();
+    w.answers("which", which, 1);
+    w.outside_writes("research answered");
+    w.pause();
+    w.answers("how", how, 2);
+    w.outside_writes("research answered");
+    assert_eq!(
+        w.decide(),
+        Decision::Paused {
+            cell: "research".into()
+        }
+    );
+    w.resume();
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".into(), vec![("research answered".into(), false)])
+    );
+}
+
+#[test]
+fn a_paused_work_answers_the_owners_words_to_a_cell_that_also_has_answers_waiting_and_runs_it_for_both() {
+    let (mut w, which, _) = asked();
+    w.pause();
+    w.answers("which", which, 1);
+    w.outside_writes("research answered");
+    assert_eq!(
+        w.decide(),
+        Decision::Paused {
+            cell: "research".into()
+        }
+    );
+    w.outside_writes("spoken to research");
+    assert_eq!(
+        reasons(&w.decide()),
+        (
+            "research".into(),
+            vec![
+                ("research answered".into(), false),
+                ("spoken to research".into(), false)
+            ]
+        )
+    );
+}
+
+// The pause holds back the rounds of a run started for an answer as it does those of any run that no person's words
+// started: here the work was not paused as the run began.
+#[test]
+fn a_pause_holds_back_the_rounds_of_a_run_started_for_an_answer() {
+    let (mut w, which, _) = asked();
+    w.answers("which", which, 1);
+    w.outside_writes("research answered");
+    let run = w.start("research");
+    w.returns("research");
+    assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Nothing);
+    w.pause();
+    assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Rounds);
 }

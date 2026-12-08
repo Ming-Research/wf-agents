@@ -49,18 +49,20 @@ async fn merged_told(hub: &Hub, checked: &str, keeps: bool) -> (Result<String, N
     (merged, told.await.expect("the loop ends"))
 }
 
-/// A hub whose work was checked, so that its pull request is open at the commit checked.
-async fn checked() -> (Hub, String, u64) {
+/// A hub whose work was checked: its pull request open at the work's head, and the commit the check made to be landed
+/// passed. Gives the hub, the work's head, the commit checked and the pull request.
+async fn checked() -> (Hub, String, String, u64) {
     checked_on(Hub::new()).await
 }
 
 /// A hub as [`checked`] makes it, made from the hub given, which may be one whose host deletes the branch after a merge.
-async fn checked_on(hub: Hub) -> (Hub, String, u64) {
+async fn checked_on(hub: Hub) -> (Hub, String, String, u64) {
     let head = hub.committed().await;
-    hub.green(&head);
-    hub.verdict(&head).await.unwrap().unwrap();
+    let checked = hub.landing().await;
+    hub.green(&checked);
+    hub.verdict(&checked).await.unwrap().unwrap();
     let pull = hub.github().pull_requests()[0].number;
-    (hub, head, pull)
+    (hub, head, checked, pull)
 }
 
 fn sent(pull: u64, checked: &str) -> engine::Event {
@@ -96,30 +98,43 @@ fn tree(hub: &Hub, commit: &str) -> String {
 }
 
 // The request is kept before it is sent, and the push that lands it settles it: the request is said landed, with every
-// earlier one with no answer said not to have, in that order. The commit that lands is the engine's own, by the
-// installation's identity whatever the repository is configured with, with the tree judged and main's head before as
-// its one parent; the pull request's branch is moved to it in the same push. Fails where the request is sent before it
-// is kept, where a success is not said, or where the commit is by the identity git is configured with.
+// earlier one with no answer said not to have, in that order. What lands is the very commit the check made and judged,
+// by the installation's identity whatever the repository is configured with since, main's head before its one parent
+// and the work's head's tree its tree, main having not moved; the pull request's branch is moved to it in the same
+// push. Fails where the merge makes a commit of its own, where the request is sent before it is kept, or where a
+// success is not said.
 #[tokio::test]
-async fn a_merge_request_is_kept_before_it_is_sent_and_a_push_that_lands_settles_it_as_landed() {
-    let (hub, head, pull) = checked().await;
+async fn a_merge_request_is_kept_before_it_is_sent_and_a_push_that_lands_the_checked_commit_settles_it_as_landed() {
+    let (hub, head, checked, pull) = checked().await;
     let before = hub.main_on_github();
     // The repository is configured as someone else since the work's commits were made.
     let repo = &hub.repo.project.repo;
     run(repo, &["config", "user.name", "Someone"]);
     run(repo, &["config", "user.email", "someone@example.com"]);
-    let (merged, told) = merged_told(&hub, &head, true).await;
-    let landed = merged.expect("it merges");
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
-    assert_eq!(hub.main_on_github(), landed);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert_eq!(merged, Ok(checked.clone()));
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
+    assert_eq!(hub.main_on_github(), checked, "main is at the commit checked");
     let identity = hub.repo.project.identity.written();
-    assert_eq!(by(&hub, &landed), format!("{identity}|{identity}"));
-    let parents = run(&hub.github().bare, &["rev-parse", &format!("{landed}^@")]);
+    assert_eq!(by(&hub, &checked), format!("{identity}|{identity}"));
+    let parents = run(&hub.github().bare, &["rev-parse", &format!("{checked}^@")]);
     assert_eq!(parents, before, "main's head before is its one parent");
-    assert_eq!(tree(&hub, &landed), tree(&hub, &head), "the tree judged");
+    assert_eq!(tree(&hub, &checked), tree(&hub, &head), "the tree judged");
+    let said = run(&hub.github().bare, &["log", "-1", "--format=%s", &checked]);
+    assert_eq!(
+        said,
+        fill(
+            &words().merged,
+            &[("name", "Greet the user"), ("number", &pull.to_string())]
+        )
+    );
+    assert!(said.contains(&format!("PR{pull}")), "{said}");
     assert_eq!(
         hub.pushed(),
-        landed,
+        checked,
         "the pull request's branch is at the commit that landed"
     );
 }
@@ -128,9 +143,9 @@ async fn a_merge_request_is_kept_before_it_is_sent_and_a_push_that_lands_settles
 // was, and the round fails in passing. Fails where the push goes out whatever the loop answered.
 #[tokio::test]
 async fn a_merge_request_the_engine_did_not_keep_is_not_sent() {
-    let (hub, head, _) = checked().await;
+    let (hub, _, checked, _) = checked().await;
     let before = hub.main_on_github();
-    let (merged, _) = merged_told(&hub, &head, false).await;
+    let (merged, _) = merged_told(&hub, &checked, false).await;
     let Err(NotMerged::Failed(failed)) = merged else {
         panic!("it merged without keeping the request: {merged:?}");
     };
@@ -142,7 +157,7 @@ async fn a_merge_request_the_engine_did_not_keep_is_not_sent() {
     let reply = service::RoundReply::new(WORK, RunId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
-    let merged = hub.host.merge(&branch(&place), Some(&head), &mut stop).await;
+    let merged = hub.host.merge(&branch(&place), Some(&checked), &mut stop).await;
     assert!(matches!(merged, Err(NotMerged::Failed(_))), "{merged:?}");
     assert_eq!(hub.main_on_github(), before, "the merge was pushed");
 }
@@ -152,57 +167,56 @@ async fn a_merge_request_the_engine_did_not_keep_is_not_sent() {
 // either of those is settled, or where a refusal is not.
 #[tokio::test]
 async fn only_a_push_github_refuses_settles_the_request_as_not_landed() {
-    let (hub, head, pull) = checked().await;
+    let (hub, _, checked, pull) = checked().await;
     hub.github().refuse_pushes("At least 1 approving review is required");
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(merged.is_err());
     assert_eq!(
         told,
-        [sent(pull, &head), settled(pull, &head, false)],
+        [sent(pull, &checked), settled(pull, &checked, false)],
         "a refusal is an answer"
     );
     hub.github().refuse_pushes("error: unable to write file objects/ab/cd");
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(
         matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Held)),
         "{merged:?}"
     );
-    assert_eq!(told, [sent(pull, &head)], "a fault of GitHub's says nothing");
+    assert_eq!(told, [sent(pull, &checked)], "a fault of GitHub's says nothing");
     hub.github().cut_next_push(false);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(
         matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
         "{merged:?}"
     );
-    assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
+    assert_eq!(told, [sent(pull, &checked)], "a push cut off says nothing");
 }
 
 /// A push that landed and whose answer was lost, GitHub showing the pull request as `state` after it: the next round,
-/// after main moved on by another commit, finds the push on main and settles it as landed with no second push. Gives
-/// the hub, the pull request and the commit that landed.
+/// after main moved on by another commit, finds the commit checked on main's line of first parents and settles it as
+/// landed with no second push. Gives the hub, the pull request and the commit that landed.
 async fn landed_with_its_answer_lost(state: State) -> (Hub, u64, String) {
-    let (hub, head, pull) = checked().await;
+    let (hub, _, checked, pull) = checked().await;
     hub.github().reaches(state);
     hub.github().cut_next_push(true);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(
         matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
         "{merged:?}"
     );
-    assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
-    let landed = hub.main_on_github();
-    assert_eq!(tree(&hub, &landed), tree(&hub, &head), "it landed");
+    assert_eq!(told, [sent(pull, &checked)], "a push cut off says nothing");
+    assert_eq!(hub.main_on_github(), checked, "it landed");
     let moved = hub.github().moves_main();
-    let (merged, told) = merged_told(&hub, &head, true).await;
-    assert_eq!(merged, Ok(landed.clone()));
-    assert_eq!(told, [settled(pull, &head, true), not_landed(pull)]);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert_eq!(merged, Ok(checked.clone()));
+    assert_eq!(told, [settled(pull, &checked, true), not_landed(pull)]);
     assert_eq!(hub.main_on_github(), moved, "it was pushed again");
-    (hub, pull, landed)
+    (hub, pull, checked)
 }
 
 // A push that landed and whose answer was lost is found by the next round on main and settled as landed, GitHub showing
 // the pull request merged. Fails where the round pushes again, or where the merge is looked for at main's head and not
-// where the check took main in.
+// on main's line of first parents.
 #[tokio::test]
 async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_main_with_the_pull_request_merged() {
     let (hub, _, _) = landed_with_its_answer_lost(State::Merged).await;
@@ -232,15 +246,18 @@ async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_
 // once the branch is deleted, which leaves the request with no answer, or as not landed.
 #[tokio::test]
 async fn a_request_that_landed_is_settled_as_landed_before_the_branch_is_deleted_and_the_deletion_fails() {
-    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    let (hub, _, checked, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
     hub.github().refuse_deletes("HTTP 500: Internal Server Error");
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(merged.is_err(), "the deletion failed the round");
     assert!(
         (hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
         "the deletion was asked"
     );
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
 }
 
 // GitHub saw the work's head reach main between the round's read of the pull request and its close, and refused the close
@@ -249,16 +266,19 @@ async fn a_request_that_landed_is_settled_as_landed_before_the_branch_is_deleted
 // that landed. Fails where that refusal fails a merge that is on main.
 #[tokio::test]
 async fn a_pull_request_github_closed_itself_between_the_read_and_the_close_is_tidied_and_the_merge_given() {
-    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    let (hub, _, checked, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
     hub.github().reaches(State::Open);
     hub.github().refuse_closes(
         "HTTP 422: Validation Failed; This issue was closed by another request. Reload it and try again.",
         State::Merged,
     );
-    let (merged, told) = merged_told(&hub, &head, true).await;
-    let landed = hub.main_on_github();
-    assert_eq!(merged, Ok(landed));
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert_eq!(merged, Ok(checked.clone()));
+    assert_eq!(hub.main_on_github(), checked);
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
     let asked = hub.github().asked();
     assert!(
         (asked.iter()).any(|a| matches!(a, Asked::Close { .. })),
@@ -275,10 +295,10 @@ async fn a_pull_request_github_closed_itself_between_the_read_and_the_close_is_t
 // the close is let pass.
 #[tokio::test]
 async fn a_close_github_refuses_of_a_pull_request_still_open_fails_the_round_after_the_request_landed() {
-    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    let (hub, _, checked, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
     hub.github().reaches(State::Open);
     hub.github().refuse_closes("HTTP 403: Forbidden", State::Open);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     let Err(NotMerged::Failed(failed)) = merged else {
         panic!("the merge was given: {merged:?}")
     };
@@ -287,9 +307,12 @@ async fn a_close_github_refuses_of_a_pull_request_still_open_fails_the_round_aft
         failed.to_string().contains("did not close the pull request"),
         "{failed}"
     );
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
     assert!(
-        !(hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
+        !hub.deleted().contains(&hub.place().branch),
         "the branch of a pull request left open is not deleted"
     );
 }
@@ -299,14 +322,14 @@ async fn a_close_github_refuses_of_a_pull_request_still_open_fails_the_round_aft
 // tidies it. Fails where a read that fails reads the pull request as no longer open and lets a refusal pass.
 #[tokio::test]
 async fn a_close_github_refuses_followed_by_a_read_that_fails_fails_the_round_with_the_closes_words() {
-    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    let (hub, _, checked, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
     hub.github().reaches(State::Open);
     hub.github().refuse_closes(
         "HTTP 422: Validation Failed; This issue was closed by another request. Reload it and try again.",
         State::Merged,
     );
     hub.github().refuse_reads_after_a_refused_close("HTTP 502: Bad Gateway");
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     let Err(NotMerged::Failed(failed)) = merged else {
         panic!("the merge was given: {merged:?}")
     };
@@ -315,9 +338,12 @@ async fn a_close_github_refuses_followed_by_a_read_that_fails_fails_the_round_wi
         failed.to_string().contains("did not close the pull request"),
         "{failed}"
     );
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
     assert!(
-        !(hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
+        !hub.deleted().contains(&hub.place().branch),
         "the branch of a pull request that may be open is not deleted"
     );
 }
@@ -327,13 +353,13 @@ async fn a_close_github_refuses_followed_by_a_read_that_fails_fails_the_round_wi
 // request settles nothing.
 #[tokio::test]
 async fn every_request_with_no_answer_is_settled_as_not_landed_by_the_next_round_that_finds_the_pull_request_closed() {
-    let (hub, head, pull) = checked().await;
+    let (hub, _, checked, pull) = checked().await;
     hub.github().cut_next_push(false);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(merged.is_err());
-    assert_eq!(told, [sent(pull, &head)]);
+    assert_eq!(told, [sent(pull, &checked)]);
     hub.github().close(pull);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(merged.is_err(), "a closed pull request is not merged");
     assert_eq!(told, [not_landed(pull)]);
 }
@@ -343,81 +369,145 @@ async fn every_request_with_no_answer_is_settled_as_not_landed_by_the_next_round
 // answer, or the round does not push.
 #[tokio::test]
 async fn a_push_lost_before_github_took_it_is_settled_as_not_landed_by_the_round_that_lands() {
-    let (hub, head, pull) = checked().await;
+    let (hub, _, checked, pull) = checked().await;
     let before = hub.main_on_github();
     hub.github().cut_next_push(false);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(merged.is_err());
-    assert_eq!(told, [sent(pull, &head)]);
+    assert_eq!(told, [sent(pull, &checked)]);
     assert_eq!(hub.main_on_github(), before, "nothing landed");
-    let (merged, told) = merged_told(&hub, &head, true).await;
-    assert_eq!(merged, Ok(hub.main_on_github()));
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert_eq!(merged, Ok(checked.clone()));
+    assert_eq!(hub.main_on_github(), checked);
+    assert_eq!(
+        told,
+        [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
+    );
 }
 
 // Main moved on GitHub after the round read it and before its push came: GitHub refuses the push, which moves nothing,
 // the request is settled as not landed, and the round says main moved, found by its own read of main and not by
-// GitHub's words, so that the work takes main in again. Fails where the refusal is said in GitHub's words, where it
-// settles nothing, or where the pull request's branch moved without main.
+// GitHub's words, so that the work is checked again. Fails where the refusal is said in GitHub's words, where it settles
+// nothing, or where the pull request's branch moved without main.
 #[tokio::test]
 async fn a_push_refused_as_main_moved_meanwhile_is_not_landed_and_says_main_moved() {
-    let (hub, head, pull) = checked().await;
+    let (hub, head, checked, pull) = checked().await;
     let moved = hub.github().moves_main_as_the_next_push_comes();
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert_eq!(
         merged,
         Err(NotMerged::Moved {
             main: moved.clone(),
-            checked: head.clone()
+            checked: checked.clone()
         })
     );
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, false)]);
+    assert_eq!(told, [sent(pull, &checked), settled(pull, &checked, false)]);
     assert_eq!(hub.main_on_github(), moved);
     assert_eq!(hub.pushed(), head, "the pull request's branch moved");
 }
 
-// A pull request merged at another head than the commit the check passed answers the request that asked to merge that
-// head, said before the round refuses it, and no other request of the pull request landed. Fails where the refusal
-// comes before what the merge said, which leaves a request that landed with no answer.
+// The commit checked lands only where main's head is its first parent, and nothing is sent otherwise: main moved on
+// GitHub since the check, or the commit is no commit made to be landed, as the branch's head with main merged in that a
+// check of an earlier engine passed. Either is refused as a main that moved, so that the work is checked again, with
+// main and the pull request's branch as they were. Fails where a commit main merely holds as an ancestor is pushed.
 #[tokio::test]
-async fn a_pull_request_merged_at_another_head_settles_the_request_for_that_head_before_the_round_refuses() {
-    let (hub, head, pull) = checked().await;
-    hub.github().merged_by_a_person(pull, "c0ffee");
+async fn a_commit_whose_first_parent_is_not_mains_head_is_not_pushed_and_says_main_moved() {
+    let (hub, head, checked, _) = checked().await;
+    let moved = hub.github().moves_main();
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    let main_moved = NotMerged::Moved {
+        main: moved.clone(),
+        checked: checked.clone(),
+    };
+    assert_eq!(merged, Err(main_moved));
+    assert!(told.is_empty(), "a request was sent: {told:?}");
+    // The branch's head with main merged in, its first parent the work's own commit.
+    let repo = &hub.repo.project.repo;
+    let tree = run(repo, &["rev-parse", &format!("{checked}^{{tree}}")]);
+    let message = "Merge main into the work's branch";
+    let earlier = run(repo, &["commit-tree", &tree, "-p", &head, "-p", &moved, "-m", message]);
+    let (merged, told) = merged_told(&hub, &earlier, true).await;
+    let not_landed = NotMerged::Moved {
+        main: moved.clone(),
+        checked: earlier,
+    };
+    assert_eq!(merged, Err(not_landed));
+    assert!(told.is_empty(), "a request was sent: {told:?}");
+    assert_eq!(hub.main_on_github(), moved);
+    assert_eq!(hub.pushed(), head, "the pull request's branch moved");
+}
+
+// A commit main holds only as the second parent of a merge of its own did not land: the merge an earlier engine landed
+// by the method `merge` held the work's head it checked so. Its standing is a main that moved, and nothing is sent.
+// Fails where any commit main holds is taken as landed.
+#[tokio::test]
+async fn a_commit_main_holds_only_as_a_later_parent_is_not_taken_as_landed() {
+    let (hub, head, _, _) = checked().await;
+    hub.github().reaches(State::Open);
+    let before = hub.main_on_github();
+    let repo = &hub.repo.project.repo;
+    let tree = run(repo, &["rev-parse", &format!("{head}^{{tree}}")]);
+    let earlier = run(
+        repo,
+        &["commit-tree", &tree, "-p", &before, "-p", &head, "-m", "Greet the user"],
+    );
+    let bare = hub.github().bare.display().to_string();
+    run(repo, &["push", "-q", &bare, &format!("{earlier}:refs/heads/main")]);
     let (merged, told) = merged_told(&hub, &head, true).await;
+    let not_landed = NotMerged::Moved {
+        main: earlier.clone(),
+        checked: head,
+    };
+    assert_eq!(merged, Err(not_landed));
+    assert!(told.is_empty(), "a request was sent: {told:?}");
+    assert_eq!(hub.main_on_github(), earlier);
+}
+
+// A pull request merged by a person at another head than the work's answers every request of the engine's as not
+// landed, said before the round refuses it, as none put on main the commit it asked to land. Fails where the refusal
+// comes before the answer, which leaves a request with no answer.
+#[tokio::test]
+async fn a_pull_request_merged_at_another_head_answers_the_requests_as_not_landed_before_the_round_refuses() {
+    let (hub, _, checked, pull) = checked().await;
+    hub.github().cut_next_push(false);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert!(merged.is_err());
+    assert_eq!(told, [sent(pull, &checked)]);
+    hub.github().merged_by_a_person(pull, "c0ffee");
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     let Err(NotMerged::Failed(failed)) = merged else {
         panic!("{merged:?}");
     };
     assert!(failed.why.contains("was merged at c0ffee, not at"), "{failed:?}");
-    assert_eq!(told, [settled(pull, "c0ffee", true), not_landed(pull)]);
+    assert_eq!(told, [not_landed(pull)]);
 }
 
-// A project that merges by merge lands one commit by the installation's identity whose parents are main's head before
-// and the commit judged, with the tree judged, and leaves the pull request's branch where it was, as main then holds its
-// head. Its push's answer lost and main moved on by another commit, the next round finds that commit on main by its
-// second parent and settles it as landed, pushing nothing. Fails where the commit has one parent, the branch is moved,
-// the commit is not found on main past its head, or a second merge is pushed.
+// A project that merges by merge lands the very commit the check made and judged, whose parents are main's head before
+// and the work's head, with the tree judged, and leaves the pull request's branch where it was, as main then holds its
+// head. Its push's answer lost and main moved on by another commit, the next round finds that commit on main's line of
+// first parents and settles it as landed, pushing nothing. Fails where the merge makes a commit of its own, the commit
+// has one parent, the branch is moved, or a second merge is pushed.
 #[tokio::test]
-async fn a_merge_by_the_merge_method_lands_a_commit_of_two_parents_and_leaves_the_branch_where_it_was() {
+async fn a_merge_by_the_merge_method_lands_the_checked_commit_of_two_parents_and_leaves_the_branch_where_it_was() {
     let hub = Hub::new().with(|config| config.merge_method = "merge".to_string());
-    let (hub, head, pull) = checked_on(hub).await;
+    let (hub, head, checked, pull) = checked_on(hub).await;
     let before = hub.main_on_github();
+    let parents = run(&hub.github().bare, &["rev-parse", &format!("{checked}^@")]);
+    assert_eq!(parents, format!("{before}\n{head}"));
     hub.github().cut_next_push(true);
-    let (merged, told) = merged_told(&hub, &head, true).await;
+    let (merged, told) = merged_told(&hub, &checked, true).await;
     assert!(
         matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
         "{merged:?}"
     );
-    assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
-    let landed = hub.main_on_github();
-    let parents = run(&hub.github().bare, &["rev-parse", &format!("{landed}^@")]);
-    assert_eq!(parents, format!("{before}\n{head}"));
-    assert_eq!(tree(&hub, &landed), tree(&hub, &head), "the tree judged");
+    assert_eq!(told, [sent(pull, &checked)], "a push cut off says nothing");
+    assert_eq!(hub.main_on_github(), checked);
     let identity = hub.repo.project.identity.written();
-    assert_eq!(by(&hub, &landed), format!("{identity}|{identity}"));
+    assert_eq!(by(&hub, &checked), format!("{identity}|{identity}"));
     assert_eq!(hub.pushed(), head, "the pull request's branch moved");
     let moved = hub.github().moves_main();
-    let (merged, told) = merged_told(&hub, &head, true).await;
-    assert_eq!(merged, Ok(landed));
-    assert_eq!(told, [settled(pull, &head, true), not_landed(pull)]);
+    let (merged, told) = merged_told(&hub, &checked, true).await;
+    assert_eq!(merged, Ok(checked.clone()));
+    assert_eq!(told, [settled(pull, &checked, true), not_landed(pull)]);
     assert_eq!(hub.main_on_github(), moved, "a second merge was pushed");
 }

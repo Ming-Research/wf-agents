@@ -30,6 +30,7 @@ fn week(utilization: f64, allowed: bool) -> Said {
         utilization: Some(utilization),
         resets: Some(work::Time(START + 7 * 24 * 3_600_000)),
         allowed,
+        lapses: true,
     }])
 }
 
@@ -178,7 +179,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
         vec![flow],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let handle = service.handle();
@@ -189,9 +190,9 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
         file,
         read: Box::new(|_| Ok(json!({}))),
         running: json!({ "agents": { "command": "claude" } }),
-        declarations: Default::default(),
+        declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
-        priced: Vec::new(),
+        programs: Vec::new(),
     };
     (web::settings::router(install, handle), dir, by_token)
 }
@@ -268,9 +269,9 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     let (status, said) = post(&router, PATH, &add("work", "sk-ant-oat01-another")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
-        said["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("account named work is added already"))
+        said["error"].as_str().is_some_and(
+            |e| e.contains("account named work is added already, for claude: give the new one another name")
+        )
     );
     answers.push(said.to_string());
     assert_eq!(
@@ -415,9 +416,9 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     let (status, said) = post(&router, PATH, &login("plan")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
-        said["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("account named plan is added already")),
+        said["error"].as_str().is_some_and(
+            |e| e.contains("account named plan is added already, for claude: give the new one another name")
+        ),
         "{said}"
     );
     let page = get_json(&router, PATH).await;
@@ -708,6 +709,7 @@ async fn the_page_lists_the_latest_five_moves_of_the_engine_newest_first_each_wi
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: work::Time(START + at),
         taker,
         left_resets: left_resets.map(|t| work::Time(START + t)),

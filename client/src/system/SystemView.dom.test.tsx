@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyed } from '../testing';
 import type { Changed, Engine, Item, Items, Outage, Wait } from '../works-api';
 import { waitingCount } from '../works/waiting';
-import { READ_ALL_TIME_AGAIN, fullTime, waitCount, waitCounted } from '../works/words';
+import { READ_ALL_TIME_AGAIN, fullTime, STANDING_WORDS, STATE, waitCount, waitCounted } from '../works/words';
 import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
-import { STANDING_WORDS, standingOf, weekStarts } from './standing';
+import { standingOf, weekStarts } from './standing';
 import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
 
@@ -175,6 +175,57 @@ describe('the System view', () => {
     expect(container.textContent).not.toContain('could not be read');
   });
 
+  it('says the read that failed as one line over the view, in the words of the page, with what is shown from before', async () => {
+    const s = sources();
+    s.works.loadItems = async () => {
+      throw new Error('the server went away');
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    expect(container.querySelector('.read-failed')?.textContent).toBe(
+      'The works could not be read: the server went away. What is shown is from before.',
+    );
+  });
+
+  it('names each read that failed in the line over the view, with its own reason: the engine, the span and the going', async () => {
+    const s = sources();
+    s.works.loadEngine = async () => {
+      throw new Error('the engine went away');
+    };
+    s.system.loadSystem = async () => {
+      throw new Error('the span went away');
+    };
+    s.system.loadUnderWay = async () => {
+      throw new Error('the going went away');
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    expect(container.querySelector('.read-failed')?.textContent).toBe(
+      'The engine could not be read: the engine went away. The span could not be read: the span went away. What the rounds under way have come to could not be read: the going went away. What is shown is from before.',
+    );
+  });
+
+  it('says the copies of the database that could not be read in their place, in the words of the page', async () => {
+    const s = sources();
+    s.works.loadCopies = async () => {
+      throw new Error('the copies were not read');
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const label = [...container.querySelectorAll('dt')].find((d) => d.textContent === 'Copies of the database');
+    expect(label?.nextElementSibling?.textContent).toBe('could not be read: the copies were not read');
+  });
+
+  it('names each span as a link with its title', async () => {
+    const { container } = draw(<SystemView period="week" />, sources());
+    await settle();
+    expect([...container.querySelectorAll('a.span-link')].map((a) => (a as HTMLAnchorElement).title)).toEqual([
+      "From this week's Monday",
+      'From the Monday three weeks before this one',
+      'Everything the engine recorded',
+    ]);
+  });
+
   it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
     const s = sources({
       slots: [{ project: 'wf', slots: 3, taken: 1 }],
@@ -199,10 +250,10 @@ describe('the System view', () => {
       if (standing === 'owner') continue;
       const n = items.filter((i) => standingOf(i.work) === standing).length;
       const tile = [...now.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === words.name);
-      // The works whose round is under way are in the list of the rounds under way, and nowhere else.
-      if (standing === 'running') expect(tile).toBeUndefined();
-      else expect(tile?.querySelector('.tile-value')?.textContent, words.name).toBe(String(n));
+      expect(tile?.querySelector('.tile-value')?.textContent, words.name).toBe(String(n));
     }
+    // The works whose round is under way are in the list of the rounds under way, and no tile of the standings counts them.
+    expect([...now.querySelectorAll('.tile .label')].map((l) => l.textContent)).not.toContain(STATE.running);
 
     const running = items.filter((i) => i.work.now.kind === 'round');
     expect(running.length).toBeGreaterThan(0);

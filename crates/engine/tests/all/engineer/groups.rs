@@ -62,7 +62,8 @@ fn planned() -> W {
 /// From the reviews' yes, the check passes and the work merges.
 fn merges(w: &mut W) {
     w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[("merged", None)], Vec::new());
+    w.hands_in("M2", &[], Vec::new());
+    w.hands_in("M3", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 

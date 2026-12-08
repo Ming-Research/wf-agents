@@ -7,6 +7,10 @@
 //! was built from: it is the one place where a position becomes an entry, and it counts the entries it gives, so that
 //! a test can hold that what the walk reads does not grow with a work's history.
 //!
+//! It also keeps, of each block, the positions of the versions that can give the block a meaning of its own, and, of
+//! each cell, those of each block's versions that its runs wrote, so that what is new to a cell and the version a cell
+//! last worked from are found without going through the versions of the block one by one.
+//!
 //! The index's first part, [`Runs`], says where the runs are and what became of each, from five lists alone. A question
 //! about the runs and nothing else (whether a round is under way, whether the work began or ended, a cell's latest
 //! finish) reads that part alone, through [`RunsRead`], the part of [`Indexed`] that reads the runs: the engine asks
@@ -34,6 +38,7 @@ pub use kept::KeptIndex;
 
 use crate::flow::{BlockId, CellId};
 use crate::list::List;
+use crate::meaning::{gives_meaning, says_nothing};
 use crate::questions;
 use crate::records::{
     self, Bearing, Cause, Finished, HaltId, Halted, Heard, Hurried, OutsideMerge, Outsider, Pause, PutIn, Questioned,
@@ -248,6 +253,7 @@ impl Copies for CellAt {
             owed,
             owing,
             held,
+            wrote,
         } = self;
         let_go.copies()
             + forward.copies()
@@ -257,6 +263,7 @@ impl Copies for CellAt {
             + owed.copies()
             + owing.copies()
             + held.copies()
+            + wrote.copies()
     }
 }
 
@@ -273,9 +280,10 @@ impl Copies for BlockAt {
             versions,
             people,
             empty,
+            candidates,
             spoken: _,
         } = self;
-        versions.copies() + people.copies() + empty.copies()
+        versions.copies() + people.copies() + empty.copies() + candidates.copies()
     }
 }
 
@@ -358,6 +366,8 @@ struct CellAt {
     /// The latest versions of the questions that are its and hold the work at it, by their positions, in the order of
     /// the questions' names.
     held: Vec<usize>,
+    /// Of each block, the positions among its versions, in order, of those a run of it that finished wrote.
+    wrote: BTreeMap<BlockId, SharedVec<usize>>,
 }
 
 /// A value of a cell worked out of its runs that finished, each time it rose: the place of the finish that raised it
@@ -503,6 +513,9 @@ struct BlockAt {
     /// The positions among `versions` of those that hold nothing, in order: what a page of the versions that hold
     /// something counts and skips them by ([`Indexed::page_of`]).
     empty: SharedVec<usize>,
+    /// The positions among `versions`, in order, of those that can give the block a meaning of its own under some flow
+    /// ([`may_give`]); a version at none of them changes nothing in the block's meaning under any flow.
+    candidates: SharedVec<usize>,
     /// The latest place a person or the outside wrote the block with something in it: of a cell's words, the owner's
     /// latest words, which read every reply of the cell before them ([`Records::bearing_on`]).
     spoken: Option<Seq>,
@@ -704,16 +717,26 @@ impl Index {
                     .map(|(k, _)| k)
                     .collect();
                 let versions: Vec<VersionAt> = versions.into_iter().map(|(v, _)| v).collect();
+                let candidates = candidates_of(records, None, versions.iter().map(|v| v.write), 0);
                 let at = BlockAt {
                     n,
                     versions: versions.into(),
                     people: people.into(),
                     empty: empty.into(),
+                    candidates: candidates.into(),
                     spoken,
                 };
                 (block, at)
             })
             .collect();
+        // Of each cell, where in each block's versions its runs that finished wrote, in the order of the positions.
+        for (block, at) in &index.blocks {
+            for (k, version) in at.versions.iter().enumerate() {
+                if let Some(cell) = writer(records, &index.runs, version.write) {
+                    wrote(named(&mut index.cells, cell), block, k);
+                }
+            }
+        }
         // What each cell keeps of what its runs that finished did, read run by run in the order of their finishes: a
         // cell is named by every run that started of it, finished or not.
         for run in index.runs.runs.values() {
@@ -999,6 +1022,7 @@ impl PartialEq for BlockAt {
         self.versions == other.versions
             && self.people == other.people
             && self.empty == other.empty
+            && self.candidates == other.candidates
             && self.spoken == other.spoken
     }
 }
@@ -1033,6 +1057,86 @@ fn raise(versions: &mut BTreeMap<BlockId, Rises>, block: &BlockId, at: Seq, vers
         Some(v) => v.raise(at, version),
         None => {
             versions.insert(block.clone(), Rises(SharedVec::from(vec![(at, version)])));
+        }
+    }
+}
+
+/// The version a write recorded, before the walk reads its meaning.
+fn raw_of(records: &Records, write: WriteAt) -> Raw<'_> {
+    match write {
+        WriteAt::Written(i) => {
+            let w = records.written.at(i);
+            Raw {
+                at: w.at,
+                by: None,
+                outsider: Some(w.by),
+                matters: w.matters || w.by == Outsider::Person,
+                value: w.value.as_deref(),
+                empty: w.empty,
+            }
+        }
+        WriteAt::Run(i, j) => {
+            let f = records.finished.at(i);
+            let w = &f.writes[j];
+            Raw {
+                at: f.at,
+                by: Some(f.run),
+                outsider: None,
+                matters: !w.meaning_unchanged,
+                value: w.value.as_deref(),
+                empty: w.empty,
+            }
+        }
+    }
+}
+
+/// Whether a version can give its block a meaning of its own under some flow, `over` being the version before it, where
+/// there is one: the reading of meaning ([`gives_meaning`]) with its most generous reading of what depends on the flow
+/// and on the round that wrote it, that the round saw the meaning only where no run wrote it, and that no entries are
+/// added to the block, so that an empty text says nothing only where nothing or an empty one stands before it.
+fn may_give(v: &Raw<'_>, over: Option<&Raw<'_>>) -> bool {
+    let nothing = says_nothing(v.empty, over.map(|o| o.empty), false);
+    gives_meaning(v.value, over.map(|o| o.value), v.matters, v.by.is_none(), nothing)
+}
+
+/// The positions among a block's versions of those of `added` that can give it a meaning ([`may_give`]): `added` are
+/// the versions that follow the version `over`, where there is one, in the order of their places, from the position
+/// `from` on.
+fn candidates_of(
+    records: &Records,
+    over: Option<WriteAt>,
+    added: impl IntoIterator<Item = WriteAt>,
+    from: usize,
+) -> Vec<usize> {
+    let mut over = over.map(|write| raw_of(records, write));
+    let mut candidates = Vec::new();
+    for (k, write) in added.into_iter().enumerate() {
+        let v = raw_of(records, write);
+        if may_give(&v, over.as_ref()) {
+            candidates.push(from + k);
+        }
+        over = Some(v);
+    }
+    candidates
+}
+
+/// The cell of the run whose finish wrote the version, where a run did; none for a person's or the outside's write, and
+/// for a run no start names, which has no cell.
+fn writer<'r>(records: &'r Records, runs: &Runs, write: WriteAt) -> Option<&'r CellId> {
+    let WriteAt::Run(i, _) = write else {
+        return None;
+    };
+    let start = runs.runs.get(&records.finished.at(i).run)?.start?;
+    Some(&records.started.at(start).cell)
+}
+
+/// Adds the position `k` among the block's versions to those the cell's runs that finished wrote ([`CellAt::wrote`]),
+/// after every position there. The block's name is copied only where the cell has none of its positions.
+fn wrote(cell: &mut CellAt, block: &BlockId, k: usize) {
+    match cell.wrote.get_mut(block) {
+        Some(positions) => positions.push(k),
+        None => {
+            cell.wrote.insert(block.clone(), SharedVec::from(vec![k]));
         }
     }
 }
@@ -1097,6 +1201,9 @@ pub(crate) struct Versions<'a> {
     list: Part<'a, VersionAt>,
     /// The positions in `list` of the versions that hold nothing, in order.
     empty: Part<'a, usize>,
+    /// The positions in `list` of the versions that can give the block a meaning of its own, in order
+    /// ([`BlockAt::candidates`]).
+    candidates: Part<'a, usize>,
     /// A version of the block that the finish a reading supposes writes, after every one of the list: the position of
     /// its write among that finish's writes ([`Supposed`]).
     supposed: Option<usize>,
@@ -1824,11 +1931,14 @@ impl<'a> Indexed<'a> {
         let list = list.take(self.read_of(list, |v| v.at));
         let empty = at.empty.all();
         let empty = empty.take(empty.partition_point(|k| *k < list.len()));
+        let candidates = at.candidates.all();
+        let candidates = candidates.take(candidates.partition_point(|k| *k < list.len()));
         let supposed = (self.supposed).and_then(|s| s.finish.writes.iter().position(|w| &w.block == block));
         Versions {
             n: at.n,
             list,
             empty,
+            candidates,
             supposed,
         }
     }
@@ -1845,6 +1955,7 @@ impl<'a> Indexed<'a> {
                     n: self.index.blocks.len() + j,
                     list: Part::none(),
                     empty: Part::none(),
+                    candidates: Part::none(),
                     supposed: Some(j),
                 }
             }
@@ -1879,31 +1990,58 @@ impl<'a> Indexed<'a> {
                 empty: w.empty,
             };
         };
-        match version.write {
-            WriteAt::Written(i) => {
-                let w = self.records.written.at(i);
-                Raw {
-                    at: w.at,
-                    by: None,
-                    outsider: Some(w.by),
-                    matters: w.matters || w.by == Outsider::Person,
-                    value: w.value.as_deref(),
-                    empty: w.empty,
-                }
-            }
-            WriteAt::Run(i, j) => {
-                let f = self.records.finished.at(i);
-                let w = &f.writes[j];
-                Raw {
-                    at: f.at,
-                    by: Some(f.run),
-                    outsider: None,
-                    matters: !w.meaning_unchanged,
-                    value: w.value.as_deref(),
-                    empty: w.empty,
-                }
-            }
+        raw_of(self.records, version.write)
+    }
+
+    /// The positions, in order, of the versions of the block between these two positions, both included, that can give
+    /// the block a meaning of its own ([`BlockAt::candidates`]), the version the finish supposed writes among them where
+    /// it can: each position given is one entry read, and the versions between them are not read.
+    pub(crate) fn candidates_between(
+        &self,
+        versions: Versions<'a>,
+        from: usize,
+        to: usize,
+    ) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        let list = versions.candidates;
+        let start = list.partition_point(|&k| k < from);
+        let end = list.partition_point(|&k| k <= to).max(start);
+        // The version the finish supposed writes is after every one of the list, and is read against the last of them.
+        let last = versions.list.len();
+        let supposed = (versions.supposed.is_some() && (from..=to).contains(&last))
+            .then(|| {
+                let over = last.checked_sub(1).map(|j| self.raw(versions, j));
+                may_give(&self.raw(versions, last), over.as_ref()).then_some(last)
+            })
+            .flatten();
+        (list.skip(start).take(end - start).iter().copied())
+            .chain(supposed)
+            .inspect(|_| self.note())
+    }
+
+    /// The position among the block's versions (`versions`) of the latest one a run of the cell that finished wrote,
+    /// written before the place `before` where one is given ([`CellAt::wrote`]): found by halving the positions the cell
+    /// wrote, and the version the finish supposed writes where its run is of the cell.
+    pub(crate) fn wrote_last(
+        &self,
+        cell: &CellId,
+        block: &BlockId,
+        versions: Versions<'a>,
+        before: Option<Seq>,
+    ) -> Option<usize> {
+        self.note();
+        let last = versions.list.len();
+        let supposed = (self.supposed_of(cell))
+            .filter(|s| versions.supposed.is_some() && before.is_none_or(|before| s.finish.at < before));
+        if supposed.is_some() {
+            return Some(last);
         }
+        let wrote = self.cell(cell)?.wrote.get(block)?.all();
+        let wrote = wrote.take(wrote.partition_point(|&k| k < last));
+        let end = match before {
+            Some(before) => wrote.partition_point(|&k| versions.list[k].at < before),
+            None => wrote.len(),
+        };
+        end.checked_sub(1).and_then(|i| wrote.get(i)).copied()
     }
 
     /// The positions among the block's versions (`versions`) of those the run wrote, in order: the version its finish

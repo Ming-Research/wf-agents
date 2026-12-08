@@ -2,7 +2,8 @@ title = "Check before the merge"
 kind = "engine"
 act = "check"
 requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
-watches = ["head", "main", "asked"]
+# `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
+watches = ["head", "main", "asked", "not_landed"]
 outputs = ["checked", "check"]
 describes = ["code"]
 # The works of a project check and merge one at a time: this cell and the merge take the project's turn.

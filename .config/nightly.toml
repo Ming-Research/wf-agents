@@ -106,9 +106,9 @@ paths = [
   "wf-agents.toml",
 ]
 rust = [
-  "binary_id(=wf-agents::bin/wf-agents) & test(=silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why)",
+  "binary_id(=repo_rules) & test(=silent::tests::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why)",
   "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_names_a_cell_line_group_or_block_of_a_flow)",
-  "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
+  "binary_id(=repo_rules) & test(=names::tests::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
 ]
 
 [group.carriers]

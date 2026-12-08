@@ -4,9 +4,10 @@
 //! work goes on once a check finds it well. The engine's own acts go on meanwhile, and no work is paused for it. An act
 //! that fails for want of the network to its host holds the acts of every work, and only those, until a look at the
 //! host reaches it and the host answers the act that goes first, or that act comes back. A usage limit is its account's
-//! own: taking another account has the outside checked at once under it, and then one round goes first, as after any
-//! cause every account has; the limit holds the rounds again only if its own account is taken back. A check is of the
-//! outside as it was when it began.
+//! own: taking another account has the outside checked at once under it, and once that finds it well every round goes
+//! on, none going first; the limit holds the rounds again only if its own account is taken back, until that account is
+//! checked, at once and not at the reset its record says, since the owner may have reset it. A check is of the outside
+//! as it was when it began.
 
 use decide::run::{Failure, PASSING};
 use driver::outage::{LONGEST_CHECK, PROBE, spacing};
@@ -74,6 +75,10 @@ const OUTSIDE: [Failure; 4] = [
     Failure::Unavailable,
 ];
 
+/// The kinds of cause outside every work after which one round goes first once a check finds the outside well: every
+/// kind but the usage limit, which a check that finds its account well ends for every round at once.
+const GOES_FIRST: [Failure; 3] = [Failure::CannotRun, Failure::Offline, Failure::Unavailable];
+
 // The first round that meets a cause outside every work holds every work's next agent's round, its own included, and
 // pauses none; a work let on meanwhile begins nothing. A round that began before goes on to its end, and its work's
 // engine act after it goes on.
@@ -126,12 +131,13 @@ fn while_the_checks_find_the_outside_down_no_round_begins_and_the_checks_grow_lo
     }
 }
 
-// A check that finds the outside well lets one round go first: that of the work whose round met the cause first, run
-// again, which tries the outside for every work. The wait holds every other round until the service answers that one
-// or it comes back, which ends it, and the others go on from where they were. Here the second work met the cause first.
+// A check that finds the outside well, where its cause is not a usage limit, lets one round go first: that of the work
+// whose round met the cause first, run again, which tries the outside for every work. The wait holds every other round
+// until the service answers that one or it comes back, which ends it, and the others go on from where they were. Here
+// the second work met the cause first.
 #[test]
 fn a_check_that_finds_the_outside_well_lets_the_round_that_met_it_first_go_first_and_the_rest_once_it_comes_back() {
-    for failure in OUTSIDE {
+    for failure in GOES_FIRST {
         let (mut h, a, b) = two();
         fails(&mut h, b, failure, None);
         fails(&mut h, a, failure, None);
@@ -150,6 +156,86 @@ fn a_check_that_finds_the_outside_well_lets_the_round_that_met_it_first_go_first
         assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)], "{failure:?}");
         assert!(!decide::paused(&h.d().work(a).unwrap().work.records));
     }
+}
+
+// A check that finds the account in use well ends its usage limit for every work at once: every round begins, none goes
+// first and none waits for it, the wait is gone, and the limit's record is no limit any more, for the account's row and
+// for the words of `wait`. Fails where one round goes first and the rest wait for it to come back, as for any other
+// cause, or where the old limit is still said.
+#[test]
+fn a_check_that_finds_the_account_well_ends_its_usage_limit_for_every_work_at_once() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    assert!(h.d().limits().contains_key("first"));
+    let todos = h.tick(next_check(&h), Some(Found::Well));
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None, "no wait stands, so none says the old limit");
+    assert!(!h.d().limits().contains_key("first"), "its limit stands no more");
+    assert_eq!(h.d().wake(), None, "nothing more is checked");
+}
+
+// A check that found the account at its limit, or none taken, ends nothing: the rounds stay held until a check finds it
+// well, and then every round begins. Fails where a check that found the limit still there lets a round begin.
+#[test]
+fn a_check_that_finds_the_account_at_its_limit_ends_nothing() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    let later = Time(resets.0 + 3_600_000);
+    let still = Found::Down {
+        failure: Failure::UsageLimit,
+        why: "You've hit your limit".to_string(),
+        resets: Some(later),
+    };
+    assert_eq!(h.tick(next_check(&h), Some(still)), vec![]);
+    assert!(h.d().outage().expect("the wait stands").holds());
+    assert!(h.d().limits().contains_key("first"));
+    assert_eq!(
+        h.d().wake().map(|wake| wake.at),
+        Some(later),
+        "checked at the reset it said"
+    );
+    assert_eq!(agents_rounds(&h.tick(later, Some(Found::Well))).len(), 2);
+}
+
+// A usage limit met again after a check ended it holds every round again, and is said with the time of that failure,
+// not of the record the check ended, also after a later check found the account down; its checks go on from the count
+// of the whole wait, so that an account whose short request passes while its rounds are refused is not tried every half
+// minute. Fails where the wait says the first failure's time, where the next check is due half a minute after the new
+// failure, or where a later check that found the account down brings the ended limit back.
+#[test]
+fn a_usage_limit_met_again_after_a_check_ended_it_is_said_from_the_new_failure_and_checked_less_often() {
+    let (mut h, a, _) = two_under_accounts();
+    fails(&mut h, a, Failure::UsageLimit, None);
+    let old = h.d().outage().expect("the wait stands");
+    let at = next_check(&h);
+    let todos = h.tick(at, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos).len(), 1, "the other round is under way");
+    assert_eq!(h.d().outage(), None);
+    h.ran_under(a, "first");
+    fails(&mut h, a, Failure::UsageLimit, None);
+    let again = h.d().outage().expect("the wait stands again");
+    assert!(again.holds());
+    assert_eq!(again.since, again.met, "said from the new failure");
+    assert!(again.since > old.since, "{again:?}");
+    assert_eq!(
+        next_check(&h),
+        Time(again.met.0 + spacing(1)),
+        "the count of the wait goes on"
+    );
+    assert_eq!(h.d().limits().get("first").map(|limit| limit.since), Some(again.since));
+    // A later check that finds the account down does not bring the ended limit back: it is said from the new failure
+    // still, in the wait and in the account's row.
+    let at = next_check(&h);
+    assert_eq!(h.tick(at, Some(down(Failure::Offline))), vec![]);
+    let later = h.d().outage().expect("the wait stands");
+    assert_eq!((later.since, later.began), (again.since, again.began), "{later:?}");
+    assert_eq!(h.d().limits().get("first").map(|limit| limit.since), Some(again.since));
 }
 
 // At a usage limit whose reset was said, nothing is checked before the reset; a check at it that finds the limit still
@@ -359,7 +445,7 @@ fn a_shared_failure_of_a_round_whose_work_was_cancelled_begins_no_wait() {
 // wait, not that round's end, which may be long after.
 #[test]
 fn a_wait_is_over_once_the_service_answers_a_round_begun_after_the_check() {
-    for failure in OUTSIDE {
+    for failure in GOES_FIRST {
         let (mut h, a, b) = two();
         fails(&mut h, a, failure, None);
         fails(&mut h, b, failure, None);
@@ -412,7 +498,7 @@ fn two_under_accounts() -> (H, WorkNumber, WorkNumber) {
 // or the outside again, never by a cause of its own work.
 #[test]
 fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
-    for failure in OUTSIDE {
+    for failure in GOES_FIRST {
         let (mut h, a, b) = two();
         fails(&mut h, b, failure, None);
         fails(&mut h, a, failure, None);
@@ -426,9 +512,10 @@ fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
 }
 
 // A usage limit is its account's own (decision a-shared-cause-is-one-wait): met under one account, it holds the rounds
-// while that account is in use; taking another has that checked at once and then lets one round go first; a round
-// coming back under the other ends the first's limit for the accounts not in use, and nothing of the limit's own
-// account; and taking the first back before its reset holds the rounds again, checked at its reset.
+// while that account is in use; taking another has that checked at once and, once it is found well, every round goes
+// on; a round coming back under the other ends nothing of the first's limit; and taking the first back before its reset
+// holds the rounds again until it is checked, at once: the reset its limit's record says is no basis, the owner may have
+// reset the account since.
 #[test]
 fn a_usage_limit_holds_the_rounds_only_until_the_account_taken_is_checked_and_a_round_under_it_comes_back() {
     let (mut h, a, b) = two_under_accounts();
@@ -451,28 +538,33 @@ fn a_usage_limit_holds_the_rounds_only_until_the_account_taken_is_checked_and_a_
     assert_eq!(next_check(&h), now, "checked at once");
     let todos = h.tick(now, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    assert!(!h.d().outage().expect("it stands until a round comes back").holds());
+    assert_eq!(h.d().outage(), None, "the account taken was found well: no wait stands");
     h.ran_under(a, "second");
     h.hands_in(a, &[("text", None)]);
-    assert_eq!(h.d().outage(), None, "a round that began after the limit came back");
     assert_eq!(
         h.d().limits().get("first"),
         Some(&limit),
         "a round under another account ends nothing of the first's limit"
     );
     assert!(!h.d().limits().contains_key("second"));
-    // Taken back before its reset, the first holds the rounds again, and is checked at its reset and not before.
+    // Taken back before its reset, the first holds the rounds again until it is checked, at once and not at the reset
+    // the limit's record says: the owner may have reset it since.
     h.take_account("first");
-    assert!(h.d().outage().expect("the wait stands again").holds());
-    assert_eq!(next_check(&h), resets);
+    let outage = h.d().outage().expect("the wait stands again");
+    assert!(outage.holds() && outage.moved && outage.unchecked(), "{outage:?}");
+    assert_eq!(outage.reset(), None, "the record's reset is no basis");
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "checked at once");
     // A round under it that comes back ends its limit: the other work's, under way all along, began before it.
     h.hands_in(b, &[("text", None)]);
     assert!(
         h.d().limits().contains_key("first"),
         "a round begun before the limit ends nothing of it"
     );
-    let todos = h.tick(resets, Some(Found::Well));
+    let todos = h.tick(now, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![]);
+    assert_eq!(h.d().outage(), None, "found well, the first holds no round");
+    assert!(!h.d().limits().contains_key("first"), "and has no limit");
 }
 
 // Taking another account drops what the checks found, which was of the account before, and the outside is checked at
@@ -519,12 +611,12 @@ fn taking_the_account_already_in_use_changes_nothing() {
     assert_eq!(next_check(&h), due, "no check was asked for at once");
 }
 
-// Taking another account at the usage limit of the one in use does not let every round the limit held begin at once:
-// the outside is checked under the account taken, and then one round goes first, as after any cause every account has,
-// and the rest go on once it comes back. Fails where every held round begins as the account is taken, so that a
-// failure of the account taken is met by every work.
+// Taking another account at the usage limit of the one in use does not let every round the limit held begin as the
+// account is taken: the outside is checked under the account taken first, and, once it is found well, every work's
+// round begins. Fails where a round begins as the account is taken, so that a failure of the account taken is met by
+// every work, or where only one round goes first after the check.
 #[test]
-fn after_a_usage_limit_the_account_taken_is_checked_and_one_round_goes_first() {
+fn after_a_usage_limit_the_account_taken_is_checked_and_found_well_every_round_begins() {
     let (mut h, a, b) = two_under_accounts();
     let resets = Time(h.clock + 3_600_000);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
@@ -538,16 +630,12 @@ fn after_a_usage_limit_the_account_taken_is_checked_and_one_round_goes_first() {
     let now = Time(h.clock);
     assert_eq!(next_check(&h), now, "checked at once");
     let todos = h.tick(now, Some(Found::Well));
+    let mut given = agents_rounds(&todos);
+    given.sort();
     assert_eq!(
-        agents_rounds(&todos),
-        vec![(a, "write".to_string(), 2)],
-        "one goes first"
-    );
-    h.ran_under(a, "second");
-    let todos = h.hands_in(a, &[("text", None)]);
-    assert!(
-        agents_rounds(&todos).contains(&(b, "write".to_string(), 2)),
-        "the other goes on once the first comes back"
+        given,
+        vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)],
+        "every work goes on"
     );
 }
 
@@ -589,9 +677,11 @@ fn a_wait_whose_check_was_passed_over_is_checked_again() {
     assert!(h.d().outage().expect("the wait stands").holds());
     let wake = h.d().wake().expect("a check is asked for again");
     assert!(wake.check && wake.candidate.is_none(), "{wake:?}");
-    // That check began at the time asked for, and its answer comes after it: it counts, and one round goes first.
+    // That check began at the time asked for, and its answer comes after it: it counts, and every round begins.
     let todos = h.tick_begun(Time(late.0 + 1), wake.at, Found::Well);
-    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
 }
 
 // The usage limit of an account left ends once any round that began after it came back, whatever account it ran under: a
@@ -612,7 +702,7 @@ fn the_usage_limit_of_an_account_left_ends_with_a_round_that_came_back_and_holds
     let todos = h.take_account("third");
     assert_eq!(agents_rounds(&todos), vec![]);
     assert_eq!(h.d().outage(), None, "the first's limit holds no round under the third");
-    // Taken back, the first holds the rounds again.
+    // Taken back, the first holds the rounds again, until it is checked.
     h.take_account("first");
     assert!(h.d().outage().expect("the first's own limit holds again").holds());
 }
@@ -650,9 +740,10 @@ fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
 }
 
 // An account the owner removes while its usage limit stands, and adds again, keeps the limit: taken back, it holds the
-// rounds again and is checked at its reset. The reference is the account of the wait in crates/driver/src/outage.rs (a
-// usage limit is its account's own, read from the rounds under it; taking its account back before its reset holds the
-// rounds again). Fails where removing an account forgets its limit. Milliseconds.
+// rounds again until it is checked, at once, since its limit's record is no basis for when it resets. The reference is
+// the account of the wait in crates/driver/src/outage.rs (a usage limit is its account's own, read from the rounds
+// under it; taking its account back holds the rounds again until it is checked). Fails where removing an account
+// forgets its limit. Milliseconds.
 #[test]
 fn an_account_removed_and_added_again_keeps_its_usage_limit() {
     let (mut h, a, _) = two_under_accounts();
@@ -669,7 +760,12 @@ fn an_account_removed_and_added_again_keeps_its_usage_limit() {
     assert!(h.d().limits().contains_key("first"), "the first's own limit stands");
     assert_eq!(agents_rounds(&h.take_account("first")), vec![]);
     assert!(h.d().outage().expect("the first's own limit holds again").holds());
-    assert_eq!(next_check(&h), resets);
+    let now = Time(h.clock);
+    assert_eq!(
+        next_check(&h),
+        now,
+        "checked at once, not at the limit's record's reset"
+    );
 }
 
 // A check speaks only of the account it was taken under: one taken under the account before a switch, which comes
@@ -840,26 +936,6 @@ fn a_late_limit_of_the_account_left_makes_the_account_taken_unchecked_again() {
     assert_eq!(agents_rounds(&todos), vec![(b, "write".to_string(), 2)]);
 }
 
-// The service answering a round under the account taken, begun after the limit of the account left, ends that limit as
-// a round that came back does: the held rounds go on. The reference is the module comment of
-// crates/driver/src/outage.rs ("any round that began after the limit and came back, or that the service answered").
-// Fails where the answer leaves the limit of the account left holding the rounds.
-#[test]
-fn the_service_answering_a_round_under_the_account_taken_ends_the_limit_of_the_account_left() {
-    let (mut h, a, b) = two_under_accounts();
-    let resets = Time(h.clock + 3_600_000);
-    fails(&mut h, a, Failure::UsageLimit, Some(resets));
-    fails(&mut h, b, Failure::UsageLimit, Some(resets));
-    h.take_account("second");
-    let todos = h.tick(next_check(&h), Some(Found::Well));
-    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    h.ran_under(a, "second");
-    assert!(h.d().outage().is_some(), "the round that goes first is under way");
-    let todos = h.service_answers(a);
-    assert_eq!(h.d().outage(), None);
-    assert_eq!(agents_rounds(&todos), vec![(b, "write".to_string(), 2)]);
-}
-
 // The round that went first under the account taken meets that account's own limit: the wait is then at the limit of
 // the account in use, held until its reset as any such wait is, and taking a third account has that one checked at
 // once. The reference is the module comment of crates/driver/src/outage.rs. Fails where the second's limit is read as
@@ -918,4 +994,87 @@ fn a_check_of_the_account_taken_found_at_its_own_limit_holds_to_the_reset_it_sai
     assert_eq!((wake.at, wake.check, wake.candidate), (second, true, None));
     let todos = h.tick(second, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+}
+
+// A limit that a check ended is ended for the account it was of, whichever account is in use after: the account's row
+// says none (`limits`), so the wait says none either, and taking another account afterwards holds no round for it. The
+// reference is acceptance 2 and 8 of the work (once a check found the account well, the limit is gone from what is
+// read and no wait says it) and the account page's own reading of the same records (`Driver::limits`). Fails where the
+// wait of the account taken after still stands at the limit that the account's own check ended, and where the wait is
+// then said from that old failure and not from the limit the account taken meets.
+#[test]
+fn a_limit_a_check_ended_holds_no_round_once_another_account_is_taken() {
+    let (mut h, a, _) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let at = next_check(&h);
+    let todos = h.tick(at, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None);
+    assert!(!h.d().limits().contains_key("first"), "the account's row says no limit");
+    h.take_account("second");
+    assert!(!h.d().limits().contains_key("first"), "still no limit of the first");
+    assert_eq!(
+        h.d().outage(),
+        None,
+        "the limit the first's own check ended holds no round under the second"
+    );
+    // The second meets a limit of its own: the wait is said from that failure, not from the one the check ended.
+    h.ran_under(a, "second");
+    fails(&mut h, a, Failure::UsageLimit, None);
+    let outage = h.d().outage().expect("the second's limit holds the rounds");
+    assert!(outage.holds(), "{outage:?}");
+    assert_eq!(outage.since, outage.met, "said from the second's failure: {outage:?}");
+    assert!(h.d().limits().contains_key("second") && !h.d().limits().contains_key("first"));
+}
+
+// A usage limit ended by a check and another cause met in the same wait are two things: the check ended the limit alone,
+// and the cause that stands still lets one round go first and is the cause the wait names, whichever of the two failed
+// first. The reference is the account of the wait in crates/driver/src/outage.rs (a check of the account that finds it
+// well ends the usage limits before it; after any other cause one round goes first and the rest wait for it). Fails
+// where a round of every work begins at once, or none does, or the cause that stands is read as the limit.
+fn a_check_ends_the_limit_alone(limit_first: bool) {
+    let cause = Failure::Offline;
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    if limit_first {
+        fails(&mut h, b, Failure::UsageLimit, Some(resets));
+        fails(&mut h, a, cause, None);
+    } else {
+        fails(&mut h, a, cause, None);
+        fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    }
+    let at = next_check(&h);
+    let todos = h.tick(at, Some(Found::Well));
+    let given = agents_rounds(&todos);
+    assert_eq!(given.len(), 1, "one round goes first: {given:?}");
+    let outage = h.d().outage().expect("the wait stands until that round comes back");
+    assert_eq!(
+        outage.failure, cause,
+        "the cause that stands is named, not the limit: {outage:?}"
+    );
+    assert_eq!(outage.trying, Some(given[0].0));
+    assert!(outage.holds_now() && !outage.holds(), "{outage:?}");
+    assert!(!h.d().limits().contains_key("first"), "the limit is ended");
+    // When that round comes back, the other work goes on.
+    let first = given[0].0;
+    let other = if first == a { b } else { a };
+    let todos = h.hands_in(first, &[("text", None)]);
+    assert!(
+        agents_rounds(&todos).iter().any(|(work, ..)| *work == other),
+        "{todos:?}"
+    );
+    assert_eq!(h.d().outage(), None);
+}
+
+// The limit failed first, the cause after it: the cause is the latest failure and the limit the earliest.
+#[test]
+fn a_check_ends_a_usage_limit_but_not_the_cause_met_after_it() {
+    a_check_ends_the_limit_alone(true);
+}
+
+// The cause failed first, the limit after it: the limit is the latest failure, and the wait must still name the cause.
+#[test]
+fn a_check_ends_a_usage_limit_but_not_the_cause_met_before_it() {
+    a_check_ends_the_limit_alone(false);
 }

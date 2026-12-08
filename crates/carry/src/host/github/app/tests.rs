@@ -272,9 +272,12 @@ async fn no_call_is_made_without_the_installations_token_and_why_is_said() {
 
 // GitHub's answer to the request for a token whose body ends before its value does was cut as it came: no token is
 // given and the call that needed it is held as the network's, to be asked again; a body that is empty or not JSON for
-// another reason is a refusal as it was. A key made for the test and a stand-in for GitHub; a second or so.
+// another reason is a refusal as it was. Where the connection ends with no answer at all, the real `curl` ends with
+// `curl: (52) Empty reply from server`, a cause no list names: the words the engine makes of it are told as the
+// network's by their shape, held where the host is reached and waited out with every work where it is not. A key made
+// for the test and a stand-in for GitHub; a second or so.
 #[tokio::test]
-async fn a_cut_answer_to_the_request_for_a_token_is_held_as_the_networks_and_other_bodies_are_not() {
+async fn a_request_for_a_token_that_got_no_answer_or_a_cut_one_is_held_as_the_networks_and_other_bodies_are_not() {
     let dir = tempfile::tempdir().unwrap();
     let (app, _) = stand_in::app(dir.path(), Set::at(NOON));
     let gh = Gh::new(
@@ -298,6 +301,24 @@ async fn a_cut_answer_to_the_request_for_a_token_is_held_as_the_networks_and_oth
         assert_eq!(failed.hindrance.map(|h| h.obstacle), expected, "{body:?}: {failed:?}");
         assert_eq!(failed.kind, held.then_some(Failure::Held), "{body:?}: {failed:?}");
     }
+    std::fs::write(dir.path().join("drop"), "").unwrap();
+    let failed = gh.pulls("work-1").await.expect_err("no answer");
+    assert!(failed.why.contains("curl: (52) Empty reply from server"), "{failed}");
+    assert_eq!(failed.kind, None, "no act told it: {failed:?}");
+    let hindrance = Some(decide::Hindrance {
+        obstacle: decide::Obstacle::Network,
+        retry: None,
+    });
+    assert_eq!(
+        crate::acts::failing::kind(&failed, async || Some(true)).await,
+        (Failure::Held, hindrance),
+        "{failed}"
+    );
+    assert_eq!(
+        crate::acts::failing::kind(&failed, async || Some(false)).await,
+        (Failure::Offline, None),
+        "{failed}"
+    );
 }
 
 // A key that is not there, or is no file, keeps the App from being made, saying where it was looked for and by which

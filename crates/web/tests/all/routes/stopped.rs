@@ -200,6 +200,30 @@ impl Storage for Failing {
         self.store.add_load_observation(new, at, machine, kind)
     }
 
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        key: &store::MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_machine_fault_observation(new, at, key, failed_at)
+    }
+
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        machine: &str,
+        layers: &[store::RunnerLayer],
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_unread_runners_observation(new, at, machine, layers)
+    }
+
+    fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.unhandled_machine_faults()
+    }
+
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
         self.store.machine_holds()
     }
@@ -214,6 +238,20 @@ impl Storage for Failing {
 
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
         self.store.nightly_reads()
+    }
+
+    fn keep_declaration_reading(
+        &mut self,
+        read: &store::DeclarationReading,
+        launch: work::LaunchId,
+        at: work::Time,
+        new: Option<&store::NewObservation>,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.keep_declaration_reading(read, launch, at, new)
+    }
+
+    fn declaration_readings(&self, project: &str) -> Result<Vec<store::DeclarationRow>, store::Fault> {
+        self.store.declaration_readings(project)
     }
 
     fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), store::Fault> {

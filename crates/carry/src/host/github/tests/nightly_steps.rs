@@ -144,7 +144,7 @@ struct Watched {
 /// The watch of the project `wf`, started by the time `NIGHT`, told each run whose steps are kept, with its workflow.
 fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY).expect("the project declares nightly workflows");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY);
     let (said, reads) = unbounded_channel();
     let (steps_said, steps) = unbounded_channel();
     let mut held: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
@@ -220,6 +220,7 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
                 work,
             }),
             steps: vec![step("compile", "carry", 4_500), step("link", "", 1_000)],
+            run: None,
             picked: None,
         }
         .normalised()
@@ -581,7 +582,7 @@ async fn only_the_workflows_that_report_steps_are_read_for_them() {
         Some(("test-results", artifact(&rows(&[&made[0].0], 4.0)))),
     );
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY).expect("the project declares workflows");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY);
     let (said, mut reads) = unbounded_channel();
     let running = tokio::spawn(nightly.run(move |read| {
         let _ = said.send(read);

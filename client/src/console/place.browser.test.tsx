@@ -17,13 +17,15 @@ import { WRITE_AFTER_MS } from '../place';
 describe('the place of a window of the page', () => {
   let container: HTMLDivElement;
   let root: Root;
-  /// Only the window, with something tall in it and what it shows given at once.
-  const bare = (shows?: string) =>
+  /// Only the window, with something `height` tall in it, what it shows given at once and, where `drawn` is false, its
+  /// content not read yet.
+  const bare = (shows?: string, drawn = true, height = 5000) =>
     root.render(
-      <Drawer open onToggle={() => undefined} panel={createRef()} label="w" hide="h" show="s" widthKey="place-test" shows={shows}>
-        <div style={{ height: 5000 }} />
+      <Drawer open onToggle={() => undefined} panel={createRef()} label="w" hide="h" show="s" widthKey="place-test" shows={shows} drawn={drawn}>
+        <div style={{ height }} />
       </Drawer>,
     );
+  const kept = () => window.history.state as { window?: { shows?: string; top?: number } } | null;
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const scrolled = () => pane()?.scrollTop ?? Number.NaN;
   /// Two frames: what the browser says of a scroll it says in the next frame.
@@ -134,7 +136,7 @@ describe('the place of a window of the page', () => {
     expect(window.history.state).toBeNull();
   });
 
-  it('keeps nothing of a window that is given nothing it shows, as one whose content is still being read', async () => {
+  it('keeps nothing of a window that is given nothing it shows', async () => {
     const writes: unknown[] = [];
     const replace = window.history.replaceState.bind(window.history);
     window.history.replaceState = (state: unknown, ...rest: [string, (string | URL | null)?]) => {
@@ -161,5 +163,65 @@ describe('the place of a window of the page', () => {
     await expect.poll(() => (pane()?.scrollHeight ?? 0) - (pane()?.clientHeight ?? 0)).toBeGreaterThan(600);
     await frames();
     expect(scrolled()).toBe(0);
+  });
+
+  it('keeps the place of a scroll made while the content is not drawn, and does not bring a place back until it is', async () => {
+    window.history.replaceState({ window: { shows: '1', top: 900 } }, '', '#/console/items/1');
+    bare('1', false);
+    await expect.poll(() => (pane()?.scrollHeight ?? 0) - (pane()?.clientHeight ?? 0)).toBeGreaterThan(900);
+    await frames();
+    expect(scrolled()).toBe(0);
+    bare('1', true);
+    await expect.poll(scrolled).toBe(900);
+    // Not drawn, a scroll is the owner's all the same: it is written as the page is left.
+    window.history.replaceState(null, '', '#/console/items/1');
+    bare('1', false);
+    await scrollTo(600);
+    leave();
+    expect(kept()).toEqual({ window: { shows: '1', top: 600 } });
+  });
+
+  it('keeps the place the record holds when the content grows shorter and the browser takes the window up, which the owner did not do', async () => {
+    bare('1', false);
+    await scrollTo(600);
+    leave();
+    expect(kept()).toEqual({ window: { shows: '1', top: 600 } });
+    bare('1', false, 100);
+    await expect.poll(scrolled).toBe(0);
+    await frames();
+    leave();
+    expect(kept()).toEqual({ window: { shows: '1', top: 600 } });
+  });
+
+  it('keeps the place of another item the record holds when the window is given that item, its content shorter, and the browser takes it up', async () => {
+    bare('1', false);
+    await scrollTo(600);
+    leave();
+    window.history.replaceState({ window: { shows: '7', top: 300 } }, '', '#/console/items/1');
+    bare('7', false, 100);
+    await expect.poll(scrolled).toBe(0);
+    await frames();
+    leave();
+    expect(kept()).toEqual({ window: { shows: '7', top: 300 } });
+  });
+
+  it('stays where the owner scrolled when the content is drawn before the place of the scroll is written', async () => {
+    window.history.replaceState({ window: { shows: '1', top: 600 } }, '', '#/console/items/1');
+    bare('1', false);
+    await expect.poll(() => (pane()?.scrollHeight ?? 0) - (pane()?.clientHeight ?? 0)).toBeGreaterThan(900);
+    await frames();
+    // The page's wait is held by the test, as in the test of the writes: no real time is spent.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      (pane() as HTMLElement).scrollTop = 300;
+      pane()?.dispatchEvent(new Event('scroll'));
+      bare('1', true);
+      await frames();
+      expect(scrolled()).toBe(300);
+      vi.advanceTimersByTime(WRITE_AFTER_MS);
+      expect(kept()).toEqual({ window: { shows: '1', top: 300 } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -286,6 +286,7 @@ fn an_account_the_engine_took_keeps_who_took_it_and_the_reset_of_the_limit_it_le
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: Time(START + at),
         taker,
         left_resets: left_resets.map(|t| Time(START + t)),
@@ -314,6 +315,7 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -344,6 +346,7 @@ fn an_account_added_keeps_what_its_credential_is_and_the_table_refuses_a_kind_on
         name: name.to_string(),
         what,
         kind,
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -409,6 +412,7 @@ fn an_account_added_in_a_file_made_before_its_kind_was_kept_is_read_as_a_token()
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: Time(START + n * 1000),
         taker,
         left_resets: left_resets.map(|t| Time(START + t)),
@@ -432,6 +436,164 @@ fn an_account_added_in_a_file_made_before_its_kind_was_kept_is_read_as_a_token()
     );
 }
 
+// A file made before the program of an account was kept gives each account added the program of the latest launch at or
+// before the account was added that kept settings, as its settings write `program` at the start of a line: a launch at
+// the very moment counts, so does the first line of the settings (also where it ends in a carriage return or a comment
+// follows the value), and one that kept no settings is passed over for the one before it; a name that only begins with
+// `codex`, a key of another name that ends the same way, a commented line and a table written under another name do not
+// stand for the key. An account of a login is the program that has logins, and `claude` is the program where no launch
+// kept settings; the rows that took or removed an account keep none. The reference is the migration's own comment and
+// the sample settings. Fails where the program is taken from the engine's own build, where a launch at the same moment
+// is passed over, where the oldest or a later launch is read, where the line is found anywhere but at the start of a
+// line, where a name that only begins with `codex` is taken for it, where a launch with no settings is read as the
+// latest, or where a login is not Codex's. One old file holds both sets of launches, the second set well after the
+// first, so that a file is made and migrated once, which is most of this test's time.
+#[test]
+fn an_account_added_in_a_file_made_before_its_program_was_kept_is_given_the_program_its_launch_named() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202612081000");
+        let launches = [
+            (
+                1,
+                START + 1000,
+                Some("[owner]\nlanguage = \"Chinese\"\n\n[agents]\nprogram = \"claude\"\n"),
+            ),
+            (
+                2,
+                START + 10_000,
+                Some("[agents]\n# program = \"claude\"\nprogram = \"codex\"\n"),
+            ),
+            (3, START + 20_000, None),
+            (4, START + 30_000, Some("[agents]\nprogram=\"codex\"\n")),
+            (5, START + 40_000, Some("[agents]\nslots = 2\nprogram = \"claude\"\n")),
+            (6, START + 101_000, Some("program = \"codex\" # the first line\n")),
+            (
+                7,
+                START + 110_000,
+                Some("[agents]\nprogram = \"claude\"\n[agents.programs.codex]\ncommand = \"codex\"\n"),
+            ),
+            (8, START + 120_000, Some("[agents]\nprogram = \"codex-2\"\n")),
+            (
+                9,
+                START + 130_000,
+                Some("[agents]\nxprogram = \"codex\"\nsubprogram = \"codex\"\n"),
+            ),
+            (10, START + 140_000, Some("[agents]\r\nprogram = \"codex\"\r\n")),
+            (11, START + 150_000, None),
+            (12, START + 160_000, None),
+        ];
+        for (n, time, text) in launches {
+            let digest = text.map(|_| format!("digest-{n}"));
+            if let (Some(digest), Some(text)) = (&digest, text) {
+                file.execute(
+                    "INSERT INTO settings_texts (digest, text) VALUES (?1, ?2)",
+                    rusqlite::params![digest, text],
+                )
+                .expect("settings are kept");
+            }
+            file.execute(
+                "INSERT INTO launches (n, time, program, settings) VALUES (?1, ?2, 'wf-agents test', ?3)",
+                rusqlite::params![n, time, digest],
+            )
+            .expect("a launch is kept");
+        }
+        // The accounts, each by the time it was added: before any launch, under the first (claude), under the second
+        // (codex), a login under the first, under a launch that kept no settings after the second (codex), under the
+        // fourth whose settings write the key another way (claude as no line is found), under the fifth (claude); then,
+        // among the second set of launches, at the moment of the first (codex), under a table of another name (claude),
+        // under `codex-2` (claude), under keys that only end as `program` does (claude), under a line that ends in a
+        // carriage return (codex), after a launch that kept no settings (codex), and a login removed (codex, none).
+        for (n, name, what, kind, time) in [
+            (1, "early", "Added", Some("Token"), START),
+            (2, "first", "Added", Some("Token"), START + 2000),
+            (3, "second", "Added", Some("Token"), START + 11_000),
+            (4, "plan", "Added", Some("Login"), START + 3000),
+            (5, "script", "Added", Some("Token"), START + 21_000),
+            (6, "spaced", "Added", Some("Token"), START + 31_000),
+            (7, "last", "Added", Some("Token"), START + 41_000),
+            (8, "second", "Taken", None, START + 50_000),
+            (9, "at-first", "Added", Some("Token"), START + 101_000),
+            (10, "other-table", "Added", Some("Token"), START + 110_000),
+            (11, "codex-two", "Added", Some("Token"), START + 120_000),
+            (12, "ends-the-same", "Added", Some("Token"), START + 130_000),
+            (13, "crlf", "Added", Some("Token"), START + 140_000),
+            (14, "none-after", "Added", Some("Token"), START + 155_000),
+            (15, "login-removed", "Added", Some("Login"), START + 165_000),
+            (16, "login-removed", "Removed", None, START + 166_000),
+        ] {
+            file.execute(
+                "INSERT INTO accounts (n, name, what, time, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![n, name, what, time, kind],
+            )
+            .expect("an account is kept as the version kept it");
+        }
+    }
+    let programs: Vec<(String, Option<String>)> = db
+        .open()
+        .accounts()
+        .expect("the accounts are read")
+        .into_iter()
+        .map(|record| (record.name, record.program))
+        .collect();
+    let program = |name: &str, program: Option<&str>| (name.to_string(), program.map(str::to_string));
+    assert_eq!(
+        programs,
+        [
+            program("early", Some("claude")),
+            program("first", Some("claude")),
+            program("second", Some("codex")),
+            program("plan", Some("codex")),
+            program("script", Some("codex")),
+            program("spaced", Some("claude")),
+            program("last", Some("claude")),
+            program("second", None),
+            program("at-first", Some("codex")),
+            program("other-table", Some("claude")),
+            program("codex-two", Some("claude")),
+            program("ends-the-same", Some("claude")),
+            program("crlf", Some("codex")),
+            program("none-after", Some("codex")),
+            program("login-removed", Some("codex")),
+            program("login-removed", None),
+        ]
+    );
+}
+
+// A row that adds an account carries the program it was added for and no other row does: the table refuses a row that
+// adds an account with none, and a row that does anything else with one. Fails where either is kept.
+#[test]
+fn the_table_refuses_an_account_added_with_no_program_and_a_program_on_any_other_row() {
+    let db = Db::new();
+    let mut store = db.open();
+    let record = |what: AccountAct, program: Option<&str>| AccountRecord {
+        name: "work".to_string(),
+        what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: program.map(str::to_string),
+        at: Time(START),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    for refused in [
+        record(AccountAct::Added, None),
+        record(AccountAct::Added, Some("")),
+        record(AccountAct::Taken, Some("claude")),
+        record(AccountAct::Removed, Some("claude")),
+    ] {
+        assert!(store.keep_account(&refused).is_err(), "{refused:?} is kept");
+    }
+    let added = record(AccountAct::Added, Some("claude"));
+    store
+        .keep_account(&added)
+        .expect("an account added for a program is kept");
+    assert_eq!(store.accounts(), Ok(vec![added]), "a refused row is kept as none");
+}
+
 #[test]
 fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_left_as_it_was() {
     let db = Db::new();
@@ -441,6 +603,7 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
             name: "work".to_string(),
             what: AccountAct::Added,
             kind: Some(AccountKind::Token),
+            program: Some("claude".to_string()),
             at: Time(START),
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -449,6 +612,7 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
             name: "work".to_string(),
             what: AccountAct::Taken,
             kind: None,
+            program: None,
             at: Time(START + 1000),
             taker: AccountTaker::Engine,
             left_resets: Some(Time(START + 900_000)),
@@ -488,6 +652,7 @@ fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_op
         name: "work".to_string(),
         what: AccountAct::Added,
         kind: Some(AccountKind::Login),
+        program: Some("codex".to_string()),
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -516,6 +681,7 @@ fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
         name: "work".to_string(),
         what: AccountAct::Added,
         kind: Some(AccountKind::Token),
+        program: Some("claude".to_string()),
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -608,6 +774,7 @@ fn keep_accounts_of_the_first_schema(file: &Connection) -> Vec<AccountRecord> {
                 AccountAct::Removed
             },
             kind: (what == "Added").then_some(AccountKind::Token),
+            program: (what == "Added").then(|| "claude".to_string()),
             at: Time(START + n * 1000),
             taker: if taker == "Owner" {
                 AccountTaker::Owner

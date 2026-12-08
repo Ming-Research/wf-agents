@@ -881,6 +881,30 @@ impl Storage for Failing {
         self.store.add_load_observation(new, at, machine, kind)
     }
 
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        key: &store::MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_machine_fault_observation(new, at, key, failed_at)
+    }
+
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        machine: &str,
+        layers: &[store::RunnerLayer],
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_unread_runners_observation(new, at, machine, layers)
+    }
+
+    fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.unhandled_machine_faults()
+    }
+
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
         self.store.machine_holds()
     }
@@ -895,6 +919,20 @@ impl Storage for Failing {
 
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
         self.store.nightly_reads()
+    }
+
+    fn keep_declaration_reading(
+        &mut self,
+        read: &store::DeclarationReading,
+        launch: work::LaunchId,
+        at: work::Time,
+        new: Option<&store::NewObservation>,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.keep_declaration_reading(read, launch, at, new)
+    }
+
+    fn declaration_readings(&self, project: &str) -> Result<Vec<store::DeclarationRow>, store::Fault> {
+        self.store.declaration_readings(project)
     }
 
     fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), store::Fault> {
@@ -1014,7 +1052,7 @@ pub fn open_with_policy(
             policy,
             tools,
             now,
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         ),
         calls,
     )
@@ -3163,10 +3201,10 @@ pub fn under_way(work: &Work) -> usize {
 }
 
 /// Whether the run started for what the owner said to its cell: one of its reasons is a note that a person wrote, or a
-/// block that turns to the cells that read it (the owner's words or answer) that the engine wrote as the owner spoke,
-/// since its cell last ran (since the start of the run of its record, or with no record of its first run), after the
-/// version its cell's record knew, and before the run started; for a cell with no record, one the run started from. A
-/// cell no run of which started before has not run. Read from the records and the flow's blocks; it does not ask
+/// block of the owner's words to the cells that read it (not an answer, which a paused work holds) that the engine wrote
+/// as the owner spoke, since its cell last ran (since the start of the run of its record, or with no record of its
+/// first run), after the version its cell's record knew, and before the run started; for a cell with no record, one the
+/// run started from. A cell no run of which started before has not run. Read from the records and the flow's blocks; it does not ask
 /// whether the write changed the block's meaning, nor, with no record, whether the cell reads it, so it is a little
 /// wider than the rule.
 pub fn for_the_owner_s_word(flow: &Compiled, work: &Work, run: RunId) -> bool {
@@ -3187,7 +3225,7 @@ pub fn for_the_owner_s_word(flow: &Compiled, work: &Work, run: RunId) -> bool {
     let by_person = |block: &decide::BlockId, was: Option<decide::Seq>| {
         (r.written.iter()).any(|w| {
             let theirs = (flow.flow.is_note(block) && w.by == Outsider::Person)
-                || (flow.flow.interrupts(block) && w.by == Outsider::Outside);
+                || (flow.flow.is_words(block) && w.by == Outsider::Outside);
             theirs && w.block == *block && w.at > since && Some(w.at) > was && w.at < started.at
         })
     };

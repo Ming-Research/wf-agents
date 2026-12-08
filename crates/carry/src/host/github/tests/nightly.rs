@@ -216,8 +216,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
 /// `NIGHT`; and what it says, as it says it.
 fn watching(hub: &Hub) -> (tokio::task::JoinHandle<()>, UnboundedReceiver<NightlyRead>) {
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly =
-        GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY).expect("the project declares nightly workflows");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY);
     let (said, readings) = unbounded_channel();
     let running = tokio::spawn(nightly.run(move |read| {
         let _ = said.send(read);
@@ -233,16 +232,52 @@ fn latest_asked(hub: &Hub) -> usize {
         .count()
 }
 
-// A project that declares no nightly workflow has no watch; one that declares them is watched on the workflows it
-// names, and the watch gives the names for the loop to show.
+// A project that declares no nightly workflow is watched for none; one that declares them is watched on the workflows
+// it names, and the watch gives the names for the loop to show.
 #[tokio::test]
-async fn a_project_that_declares_no_nightly_workflow_has_no_watch() {
+async fn a_project_that_declares_no_nightly_workflow_is_watched_for_none() {
     let hub = Hub::new();
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    assert!(GitHub::nightly(&hub.host, "wf", clock.clone(), NIGHTLY_EVERY).is_none());
+    assert!(
+        GitHub::nightly(&hub.host, "wf", clock.clone(), NIGHTLY_EVERY)
+            .workflows
+            .is_empty()
+    );
     let hub = Hub::new().with(declaring(&["nightly.yml", "soak.yml"]));
-    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY).expect("it declares some");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY);
     assert_eq!(nightly.workflows, ["nightly.yml", "soak.yml"]);
+}
+
+// A project whose declaration names no nightly workflow as the engine starts, and names one after main's declaration is
+// read again, is watched from the next reading on: the watch reads the workflows the declaration names at each reading,
+// and none before.
+#[tokio::test(start_paused = true)]
+async fn a_nightly_workflow_a_later_declaration_names_is_read_from_the_next_reading() {
+    let hub = Hub::new();
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(1, "success", 2), Vec::new(), None);
+    let (running, mut readings) = watching(&hub);
+    tokio::time::sleep(NIGHTLY_EVERY / 2).await;
+    assert!(
+        readings.try_recv().is_err(),
+        "a project that names none is read of nothing"
+    );
+    assert_eq!(latest_asked(&hub), 0);
+    let mut given = (*hub.host.given_cell().get()).clone();
+    given.ci.as_mut().expect("a declaration").nightly = Some(flow::agents::CiNightly {
+        workflows: vec!["nightly.yml".to_string()],
+        results: "test-results".to_string(),
+        step_seconds: Vec::new(),
+    });
+    hub.host.given_cell().set(given);
+    // The clock is stopped, so the wait for the next reading costs no time; a watch that does not read what the
+    // declaration names now fails the test at the end of it and does not leave it waiting.
+    let read = tokio::time::timeout(NIGHTLY_EVERY * 3, readings.recv())
+        .await
+        .expect("the workflow the declaration names now is read at the next reading")
+        .expect("the watch is running");
+    assert_eq!((read.project.as_str(), read.workflow.as_str()), ("wf", "nightly.yml"));
+    running.abort();
 }
 
 // The watch reads each workflow once as it starts and then once an hour, never sooner: one request each reading, of

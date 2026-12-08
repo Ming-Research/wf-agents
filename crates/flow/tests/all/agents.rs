@@ -285,6 +285,14 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         assert_eq!(said, message[key].as_str().unwrap(), "{key}");
     }
     assert_eq!(read.results.none, raw("message/results.toml")["none"].as_str().unwrap());
+    assert_eq!(
+        read.results.not_given,
+        raw("message/results.toml")["not_given"].as_str().unwrap()
+    );
+    assert_eq!(
+        read.results.bytes as i64,
+        raw("message/results.toml")["bytes"].as_integer().unwrap()
+    );
     let given = raw("message/given.toml");
     assert_eq!(read.given.choice, given["choice"].as_str().unwrap());
     assert_eq!(
@@ -506,6 +514,10 @@ fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
     assert_eq!(writes.acts.start.text, read.acts.start.text);
     assert_eq!(writes.acts.start.continued, read.acts.start.continued);
     assert!(read.acts.start.continued.contains("{continues}"));
+    assert_eq!(writes.acts.landable.text, read.acts.landable.text);
+    for place in ["{main}", "{head}", "{checked}"] {
+        assert!(read.acts.landable.text.contains(place), "the look's words lack {place}");
+    }
     assert_eq!(writes.acts.deliver.between, read.acts.deliver.between);
     assert_eq!(writes.acts.conclude.text, read.acts.conclude.text);
 }
@@ -600,6 +612,43 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ),
     ] {
         let (path, refused) = wrong(file, from, to);
+        assert!(refused.contains(&path), "{refused}");
+        assert!(refused.contains(said), "{refused}");
+    }
+}
+
+// The words of the results say how many bytes of tool results one message gives and the sentence that stands in place
+// of one the bound leaves out; a file without either, or with a key the words do not have, is refused with its path.
+// Reference: the shape of the words (`Results`). Milliseconds.
+#[test]
+fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or_with_a_key_they_do_not_have() {
+    let wrong = |from: &str, to: &str| {
+        let dir = copy("results");
+        let path = dir.join("agents").join("message").join("results.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "results.toml has no {from:?}");
+        fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let refused = agents::read(&dir).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        (path.display().to_string(), refused)
+    };
+    let file = raw("message/results.toml");
+    let (bytes, not_given) = (file["bytes"].as_integer().unwrap(), file["not_given"].as_str().unwrap());
+    for (from, to, said) in [
+        (format!("bytes = {bytes}\n"), String::new(), "missing field `bytes`"),
+        (
+            format!("not_given = {not_given:?}\n"),
+            String::new(),
+            "missing field `not_given`",
+        ),
+        (format!("bytes = {bytes}"), "bytes = \"many\"".to_string(), "bytes"),
+        (
+            format!("bytes = {bytes}"),
+            format!("colour = 1\nbytes = {bytes}"),
+            "colour",
+        ),
+    ] {
+        let (path, refused) = wrong(&from, &to);
         assert!(refused.contains(&path), "{refused}");
         assert!(refused.contains(said), "{refused}");
     }
@@ -1131,6 +1180,39 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
         refused.contains("unknown field `workflow`") || refused.contains("missing field"),
         "{refused}"
     );
+}
+
+// A project may name checks of its fast workflow that the check before a merge runs first, beside the full workflows: one
+// that names none is read with none, as it is read now; one that names some is read with them, in its order. A name that
+// is none of the fast workflow's checks, which it could not run by name, and a name given twice are refused, each fault
+// with its key, and every fault is said at once. Fails where such a declaration is read, or refused under another key.
+#[test]
+fn a_declaration_may_name_the_checks_run_first_among_the_fast_workflows_checks_once_each() {
+    let text = declaration_text();
+    let ci = |first: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\
+             checks = [\"static\", \"runtime\", \"proof\"]\n\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\n\
+             too_long = \"2h\"\n{first}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert!(
+        none.full.first_checks.is_empty(),
+        "a declaration that names none runs none first"
+    );
+    let named = declared(&ci("first_checks = [\"proof\", \"static\"]\n")).unwrap();
+    assert_eq!(
+        named.ci.expect("it declares both").full.first_checks,
+        ["proof", "static"]
+    );
+    let refused = declared(&ci("first_checks = [\"lint\", \"static\", \"static\"]\n")).unwrap_err();
+    for fault in [
+        "ci.full.first_checks: \"lint\" is none of ci.fast.checks",
+        "ci.full.first_checks: names static twice",
+    ] {
+        assert!(refused.contains(fault), "{fault} is not in {refused}");
+    }
 }
 
 // A workflow names the machines it may run on in the order of preference, as a list; the engine picks one for each run, so
@@ -1800,17 +1882,17 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
     fs::remove_dir_all(&dir).unwrap();
 }
 
-// A start where the words of the check lack the one for files the engine set aside is refused naming the file and the
-// key: the check would have no words for what it did to the worktree.
+// A start where the words of the check lack the one for the commit it made to be landed is refused naming the file and
+// the key: the check would have no words for what the commit it judged is.
 #[test]
-fn the_words_of_the_check_lacking_the_one_for_files_set_aside_are_refused_naming_their_file_and_key() {
-    let dir = copy("set-aside");
+fn the_words_of_the_check_lacking_the_one_for_the_commit_to_land_are_refused_naming_their_file_and_key() {
+    let dir = copy("landing");
     assert!(agents::read(&dir).is_ok(), "the copy reads before it is changed");
-    let (path, _) = with_key(&dir, "acts/check.toml", &[], "set_aside", None);
-    let refused = agents::read(&dir).expect_err("the words lack set_aside");
+    let (path, _) = with_key(&dir, "acts/check.toml", &[], "landing", None);
+    let refused = agents::read(&dir).expect_err("the words lack landing");
     fs::remove_dir_all(&dir).unwrap();
     assert!(refused.contains(&path.display().to_string()), "{refused}");
-    assert!(refused.contains("set_aside"), "{refused}");
+    assert!(refused.contains("landing"), "{refused}");
 }
 
 /// The places of `text` that write a number's letter, `W` or `#`, by hand before a place the engine fills with a

@@ -5,10 +5,11 @@
 //! wait that does not. A test that goes through a window stops the clock once the run is asked for
 //! ([`stopped_once_asked`]), so that the requests of one wait are the same in each run of it.
 
-use driver::load::{RunnersSeen, Seen};
-use store::{HoldEnd, MachineHold};
+use driver::load::{RunnersSeen, Seen, Unread};
+use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer};
 
 use super::super::api::{Check, Layer, Runner};
+use super::super::fake::REPOSITORY;
 use super::fast::{clippy_log, hosted, job, junit_green, measured, measuring, named, timings};
 use super::queued::{on_14900k, online, refused};
 use super::sliced::{for_an_hour, in_two_slices};
@@ -168,9 +169,13 @@ async fn a_run_that_waits_for_a_runner_says_the_machine_and_its_runners_and_asks
         told.said
     );
     assert!(
-        runners
-            .iter()
-            .all(|seen| **seen == Seen::Runners(RunnersSeen { online: 2, busy: 1 })),
+        runners.iter().all(|seen| **seen
+            == Seen::Runners(RunnersSeen {
+                source: REPOSITORY.to_string(),
+                online: 2,
+                busy: 1,
+                unread: Vec::new()
+            })),
         "{runners:?}"
     );
     assert_eq!(
@@ -181,22 +186,50 @@ async fn a_run_that_waits_for_a_runner_says_the_machine_and_its_runners_and_asks
     );
 }
 
-// A list that could not be read whole, or that does not say whether a runner online is busy, gives no count of the
-// machine: it is said no more than the beat, and not as a machine of idle runners. The run waits on all the same. Fails
-// where a count of what part of the lists said is said as the machine's.
+// A list that could not be read is said with the count of the lists that were read, and with whose list it was and
+// GitHub's words for why, so that the count is taken for no more than at least that many: the repository's list is
+// refused here and the organisation's lists one runner that is idle. Fails where a partial list is not said, where it is
+// said with no list named or with other words than GitHub's, or where the list read is not counted.
 #[tokio::test]
-async fn runners_that_could_not_be_counted_are_not_said_and_the_wait_goes_on() {
-    let unknown = runner("one", true, None, "14900k");
-    for listed in [(refused(), Some(online())), (Ok(vec![unknown]), None)] {
-        let told = waits_for_a_runner(listed.clone(), true).await;
-        assert!(told.runners_asked >= 2, "{listed:?}");
-        assert!(told.said.contains(&Seen::Beat), "{:?}", told.said);
-        assert!(
-            told.said.iter().all(|seen| *seen == Seen::Beat),
-            "{listed:?}: {:?}",
-            told.said
+async fn a_list_that_could_not_be_read_is_said_with_the_count_of_the_lists_that_were_and_whose_it_was() {
+    let told = waits_for_a_runner((refused(), Some(online())), true).await;
+    assert!(told.runners_asked >= 2, "{:?}", told.said);
+    let runners: Vec<&Seen> = told
+        .said
+        .iter()
+        .filter(|seen| matches!(seen, Seen::Runners(_)))
+        .collect();
+    assert_eq!(runners.len(), told.runners_asked, "{:?}", told.said);
+    let unread = Unread {
+        layer: RunnerLayer {
+            kind: LayerKind::Repository,
+            name: REPOSITORY.to_string(),
+        },
+        why: refused().expect_err("refused"),
+    };
+    for seen in runners {
+        assert_eq!(
+            *seen,
+            Seen::Runners(RunnersSeen {
+                source: REPOSITORY.to_string(),
+                online: 1,
+                busy: 0,
+                unread: vec![unread.clone()]
+            })
         );
     }
+}
+
+// A list that does not say whether a runner online is busy gives no count of the machine: it is said no more than the
+// beat, and not as a machine of idle runners. The run waits on all the same. Fails where a count with a runner in it
+// that may be busy is said as the machine's.
+#[tokio::test]
+async fn runners_that_do_not_say_whether_they_are_busy_are_not_counted_and_the_wait_goes_on() {
+    let unknown = runner("one", true, None, "14900k");
+    let told = waits_for_a_runner((Ok(vec![unknown]), None), true).await;
+    assert!(told.runners_asked >= 2, "{:?}", told.said);
+    assert!(told.said.contains(&Seen::Beat), "{:?}", told.said);
+    assert!(told.said.iter().all(|seen| *seen == Seen::Beat), "{:?}", told.said);
 }
 
 // A run on GitHub's own machines is of no machine of ours: it says nothing of one, queued or not. Fails where its wait

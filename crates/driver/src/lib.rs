@@ -133,6 +133,8 @@ pub mod judged;
 
 pub mod load;
 
+pub mod machine_fault;
+
 pub mod main_line;
 
 pub mod news;
@@ -144,6 +146,8 @@ pub mod owner;
 pub mod prices;
 
 pub mod red_main;
+
+pub mod requests;
 
 mod refused;
 
@@ -425,17 +429,58 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.slower_title", &waits.observed.slower_title),
         ("observed.slower_text", &waits.observed.slower_text),
         ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
+        ("observed.declaration_title", &waits.observed.declaration_title),
+        ("observed.declaration_text", &waits.observed.declaration_text),
         ("observed.queue_title", &waits.observed.queue_title),
         ("observed.queue_text", &waits.observed.queue_text),
         ("observed.hold_title", &waits.observed.hold_title),
         ("observed.hold_text", &waits.observed.hold_text),
         ("observed.beside_title", &waits.observed.beside_title),
         ("observed.beside_text", &waits.observed.beside_text),
+        ("observed.fault_title", &waits.observed.fault_title),
+        ("observed.fault_text", &waits.observed.fault_text),
+        ("observed.fault_failure", &waits.observed.fault_failure),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("observed.looped_title", &waits.observed.looped_title),
         ("observed.looped_text", &waits.observed.looped_text),
         ("observed.looped_unknown", &waits.observed.looped_unknown),
+        ("observed.load_runners_unread", &waits.observed.load_runners_unread),
+        (
+            "observed.load_runners_uncounted",
+            &waits.observed.load_runners_uncounted,
+        ),
+        ("observed.load_layer_repository", &waits.observed.load_layer_repository),
+        (
+            "observed.load_layer_organisation",
+            &waits.observed.load_layer_organisation,
+        ),
+        ("observed.runners_title", &waits.observed.runners_title),
+        ("observed.runners_text", &waits.observed.runners_text),
+        ("observed.requests_title", &waits.observed.requests_title),
+        ("observed.requests_request", &waits.observed.requests_request),
+        ("observed.requests_job", &waits.observed.requests_job),
+        ("observed.requests_hour", &waits.observed.requests_hour),
+        ("observed.requests_kind_more", &waits.observed.requests_kind_more),
+        ("observed.requests_kind_heavier", &waits.observed.requests_kind_heavier),
+        ("observed.requests_kind_both", &waits.observed.requests_kind_both),
+        ("observed.requests_kind_neither", &waits.observed.requests_kind_neither),
+        ("observed.requests_names_title", &waits.observed.requests_names_title),
+        ("observed.requests_name", &waits.observed.requests_name),
+        ("observed.requests_versus", &waits.observed.requests_versus),
+        ("observed.requests_alone", &waits.observed.requests_alone),
+        ("observed.requests_works_more", &waits.observed.requests_works_more),
+        ("observed.requests_more", &waits.observed.requests_more),
+        ("observed.requests_untimed", &waits.observed.requests_untimed),
+        ("observed.queue_cause", &waits.observed.queue_cause),
+        ("observed.queue_cause_empty", &waits.observed.queue_cause_empty),
+        ("observed.queue_cause_fast", &waits.observed.queue_cause_fast),
+        ("observed.queue_cause_other", &waits.observed.queue_cause_other),
+        ("observed.queue_what_full", &waits.observed.queue_what_full),
+        ("observed.queue_what_held", &waits.observed.queue_what_held),
+        ("observed.queue_state_past", &waits.observed.queue_state_past),
+        ("observed.queue_state_within", &waits.observed.queue_state_within),
+        ("observed.queue_state_young", &waits.observed.queue_state_young),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -490,14 +535,19 @@ pub struct Launch {
     pub program: String,
     /// The settings' text; none for an engine that runs on a script, which reads none.
     pub settings: Option<String>,
+    /// The agents' program the engine runs, by the name the settings give it: the accounts added for it are the ones
+    /// used.
+    pub agents_program: String,
 }
 
 impl Launch {
-    /// A launch of this program that read no settings.
-    pub fn new(program: &str) -> Launch {
+    /// A launch of this program, running this agents' program, that read no settings. The driver names no agents'
+    /// program: the caller says which one the engine runs.
+    pub fn new(program: &str, agents_program: &str) -> Launch {
         Launch {
             program: program.to_string(),
             settings: None,
+            agents_program: agents_program.to_string(),
         }
     }
 
@@ -585,10 +635,14 @@ pub struct Driver {
     /// datum `fork_runs` gives each call's too; with none, a result is given whole.
     fork_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
-    /// where none was in use, with when the wait they were taken in began ([`Outage::since`]): a check speaks only of
+    /// where none was in use, with when the wait they were taken in began ([`Outage::began`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
-    /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `since`.
+    /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `began`.
     checked: BTreeMap<Option<String>, (Time, Checked)>,
+    /// When the latest check under each account found it well, kept apart from `checked`, whose entry a later check that
+    /// found it down replaces: a usage limit the account met before it stays ended, whatever a later check finds and
+    /// whichever account is in use.
+    well: BTreeMap<Option<String>, Time>,
     /// The latest look at the acts' host, while the acts' rounds wait for it: when, and whether it was reached.
     looked_at_host: Option<(Time, bool)>,
     /// When the driver was last told the time it asked for: a wake at or before it has been acted on. Lost in a stop,
@@ -633,6 +687,13 @@ pub struct Driver {
     /// The history of each flow kept in order, by the flow's name, with how far it read the tally of each work on the
     /// flow ([`Driver::in_order`]): caught up with what the tallies added as a line of the flow is read.
     in_order: RefCell<BTreeMap<String, FlowInOrder>>,
+    /// The fast requests of each project as they were last worked out from the works' records, by the project's name
+    /// ([`Driver::fast_requests`]), with how many readings the project's works held then: worked out again only once a
+    /// work of the project holds another.
+    fast: RefCell<BTreeMap<Option<String>, WorkedOut<FastRequests>>>,
+    /// How long a run may wait for a runner of each machine before it is past the line of the machine's worst waits of
+    /// earlier hours ([`Driver::queue_thresholds`]), with how many readings the works held then.
+    queue_lines: RefCell<Option<WorkedOut<BTreeMap<String, u64>>>>,
     /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
     /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
     stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
@@ -723,8 +784,21 @@ struct Checks {
     suites: Option<(usize, timed::Suites)>,
 }
 
+/// What was worked out of the works' readings, and how many readings the works held then: it is worked out again only
+/// once they hold more.
+type WorkedOut<T> = (usize, Arc<T>);
+
+/// The fast requests of a project as they were last worked out ([`Driver::fast_requests`]), with what they usually take.
+struct FastRequests {
+    requests: Vec<requests::Request>,
+    usual: Arc<requests::FastUsual>,
+}
+
 #[cfg(test)]
 thread_local! {
+    /// How many times the fast requests of a project were worked out from the works' records on this thread
+    /// ([`Driver::fast_requests`]).
+    static FAST_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times the merged checks of a project were worked out from the works' records on this thread
     /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
     static CHECKS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1340,8 +1414,9 @@ pub enum Failed {
     Stopped { fault: Fault, kept: bool },
     /// An account was to be added under a name that is no account's name, in these words. Nothing was changed.
     AccountName(String),
-    /// An account was to be added under the name of one that is added and not removed. Nothing was changed.
-    NameInUse(String),
+    /// An account was to be added under the name of one that is added and not removed, which was added for this agents'
+    /// program. Nothing was changed.
+    NameInUse { name: String, program: String },
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
     /// The architect of the project of this name was to be told something, and no work of the project keeps what its
@@ -1433,7 +1508,7 @@ impl Driver {
         }
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
-        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?);
+        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_program);
         let retired = store.retired_pauses().map_err(Fault::Store)?;
         let spans = spans_of(&retired);
         let batches = (store.pause_batches().map_err(Fault::Store)?)
@@ -1511,6 +1586,7 @@ impl Driver {
             tests_tool: tools.tests,
             fork_tool: tools.fork,
             checked: BTreeMap::new(),
+            well: BTreeMap::new(),
             looked_at_host: None,
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
@@ -1523,6 +1599,8 @@ impl Driver {
             usage: Usages::default(),
             checks: RefCell::default(),
             in_order: RefCell::default(),
+            fast: RefCell::default(),
+            queue_lines: RefCell::default(),
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
@@ -2451,6 +2529,72 @@ impl Driver {
             .map(|held| held.revision)
     }
 
+    /// The fast requests of the project, and what they usually take, worked out from the records of its works again only
+    /// where its works hold more readings than they did when it was last worked out: every call of `run_tests` asks.
+    fn fast_requests(&self, project: Option<&str>) -> Arc<FastRequests> {
+        let of_project = |held: &&Held| held.item.project.as_deref() == project;
+        let readings: usize = (self.works.values())
+            .filter(of_project)
+            .map(|held| held.work.timed.len())
+            .sum();
+        let key = project.map(str::to_string);
+        let mut kept = self.fast.borrow_mut();
+        if let Some((held, requests)) = kept.get(&key)
+            && *held == readings
+        {
+            return requests.clone();
+        }
+        #[cfg(test)]
+        FAST_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
+        let works = (self.works.iter())
+            .filter(|(_, held)| of_project(held))
+            .map(|(number, held)| (*number, &held.work));
+        let requests = requests::requests_of(works);
+        let worked = Arc::new(FastRequests {
+            usual: Arc::new(requests::usual(&requests)),
+            requests,
+        });
+        kept.insert(key, (readings, worked.clone()));
+        worked
+    }
+
+    /// What the earlier fast requests of the work's project usually take, which a call of `run_tests` is given so that
+    /// its result says where the request stands; none of them where the work is not held.
+    pub fn fast_usual(&self, work: WorkNumber) -> Arc<requests::FastUsual> {
+        let Some(held) = self.works.get(&work) else {
+            return Arc::default();
+        };
+        self.fast_requests(held.item.project.as_deref()).usual.clone()
+    }
+
+    /// For each machine the jobs of any work ran on, how long a wait for a runner may be, in milliseconds, before it is
+    /// past the line of the machine's worst waits of earlier hours ([`load::queue_threshold`]): the line a queue's
+    /// observation judges a run's wait by, which a call of `run_tests` is given so that its result judges a request's
+    /// wait by the same. A machine whose history is too young has none. Worked out again only where the works hold more
+    /// readings than they did.
+    pub fn queue_thresholds(&self) -> Arc<BTreeMap<String, u64>> {
+        let readings: usize = self.works.values().map(|held| held.work.timed.len()).sum();
+        let mut kept = self.queue_lines.borrow_mut();
+        if let Some((held, thresholds)) = &*kept
+            && *held == readings
+        {
+            return thresholds.clone();
+        }
+        let all = || (self.works.values()).flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
+        let machines: BTreeSet<&str> = all()
+            .flat_map(|reading| reading.jobs.iter().filter_map(|job| job.machine.as_deref()))
+            .collect();
+        let thresholds: BTreeMap<String, u64> = (machines.into_iter())
+            .filter_map(|machine| {
+                let history = load::queue_worst_waits(all(), machine);
+                Some((machine.to_string(), load::queue_threshold(&history)?))
+            })
+            .collect();
+        let thresholds = Arc::new(thresholds);
+        *kept = Some((readings, thresholds.clone()));
+        thresholds
+    }
+
     /// How many values a history is judged from at least, as the installation says; none where it says nothing.
     fn samples(&self) -> usize {
         // default: with no policy no number of values is asked for, which the docs give as none where the installation
@@ -3187,8 +3331,11 @@ impl Driver {
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
         }
-        if self.accounts.is_live(name) {
-            return Err(Failed::NameInUse(name.to_string()));
+        if let Some(program) = self.accounts.holder(name) {
+            return Err(Failed::NameInUse {
+                name: name.to_string(),
+                program: program.to_string(),
+            });
         }
         self.keep_account(now, name, AccountAct::Added, Some(kind))
     }
@@ -3210,9 +3357,11 @@ impl Driver {
 
     /// Takes the account of this name as the one the agents run under, at the time the caller's clock gives, and gives
     /// what is to be done: every round handed out from now on runs under it, a round handed out before under the
-    /// account it was handed out with. What the checks of the outside found under another account is no check of this
-    /// one, which is checked at once; every work is looked at again, a wait that held them for another account's usage
-    /// limit ending. Taking the account in use changes nothing; there being no such account, it is refused.
+    /// account it was handed out with. What the checks of the outside found under the account before it was taken, as
+    /// the account in use or as a candidate to move to, is no check of it, and nor is what a record of its usage limit
+    /// says of when it resets, so it is checked at once; every work is looked at again, a wait that held them for
+    /// another account's usage limit ending. Taking the account in use changes nothing; there being no such account, it
+    /// is refused.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         let scoped = self.open_watch_by(None)?;
         let done = self.take_account_in_scope(now, name);
@@ -3229,6 +3378,10 @@ impl Driver {
             return Ok(Vec::new());
         }
         self.keep_account(now, name, AccountAct::Taken, None)?;
+        // What a check found under this account before it was taken, as a candidate to move to or as the account in
+        // use, is of the outside before: it is no check of the account taken, which is checked now.
+        self.checked.remove(&Some(name.to_string()));
+        self.well.remove(&Some(name.to_string()));
         // The check under this account is asked for now: a time told at or after now, as in the same moment, would pass
         // it over as acted on.
         self.ticked = self.ticked.filter(|at| *at < now);
@@ -3250,6 +3403,7 @@ impl Driver {
             name: name.to_string(),
             what,
             kind,
+            program: (what == AccountAct::Added).then(|| self.accounts.program().to_string()),
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -3275,7 +3429,8 @@ impl Driver {
         let Some(outage) = self.agents_wait() else {
             return Ok(false);
         };
-        let moved = outage::move_on(&outage, &self.accounts, || self.limits(), &self.checked, now);
+        let reset_of = |name: &str| self.usage.resets_of(name, now);
+        let moved = outage::move_on(&outage, &self.accounts, || self.limits(), &self.checked, reset_of, now);
         let Move::Take { name, left_resets } = moved else {
             return Ok(false);
         };
@@ -3283,6 +3438,7 @@ impl Driver {
             name,
             what: AccountAct::Taken,
             kind: None,
+            program: None,
             at: now,
             taker: AccountTaker::Engine,
             left_resets,
@@ -3321,7 +3477,15 @@ impl Driver {
 
     /// The usage limit of each account that stands, by the account's name, whether or not it is in use ([`outage`]).
     pub fn limits(&self) -> BTreeMap<String, Limit> {
-        outage::limits(self.rounds(), &self.answered)
+        outage::limits(self.rounds(), &self.answered, &self.well_checks())
+    }
+
+    /// When the latest check of the outside under each account found it well, by the account's name: a usage limit the
+    /// account met before it stands no more.
+    fn well_checks(&self) -> BTreeMap<String, Time> {
+        (self.well.iter())
+            .filter_map(|(account, at)| account.as_ref().map(|name| (name.clone(), *at)))
+            .collect()
     }
 
     /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for
@@ -3562,15 +3726,14 @@ impl Driver {
     }
 
     /// The machine the work's latest run of the fast or the full workflows was placed on, where the work's checkout and
-    /// build are kept; none where the work has had no such run placed.
+    /// build are kept if the machine is the owner's; none where the work has had no such run placed. GitHub's own
+    /// machines keep no build between runs, so the host that places the work's next run by this takes a work last run
+    /// there for one with no build machine.
     pub fn built_on(&self, work: WorkNumber) -> Option<String> {
         let held = self.works.get(&work)?;
         (held.work.timed.iter().rev())
             .filter(|timed| {
-                matches!(
-                    timed.reading.source,
-                    work::timed::Source::Fast | work::timed::Source::Full
-                )
+                timed.reading.source.of_fast_workflow() || timed.reading.source == work::timed::Source::Full
             })
             .find_map(|timed| timed.reading.picked.as_ref().map(|picked| picked.machine.clone()))
     }
@@ -3613,13 +3776,16 @@ impl Driver {
     /// The wait of the service every work shares, if one stands, with what the outside said of it since it began.
     fn outage_of(&self, service: Service) -> Option<Outage> {
         let in_use = self.accounts.in_use();
-        let mut outage = outage::outage(service, self.rounds(), &self.answered, in_use)?;
+        let mut outage = outage::outage(service, self.rounds(), &self.answered, in_use, &self.well)?;
         match service {
             Service::Agents => {
                 outage.checked = (self.checked.get(&in_use.map(str::to_string)))
-                    .filter(|(of, _)| *of == outage.since)
+                    .filter(|(of, _)| *of == outage.began)
                     .map(|(_, checked)| checked.clone());
                 outage.switched = self.accounts.taken_at().filter(|at| *at >= outage.met);
+                // A limit older than the take of the account in use, even of the same account, is no basis for what its
+                // record says of its reset: the account is checked at once ([`Outage::moved`]).
+                outage.moved = outage.moved || (outage.failure == Failure::UsageLimit && outage.switched.is_some());
             }
             Service::Host => {
                 outage.reached = (self.looked_at_host)
@@ -3805,7 +3971,8 @@ impl Driver {
         let outage = agents?;
         // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
         let now = self.ticked.unwrap_or(outage.met);
-        match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, now) {
+        let reset_of = |name: &str| self.usage.resets_of(name, now);
+        match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, reset_of, now) {
             Move::Check { name, at } => Some((at, name)),
             Move::Take { .. } | Move::Stay => None,
         }
@@ -3838,6 +4005,8 @@ impl Driver {
     /// told; one taken while no wait of that account's rounds stands is of none, and is passed over, and so is one that
     /// began before the latest round of the wait failed: it is of the outside before. The time of the check passed over
     /// is not taken as the time the driver was told, since the wait still waits for a check, which is asked for again.
+    /// A check kept of the account in use may let the engine take at once an account found well in the wait, which no
+    /// check of its own is left to ask for ([`Driver::move_if_due`]).
     pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
         let done = self.tick_in_scope(now, check, host_reached);
@@ -3855,15 +4024,26 @@ impl Driver {
             return Err(fault.clone());
         }
         let mut passed_over = false;
+        let mut kept = false;
         if let Some(Check { under, began, found }) = check
-            && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
+            && let Some(outage) = outage::outage(
+                Service::Agents,
+                self.rounds(),
+                &self.answered,
+                under.as_deref(),
+                &BTreeMap::new(),
+            )
         {
             if began >= outage.met {
-                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.began);
                 // default: the first check under an account counts as one.
                 let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+                if found == Found::Well {
+                    self.well.insert(under.clone(), now);
+                }
                 self.checked
-                    .insert(under, (outage.since, Checked { taken, at: now, found }));
+                    .insert(under, (outage.began, Checked { taken, at: now, found }));
+                kept = true;
             } else {
                 passed_over = true;
             }
@@ -3874,6 +4054,12 @@ impl Driver {
         if !passed_over {
             // default: the driver's clock only moves forward, and before any time is told it is the time just told.
             self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        }
+        // The account in use found at its usage limit leaves the engine to take an account found well in this wait
+        // before the in-use account was checked: nothing else asks for that.
+        if kept && let Err(fault) = self.move_if_due(now) {
+            self.stop(fault.clone(), false);
+            return Err(fault);
         }
         match self.look(now) {
             Ok(mut todos) => {
@@ -3890,7 +4076,7 @@ impl Driver {
     /// Takes what a check under an account other than the one in use found, at the time the caller's clock gives, the
     /// check having been asked for to move to that account ([`Wake::candidate`]), and takes the account where the
     /// owner has let the engine move and the check found it well; gives what is to be done. The check is kept with the
-    /// `since` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
+    /// `began` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
     /// is one of the account in use, which the owner took while the check was under way: it was asked for to move to
     /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
     /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
@@ -3908,11 +4094,14 @@ impl Driver {
         if self.accounts.in_use() != Some(account)
             && let Some(outage) = self.agents_wait()
         {
-            let since = outage.since;
+            let since = outage.began;
             let key = Some(account.to_string());
             let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
             // default: the first check counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+            if found == Found::Well {
+                self.well.insert(key.clone(), now);
+            }
             self.checked.insert(key, (since, Checked { taken, at: now, found }));
         }
         let taken = match self.move_if_due(now) {
@@ -4506,10 +4695,11 @@ impl Driver {
 
     /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, and says, in one
     /// observation of the engine's own project for each machine and kind, a machine whose load is past the line of its
-    /// own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually do, and measurements
+    /// own history ([`load`]): runs that wait for a runner longer than the machine's worst waits of earlier hours, and measurements
     /// that hold it longer than its earlier stretches; and a job a measurement saw beside it on a machine only the
     /// engine dispatches to. A machine is judged once in half a minute, a job beside a measurement is said when it is
-    /// seen, and no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
+    /// seen, and no observation is added of a machine and kind whose latest is not handled. A machine whose runners a
+    /// listing could not read in full is said too ([`Driver::say_unread_runners`]). Gives how many it added.
     pub fn note_machines(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
@@ -4558,18 +4748,19 @@ impl Driver {
                 .works
                 .values()
                 .flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
-            let history = load::queue_waits(readings, &machine);
+            let history = load::queue_worst_waits(readings, &machine);
             // Too young a history says nothing of the wait, and a wait within the line says none: neither is said.
-            let load::Judgment::Past(line) = load::over_line(longest, &history) else {
+            let load::Judgment::Past(line) = load::queue_past(longest, &history) else {
+                continue;
+            };
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
                 continue;
             };
             let queue = load::Queue {
                 machine: machine.clone(),
                 waiting: waits,
                 line: line as u64,
-            };
-            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
-                continue;
+                cause: self.queue_cause(&words, now, &machine),
             };
             let Some(said) = load::say_queue(&words, now, self.loads.runners_of(&machine), &queue) else {
                 continue;
@@ -4635,7 +4826,50 @@ impl Driver {
             let said = load::say_beside(&words, now, self.loads.runners_of(&machine), &beside);
             added += self.say_load(now, engine_project, &machine, "beside", said)?;
         }
+        // A machine whose runners a listing could not read in full is said whether or not a run waits for it, since a run
+        // that goes to another machine for it waits for none. The store tells what is new to say of it.
+        for machine in self.loads.unread_machines() {
+            if !self.loads.due(now, &format!("runners/{machine}")) {
+                continue;
+            }
+            let unread = self.loads.unread_of(&machine);
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
+            let said = load::say_runners(&words, &machine, &unread);
+            added += self.say_unread_runners(now, engine_project, &machine, &unread, said)?;
+        }
         Ok(added)
+    }
+
+    /// Adds the observation, of the engine's own project, that lists of a machine's runners could not be read, unless the
+    /// latest of the machine is not handled yet or names every list that could not be read. Gives how many it added.
+    /// Where the store fails, the driver stops.
+    fn say_unread_runners(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        machine: &str,
+        unread: &[load::Unread],
+        (title, text): (String, String),
+    ) -> Result<usize, Fault> {
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: engine_project.to_string(),
+            engine_work: None,
+        };
+        let layers: Vec<store::RunnerLayer> = unread.iter().map(|unread| unread.layer.clone()).collect();
+        match self.store.add_unread_runners_observation(&new, now, machine, &layers) {
+            Ok(added) => Ok(usize::from(added.is_some())),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// Adds the observation, of the engine's own project, that a machine's load is past its line, of this kind, unless the
@@ -4753,6 +4987,98 @@ impl Driver {
         }
     }
 
+    /// What a machine held in its latest hour, as the words of a queue's observation say it ([`requests::cause`]): the
+    /// fast jobs of each project, the jobs of the check's own runs (the full workflows and the run of the checks a project
+    /// runs first beside them) and the measurements' turns, worked out from the works' records and the turns kept now.
+    fn queue_cause(&self, words: &flow::agents::ObservedWords, now: Time, machine: &str) -> String {
+        let projects: BTreeSet<Option<&str>> = (self.works.values()).map(|held| held.item.project.as_deref()).collect();
+        let kept: Vec<(String, Arc<FastRequests>)> = (projects.into_iter())
+            // default: a work of no project is named by no project in the words.
+            .map(|project| (project.unwrap_or_default().to_string(), self.fast_requests(project)))
+            .collect();
+        let fast: Vec<(String, Vec<&requests::Request>)> = (kept.iter())
+            .map(|(project, kept)| {
+                let here = (kept.requests.iter()).filter(|request| request.machine.as_deref() == Some(machine));
+                (project.clone(), here.collect())
+            })
+            .collect();
+        let mut full: BTreeMap<u64, u64> = BTreeMap::new();
+        for held in self.works.values() {
+            let readings = work::timed::each_run_once(held.work.timed.iter().map(|timed| &timed.reading));
+            // The check's own runs: the full workflows and the run of the checks the project runs first beside them.
+            let checks = |reading: &&work::timed::Reading| {
+                matches!(reading.source, work::timed::Source::Full | work::timed::Source::First)
+            };
+            for reading in readings.filter(checks) {
+                for job in reading
+                    .jobs
+                    .iter()
+                    .filter(|job| job.machine.as_deref() == Some(machine))
+                {
+                    if let (Some(created), Some(millis)) = (job.created_at, job.millis) {
+                        *full.entry(created / load::HOUR).or_default() += millis;
+                    }
+                }
+            }
+        }
+        requests::cause(words, now, &fast, &full, &self.loads.held_by_hour(machine))
+    }
+
+    /// Says, in one observation of the engine's own project, that the fast requests of the project of the work's last
+    /// fast run were slow on the machine it ran on, where they were: the request ran past the line of the project's
+    /// earlier requests, or the project's fast jobs took more of the machine in the hour it began in than the line of its
+    /// earlier hours there ([`requests`]). It names the jobs, the tests asked for and the works. Not added while the
+    /// latest of the machine and kind is not handled. Gives how many it said. Where the store fails, the driver stops.
+    pub fn note_fast_load(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.timed.last() else {
+            return Ok(0);
+        };
+        let reading = &last.reading;
+        if !requests::is_request(reading) {
+            return Ok(0);
+        }
+        let asked = requests::asked_of(&held.work, &reading.asking);
+        let Some(request) = requests::Request::of(work, reading, asked) else {
+            return Ok(0);
+        };
+        // A request whose jobs name no machine is of none, so it can be said of none.
+        let Some(machine) = request.machine.clone() else {
+            return Ok(0);
+        };
+        let project = held.item.project.as_deref();
+        let kept = self.fast_requests(project);
+        let judged = requests::judge_arrival(&kept.requests, &request, &machine);
+        if judged.line.is_none() && judged.hour.is_none() {
+            return Ok(0);
+        }
+        let mut names = requests::by_name(&judged.in_hour);
+        // Where only the request is past its line, the tests it asked for are those said.
+        if judged.hour.is_none() {
+            names.retain(|fact| request.names.contains(&fact.name));
+        }
+        let asked_of_it = judged.line.and_then(|line| Some((&request, line, judged.median?)));
+        let untimed = !(kept.requests.iter()).any(|other| other.tests.iter().any(|(_, millis)| millis.is_some()));
+        // default: a work of no project is named by no project in the words.
+        let named = project.unwrap_or_default();
+        let slow = requests::Slow {
+            project: named,
+            machine: &machine,
+            now,
+            request: asked_of_it,
+            hour: judged.hour.as_ref(),
+            names: &names,
+            untimed,
+        };
+        let said = requests::say(&held.flow.waits.observed, &slow);
+        self.say_load(now, engine_project, &machine, "requests", said)
+    }
+
     /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
     /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
     /// history can change what is said of its own steps alone. See [`Driver::say_slower`] for what is said.
@@ -4766,6 +5092,81 @@ impl Driver {
         let only = (held.item.project.as_deref(), &last.reading);
         let slower = timed::steps_slower(self.step_readings(), Some(only));
         self.say_slower(now, engine_project, slower)
+    }
+
+    /// Says each machine fault that stands in the work's project's readings of measurements and was not said, in one
+    /// observation of the engine's own project for each ([`machine_fault::judge`]), and gives how many it said: what a
+    /// slice of a measurement adds to the readings can make a step fail for a second work. A fault is said once while its
+    /// observation is not handled, and again only for a failure after it was (the store keeps that, in one transaction
+    /// with the observation). Where the store fails, the driver stops.
+    pub fn note_machine_faults(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let project = held.item.project.clone();
+        let words = held.flow.waits.observed.clone();
+        let faults = machine_fault::judge(self.works_of(project.as_deref()));
+        let mut added = 0;
+        for fault in faults {
+            let (title, text) = machine_fault::say(&words, &fault);
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: engine_project.to_string(),
+                // default: works of no project have no project to say it by, so the engine's project, the one the
+                // observation is added to, reports it.
+                reported_by: project.clone().unwrap_or_else(|| engine_project.to_string()),
+                engine_work: None,
+            };
+            match self
+                .store
+                .add_machine_fault_observation(&new, now, &fault.key, fault.newest())
+            {
+                Ok(said) => added += usize::from(said.is_some()),
+                Err(fault) => {
+                    let fault = Fault::Store(fault);
+                    self.stop(fault.clone(), true);
+                    return Err(fault);
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    /// What a request of `run_tests` of the work is refused to place on a machine for: each measurement under a machine
+    /// fault of the work's project whose observation is not handled, as the readings and the store say it now. Where
+    /// the store fails, the driver stops.
+    pub fn machine_faults(&mut self, work: WorkNumber) -> Result<Vec<machine_fault::NotPlaced>, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(Vec::new());
+        };
+        let faults = machine_fault::judge(self.works_of(held.item.project.as_deref()));
+        if faults.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unhandled = match self.store.unhandled_machine_faults() {
+            Ok(unhandled) => unhandled,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        };
+        Ok(machine_fault::not_placed(&faults, &unhandled))
+    }
+
+    /// The works of a project, each with its number: those whose item belongs to it, or to none where none is given.
+    fn works_of<'a>(&'a self, project: Option<&'a str>) -> impl Iterator<Item = (WorkNumber, &'a Work)> {
+        (self.works.iter())
+            .filter(move |(_, held)| held.item.project.as_deref() == project)
+            .map(|(number, held)| (*number, &held.work))
     }
 
     /// Takes the readings of main a run of a nightly workflow made: kept in the store where it does not hold them
@@ -4802,17 +5203,72 @@ impl Driver {
         self.say_slower(now, engine_project, slower)
     }
 
+    /// Keeps a reading of a project's declaration, which the engine made as it started or after main moved, for the
+    /// launch this driver runs on, and, where the reading is the first of an unusable declaration after the start, says
+    /// it in an observation of the engine's own project, in the words beside the flows: those of the flow of a work of
+    /// the project, or else of any work, or else of an installed flow. Gives whether an observation was added. Where the
+    /// store fails, the driver stops.
+    pub fn keep_declaration(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        read: &store::DeclarationReading,
+    ) -> Result<bool, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        // What a reading that cannot be used is said in; a reading that can be used says nothing.
+        let new = match read.unusable.as_deref() {
+            None => None,
+            Some(why) => {
+                let project = Some(read.project.as_str());
+                let held = (self.works.values())
+                    .find(|held| held.item.project.as_deref() == project)
+                    .or_else(|| self.works.values().next());
+                let installed = || self.flows.values().next().map(|installed| &installed.flow);
+                let Some(words) = held
+                    .map(|held| &held.flow)
+                    .or_else(installed)
+                    .map(|flow| flow.waits.observed.clone())
+                else {
+                    return Ok(false);
+                };
+                let slots = [
+                    ("project", read.project.as_str()),
+                    ("commit", read.commit.as_str()),
+                    ("why", why),
+                ];
+                Some(store::NewObservation {
+                    text: fill(&words.declaration_text, &slots),
+                    title: Some(fill(&words.declaration_title, &slots)),
+                    tags: Vec::new(),
+                    project: engine_project.to_string(),
+                    reported_by: read.project.clone(),
+                    engine_work: None,
+                })
+            }
+        };
+        match self
+            .store
+            .keep_declaration_reading(read, self.launched.id, now, new.as_ref())
+        {
+            Ok(said) => Ok(said.is_some()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
     /// Every run whose steps are judged, each with the project it is of: those of the works' and those of main.
     fn step_readings(&self) -> impl Iterator<Item = (Option<&str>, &work::timed::Reading)> {
-        let works = self.works.values().flat_map(|held| {
-            let project = held.item.project.as_deref();
-            held.work.timed.iter().map(move |t| (project, &t.reading))
-        });
-        let mains = self
-            .main_readings
-            .iter()
-            .map(|(project, reading)| (Some(project.as_str()), reading));
-        works.chain(mains)
+        timed::step_readings(
+            self.works
+                .values()
+                .map(|held| (held.item.project.as_deref(), &held.work)),
+            (self.main_readings.iter()).map(|(project, reading)| (Some(project.as_str()), reading)),
+        )
     }
 
     /// Says each step in `slower` that was not said before, in one observation of the engine's own project for each, and
@@ -4905,6 +5361,13 @@ impl Driver {
     /// Every work with its item, in the order of the works' numbers.
     pub fn works(&self) -> impl Iterator<Item = Kept<'_>> {
         self.shown().map(Held::kept)
+    }
+
+    /// The project the item of this number belongs to, as the installation's settings name it: none where there is no
+    /// such item, and inside, none where the item belongs to no project.
+    pub fn project_of_item(&self, item: ItemNumber) -> Option<Option<String>> {
+        let held = self.works.get(self.of_item.get(&item)?)?;
+        Some(held.item.project.clone())
     }
 
     /// The work of this number.
@@ -6519,7 +6982,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let home = home(&mut driver, &mut now);
@@ -6611,6 +7074,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            run: None,
             picked: None,
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
@@ -6693,7 +7157,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
@@ -6756,7 +7220,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let first = written(&mut driver, &mut now);
@@ -6836,7 +7300,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
@@ -6956,7 +7420,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);
@@ -7005,7 +7469,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
@@ -7121,7 +7585,7 @@ mod tests {
             Some(policy),
             ToolWords::default(),
             *now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         now.0 += 1_000;
@@ -7569,7 +8033,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test"),
+            Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         let one = added(&mut driver, &mut now);
@@ -7907,6 +8371,55 @@ mod tests {
         assert_eq!(
             (Ok(first.work.records), Ok(second.work.records)),
             (one_before, two_before)
+        );
+    }
+
+    // What the fast requests of a project usually take is worked out from the records of its works once, and again only
+    // where a work of the project holds another reading: every call of `run_tests` asks, and a read where nothing came
+    // reads no work's records. Fails where each ask works it out again, or where a reading that came is not worked in.
+    #[test]
+    fn what_the_fast_requests_usually_take_is_worked_out_again_only_where_a_reading_came() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            [("small".to_string(), 10)].into(),
+            Some(policy),
+            ToolWords::default(),
+            now,
+            Launch::new("test", "claude"),
+        )
+        .expect("the driver opens");
+        let work = added(&mut driver, &mut now);
+        (driver.happened(now, work, reading(work, "call/1", work::Source::Fast))).expect("the reading is taken");
+        let worked_out = || FAST_WORKED_OUT.with(|worked_out| worked_out.replace(0));
+        worked_out();
+        let first = driver.fast_usual(work);
+        for _ in 0..5 {
+            assert_eq!(driver.fast_usual(work), first);
+            assert_eq!(driver.queue_thresholds(), driver.queue_thresholds());
+        }
+        assert_eq!(worked_out(), 1, "worked out once for six asks, with no reading between");
+        now.0 += 1_000;
+        (driver.happened(now, work, reading(work, "call/2", work::Source::Fast))).expect("the reading is taken");
+        driver.fast_usual(work);
+        driver.fast_usual(work);
+        assert_eq!(worked_out(), 1, "worked out once more for the reading that came");
+        assert_eq!(
+            driver.fast_usual(WorkNumber(999)),
+            std::sync::Arc::default(),
+            "a work that is not held has nothing usual"
         );
     }
 }

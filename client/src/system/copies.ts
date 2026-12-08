@@ -2,41 +2,47 @@
 // know whether the records survive the loss of the machine's disk. It is plain when all is well (the newest copy is
 // recent and kept off the machine), and says in words, in the colour of what it means, every other state: a failure
 // red, the rest orange. The engine works the state out from its records and its clock (`crates/backup`), so the view
-// reads it and works out none of its own; an engine that keeps no copies says so, and the view then shows none.
+// reads it and works out none of its own. An engine that keeps no copies has no state to show here: the view draws no
+// copies row for it, as `isShown` says.
 
-import type { Copies } from '../works-api';
-import { duration } from '../works/words';
+import type { Copies, CopiesState } from '../works-api';
+import { COPIES_WORDS } from '../works/words';
+
+/// The states the view shows: all but the one of an engine that keeps no copies.
+export type ShownState = Exclude<CopiesState, { kind: 'notKept' }>;
+
+/// The copies of an engine whose state the view shows.
+export type ShownCopies = Copies & { state: ShownState };
+
+/// Whether the engine keeps copies the view shows: the one check the view makes before it draws their row.
+export function isShown(copies: Copies): copies is ShownCopies {
+  return copies.state.kind !== 'notKept';
+}
 
 /// The state in words for the owner, as the engine gives it at its time `now`.
-export function copiesWords(copies: Copies): string {
-  const ago = (time: number | null) => (time === null ? 'never' : `${duration(copies.now - time)} ago`);
+export function copiesWords(copies: ShownCopies): string {
+  const ago = (time: number | null) => COPIES_WORDS.ago(time, copies.now);
   const { state } = copies;
   switch (state.kind) {
     case 'ok':
-      return `The newest copy of the database was taken ${ago(copies.lastTaken)}, and is kept off this machine`;
+      return COPIES_WORDS.takenAndKept(ago(copies.lastTaken));
     case 'localOnly':
-      return 'Copies of the database stay on this machine, on the disk they guard against losing: no place off it is set';
+      return COPIES_WORDS.localOnly;
     case 'pending':
-      return `${state.n} ${state.n === 1 ? 'copy' : 'copies'} of the database not yet kept off this machine`;
+      return COPIES_WORDS.pending(state.n);
     case 'stale':
-      return state.since === null
-        ? 'No copy of the database has been taken'
-        : `The newest copy of the database was taken ${ago(state.since)}`;
+      return state.since === null ? COPIES_WORDS.noneTaken : COPIES_WORDS.taken(ago(state.since));
     case 'clock':
-      return "A copy of the database is dated in the future: the engine's clock is wrong";
+      return COPIES_WORDS.clock;
     case 'failed':
-      return `Keeping the database's copies failed at ${state.step}: ${state.why}`;
-    case 'notKept':
-      return 'This engine keeps no copies of the database: it runs a script';
+      return COPIES_WORDS.failed(state.step, state.why);
   }
 }
 
-/// The tone of a state: none for all is well or for an engine that keeps none, red for a failure, orange for what the
-/// owner is to look at.
-export function copiesTone(copies: Copies): 'quiet' | 'warn' | 'failed' {
+/// The tone of a state: none for all is well, red for a failure, orange for what the owner is to look at.
+export function copiesTone(copies: ShownCopies): 'quiet' | 'warn' | 'failed' {
   switch (copies.state.kind) {
     case 'ok':
-    case 'notKept':
       return 'quiet';
     case 'failed':
       return 'failed';

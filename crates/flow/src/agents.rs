@@ -132,6 +132,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "timeout",
             "unavailable",
             "row_too_long",
+            "too_big",
             "store",
             "store_table",
             "description",
@@ -592,6 +593,12 @@ pub struct ObservedWords {
     pub slower_text: String,
     /// Its text where none did, with the same, but `{work}`.
     pub slower_text_unowned: String,
+    /// The title of the one the engine adds where main holds a declaration of a project that the engine cannot use, so
+    /// that it goes on with the last one it could, with `{project}`.
+    pub declaration_title: String,
+    /// Its text, with `{project}`, `{commit}` the commit of main the declaration was read at and `{why}` why the engine
+    /// cannot use it.
+    pub declaration_text: String,
     /// The title of the one the engine adds where runs waited for a runner of a machine longer than the machine's jobs
     /// usually do, with `{machine}`.
     pub queue_title: String,
@@ -615,6 +622,14 @@ pub struct ObservedWords {
     /// the runners that were busy with a job that is none of the measurement's run, and `{runners}` as `queue_text`
     /// says it.
     pub beside_text: String,
+    /// The title of the one the engine adds where a step of a job of a measurement's workflow failed on a machine for
+    /// several works, with `{machine}`, `{workflow}`, `{job}`, `{step}` and `{works}` how many works.
+    pub fault_title: String,
+    /// Its text, with the same, `{measures}` the measurements that are not run on the machine until it is taken in, and
+    /// `{failed}` each failed job as `fault_failure` says it, joined by `; `.
+    pub fault_text: String,
+    /// One failed job: `{work}` the work as `W<n>`, `{measure}`, `{commit}` the commit measured, and `{run}` GitHub's run.
+    pub fault_failure: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
     /// were busy, `{ago}` before.
     pub load_runners: String,
@@ -630,6 +645,76 @@ pub struct ObservedWords {
     pub looped_text: String,
     /// What `{loaded}` or `{system}` says where it is not known.
     pub looped_unknown: String,
+    /// What it says where it listed them and could not read every list: `{busy}` of the `{online}` online ones of those
+    /// read were busy, `{ago}` before, each at least that many, and `{why}` the lists not read as `load_layer_repository`
+    /// and `load_layer_organisation` say them.
+    pub load_runners_unread: String,
+    /// What it says where it tried to list them and could count none: `{ago}` before, and `{why}` as above.
+    pub load_runners_uncounted: String,
+    /// A list of the repository's runners that could not be read: `{name}` the repository and `{why}` GitHub's words.
+    pub load_layer_repository: String,
+    /// A list of the organisation's runners that could not be read: `{name}` the organisation and `{why}` GitHub's words.
+    pub load_layer_organisation: String,
+    /// The title of the one the engine adds where a machine's runners could not all be read, with `{machine}`.
+    pub runners_title: String,
+    /// Its text, with `{machine}` and `{why}`, the lists not read as `load_layer_repository` and `load_layer_organisation`
+    /// say them, joined by `; `.
+    pub runners_text: String,
+    /// The title of the one the engine adds where a project's fast requests ran, or took of a machine in an hour, more
+    /// than the project's own history says, with `{project}` and `{machine}`.
+    pub requests_title: String,
+    /// The part of its text about a request past the line of the project's earlier requests: `{asking}`, `{work}`,
+    /// `{ran}` how long it ran, `{queued}` how long it waited for a runner, `{line}` the line of the earlier requests'
+    /// run times, `{median}` their median, and `{jobs}` each job as `requests_job` says it, one to a line.
+    pub requests_request: String,
+    /// One job of a request: `{name}` and `{took}`.
+    pub requests_job: String,
+    /// The part about an hour past the line of the project's earlier hours: `{ago}` since when the hour began, `{took}`
+    /// the time its fast jobs took of the machine, `{line}` the line of the earlier hours, and `{kind}`, which is one
+    /// of the four that follow.
+    pub requests_hour: String,
+    /// What the hour was where the number of requests was past its own line: `{requests}`, `{requests_line}`.
+    pub requests_kind_more: String,
+    /// Where their median run time was past its own line: `{median}`, `{median_line}`.
+    pub requests_kind_heavier: String,
+    /// Where both were: all four.
+    pub requests_kind_both: String,
+    /// Where neither was: `{requests}` and `{median}`.
+    pub requests_kind_neither: String,
+    /// What opens the list of the tests the requests asked for.
+    pub requests_names_title: String,
+    /// One test asked for: `{name}`, `{requests}` how many requests asked for it, `{works}` their works, `{with}` the
+    /// median run time of those requests, and `{versus}`, as `requests_versus` or `requests_alone` says it.
+    pub requests_name: String,
+    /// What the others ran: `{without}`.
+    pub requests_versus: String,
+    /// Said where every request asked for the test.
+    pub requests_alone: String,
+    /// The works said, past the first few: `{shown}` and `{left}` more.
+    pub requests_works_more: String,
+    /// How many of the tests asked for are not listed, `{left}`, and where to read all of them.
+    pub requests_more: String,
+    /// Said where no test of the project's requests has a time.
+    pub requests_untimed: String,
+    /// What a queue's observation says of the machine's latest hour: `{figures}`, each as `queue_cause_fast` or
+    /// `queue_cause_other` says it, joined by `; `.
+    pub queue_cause: String,
+    /// Said where the engine's records hold nothing of the machine's latest hour.
+    pub queue_cause_empty: String,
+    /// The fast jobs of a project in the hour: `{project}`, `{took}`, `{requests}`, `{median}`, and the three states
+    /// `{took_state}`, `{requests_state}` and `{median_state}`, each as a `queue_state` says it.
+    pub queue_cause_fast: String,
+    /// What else held the machine: `{what}`, as `queue_what_full` or `queue_what_held` says it, `{took}` and
+    /// `{took_state}`.
+    pub queue_cause_other: String,
+    pub queue_what_full: String,
+    pub queue_what_held: String,
+    /// A figure past the line of its own earlier hours: `{line}`.
+    pub queue_state_past: String,
+    /// A figure within it.
+    pub queue_state_within: String,
+    /// A figure whose history is too short to judge by.
+    pub queue_state_young: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
@@ -1098,8 +1183,8 @@ impl Declaration {
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a file the
     /// session names that it does not have, a merge method the host does not take, a check or a lock command that
     /// names none, a lock file that is no path inside the checkout, what is wrong with the paths it protects
-    /// ([`Protected::faults`]), a workflow's time limit that is not a time, and what is wrong with a measurement
-    /// ([`Measurement::faults`]).
+    /// ([`Protected::faults`]), a workflow's time limit that is not a time, what is wrong with the checks run first
+    /// ([`CiFull::first_checks`]), and what is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         for part in &beside.session.parts {
@@ -1141,6 +1226,7 @@ impl Declaration {
             }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
+            faults.extend(ci.full.first_checks_faults(&ci.fast));
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
             }
@@ -1914,6 +2000,27 @@ pub struct CiFull {
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
+    /// The checks of the fast workflow, each one of `ci.fast.checks`, that the check before a merge runs by name on the
+    /// commit it checks, beside the full workflows, such as a static check most reds fall in: one that fails cancels the
+    /// full runs. None, as where it is left out, runs the full workflows alone.
+    #[serde(default)]
+    pub first_checks: Vec<String>,
+}
+
+impl CiFull {
+    /// What is wrong with the first checks, each in words with its key: a name that is none of the fast workflow's
+    /// checks, which the fast workflow could not run by name, and a name written twice.
+    fn first_checks_faults(&self, fast: &CiFast) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (n, name) in self.first_checks.iter().enumerate() {
+            if !fast.checks.contains(name) {
+                faults.push(format!("ci.full.first_checks: {name:?} is none of ci.fast.checks"));
+            } else if self.first_checks[..n].contains(name) {
+                faults.push(format!("ci.full.first_checks: names {name} twice"));
+            }
+        }
+        faults
+    }
 }
 
 fn runner_input() -> String {
@@ -2161,6 +2268,9 @@ pub struct AskProtected {
     pub file: String,
     /// What stands for why, of a file the work changes and says nothing of.
     pub no_reason: String,
+    /// Said after the text of the project's declaration among the files, where the engine that is running cannot use it
+    /// as the change leaves it: `{why}` why.
+    pub declaration_unusable: String,
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
     /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
@@ -2382,6 +2492,8 @@ pub struct SentBackFaults {
     /// what the other side watches, each between backticks, joined by `between` (design document `data-and-context`,
     /// 42).
     pub word_owed: String,
+    /// `{name}` as for `word_owed`, where the other side watches nothing the cell's round can change.
+    pub word_owed_alone: String,
     /// `{block}` a verdict written with `{value}`, which does not pass, and no version of its dialogue, `{name}`.
     pub no_point: String,
     /// `{blocks}` the blocks the cell may write that have no version yet, each between backticks, joined by `between`,
@@ -2650,6 +2762,21 @@ pub struct ResultWords {
     pub stopped: String,
     /// A test the run did not start, its budget used up, said as `{became}` of `test`.
     pub not_started: String,
+    /// Said of a request of the fast workflow that ran past the line of the project's earlier requests: `{ran}`, `{line}`
+    /// and `{median}` of them.
+    pub slow_ran: String,
+    /// Said of one that waited for a runner past the line of the machine's worst waits of earlier hours: `{queued}` and
+    /// `{line}`.
+    pub slow_queued: String,
+    /// What opens the tests it named that earlier requests asked for.
+    pub slow_names_title: String,
+    /// One of them: `{name}`, `{with}` the median run time of the earlier requests that asked for it and `{requests}` how
+    /// many.
+    pub slow_name: String,
+    /// Said where more of them are left out than the list holds: `{left}` how many.
+    pub slow_more: String,
+    /// Said where no test the run's results name has a time.
+    pub slow_untimed: String,
 }
 
 impl ResultWords {
@@ -2852,10 +2979,20 @@ pub struct GithubWords {
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
     pub no_fast: String,
+    /// Said after a refusal that comes of the project's declaration, of which reading of it the refusal was made from:
+    /// `{commit}` the commit of main it was read at and `{at}` when.
+    pub declaration_read: String,
+    /// Said after it where main holds a newer declaration the engine cannot use: `{commit}` the commit it is at and
+    /// `{why}` why the engine cannot use it.
+    pub declaration_behind: String,
     /// Checks named that the fast workflow does not run by name: `{unknown}`, `{runs}` what it runs.
     pub unknown_checks: String,
     /// The workflow's runner is not one this installation has: `{runner}`, `{have}`.
     pub runner_missing: String,
+    /// A measurement is named that failed at a step on every machine it may run on, for several works, which an
+    /// observation of the engine says and nobody has taken in: `{name}`, `{machine}`, `{job}` and `{step}` where it failed,
+    /// `{observation}` as `O<n>`.
+    pub machine_fault: String,
     /// Measurements are named and the project declares none.
     pub no_measure: String,
     /// A measurement is named that the project does not declare: `{name}`, `{declared}` those it declares.
@@ -3223,9 +3360,8 @@ pub struct Writes {
 pub struct Commits {
     /// A run's merge of main into the work's branch.
     pub run: String,
-    /// The check's merge of main into the work's branch.
-    pub check: String,
-    /// The merge of the work's branch into main.
+    /// The merge of the work's branch into main where the local repository is the host: the commit the check makes for
+    /// the merge to land, and the merge of a flow that has no check.
     pub merge: String,
     /// The name of a work's merge, where the work has written none.
     pub unnamed: String,
@@ -3302,6 +3438,7 @@ impl Commits {
 pub struct Acts {
     pub start: Start,
     pub check: Check,
+    pub landable: Landable,
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
@@ -3316,6 +3453,14 @@ pub struct Start {
     pub text: String,
     /// What it writes where the work's item continues a branch or a pull request.
     pub continued: String,
+}
+
+/// `agents/acts/landable.toml`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Landable {
+    /// What it writes where the commit the check passed cannot land as it is: `{main}` the main branch's name, `{head}`
+    /// its head as the engine last read it, `{checked}` the commit the check passed.
+    pub text: String,
 }
 
 /// `agents/acts/merge.toml`.
@@ -3385,11 +3530,9 @@ pub struct Check {
     pub why: String,
     /// What fails the work fails on the head of main as well: the choice alone is written, and the work waits for main.
     pub held: String,
-    pub took_in: String,
-    /// Said after `took_in` where the engine moved files out of the worktree to merge main in, because they stood where
-    /// the merge writes a file and no commit holds them: `{files}` where each now stands, a line to a file, each
-    /// ending with the path it had in the worktree; `{main}`, `{head}` and `{commit}` as in `took_in`.
-    pub set_aside: String,
+    /// Said where the commit checked is the one the check made for a merge to land, main's head with the work's branch
+    /// merged into it, which is on no branch of the work's: `{commit}`, `{main}` and `{head}` as in `first`.
+    pub landing: String,
     pub notes: String,
     pub note: String,
     /// The project declares no full workflows for the check to run: nothing was run.
@@ -3407,12 +3550,34 @@ pub struct Check {
     /// A check that failed and then passed on the commit, in place of `flaky`: `{check}` its name, `{commit}`, `{failed}`
     /// and `{again}` as in `flaky`.
     pub flaky_check: String,
+    /// A job of a full workflow that did not pass with no failed test of its own to explain it, and passed when the check
+    /// ran the workflow again on the commit, in place of `flaky`: `{job}` its name, `{workflow}` the workflow's, `{commit}`,
+    /// `{failed}` the link of the run it did not pass in and `{again}` of the run again, and `{step}`, what `step_named`
+    /// says of the step of the job GitHub lists as the first that failed where it lists one, none where it lists none.
+    pub flaky_job: String,
+    /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
+    pub step_named: String,
+    /// A full workflow that was run again on the commit, once, and has a job that did not pass again with no failed test of
+    /// its own to explain it: `{workflow}`, `{commit}`, `{jobs}` the jobs of the first run that did not pass so, each as
+    /// `check_named` says it, joined by `tests_between`, `{failed}` the link of the first run and `{again}` of the run
+    /// again.
+    pub again_whole: String,
     pub only_here: String,
     pub on_main_too: String,
     pub test_named: String,
     /// A check, as it is named among `{tests}`: `{check}` its name.
     pub check_named: String,
     pub tests_between: String,
+    /// What the check says of the checks the project runs first beside the full workflows (`first_checks` of
+    /// `[ci.full]`): `{checks}` those it says, each as `check_named` says it, joined by `tests_between`, `{commit}`,
+    /// `{run}` what their run found as a result says it and `{url}` its link. Where one failed, what the check says opens
+    /// with `first_checks_red`; a check that failed there and passed when run again is said as `first_checks_flaky`, in
+    /// place of `flaky_check`, `{failed}` the link of their run; where they came to no verdict, a note says
+    /// `first_checks_not_judged`, and where the fast workflow could not run them, `first_checks_not_run`, `{why}` why.
+    pub first_checks_red: String,
+    pub first_checks_flaky: String,
+    pub first_checks_not_judged: String,
+    pub first_checks_not_run: String,
     /// A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of
     /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
     /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.
@@ -3443,7 +3608,6 @@ pub struct Check {
     pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,
-    pub refused: CheckRefused,
 }
 
 /// The values the check writes in its choice.
@@ -3457,9 +3621,9 @@ pub struct CheckValues {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Found {
     pub conflict: String,
-    /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
-    /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
-    /// it.
+    /// The tree the work's head merged into main makes has these faults in the forms of the design tree's files, where
+    /// the work's own change, from where it and main last met, changes the tree: `{faults}` each, a line to a fault, as
+    /// `agents/tree.toml` words it.
     pub tree_form: String,
     /// The work's own change touches paths the project protects, and the owner has not let it merge.
     pub protected: String,
@@ -3469,17 +3633,6 @@ pub struct Found {
     pub unreviewed: String,
     /// The commit checked changes nothing against main: there is nothing to merge.
     pub empty: String,
-}
-
-/// What the check says where it cannot go on: shown to the owner, whom the work waits for, and written into no block.
-#[derive(Clone, Debug, Deserialize)]
-pub struct CheckRefused {
-    /// A merge begun in the worktree is not committed, and the engine takes back no merge it did not begin: `{main}` the
-    /// main branch's name, `{changes}` what git says the worktree holds uncommitted.
-    pub merging: String,
-    /// The worktree is not on the work's branch, where the check commits: `{dir}` the worktree, `{at}` where it is,
-    /// `{branch}` the work's branch.
-    pub not_on_branch: String,
 }
 
 /// A piece of a text of the engine's words: what is sent as written, or a place filled in a run, by its name.
@@ -4039,6 +4192,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
     Ok(Acts {
         start: from.file(&at.join("start.toml"), unknown)?,
         check: from.file(&at.join("check.toml"), unknown)?,
+        landable: from.file(&at.join("landable.toml"), unknown)?,
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,

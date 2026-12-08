@@ -12,6 +12,11 @@ Pause all and the engine's pause at start pause each work going on, as one batch
 - replaced: A pause of every work kept as one record of the installation, apart from each work's own pause, was on main; the owner changed it, because two stops laid over each other had arrangements no one could state or check, and he could not let one work go on without letting all go.
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
+### decision a-paused-work-holds-an-answer-and-answers-words
+A paused work runs a cell for the owner's words to it, and keeps an answer to a question until it is let on, when the cell runs once for all that was answered.
+- replaced: An answer to a question running its cell while the work was paused, as the owner's words do, was on main; the owner changed it, because each answer ran a paid round of a work that could do nothing, and the cell asked again.
+- rejected: the owner proposed telling whoever answers that the work is paused and that the answer runs a round at once, and letting them decide; the owner rejected it, because the answerer still could not answer without a round, and the page and the command line would each need a notice.
+
 ### decision slots-in-the-scheduler
 A round of a cell that takes a slot, an agent's unless its file says `takes_slot = false`, starts only when a slot of its project is free, else the walk says it waits for one; carriers set no limit.
 - replaced: Every agent's round taking a slot was on main; the owner changed it, because a project's architect keeps the project's items while every slot of the project is taken, and lets the next item on as one comes free.
@@ -19,10 +24,11 @@ A round of a cell that takes a slot, an agent's unless its file says `takes_slot
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision one-work-checks-and-merges-at-a-time
-The works of a project take turns at the cells that take it: a work holds it from its round of one while its walk stays at them or at an engine act; the next is the work that wanted it first.
+The works of a project take turns at the cells that take it: a work holds or waits for it while its walk stays at them or at an engine act; the next is the work that has waited longest.
 - replaced: A hold ending as the walk stood at any cell that takes no turn, the engine's own acts included, was on main; the owner changed it, because a check that had passed was done again when main moving sent the walk to an act before the merge and the turn went to the next work.
 - replaced: A turn kept in the acts' memory, in the order the checks began to wait, let go fifteen minutes after a check that passed, was on main; the owner changed it, because its wait was drawn as the check running, was lost when the engine restarted, and was out of the flow's sight.
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.
+- rejected: the owner proposed that a work whose checked commit cannot land give up the turn and go back to the check; the owner rejected it, because the work would queue again each time it is sent back, a second behaviour beside the single hold through a check made again.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
 
 ### decision whose-turn-it-is-is-read-once

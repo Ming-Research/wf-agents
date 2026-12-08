@@ -134,6 +134,7 @@ fn step_let_go(rounds: Vec<Round>, let_go: usize, spec: &Spec) -> Step {
             rounds,
             let_go,
             let_on: 0,
+            engine_cell: false,
         },
         spec.requires(),
         Hold::Nothing,

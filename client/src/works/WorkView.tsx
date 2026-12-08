@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ItemPanel, WINDOW_TABS, type WindowTab } from '../console/ItemWindow';
 import { useUnreadAsked } from '../console/unread-asked';
 import { Legend } from '../marks';
-import { Drawer } from '../parts';
+import { Drawer, ReadFailed } from '../parts';
 import { CHOICE_KEYS, keptChoice, useKept, write } from '../kept';
 import { goBack, hashOf, replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
@@ -29,7 +29,7 @@ import { ChosenRound } from './chosen-round';
 import { HISTORY_MARKS, HistoryChart } from './History';
 import { placeSteps } from './placing';
 import { type EarlierRuns, useChanges, useItems, useSource, useWorkParts } from './source';
-import { itemName, workName } from './words';
+import { itemName, readAgainWords, workName } from './words';
 
 export function WorkView({ work, run, round, active = true }: {
   work: number;
@@ -224,9 +224,7 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
         </span>
       </div>
       {failed !== null && (
-        <p className="read-failed" role="alert">
-          The work could not be read again: {failed}. What is shown is from before.
-        </p>
+        <ReadFailed>{readAgainWords('work', failed)}</ReadFailed>
       )}
       <main className="view-body with-window">
         <HistoryChart

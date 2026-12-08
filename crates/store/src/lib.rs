@@ -55,6 +55,7 @@ extern crate test_support;
 
 mod backups;
 pub mod before_migration;
+mod declarations;
 mod flows;
 mod items;
 mod launches;
@@ -73,7 +74,7 @@ mod tests;
 
 // The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
 #[cfg(test)]
-#[path = "../build_support/migrations.rs"]
+#[path = "tests/migrations_build.rs"]
 mod migrations_build;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,6 +87,7 @@ use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, Transacti
 use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
+pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
     Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad,
@@ -98,8 +100,8 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
-    SlowStep, TagCount,
+    FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
+    Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
 };
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
@@ -280,6 +282,10 @@ pub struct AccountRecord {
     pub what: AccountAct,
     /// What the account's credential is, of a record that adds the account; none of any other record.
     pub kind: Option<AccountKind>,
+    /// The agents' program the account was added for, by its name, of a record that adds the account; none of any other
+    /// record. A record that takes or removes an account belongs to the program of the latest record that added the
+    /// name before it.
+    pub program: Option<String>,
     pub at: Time,
     /// Who did it: the owner, or the engine, which only takes an account, at a usage limit.
     pub taker: AccountTaker,
@@ -714,6 +720,33 @@ pub trait Storage {
         kind: &str,
     ) -> Result<Option<u64>, Fault>;
 
+    /// Adds an observation that says a step of a job failed on a machine for several works, and keeps that it was said, in
+    /// one transaction, and gives its number; none, and nothing added, where the latest observation kept for the key is
+    /// not handled yet, or is handled and no failure of the step newer than it is known: `failed_at` is when the newest
+    /// failed job was created, in milliseconds since 1970.
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// Adds an observation that says lists of a machine's runners could not be read, and keeps which lists, in one
+    /// transaction, and gives its number; none, and nothing added, where the latest observation kept for this machine is
+    /// not handled yet, or is handled and every list in `layers` is among those it named.
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault>;
+
+    /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
+    /// that observation's number.
+    fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
+
     /// Every turn on a machine that a measurement asked for and the engine saw end, the earliest asked first.
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
 
@@ -752,6 +785,20 @@ pub trait Storage {
     /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that
     /// never kept one.
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault>;
+
+    /// Keeps a reading of a project's declaration for this launch, as [`DeclarationReading`] says, with, in the same
+    /// transaction, the observation `new` where the reading is unusable and not the start's, which is then refused
+    /// where it is given none. Gives the observation's number where one was added.
+    fn keep_declaration_reading(
+        &mut self,
+        read: &DeclarationReading,
+        launch: LaunchId,
+        at: Time,
+        new: Option<&NewObservation>,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// The readings kept of a project's declaration, in the order they were kept.
+    fn declaration_readings(&self, project: &str) -> Result<Vec<DeclarationRow>, Fault>;
 
     /// Keeps a reading of a nightly workflow of a project. Whether it differs from the one before it is not the store's
     /// to judge ([`NightlyRead::same_as`]).
@@ -1261,7 +1308,7 @@ impl Storage for Store {
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT name, what, time, taker, left_resets, kind FROM accounts ORDER BY n",
+            "SELECT name, what, time, taker, left_resets, kind, program FROM accounts ORDER BY n",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
@@ -1271,15 +1318,17 @@ impl Storage for Store {
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<u64>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         })?;
         let mut records = Vec::new();
         for row in rows {
-            let (name, what, time, taker, left_resets, kind) = row?;
+            let (name, what, time, taker, left_resets, kind, program) = row?;
             records.push(AccountRecord {
                 name,
                 what: tables::from_name("accounts", what)?,
                 kind: kind.map(|kind| tables::from_name("accounts", kind)).transpose()?,
+                program,
                 at: Time(time),
                 taker: tables::from_name("accounts", taker)?,
                 left_resets: left_resets.map(Time),
@@ -1299,14 +1348,16 @@ impl Storage for Store {
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO accounts (name, what, time, taker, left_resets, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO accounts (name, what, time, taker, left_resets, kind, program) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 rusqlite::params![
                     record.name,
                     what,
                     record.at.0,
                     taker,
                     record.left_resets.map(|t| t.0),
-                    kind
+                    kind,
+                    record.program
                 ],
             )?;
             Ok(())
@@ -1379,6 +1430,30 @@ impl Storage for Store {
         kind: &str,
     ) -> Result<Option<u64>, Fault> {
         self.write(|db| Observations::insert_loading(db, new, at, machine, kind))
+    }
+
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_machine_fault(db, new, at, key, failed_at))
+    }
+
+    fn add_unread_runners_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_unread_runners(db, new, at, machine, layers))
+    }
+
+    fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
+        Observations::unhandled_machine_faults(&self.db)
     }
 
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
@@ -1613,6 +1688,20 @@ impl Storage for Store {
 
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
         nightly::all(&self.db)
+    }
+
+    fn keep_declaration_reading(
+        &mut self,
+        read: &DeclarationReading,
+        launch: LaunchId,
+        at: Time,
+        new: Option<&NewObservation>,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| declarations::keep(db, read, launch, at, new))
+    }
+
+    fn declaration_readings(&self, project: &str) -> Result<Vec<DeclarationRow>, Fault> {
+        declarations::of_project(&self.db, project)
     }
 
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {

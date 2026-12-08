@@ -82,7 +82,8 @@ impl Clock for Set {
 /// whose header is not `Bearer` is answered 401 with [`UNDECODED`], as GitHub answers it; while the file `refuse` is
 /// there, with the status line it holds; else 201 with the token `ghs_given-<n>`, `<n>` counting the tokens given,
 /// which expires at the time the file `expires` holds, or, while the file `body` is there, 201 with the text it holds
-/// as the answer's body. Any other request is answered 404. It answers until the test's
+/// as the answer's body; and while the file `drop` is there, the connection is closed with no answer, as `curl` ends
+/// it with `curl: (52) Empty reply from server`. Any other request is answered 404. It answers until the test's
 /// process ends.
 pub(crate) fn api(dir: &Path) -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
@@ -119,6 +120,9 @@ fn answer(dir: &Path, mut stream: TcpStream, given: &mut u64) {
         .open(dir.join("calls"))
         .expect("the calls are kept");
     writeln!(calls, "{token} {}", request.trim_end()).expect("the call is kept");
+    if dir.join("drop").exists() {
+        return;
+    }
     let path = request.split_whitespace().nth(1).unwrap_or_default();
     let (status, body) = if path != format!("/app/installations/{INSTALLATION}/access_tokens") {
         ("404 Not Found".to_string(), r#"{"message":"Not Found"}"#.to_string())

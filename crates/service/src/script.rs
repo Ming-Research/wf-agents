@@ -153,6 +153,20 @@ pub struct Script {
     /// The pull requests open on the host of each project, where the script says one.
     #[serde(default)]
     pub pulls: Vec<PullScript>,
+    /// The pull requests merged on the host of each project, where the script says one: those the host says are merged.
+    #[serde(default)]
+    pub merged: Vec<MergedPullScript>,
+}
+
+/// A pull request that is merged on the host of a project, as the script's host says it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MergedPullScript {
+    /// The project whose repository it is in.
+    pub project: String,
+    pub number: u64,
+    /// The branch it merged into where that is not the project's main.
+    #[serde(default)]
+    pub into: Option<String>,
 }
 
 /// A pull request open on the host of a project, as the script's host says it.

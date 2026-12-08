@@ -2214,7 +2214,11 @@ mod tests {
         let own = group_of(std::process::id());
         let listed = listing("ps", own).await.expect("the system's ps lists the processes");
         assert!(listed.contains(&std::process::id()), "{listed:?}");
-        assert_eq!(listing("ps", u32::MAX).await, Ok(Vec::new()), "a group with none in it");
+        // The largest process number, which no process has. Not u32::MAX: while processes end, `ps` has printed a
+        // process's group as 4294967295, beside parent 0 and session -1, so a listing can find one in that group
+        // (process-listing-test-flake.md in research/).
+        let none = i32::MAX.cast_unsigned();
+        assert_eq!(listing("ps", none).await, Ok(Vec::new()), "a group with none in it");
         let not_there = listing("/nonexistent/ps", own).await.expect_err("no such program");
         assert!(not_there.contains("could not be run"), "{not_there}");
         let failing = listing("false", own).await.expect_err("a program that fails");

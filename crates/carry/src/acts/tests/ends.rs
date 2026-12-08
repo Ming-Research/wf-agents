@@ -23,6 +23,15 @@ fn acts(repo: &Repo, host: Fake) -> Acts<Fake> {
         TAG.to_string(),
         super::words(),
     )
+    .declared_by(designed())
+}
+
+/// What the declaration gives the acts of the tests' project: its design tree is `design/`.
+fn designed() -> Arc<crate::live::Swap<super::Protecting>> {
+    crate::live::Swap::new(super::Protecting {
+        tree: "design/".to_string(),
+        ..Default::default()
+    })
 }
 
 /// The work's item, of this title.
@@ -267,8 +276,9 @@ fn the_merge_is_named_by_the_first_line_of_the_latest_name_the_work_wrote_and_el
 }
 
 // The host is given the name of the work's merge, the line the work wrote for it or, where it wrote none, the work's
-// number, and never the title of its item, which is in the owner's language. Its verdict is asked for by the round of
-// the check, which it finds what it ran for again by after the engine started again.
+// number, and never the title of its item, which is in the owner's language: as it says what the commit the merge lands
+// is made with, as it judges that commit, and as the work ends. Its verdict is asked for by the round of the check, which
+// it finds what it ran for again by after the engine started again.
 #[tokio::test]
 async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_merge_never_its_items_title() {
     let owners = "向用户问好";
@@ -299,7 +309,8 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         ..release(End::Cancelled)
     };
     acts.inner.release(&ended).await.expect("it lets go");
-    assert_eq!(acts.inner.host.titles(), ["Greet the user by name", "Work W1"]);
+    let named = "Greet the user by name";
+    assert_eq!(acts.inner.host.titles(), [named, named, "Work W1"]);
     assert_eq!(acts.inner.host.askings(), [Asking::Round(RunId(4), 2)]);
 }
 
@@ -362,8 +373,19 @@ async fn the_start_says_what_the_item_continues_and_the_start_of_one_that_contin
     assert!(!said.contains("continues"), "{said}");
 }
 
-/// The second round of the check's run 4 of the work as it is kept.
-fn checking(item: Item, kept: Work) -> Round {
+/// The second round of the check's run 4 of the work as it is kept. Where the records hold no first round of the run,
+/// one is put in them, with its time: the check dates the commit it makes to be landed by when its run began.
+fn checking(item: Item, mut kept: Work) -> Round {
+    if work::sessions::began_at(&kept, RunId(4), 1).is_none() {
+        let at = kept.tick();
+        kept.records.rounds.push(decide::Round { run: RunId(4), at });
+        let moment = work::Moment {
+            from: at,
+            at: Time(1_765_000_000_000),
+            launch: None,
+        };
+        kept.moments.push(moment);
+    }
     let flow = Arc::new(acts_flow());
     let check = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     Round {
@@ -382,11 +404,11 @@ fn checking(item: Item, kept: Work) -> Round {
     }
 }
 
-// The check's round is told of the head of main the check takes in, in the words the watch of main writes it, as the
-// check reads it: main's block at that head is then what the round read, and runs the check no more. A check that
-// waited for its turn while main moved, and took that main in, was run again for it (work 5).
+// The check's round is told of the head of main the check is made against, in the words the watch of main writes it,
+// as the check reads it: main's block at that head is then what the round read, and runs the check no more. A check
+// that waited for its turn while main moved, and took that main in, was run again for it (work 5).
 #[tokio::test]
-async fn the_checks_round_is_told_of_the_head_of_main_it_takes_in() {
+async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
     let repo = Repo::new("true");
     started(&repo).await;
     let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
@@ -419,6 +441,29 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_takes_in() {
         }
     }
     assert_eq!(said, [(RunId(4), "main".to_string(), format!("Main is at {main}."))]);
+}
+
+// The check dates the commit it makes to be landed by when its run began, which the work's records say: where they hold
+// no time for the run's first round, the round fails saying so, and the host is asked nothing. Fails where the check
+// dates the commit by another time, which a round tried again would not make again.
+#[tokio::test]
+async fn a_check_whose_run_has_no_time_in_the_records_fails_saying_so() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let mut round = checking(item("Greet the user"), Work::default());
+    round.kept = Arc::new(Work::default());
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(4), to).teller();
+    let Err(failed) = acts.inner.act(&round, &teller, &mut Stop::never()).await else {
+        panic!("the check went on");
+    };
+    assert!(
+        failed.why.contains("no time for the first round of the check's run 4"),
+        "{failed:?}"
+    );
+    assert_eq!(acts.inner.host.asked(), []);
 }
 
 // A verdict that holds the work, what failed failing on main as well, writes the check's choice alone, saying so, and
@@ -455,9 +500,13 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
         .collect();
     assert_eq!(written, [("passed".to_string(), Some("no".to_string()))]);
     let content = &came.writes[0].content;
+    // What failed, then the commit the check made to be landed and judged.
+    let landing =
+        format!("would land: main at {main} with the work's branch merged into it. It is not on the work's branch.");
     assert!(
         content.contains("and what fails here also fails on main. The work waits for main to pass, and is checked")
-            && content.ends_with("Failed on main as well: `b`."),
+            && content.contains("Failed on main as well: `b`.\n\nThe commit ")
+            && content.ends_with(&landing),
         "{content}"
     );
     assert_eq!(came.said.observations, ["The test `a` may be flaky."]);
@@ -749,8 +798,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         failed: None,
         held: None,
         by: None,
-        took_in: false,
-        set_aside: Vec::new(),
+        made: false,
         notes: vec!["test: its latest run on this commit passed; its earlier runs on it: failure.".to_string()],
         observations: Vec::new(),
         asks: None,
@@ -769,16 +817,54 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
 
 /// The flow of the end-to-end tests with a block of the work's head, which the owner reads.
 fn acts_flow_with_head() -> Compiled {
+    flow_with_head(false)
+}
+
+/// The same flow with a look at whether the commit the check passed lands, which writes `not_landed`, a block the check
+/// watches, as the engineer's flow has them.
+fn acts_flow_with_look() -> Compiled {
+    flow_with_head(true)
+}
+
+fn flow_with_head(look: bool) -> Compiled {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow");
     let mut source = flow::read(&dir).unwrap();
     source.files.insert(
         "blocks/head.toml".to_string(),
         "from = \"head\"\nshown = true\n".to_string(),
     );
+    let mut acts = vec!["start", "check", "merge"];
+    if look {
+        acts.push("landable");
+        let order = "order = [\"start\", \"build\", \"check\", \"merge\"]";
+        assert!(
+            source.flow.contains(order),
+            "the flow's order is the one the test changes"
+        );
+        source.flow = source.flow.replace(
+            order,
+            "order = [\"start\", \"build\", \"check\", \"landable\", \"merge\"]",
+        );
+        source.cells.insert(
+            "landable".to_string(),
+            "title = \"Look at whether the commit lands\"\nkind = \"engine\"\nact = \"landable\"\n\
+             requires = { test = \"passed\" }\nwatches = [\"passed\"]\noutputs = [\"not_landed\"]\n"
+                .to_string(),
+        );
+        source.files.insert(
+            "blocks/not_landed.toml".to_string(),
+            "what = \"That the commit the check passed cannot land as it is.\"\n".to_string(),
+        );
+        let check = source.cells.get_mut("check").expect("the flow has a check");
+        *check = check.replace(
+            "watches = [\"code\", \"main\"]",
+            "watches = [\"code\", \"main\", \"not_landed\"]",
+        );
+    }
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = flow::Has {
         sources: names(&["tree", "main", "head"]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&acts),
         ..Default::default()
     };
     flow::compile(&source, &has).unwrap()
@@ -786,8 +872,14 @@ fn acts_flow_with_head() -> Compiled {
 
 /// The first round of the merge's run 5 of the work as it is kept, whose head's latest version says `head`.
 fn merging(head: &str) -> Round {
-    let flow = Arc::new(acts_flow_with_head());
-    let merge = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("merge"));
+    round_of(acts_flow_with_head(), "merge", head)
+}
+
+/// The first round of run 5 of the cell of this act in the flow, of the work as it is kept, whose head's latest version
+/// says `head`.
+fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
+    let flow = Arc::new(flow);
+    let cell = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some(act));
     let mut kept = Work::default();
     let at = kept.tick();
     kept.records.push_written(Written {
@@ -803,7 +895,7 @@ fn merging(head: &str) -> Round {
     Round {
         work: WORK,
         flow: flow.clone(),
-        cell: merge.expect("the flow has a merge").clone(),
+        cell: cell.expect("the flow has the cell of the act").clone(),
         run: RunId(5),
         number: 1,
         given: work::Given::Task,
@@ -878,7 +970,11 @@ async fn a_head_moved_since_the_check_fails_the_merge_in_passing_and_is_written_
 /// The round as [`merging`] gives it, its head at the commit, where the work's latest check, a run before it, passed
 /// that commit, writing in its choice what the check writes there.
 fn merging_checked(checked: &str) -> Round {
-    let mut round = merging(checked);
+    checked_before(merging(checked), checked)
+}
+
+/// The round with the work's latest check, a run before it, having passed the commit.
+fn checked_before(mut round: Round, checked: &str) -> Round {
     let mut kept = (*round.kept).clone();
     let check = (round.flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     let run = RunId(4);
@@ -1077,7 +1173,8 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
         repo.data.clone(),
         TAG.to_string(),
         super::words(),
-    );
+    )
+    .declared_by(designed());
     let mut round = checking(item("Greet the user"), Work::default());
     let flow = Arc::new(acts_flow_with_head());
     round.cell = (flow.cells.iter())
@@ -1259,6 +1356,67 @@ async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_it
         }
     };
     assert!(why.contains("the mergeable did not end within 1 seconds"), "{why}");
+}
+
+/// What the round of the look at whether the commit lands hands in, after the work's check passed `checked`: the blocks
+/// it wrote, each with its content.
+async fn what_the_landing_look_hands_in(repo: &Repo, main: &str, checked: &str) -> Vec<(String, String)> {
+    let acts = acts(repo, Fake::new(main));
+    let round = checked_before(round_of(acts_flow_with_look(), "landable", checked), checked);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(5), to));
+    let came = loop {
+        match told.recv().await.expect("the round ends") {
+            service::Message::Happened {
+                event: engine::Event::Returned { came, .. },
+                ..
+            } => break came,
+            service::Message::Happened {
+                event: engine::Event::Failed { why, .. },
+                ..
+            } => panic!("the look failed: {why}"),
+            _ => {}
+        }
+    };
+    (came.writes.iter())
+        .map(|h| (h.block.to_string(), h.content.clone()))
+        .collect()
+}
+
+// The look at whether the commit lands writes, into the block the check watches, that the commit the check passed
+// cannot land where main's head is not its first parent: here the work's head, a commit on the work's earlier commit,
+// which is what a check of an engine before the commit to land was made outside the branch passed, with main as it was.
+// It writes nothing for a commit made on main's head, which lands. Fails where the act is not carried out (the round
+// fails) or writes nothing in the first case, or writes in the second. Well under a second alone: a repository on disk
+// and the fake host.
+#[tokio::test]
+async fn the_look_before_the_merge_says_that_a_commit_not_made_on_mains_head_cannot_land_and_nothing_of_one_that_can() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let first = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let second = commit(&place.dir, "welcome.txt", "Welcome.\n");
+    assert_ne!(run(&repo.project.repo, &["rev-parse", &format!("{second}^")]), main);
+    let written = what_the_landing_look_hands_in(&repo, &main, &second).await;
+    let says = fill(
+        &super::words().landable.text,
+        &[("main", "main"), ("head", main.as_str()), ("checked", second.as_str())],
+    );
+    assert_eq!(written, [("not_landed".to_string(), says)]);
+    // The commit the check makes lands on main's head: the first commit's tree, made on main.
+    let lands = run(
+        &repo.project.repo,
+        &[
+            "commit-tree",
+            &format!("{first}^{{tree}}"),
+            "-p",
+            &main,
+            "-m",
+            "Land the work",
+        ],
+    );
+    assert_eq!(what_the_landing_look_hands_in(&repo, &main, &lands).await, []);
 }
 
 // The check's round is not stopped at the line of its cell, though the line is a millisecond: it hands in what it found.

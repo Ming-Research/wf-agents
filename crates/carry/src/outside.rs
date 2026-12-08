@@ -486,6 +486,7 @@ mod tests {
             utilization: Some(0.04),
             resets: Some(Time(1_795_399_200_000)),
             allowed: true,
+            lapses: true,
         }
     }
 
@@ -595,6 +596,7 @@ mod tests {
                 utilization: None,
                 resets: Some(Time(1_793_394_000_000)),
                 allowed: false,
+                lapses: true,
             }]))
         );
     }

@@ -1774,8 +1774,8 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
 }
 
 // The measure workflow's steps, run one after another as GitHub runs them, on a workspace of two commits, with the
-// harness this repository has. The step that makes the checkouts removes a scratch directory an earlier run left; the
-// prepare step asks the measurement for its pieces and runs it once in each checkout for the pieces the slice names; the
+// harness this repository has. The step that makes the checkouts removes the scratch directory that an earlier job of
+// its own runner left, and no other directory; the prepare step asks the measurement for its pieces and runs it once in each checkout for the pieces the slice names; the
 // step that times takes no gate (the machine is the engine's, which sent no other run there) and times the slice's
 // rounds of those pieces in the three checkouts, by the work's own file of that name in each, so that a measurement the
 // work adds is timed in the checkout that lacks it; it writes `measurement.csv`, a row for each round, piece and side.
@@ -1788,8 +1788,16 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
     let candidate = workspace.join("candidate");
     let (temp, home, shm) = (dir.path().join("temp"), dir.path().join("home"), dir.path().join("shm"));
-    for made in [&temp, &home, &shm.join("wf-agents-measure-1-1")] {
+    // The directory this runner's earlier job left, and the directories of another runner of the same machine and of
+    // another project, which no job of this runner may remove.
+    let own = shm.join("wf-agents-measure-nuc");
+    let others = [shm.join("wf-agents-measure-nuc-2"), shm.join("whitefoot-measure-nuc")];
+    for made in [&temp, &home, &own, &others[0], &others[1]] {
         std::fs::create_dir_all(made).expect("a directory");
+    }
+    std::fs::write(own.join("left"), "").expect("a left-over");
+    for other in &others {
+        std::fs::write(other.join("kept"), "").expect("a file of another job");
     }
     let github_env = temp.join("github-env");
     let path = |p: &Path| p.to_str().expect("a path").to_string();
@@ -1798,8 +1806,7 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
         ("HOME", path(&home)),
         ("SCRATCH_ROOT", path(&shm)),
         ("GITHUB_ENV", path(&github_env)),
-        ("GITHUB_RUN_ID", "7".into()),
-        ("GITHUB_RUN_ATTEMPT", "1".into()),
+        ("RUNNER_NAME", "nuc".into()),
         ("FIRST", "7".into()),
         ("ROUNDS", "2".into()),
         ("PIECES", "two".into()),
@@ -1816,10 +1823,14 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     let (ok, said) = run("git worktree add", &candidate, &env);
     assert!(ok, "{said}");
     assert!(
-        said.contains("which an earlier run left") && !shm.join("wf-agents-measure-1-1").exists(),
+        others.iter().all(|other| other.join("kept").is_file()),
+        "another runner's or project's directory was removed: {said}"
+    );
+    assert!(
+        said.contains("which an earlier job of this runner left") && !own.join("left").exists(),
         "{said}"
     );
-    let scratch = shm.join("wf-agents-measure-7-1");
+    let scratch = own;
     assert!(scratch.is_dir() && temp.join("base").is_dir() && temp.join("twin").is_dir());
     assert_eq!(read(&github_env), format!("SCRATCH={}\n", path(&scratch)));
     env.push(("SCRATCH", path(&scratch)));
@@ -1890,8 +1901,7 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
             ("SCRATCH_ROOT", path(&shm)),
             ("SCRATCH", path(&shm.join("scratch"))),
             ("GITHUB_ENV", path(&temp.join("github-env"))),
-            ("GITHUB_RUN_ID", "7".into()),
-            ("GITHUB_RUN_ATTEMPT", "1".into()),
+            ("RUNNER_NAME", "nuc".into()),
             ("FIRST", "1".into()),
             ("ROUNDS", "1".into()),
             ("PIECES", String::new()),
