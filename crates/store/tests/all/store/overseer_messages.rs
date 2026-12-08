@@ -3,7 +3,7 @@
 //! read from the store's file through a connection of its own.
 
 use decide::{HaltId, RunId};
-use store::{Fault, OverseerMessages, OverseerSide, OverseerStanding, Unanswered};
+use store::{Fault, OverseerMessages, OverseerSide, OverseerStanding, PastLatest, Unanswered};
 use work::Actor;
 
 use super::*;
@@ -18,17 +18,13 @@ fn architect(project: &str, work: u64, call: u64) -> Actor {
     }
 }
 
-/// The overseer's words to the project's architect at `at`, having read its messages up to `after`, kept as the
-/// project's next message: a row written into the file, as the overseer's answer is to be kept.
-fn overseer_says(path: &Path, project: &str, after: u64, at: u64) {
-    let file = Connection::open(path).expect("the file opens");
-    file.execute(
-        "INSERT INTO overseer_messages (project, n, at, who, by, after, text) VALUES (?1, \
-         (SELECT COALESCE(MAX(n), 0) + 1 FROM overseer_messages WHERE project = ?1), ?2, 'Overseer', \
-         '{\"Session\":\"overseer\"}', ?3, 'Done.')",
-        rusqlite::params![project, at, after],
-    )
-    .expect("the overseer's words are kept");
+/// The overseer's words to the project's architect at `at`, having read its messages up to `after`, said by the session
+/// `overseer`, kept as the project's next message: the number they took.
+fn overseer_says(store: &mut Store, project: &str, after: u64, at: u64) -> u64 {
+    let by = Actor::Session("overseer".to_string());
+    let kept = store.keep_overseer_words((project, &by), after, "Done.", Time(at));
+    kept.expect("the store keeps the words")
+        .expect("the words read no message past the latest")
 }
 
 // Requests are numbered within their project from one, in the order made, each kept with its maker and its words; a
@@ -108,9 +104,9 @@ fn the_requests_past_what_the_overseer_read_stand_unanswered() {
     keep(&mut store, architect("alpha", 3, 1), "One.", 10);
     keep(&mut store, architect("alpha", 3, 2), "Two.", 20);
     keep(&mut store, architect("beta", 5, 1), "Three.", 30);
-    overseer_says(&db.path, "beta", 1, 35);
+    assert_eq!(overseer_says(&mut store, "beta", 1, 35), 2);
     keep(&mut store, architect("alpha", 4, 3), "Four.", 40);
-    overseer_says(&db.path, "alpha", 1, 50);
+    assert_eq!(overseer_says(&mut store, "alpha", 1, 50), 4);
     let messages = OverseerMessages::open(&db.path).expect("the messages open");
     assert_eq!(
         messages.standing().expect("the standing is read"),
@@ -169,4 +165,28 @@ fn the_table_keeps_no_message_against_its_side() {
     assert!(insert(1, "Owner", None).is_err(), "a side that is neither was kept");
     assert_eq!(insert(1, "Architect", None), Ok(1));
     assert_eq!(insert(2, "Overseer", Some(1)), Ok(1));
+}
+
+// The overseer's words cannot say they read past the project's latest message: such words are refused, saying how far
+// they said and how far the messages go, and nothing is kept; at the latest they are kept, of a project with none at
+// 0. Fails where words past the latest are kept, or words at it refused.
+#[test]
+fn the_overseers_words_past_the_latest_message_are_refused_and_nothing_is_kept() {
+    let db = Db::new();
+    let mut store = db.open();
+    let by = Actor::Session("overseer".to_string());
+    (store.keep_overseer_request(&architect("alpha", 3, 1), "One.", Time(10))).expect("the request is kept");
+    let past = store.keep_overseer_words(("alpha", &by), 2, "Done.", Time(20));
+    assert_eq!(past.expect("the store reads"), Err(PastLatest { after: 2, latest: 1 }));
+    let none = store.keep_overseer_words(("beta", &by), 1, "Unasked.", Time(20));
+    assert_eq!(none.expect("the store reads"), Err(PastLatest { after: 1, latest: 0 }));
+    let messages = OverseerMessages::open(&db.path).expect("the messages open");
+    assert_eq!(messages.page("alpha", u64::MAX, 10).expect("the page is read").count, 1);
+    assert_eq!(messages.page("beta", u64::MAX, 10).expect("the page is read").count, 0);
+    assert_eq!(
+        overseer_says(&mut store, "beta", 0, 30),
+        1,
+        "words of no request are said at 0"
+    );
+    assert_eq!(overseer_says(&mut store, "alpha", 1, 40), 2);
 }

@@ -9,6 +9,7 @@ mod fixtures;
 mod forks;
 mod items;
 mod observations;
+mod overseer;
 mod plan;
 mod present;
 mod said;
@@ -146,6 +147,21 @@ pub enum Asked {
         after: u64,
         text: String,
     },
+    /// A project's messages between the overseer and its architect, from this message on where one is named, else the
+    /// latest, at most this many.
+    OverseerMessages {
+        project: String,
+        from: Option<u64>,
+        limit: usize,
+        /// Each message whole, however long.
+        whole: bool,
+    },
+    /// The overseer tells the project's architect this, as having read the project's messages up to this one.
+    Tell {
+        project: String,
+        after: u64,
+        text: String,
+    },
     /// An observation an architect adds.
     AddObservation(NewObservation),
     /// Changes of observations made together, for this reason.
@@ -194,6 +210,13 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 whole,
             } => talks::ask_talk(address, item, from, limit, whole).await,
             Asked::TalkSay { item, after, text } => talks::ask_talk_say(address, item, after, text).await,
+            Asked::OverseerMessages {
+                project,
+                from,
+                limit,
+                whole,
+            } => overseer::ask_messages(address, project, from, limit, whole).await,
+            Asked::Tell { project, after, text } => overseer::ask_tell(address, project, after, text).await,
             Asked::AddObservation(observation) => observations::ask_add_observation(address, observation).await,
             Asked::ChangeObservations { why, changes } => {
                 observations::ask_change_observations(address, why, changes).await

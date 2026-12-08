@@ -1190,6 +1190,12 @@ pub enum Failed {
     NameInUse(String),
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
+    /// The architect of the project of this name was to be told something, and no work of the project keeps what its
+    /// architect is told: nobody would be told. Nothing was changed.
+    NoArchitect(String),
+    /// The overseer's words were said as having read the project's messages with the overseer up to the one numbered
+    /// `after`, past the latest, numbered `latest`, which the overseer cannot have read. Nothing was changed.
+    NotRead { after: u64, latest: u64 },
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
 }

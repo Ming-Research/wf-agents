@@ -5,7 +5,7 @@
 //! at all.
 
 use driver::NewItem;
-use driver::entries::{ARCHITECTS, HAPPENED, TALKS};
+use driver::entries::{ARCHITECTS, HAPPENED, Sayer, TALKS};
 use flow::{Compiled, Has, Source, compile};
 use store::Storage;
 use work::talk::Who as Side;
@@ -146,6 +146,108 @@ fn what_another_projects_architect_says_is_added_to_the_architects_record_with_i
     h.tell(PROJECT, "two", words);
     let entry = format!("The architect of two:\n\n{words}");
     assert_eq!(entries(&h, ours, "architects"), [entry.clone(), entry]);
+}
+
+/// The overseer's words to the project's architect, said by the session `overseer` as having read the project's
+/// messages with the overseer up to `after`: what came of them.
+fn overseer_tells(h: &mut H, project: &str, after: u64, words: &str) -> Result<driver::entries::Told, Failed> {
+    let by = work::Actor::Session("overseer".to_string());
+    h.told(project, Sayer::Overseer { by: &by, after }, words)
+}
+
+/// The project's messages between the overseer and its architect, the latest first, as the store keeps them.
+fn overseer_messages(h: &H, project: &str) -> store::OverseerPage {
+    let messages = store::OverseerMessages::open(&h.db.path).expect("the overseer's messages open");
+    messages
+        .page(project, u64::MAX, 10)
+        .expect("the overseer's messages are read")
+}
+
+// The overseer's words are added to the project's root as an entry of what its architect is told, in the words of the
+// repository's file for the overseer, and kept among the overseer's messages with the project's architect in the same
+// scope, with the number they took and how far the overseer had read; said twice, they are there twice. Fails where the
+// entry or the message is missing, the number or what was read is wrong, or a second saying is dropped.
+#[test]
+fn the_overseers_words_are_an_entry_of_what_the_architect_is_told_and_a_message_kept_with_it() {
+    let mut h = H::with(vec![keeper()]);
+    let (_, ours) = h.add(root(PROJECT));
+    let told = overseer_tells(&mut h, PROJECT, 0, "The engine starts again at noon.").expect("the words are told");
+    assert_eq!(told.message, Some(1));
+    let again = overseer_tells(&mut h, PROJECT, 1, "It has started.").expect("the words are told");
+    assert_eq!(again.message, Some(2));
+    assert_eq!(
+        entries(&h, ours, ARCHITECTS),
+        [
+            "The overseer:\n\nThe engine starts again at noon.",
+            "The overseer:\n\nIt has started."
+        ]
+    );
+    let page = overseer_messages(&h, PROJECT);
+    assert_eq!((page.count, page.read), (2, 1));
+    let said: Vec<(u64, Option<u64>, &str)> = (page.messages.iter())
+        .map(|message| (message.n, message.after, message.text.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (2, Some(1), "It has started."),
+            (1, Some(0), "The engine starts again at noon.")
+        ]
+    );
+}
+
+// The overseer's words reach no one where no work of the project keeps what its architect is told, and cannot say they
+// read past the project's latest message: each is refused, and neither an entry nor a message is kept. Fails where
+// such words are kept anywhere, or refused for another reason.
+#[test]
+fn the_overseers_words_to_no_architect_or_past_the_latest_message_are_refused_and_keep_nothing() {
+    let mut h = H::with(vec![keeper()]);
+    let (_, ours) = h.add(root(PROJECT));
+    let none = overseer_tells(&mut h, "two", 0, "Hello.");
+    assert!(
+        matches!(&none, Err(Failed::NoArchitect(project)) if project == "two"),
+        "{none:?}"
+    );
+    let past = overseer_tells(&mut h, PROJECT, 3, "Done.");
+    assert!(matches!(past, Err(Failed::NotRead { after: 3, latest: 0 })), "{past:?}");
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+    assert_eq!(overseer_messages(&h, PROJECT).count, 0);
+    assert_eq!(overseer_messages(&h, "two").count, 0);
+}
+
+// A stop as the entry that carries the overseer's words is written keeps neither the entry nor the words: the store
+// fails as it saves the root's work, after the words were kept in the same scope, and the driver stops having kept
+// nothing; read again from the store, the root has no entry and the project no message. Fails where the words outlive
+// the stop without their entry, where the entry is kept, or where the driver says it kept anything.
+#[test]
+fn a_stop_as_the_overseers_entry_is_written_keeps_neither_it_nor_the_words() {
+    let mut h = H::with(vec![keeper()]);
+    let (_, ours) = h.add(root(PROJECT));
+    h.arm(Plan::Fail {
+        op: Some(Op::Save),
+        n: 1,
+        on: false,
+    });
+    let by = work::Actor::Session("overseer".to_string());
+    let now = h.now();
+    let told = (h.dm()).tell(now, PROJECT, Sayer::Overseer { by: &by, after: 0 }, "Started again.");
+    assert!(
+        matches!(told, Err(Failed::Stopped { kept: false, .. })),
+        "the driver did not stop having kept nothing: {told:?}"
+    );
+    assert_eq!(
+        h.ops(),
+        [Op::OverseerWords, Op::Save],
+        "the words were not kept before the entry"
+    );
+    assert_eq!(
+        overseer_messages(&h, PROJECT).count,
+        0,
+        "the words were kept without their entry"
+    );
+    h.arm(Plan::Never);
+    h.restart();
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
 }
 
 // The owner's message in the talk of an item of the project, the root's included, adds one entry to the root's record

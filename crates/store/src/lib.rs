@@ -101,7 +101,9 @@ pub use observations::{
     FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
     SlowStep, TagCount,
 };
-pub use overseer_messages::{OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding};
+pub use overseer_messages::{
+    OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
+};
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
@@ -787,6 +789,19 @@ pub trait Storage {
     /// joins a scope that is open: kept with the batch of `act` that makes it, so that a batch keeps it or not as it
     /// keeps the rest. A request of anyone but a project's architect is refused.
     fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault>;
+
+    /// Keeps the overseer's words to the architect of the project, said by whom `said` names with the project, at `at`,
+    /// as having read the project's messages with the overseer up to the one numbered `after`, as the project's next
+    /// message, in one transaction, which joins a scope that is open: kept with the entry of what is said to the
+    /// architect that carries the words to it, so that both are kept or neither. Gives the message's number; refused,
+    /// nothing being kept, where `after` is past the project's latest message.
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &Actor),
+        after: u64,
+        words: &str,
+        at: Time,
+    ) -> Result<Result<u64, PastLatest>, Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -1496,6 +1511,16 @@ impl Storage for Store {
 
     fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault> {
         self.write(|db| overseer_messages::keep_request(db, by, words, at))
+    }
+
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &Actor),
+        after: u64,
+        words: &str,
+        at: Time,
+    ) -> Result<Result<u64, PastLatest>, Fault> {
+        self.write(|db| overseer_messages::keep_words(db, said, after, words, at))
     }
 
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault> {

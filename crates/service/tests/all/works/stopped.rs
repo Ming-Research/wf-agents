@@ -309,6 +309,16 @@ impl Storage for Failing {
         self.store.keep_overseer_request(by, words, at)
     }
 
+    fn keep_overseer_words(
+        &mut self,
+        said: (&str, &work::Actor),
+        after: u64,
+        words: &str,
+        at: work::Time,
+    ) -> Result<Result<u64, store::PastLatest>, store::Fault> {
+        self.store.keep_overseer_words(said, after, words, at)
+    }
+
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
         let refused = self.refuse.lock().expect("the contents refused");
         if given

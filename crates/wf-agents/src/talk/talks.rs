@@ -152,7 +152,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
 }
 
 /// The most characters of a message of a talk that `talk` gives, unless it is asked for whole.
-const TALK_MESSAGE: usize = 2_000;
+pub(super) const TALK_MESSAGE: usize = 2_000;
 
 /// An item's talk, from the page of it the engine gave for what was asked: its messages from the one named on, or its
 /// latest `limit`, each with its number, who said it, when, how far its speaker had read and whether it is answered,

@@ -296,6 +296,16 @@ pub enum Message {
         by: Actor,
         reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
     },
+    /// The overseer, said by `by`, tells the architect of the project of this name these words, as having read the
+    /// project's messages with the overseer up to the one numbered `after`: answered with the number the words took
+    /// among them.
+    Tell {
+        project: String,
+        after: u64,
+        words: String,
+        by: Actor,
+        reply: oneshot::Sender<Result<Option<u64>, Refusal>>,
+    },
     /// A source outside the works says this now of the project of this name: the head of the project's main branch,
     /// for one.
     Outside {
@@ -530,6 +540,9 @@ pub enum Refusal {
     Closed(String),
     /// The work is held at fault: nothing more is decided of it, and what was to happen to it was not kept.
     AtFault(WorkNumber),
+    /// The words told a project's architect are this many bytes, more than the most one `tell` takes, the bound of
+    /// what its architect is given of each entry of what it is told: nothing was told.
+    TooLong { bytes: usize, most: usize },
     /// The loop has ended.
     Gone,
 }
@@ -1338,6 +1351,44 @@ impl Service {
                     }
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
+                        let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
+            Message::Tell {
+                project,
+                after,
+                words,
+                by,
+                reply,
+            } => {
+                let now = self.now()?;
+                // The words are held to the bound of one `tell`, as the architect is given its entries within it. With
+                // no tool `act` beside the flows, no architect runs, and none can be told.
+                let most = self.carriers.acting.as_ref().and_then(|acting| acting.tool.tell_bytes);
+                let told = match most {
+                    Some(most) if words.len() > most => Err(Refusal::TooLong {
+                        bytes: words.len(),
+                        most,
+                    }),
+                    Some(_) => {
+                        let sayer = driver::entries::Sayer::Overseer { by: &by, after };
+                        (self.driver.tell(now, &project, sayer, &words)).map_err(Refusal::Failed)
+                    }
+                    None => Err(Refusal::Failed(Failed::NoArchitect(project))),
+                };
+                match told {
+                    Ok(told) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Ok(told.message));
+                        self.hand(now, told.todos)?;
+                    }
+                    Err(refusal) => {
                         let stopped = stopped(&refusal);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
@@ -2786,6 +2837,21 @@ impl Handle {
         (self.to.send(Message::Change {
             why,
             changes,
+            by,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// The overseer, said by `by`, tells the architect of the project these words, as having read the project's
+    /// messages with the overseer up to the one numbered `after`, and says the number the words took among them.
+    pub async fn tell(&self, project: String, after: u64, words: String, by: Actor) -> Result<Option<u64>, Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to.send(Message::Tell {
+            project,
+            after,
+            words,
             by,
             reply,
         }))

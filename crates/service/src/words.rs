@@ -66,6 +66,11 @@ impl fmt::Display for Refusal {
                 f,
                 "{work} is held at fault: nothing more is decided of it, and what was asked was not kept."
             ),
+            Refusal::TooLong { bytes, most } => write!(
+                f,
+                "The words are {bytes} bytes, more than the {most} an architect is told at once: say what was done or \
+                 why not in fewer words."
+            ),
             Refusal::Gone => f.write_str("The engine is not running."),
         }
     }
@@ -110,6 +115,14 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
+        Failed::NoArchitect(project) => {
+            format!(
+                "the project {project} has no architect to tell: none of its works keeps what its architect is told"
+            )
+        }
+        Failed::NotRead { after, latest } => format!(
+            "the words say the overseer read the project's messages up to message {after}, but the latest is {latest}"
+        ),
     }
 }
 

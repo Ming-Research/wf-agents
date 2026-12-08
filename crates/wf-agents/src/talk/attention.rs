@@ -386,7 +386,8 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         } => (
             of,
             format!(
-                "the architect of {project} asked the overseer {} it has not answered, the oldest {} ago",
+                "the architect of {project} asked the overseer {} the overseer has not answered, the oldest {} ago: \
+                 `wf-agents overseer-messages {project}` reads them",
                 match requests {
                     1 => "1 thing".to_string(),
                     n => format!("{n} things"),
@@ -1186,8 +1187,8 @@ mod tests {
     }
 
     // The line of `wait` for what a project's architect asked the overseer says the project, how many things and since
-    // when, on the line of the architect's own item and work. Fails where it names no project, or counts or times
-    // wrong.
+    // when, on the line of the architect's own item and work, and the command that reads them. Fails where it names no
+    // project or no command, or counts or times wrong.
     #[test]
     fn what_an_architect_asked_the_overseer_is_said_in_a_line_of_wait() {
         let hour = 3_600_000;
@@ -1204,8 +1205,8 @@ mod tests {
         };
         assert_eq!(
             heed(&line, 3 * hour),
-            "Item #1 \"wf-agents\", work W3: the architect of wf-agents asked the overseer 2 things it has not \
-             answered, the oldest 2h 00m ago."
+            "Item #1 \"wf-agents\", work W3: the architect of wf-agents asked the overseer 2 things the overseer \
+             has not answered, the oldest 2h 00m ago: `wf-agents overseer-messages wf-agents` reads them."
         );
     }
 
