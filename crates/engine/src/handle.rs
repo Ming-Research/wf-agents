@@ -17,6 +17,7 @@ use crate::event::{Effect, Event, Gate, Hold, Refused};
 use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
+use work::timed::Asked;
 use work::{
     Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, Measured, Merged, Moment, Pinged,
     Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
@@ -877,8 +878,9 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if upto >= work.tick() {
                 return Err(Refused::NoSuchPlace { upto: upto.0 });
             }
-            // What was cleared already is not cleared again.
-            if work.records.clears.iter().all(|c| c.upto < upto) {
+            // What was cleared already is not cleared again: a clear is kept only past every one before it, so the last
+            // reaches furthest.
+            if work.records.clears.last().is_none_or(|c| c.upto < upto) {
                 let at = work.tick();
                 work.records.push_clears(Cleared {
                     at,
@@ -1058,8 +1060,8 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // Said again for the same round, it is kept once: what was kept for it was kept since the round began.
-            let kept = match work.records.round_places(run).get(round - 1) {
-                Some(began) => work.began_on.since(*began, |b| b.at),
+            let kept = match work.records.round_place(run, round) {
+                Some(began) => work.began_on.since(began, |b| b.at),
                 None => work.began_on.as_slice(),
             };
             if kept.iter().any(|b| b.run == run && b.round == round) {
@@ -1924,25 +1926,13 @@ fn abandoned(work: &Work, run: RunId) -> bool {
     work.records.run_abandoned(run)
 }
 
-/// The place of what asked for a run of the project's CI, by the name a reading of the run gives it: the call that
-/// made it (`call/<call>`), or the round that began it (`run/<run>/round/<round>`, the first being one). A reading of
-/// the run comes after it. None where the name is of neither form, or names no call or round the work holds.
+/// The place of what asked for a run of the project's CI, by the name a reading of the run gives it ([`Asked`]): the call
+/// that made it, or the round that began it. A reading of the run comes after it. None where the name is of neither
+/// form, or names no call or round the work holds.
 fn asked_at(work: &Work, asking: &str) -> Option<Seq> {
-    let parts: Vec<&str> = asking.split('/').collect();
-    match parts.as_slice() {
-        ["call", call] => {
-            // default: a name that holds no number names no call, and every reading kept is read.
-            let call = HaltId(call.parse().ok()?);
-            work.records.halted_of(call).map(|c| c.at)
-        }
-        ["run", run, "round", round] => {
-            // default: as above, of a name that holds no number of a run.
-            let run = RunId(run.parse().ok()?);
-            // default: as above, of a name that holds no number of a round.
-            let round: usize = round.parse().ok()?;
-            work.records.round_places(run).get(round.checked_sub(1)?).copied()
-        }
-        _ => None,
+    match Asked::of(asking)? {
+        Asked::Call(call) => work.records.halted_of(call).map(|c| c.at),
+        Asked::Round(run, round) => work.records.round_place(run, round),
     }
 }
 
@@ -2010,7 +2000,12 @@ fn answered_again(work: &mut Work, halt: HaltId, result: String) -> Result<(), R
         work.results.insert(halt, result.into());
         return Ok(());
     }
-    if work.made_again.iter().any(|m| m.halt == halt) {
+    // A call is made again after its first answer: what was made again of it was kept since then.
+    let made_again = match done(work, halt) {
+        Some(answered) => work.made_again.since(answered, |m| m.at),
+        None => work.made_again.as_slice(),
+    };
+    if made_again.iter().any(|m| m.halt == halt) {
         return Ok(());
     }
     Err(Refused::AlreadyDone(halt))

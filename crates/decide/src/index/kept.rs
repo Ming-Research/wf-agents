@@ -340,6 +340,16 @@ impl Records {
         })
     }
 
+    /// The place the run's round of this number began at, the first being one, as the index kept of the records holds
+    /// it, counted as read; none where the run began no round of that number.
+    pub fn round_place(&self, run: RunId, number: usize) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let place = index.runs.runs.get(&run)?.rounds.get(number.checked_sub(1)?).copied();
+            super::count_entries(u64::from(place.is_some()));
+            place
+        })
+    }
+
     /// Whether the run was abandoned.
     pub fn run_abandoned(&self, run: RunId) -> bool {
         self.with_index(|index, _, _| (index.runs.runs.get(&run)).is_some_and(|at| at.abandoned.is_some()))
@@ -436,15 +446,12 @@ impl Records {
         })
     }
 
-    /// The block's latest version a person or the outside wrote, where one did, read back from its latest version past
-    /// those runs wrote after it, as the index kept of the records holds them.
+    /// The block's latest version, where a person or the outside wrote it, as the index kept of the records finds it:
+    /// that one version read; none where a run wrote it, or the block has none.
     pub fn latest_write(&self, block: &BlockId) -> Option<&Written> {
-        self.with_index(|index, _, _| {
-            let versions = &index.blocks.get(block)?.versions;
-            (versions.iter().rev()).find_map(|v| match v.write {
-                WriteAt::Written(i) => Some(&self.written[i]),
-                WriteAt::Run(..) => None,
-            })
+        self.with_index(|index, _, _| match index.blocks.get(block)?.versions.last()?.write {
+            WriteAt::Written(i) => Some(&self.written[i]),
+            WriteAt::Run(..) => None,
         })
     }
 

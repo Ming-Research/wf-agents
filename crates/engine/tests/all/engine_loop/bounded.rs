@@ -208,28 +208,36 @@ fn calls(w: &mut W) -> Reads {
     reads
 }
 
-/// A turn of questions: the owner's request, whose round hands in and asks a question the writer does not wait for; the
-/// owner's answer, which takes the other option than the one it recommends, and so runs the writer, which hands in
-/// again.
+/// A turn of questions: the owner's request, whose round hands in and asks two questions the writer does not wait for,
+/// one asked anew in each turn and one under a name of its own; the owner's answers, the one under its own name taking
+/// the option it recommends, and the other the other option, which runs the writer, which hands in again.
 fn questions(w: &mut W) -> Reads {
     let mut reads = Reads::new();
     let r = &mut reads;
     let run = requested(w, r);
+    let own = format!("aside{}", w.work.records.questions.len());
     let mut came = hands_in(&[("text", None)]);
-    came.said.questions = vec![asked("scope", false)];
+    came.said.questions = vec![asked("scope", false), asked(&own, false)];
     let asks = Event::Returned {
         run,
         came,
         spent: spent(1),
     };
-    w.counted(r, "a return that asks a question", asks);
+    w.counted(r, "a return that asks two questions", asks);
+    let version = w.version(&own);
+    let answer = Event::Answer {
+        question: own,
+        version,
+        option: 1,
+    };
+    w.counted(r, "the owner's answer as recommended", answer);
     let version = w.version("scope");
     let answer = Event::Answer {
         question: "scope".to_string(),
         version,
         option: 2,
     };
-    let (answered, ..) = round(&w.counted(r, "the owner's answer", answer));
+    let (answered, ..) = round(&w.counted(r, "the owner's answer against the recommendation", answer));
     w.counted(r, "a return that hands in for the answer", writes(answered));
     reads
 }
@@ -258,42 +266,52 @@ fn words(w: &mut W) -> Reads {
     reads
 }
 
-/// The entries read for each thing taken in the fourth turn of a work and in its third, after a history half as long
-/// again. The first two turns are no measure: the first does some things for the first time, as it asks the question
-/// and follows the item, and in the second the version each block had before is its first, which nothing comes before.
-fn third_and_fourth(turn: fn(&mut W) -> Reads) -> (Reads, Reads) {
+/// Each kind of turn, in the order a history of every kind takes them.
+const KINDS: [fn(&mut W) -> Reads; 5] = [rounds, pauses, calls, questions, words];
+
+/// The entries read for each thing taken in two turns of the kind at this position of [`KINDS`]: one after a history of
+/// one turn of every kind, and one after a turn of every other kind besides, so that every list of the records and of
+/// the work grows between the two, whatever kind of turn adds to it. In the history each thing is done once before: the
+/// first question is asked and the item is first followed, and each block has a version before those of the two turns.
+fn alike(kind: usize) -> (Reads, Reads) {
     let mut w = W {
         flow: endless(),
         work: Work::default(),
         clock: START,
     };
-    turn(&mut w);
-    turn(&mut w);
-    let third = turn(&mut w);
-    let fourth = turn(&mut w);
-    assert!(third.iter().any(|(_, read)| *read > 0), "the engine read nothing");
-    (third, fourth)
+    for turn in KINDS {
+        turn(&mut w);
+    }
+    let before = KINDS[kind](&mut w);
+    for (other, turn) in KINDS.iter().enumerate() {
+        if other != kind {
+            turn(&mut w);
+        }
+    }
+    let after = KINDS[kind](&mut w);
+    assert!(before.iter().any(|(_, read)| *read > 0), "the engine read nothing");
+    (before, after)
 }
 
-// Each kind of thing the engine takes of a work that never ends reads as many entries in its fourth turn as in its third:
-// every list of the work that a turn adds to holds a third more entries, so that a reading of a whole list reads more.
-// Each test takes the things of one kind; the turns of each add to the lists those things read. Each fails where taking
-// any of them reads a whole list of the records or of the work, or a part of one that grows with the work.
+// Each kind of thing the engine takes of a work that never ends, of those these tests take, reads as many entries after a
+// turn of every kind as before it: every list of the work grows between them, so that a reading of a whole list reads
+// more. Each test takes the things of one kind. Each fails where taking any of them reads a whole list of the records or
+// of the work, or a part of one that grows with the work.
 
 // The request that begins a round, a try and its measures, and a return that hands in. Fails where a run's start or its
 // rounds are found by a scan of every start or every round.
 #[test]
 fn a_round_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (third, fourth) = third_and_fourth(rounds);
-    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
+    let (before, after) = alike(0);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
 // A failure and the pause it makes, a letting on, and the owner's pause. Fails where the run's log as its round failed is
 // read of every run's returns and halts.
 #[test]
 fn a_failure_and_a_pause_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (third, fourth) = third_and_fourth(pauses);
-    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
+    let (before, after) = alike(1);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
 // A return that asks for a call, the host's question whether it waits, the call held, its wait, its cut and its run of
@@ -301,25 +319,25 @@ fn a_failure_and_a_pause_read_as_many_entries_of_a_long_history_as_of_a_short_on
 // of every halt or every holding, or a run of CI already kept by a scan of every one read.
 #[test]
 fn a_call_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (third, fourth) = third_and_fourth(calls);
-    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
+    let (before, after) = alike(2);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
-// A question asked and the owner's answer, which runs the writer. Fails where the questions that stand unanswered, or a
-// question's latest version, are found by a scan of every question. The answer takes the option the question does not
-// recommend, which changes the meaning of the writer's questions: an answer that took the one it recommends would leave
-// each version of them read back to the first as the walk looks for the meaning they have, which is to be bounded on its
-// own.
+// Two questions asked, one anew and one under a name of its own, and the owner's answers, one of which runs the writer.
+// Fails where the questions that stand unanswered, or a question's latest version, are found by a scan of every
+// question. The last answer takes the option the question does not recommend, which changes the meaning of the writer's
+// questions: were it the one recommended, the walk would read each version of them back to the first as it looks for
+// the meaning they have, which is to be bounded on its own.
 #[test]
 fn a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (third, fourth) = third_and_fourth(questions);
-    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
+    let (before, after) = alike(3);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
 // The owner's words and the writer's answer in them. Fails where the run of the writer's round under way is found by a
 // scan of every start.
 #[test]
 fn the_owners_words_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
-    let (third, fourth) = third_and_fourth(words);
-    assert_eq!(fourth, third, "entries read in the fourth turn and in the third");
+    let (before, after) = alike(4);
+    assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }

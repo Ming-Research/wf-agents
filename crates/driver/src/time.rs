@@ -398,39 +398,9 @@ fn kept_holds(work: &Work, tally: &Tally, call: HaltId, now: Time) -> Vec<(Time,
         .collect()
 }
 
-/// What a run of the project's CI was read for, as the reading's asking names it ([`work::Timed`]): a call, by its name,
-/// or a round, by its run and its number in the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Asked {
-    Call(HaltId),
-    Round(RunId, usize),
-}
-
-impl Asked {
-    /// What the asking names: `call/<call>` a call, `run/<run>/round/<round>` a round, as [`ci_waits`] reads them; none
-    /// where it names neither, as a run of the CI read for nothing the work keeps.
-    pub fn of(asking: &str) -> Option<Asked> {
-        let asked = match asking.strip_prefix("call/") {
-            // default: an asking whose call is no number names nothing the work keeps.
-            Some(call) => Asked::Call(HaltId(call.parse().ok()?)),
-            None => {
-                let (run, round) = asking.strip_prefix("run/")?.split_once("/round/")?;
-                // default: an asking whose run or round is no number names nothing the work keeps.
-                Asked::Round(RunId(run.parse().ok()?), round.parse().ok()?)
-            }
-        };
-        // The one way each is written: another spelling of the same numbers names nothing, as `ci_waits` finds it.
-        (asked.asking() == asking).then_some(asked)
-    }
-
-    /// The asking that names it.
-    fn asking(self) -> String {
-        match self {
-            Asked::Call(call) => format!("call/{}", call.0),
-            Asked::Round(run, round) => format!("run/{}/round/{round}", run.0),
-        }
-    }
-}
+/// What a run of the project's CI was read for, as the reading's asking names it: kept beside the reading
+/// ([`work::timed::Asked`]), which the engine reads it by too.
+pub use work::timed::Asked;
 
 /// The stretches in which what a run of the CI was read for waited for it, as [`ci_waits`] gives those of it, with
 /// whether it has ended, read where the driver keeps the work's rounds and calls (`tally`): a call's tools' time, from

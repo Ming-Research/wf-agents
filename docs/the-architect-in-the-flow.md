@@ -414,14 +414,27 @@ is given are in the data's table above; the page's are in part 2.
   - what a run was told of the questions (`decide::told`), which reads every question asked;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
     and result, read only once a work has ended, as what it holds outside is let go, and as the driver starts and works
-    out what is to be done.
+    out what is to be done;
+  - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
+    (`decide::walk`, `Meanings::meaning`): of a cell's own questions, whose versions the engine writes as changing
+    nothing, so is the owner's answer that takes the option the question recommends, the commonest answer, and every
+    version back to the latest answer that took another is read at each walk. Keeping each version's meaning needs the
+    flow, and is a piece of its own;
+  - the owner's mark of a message read or unread (`Event::Marked` in crate `engine`), which looks for the message among
+    every finish and every message of the talk, and whether it is read among every message, write, mark and clear.
 
-  Each thing the engine itself takes of a work reads through the same index what it asks of one run or one call: a
-  run's start, rounds, returns and halts (the run's log as a round comes back among them), a call's entry and each time
-  it was held, the calls held until a wait, the questions that stand unanswered and a block's latest write; and the
-  next name from the last start and halt alone. A run of CI and the cut of a call's tests are looked for among those
-  kept since what asked for them. A test takes each kind of thing a work that never ends takes after a short history
-  and after a longer one, and holds what is read for each to be the same (crate `engine`, test module `bounded`).
+  The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
+  one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
+  call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered and a
+  block's latest version; and the next name from the last start and halt alone. A run of CI, the cut of a call's tests
+  and a call made again are each looked for among those kept since what they follow, and a clear is held to the last
+  clear, which reaches furthest. A test holds what is read
+  to be the same before and after a turn of every kind, for each of these kinds: the owner's request, a round's try and
+  its measures, a return that hands in, a failure and the pause it makes, the owner's pause and letting on, a return
+  that asks for a call, the call held, its wait, its cut, its run of CI and its result, the host's question whether a
+  call waits, two questions asked and their answers, one of which takes the other option than the one recommended (see
+  the meaning above), and the owner's words and the answer in them (crate `engine`, test module `bounded`). The driver's
+  part of a step (the judgments, the turn's stretches, the warm sessions) is not held so yet.
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
