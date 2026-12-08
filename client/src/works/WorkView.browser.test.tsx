@@ -317,8 +317,9 @@ describe("a work's history read a part at a time", () => {
     whole.page = manyRuns(131, start + 30 * 60_000);
     const reads = read.latest;
     changed({ works: [900], items: false, copies: false, accounts: false, observations: false });
-    await expect.poll(() => read.latest, 'the latest part read again').toBe(reads + 1);
-    await expect.poll(() => steps().length, 'no run missing between the part read and the latest').toBe(101);
+    // The latest part is read again, and no run goes missing between the part read and the latest.
+    await expect.poll(() => read.latest).toBe(reads + 1);
+    await expect.poll(() => steps().length).toBe(101);
     await frames();
     expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
   });
