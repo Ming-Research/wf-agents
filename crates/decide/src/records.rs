@@ -343,8 +343,8 @@ impl Records {
     /// `before` counts where one is given. This is the one definition of what a run was told, for the walk, the engine
     /// and the page: the walk's index gives `told_of` the versions put in to the run, which it keeps apart.
     pub fn told(&self, started: &Started, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
-        let of_run = self.put_in.iter().filter(|p| p.run == started.run);
-        told_of(started, of_run, block, before)
+        // The versions put in to the run, as the index kept of the records finds them.
+        told_of(started, self.put_in_of(started.run), block, before)
     }
 
     /// The number of the datum's version written at this place: its place among the datum's versions, counted from one

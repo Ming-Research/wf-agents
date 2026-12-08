@@ -440,16 +440,19 @@ is given are in the data's table above; the page's are in part 2.
     for that round's cell (`decide::keeps_turn`, `comes_to_turn`), at each new moment of a work whose round of a cell
     that takes the turn began (W2-8b);
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
-    cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
-    round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
-    version among its datum's (`Records::number`, `place`, `next_number`) is read through the kept index, and the
-    questions as they stood before a place (`decide::questions::questions_before`) by halving each question's versions
-    and answers. What the session holds (`held`) is read from every start, return and round of the work, every fill and
-    every session of its line (W2-6b5b). The carrier works out only what the round may be given (`context::needs`): the
-    results of the calls its run's rounds are given, the cut of each version of test results its kind may give, and what
-    changed in each datum of the branch from the version the cell last worked from. It still writes again, at each
-    round, the file of every cut result and of every result of `version` the work had, until the owner chooses how long
-    a file a message names is kept (W2-6b5a);
+    cell is given or writes (`decide::seen_by`), which the kinds' picks, the test of what is new and the list of what
+    the session lacks then read whole (W2-6b5b's second part). The cell of a run, the latest finish of the round's cell
+    and that run's rounds, and the versions put in to a run (`Records::told`) are read through the kept index, and the
+    version the cell last worked from by reading the datum's versions back from the latest. What the session holds
+    (`held`) is read from the session's start on: the sessions back from the latest, and the rounds, fills, readings and
+    versions put in since, each run's rounds, returns and finish through the index; where the line recorded no session,
+    from the work's first entry. The number of a version among its datum's (`Records::number`, `place`, `next_number`)
+    is read through the kept index, and the questions as they stood before a place
+    (`decide::questions::questions_before`) by halving each question's versions and answers. The carrier works out only
+    what the round may be given (`context::needs`): the results of the calls its run's rounds are given, the cut of each
+    version of test results its kind may give, and what changed in each datum of the branch from the version the cell
+    last worked from. It still writes again, at each round, the file of every cut result and of every result of
+    `version` the work had, until the owner chooses how long a file a message names is kept (W2-6b5a);
   - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
