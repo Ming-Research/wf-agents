@@ -407,7 +407,8 @@ mod tests {
                 began(8, 7, 2, Some("bbb")),
                 began(9, 7, 3, Some("ccc")),
                 began(4, 8, 1, None),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         kept.back.insert((RunId(7), 1), returned(&["x.rs"]).into());

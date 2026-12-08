@@ -31,7 +31,8 @@ fn asked(questions: u64) -> Records {
             at: Seq(0),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     for n in 0..questions {

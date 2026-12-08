@@ -3926,7 +3926,7 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)];
+        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)].into();
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
             .pauses
@@ -3939,7 +3939,7 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)];
+        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)].into();
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3992,7 +3992,7 @@ mod tests {
         }
         // The round the questions are about, under way.
         work.records.rounds.push(Began { run, at: Seq(1000) });
-        work.records.pauses = pauses;
+        work.records.pauses = pauses.into();
         work
     }
 
@@ -4265,13 +4265,15 @@ mod tests {
         work.records.rounds = vec![decide::Round {
             run: RunId(7),
             at: Seq(2),
-        }];
+        }]
+        .into();
         work.began_on = vec![work::BeganOn {
             at: Seq(3),
             run: RunId(7),
             round: 1,
             head: Some("abc".to_string()),
-        }];
+        }]
+        .into();
         let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
         assert_eq!(kept, Ok(Some("abc".to_string())), "the work's own entry");
         assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
@@ -4931,7 +4933,8 @@ mod tests {
                         at: work::Time(6_000_000),
                         launch: None,
                     },
-                ],
+                ]
+                .into(),
                 ..ran_once(sonnet())
             }),
             run: RunId(7),
@@ -6380,7 +6383,7 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)];
+            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)].into();
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),

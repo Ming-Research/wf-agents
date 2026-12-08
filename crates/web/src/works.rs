@@ -6923,7 +6923,7 @@ pub(crate) mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)].into();
         work.halts.insert(
             HaltId(3),
             HaltOf::Wait {
@@ -6937,7 +6937,8 @@ pub(crate) mod tests {
             wait: HaltId(3),
             at: Seq(4),
             obstacle: Why::Fault,
-        }];
+        }]
+        .into();
         assert_eq!(
             held_call(&work, HaltId(2)),
             Ok(Some(HeldCall {
@@ -7610,7 +7611,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 
@@ -8115,7 +8116,7 @@ pub(crate) mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         };
-        work.records.started = vec![started(1, 1), started(2, 5)];
+        work.records.started = vec![started(1, 1), started(2, 5)].into();
         work.records.rounds = [(1, 2), (2, 6), (2, 7)]
             .into_iter()
             .map(|(run, at)| Round {
@@ -8384,7 +8385,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 
@@ -8761,7 +8762,8 @@ pub(crate) mod tests {
                 at: Time(at),
                 launch: None,
             })
-            .to_vec();
+            .to_vec()
+            .into();
         let all = HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
@@ -10422,7 +10424,7 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 

@@ -1,12 +1,12 @@
 //! The index kept with the records between readings: a reading through it gives what the same reading through an
 //! index built anew gives, at every place of a work, of works that went on in order and of records at fault, and after
-//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading also holds the
-//! kept index to the one built anew, and its check to the whole check.
+//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading of an index
+//! kept from an earlier reading also holds it to the one built anew, and its check to the whole check.
 
 use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in,
-    latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
+    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
+    indexes_built, latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
 };
 
 use super::*;
@@ -35,10 +35,10 @@ fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
         r.read_marks.iter().map(|e| e.at).collect(),
         r.merge_sent.iter().map(|e| e.at).collect(),
         r.merge_settled.iter().map(|e| e.at).collect(),
-        r.cancels.clone(),
-        r.reopens.clone(),
+        r.cancels.to_vec(),
+        r.reopens.to_vec(),
         r.outside_merges.iter().map(|e| e.at).collect(),
-        r.releases.clone(),
+        r.releases.to_vec(),
     ];
     let mut all: Vec<(usize, usize, Seq)> = Vec::new();
     for (list, places) in lists.iter().enumerate() {
@@ -183,6 +183,49 @@ fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_befo
 fn records_with_their_kept_index_can_be_read_from_any_thread() {
     fn read_anywhere<T: Send + Sync>() {}
     read_anywhere::<Records>();
+}
+
+// Records with no index kept, read once, build their whole index once, built with debug assertions too: the index built
+// anew in the reading is not built a second time to be held to itself. Read again with nothing added, they build it once
+// more built with debug assertions, to hold the index kept to it, and not at all without; and so once an entry is added,
+// where the reading catches the index up by that entry alone. Fails where a reading of records with no index kept builds
+// the index twice, or where an index kept, caught up or not, is no longer held to one built anew.
+#[test]
+fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_new_one_after() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    let full = &w.records;
+    let all = entries(full);
+    let ((last_list, last_i, _), before_last) = all.split_last().expect("the work has entries");
+    let mut records = Records::default();
+    for &(list, i, _) in before_last {
+        add(&mut records, full, list, i);
+    }
+    let open_at_the_end = full.open_runs();
+    let held = u64::from(cfg!(debug_assertions));
+    let built = indexes_built();
+    let open = records.open_runs();
+    assert_eq!(indexes_built() - built, 1, "the indexes the first reading built");
+    let built = indexes_built();
+    assert_eq!(records.open_runs(), open);
+    assert_eq!(
+        indexes_built() - built,
+        held,
+        "the indexes a reading with nothing added built"
+    );
+    add(&mut records, full, *last_list, *last_i);
+    let (built, read) = (indexes_built(), entries_read());
+    assert_eq!(records.open_runs(), open_at_the_end);
+    assert_eq!(
+        entries_read() - read,
+        1,
+        "the entries a reading after one more entry caught the index up by"
+    );
+    assert_eq!(
+        indexes_built() - built,
+        held,
+        "the indexes a reading after one more entry built"
+    );
 }
 
 // A work that went round twice, holding every kind of entry the walk reads, read after each of its entries: fails
@@ -561,7 +604,8 @@ fn asked_and_answered(questions: u64) -> Records {
             at: Seq(0),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     for n in 0..questions {
@@ -582,7 +626,7 @@ fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_
     assert!(in_order.orderly());
     // Each built anew, so that no index was read of them in order.
     let mut cancels_out_of_order = asked_and_answered(4);
-    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)];
+    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)].into();
     assert!(!cancels_out_of_order.orderly());
     let mut out_of_order = asked_and_answered(4);
     out_of_order.questions.reverse();
@@ -651,21 +695,24 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             empty: false,
             said_to: None,
             at: Seq(1),
-        }],
+        }]
+        .into(),
         started: vec![Started {
             run: RunId(1),
             cell: "a".into(),
             at: Seq(2),
             because: vec![Cause::NoRecord],
             basis: [(block.clone(), Some(Seq(1)))].into(),
-        }],
+        }]
+        .into(),
         finished: vec![Finished {
             run: RunId(1),
             at: Seq(3),
             writes: vec![write.clone(), write],
             dealt_with: None,
             waits_for: None,
-        }],
+        }]
+        .into(),
         ..Records::default()
     };
     assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
@@ -707,17 +754,19 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
             at: Seq(1),
             because: vec![Cause::NoRecord],
             basis: BTreeMap::new(),
-        }],
+        }]
+        .into(),
         questions: vec![
             asked("way", 2, false),
             asked("other", 3, false),
             asked("way", 5, false),
             asked("way", 7, true),
             asked("way", 8, false),
-        ],
+        ]
+        .into(),
         // The first answers the first version; the second, given after the second version, the first version again;
         // the third the last version.
-        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)],
+        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)].into(),
         ..Records::default()
     };
     let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {

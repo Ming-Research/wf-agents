@@ -1706,13 +1706,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)].into();
         work.records.held = vec![Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }];
+        }]
+        .into();
         work.records.done = vec![
             Done {
                 halt: HaltId(3),
@@ -1722,7 +1723,8 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ];
+        ]
+        .into();
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -2696,17 +2698,19 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)].into();
         work.records.held = vec![Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Fault,
-        }];
+        }]
+        .into();
         work.records.done = vec![Done {
             halt: HaltId(3),
             at: Seq(4),
-        }];
+        }]
+        .into();
         // A round of an act that the host kept from running for now, whose run's next round began later, and one that no
         // round of its run follows.
         work.records.rounds = vec![
@@ -2722,7 +2726,8 @@ mod tests {
                 run: RunId(3),
                 at: Seq(9),
             },
-        ];
+        ]
+        .into();
         work.records.returned = vec![
             Returned {
                 run: RunId(2),
@@ -2736,7 +2741,8 @@ mod tests {
                 ended: decide::Ending::CameBack,
                 calls_line: None,
             },
-        ];
+        ]
+        .into();
         let held_back = |obstacle| Back::Failed {
             why: "held".to_string(),
             failure: Failure::Held,
@@ -2793,13 +2799,14 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)].into();
         work.records.held = vec![Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }];
+        }]
+        .into();
         work.records.done = vec![
             Done {
                 halt: HaltId(3),
@@ -2809,7 +2816,8 @@ mod tests {
                 halt: HaltId(2),
                 at: Seq(5),
             },
-        ];
+        ]
+        .into();
         work.halts.insert(
             HaltId(2),
             Halt::Asked(Ask::Tool {
@@ -2928,18 +2936,19 @@ mod tests {
             on: None,
             at: Seq(at),
         };
-        work.records.halted = vec![called(2, 1), called(3, 3), called(4, 6)];
+        work.records.halted = vec![called(2, 1), called(3, 3), called(4, 6)].into();
         work.records.held = vec![Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
-        }];
+        }]
+        .into();
         let done = |call, at| Done {
             halt: HaltId(call),
             at: Seq(at),
         };
-        work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)];
+        work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)].into();
         for call in [2, 4] {
             work.halts.insert(
                 HaltId(call),
@@ -2952,13 +2961,15 @@ mod tests {
         work.records.rounds = vec![Round {
             run: RunId(2),
             at: Seq(8),
-        }];
+        }]
+        .into();
         work.records.returned = vec![Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
-        }];
+        }]
+        .into();
         work.moments = [
             (1, 1000),
             (3, 5000),
@@ -2994,7 +3005,7 @@ mod tests {
             },
         };
         // A run was read for call 2 and for the first round of run 2; none for call 4.
-        work.timed = vec![reading("call/2"), reading("run/2/round/1")];
+        work.timed = vec![reading("call/2"), reading("run/2/round/1")].into();
         let tools = |from: u64, until: u64| Stretch {
             from: Time(from),
             until: Time(until),
@@ -3014,7 +3025,7 @@ mod tests {
         let mut measured = reading("call/2");
         measured.reading.source = work::Source::Measure;
         measured.reading.measure = "rust-build".to_string();
-        work.timed = vec![measured];
+        work.timed = vec![measured].into();
         assert_eq!(
             ci_waits(&work, Time(90_000)),
             [(tools(1000, 5000), true), (tools(65_000, 70_000), true)]

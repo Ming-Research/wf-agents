@@ -34,8 +34,9 @@ pub(super) fn every_kind() -> Records {
                 because: vec![Cause::NoRecord],
                 basis: BTreeMap::new(),
             },
-        ],
-        rounds: vec![Round { run: a, at: Seq(3) }, Round { run: a, at: Seq(7) }],
+        ]
+        .into(),
+        rounds: vec![Round { run: a, at: Seq(3) }, Round { run: a, at: Seq(7) }].into(),
         returned: vec![
             Returned {
                 run: a,
@@ -49,7 +50,8 @@ pub(super) fn every_kind() -> Records {
                 ended: decide::Ending::CameBack,
                 calls_line: None,
             },
-        ],
+        ]
+        .into(),
         halted: vec![
             Halted {
                 halt: HaltId(3),
@@ -63,17 +65,20 @@ pub(super) fn every_kind() -> Records {
                 on: None,
                 at: Seq(23),
             },
-        ],
+        ]
+        .into(),
         held: vec![Held {
             halt: HaltId(3),
             wait: HaltId(4),
             at: Seq(24),
             obstacle: Obstacle::Limit,
-        }],
+        }]
+        .into(),
         done: vec![Done {
             halt: HaltId(3),
             at: Seq(6),
-        }],
+        }]
+        .into(),
         finished: vec![Finished {
             run: a,
             at: Seq(11),
@@ -85,18 +90,21 @@ pub(super) fn every_kind() -> Records {
             }],
             dealt_with: Some(vec!["p".into(), "words".into()]),
             waits_for: None,
-        }],
+        }]
+        .into(),
         abandoned: vec![Abandoned {
             run: b,
             at: Seq(14),
             guarded: false,
-        }],
+        }]
+        .into(),
         put_in: vec![PutIn {
             run: a,
             block: "words".into(),
             version: Seq(8),
             at: Seq(9),
-        }],
+        }]
+        .into(),
         written: vec![
             Written {
                 block: "p".into(),
@@ -125,11 +133,13 @@ pub(super) fn every_kind() -> Records {
                 empty: false,
                 at: Seq(12),
             },
-        ],
+        ]
+        .into(),
         let_go: vec![LetGo {
             cell: "b".into(),
             at: Seq(15),
-        }],
+        }]
+        .into(),
         pauses: vec![
             Pause {
                 paused: true,
@@ -147,8 +157,9 @@ pub(super) fn every_kind() -> Records {
                 waits_for: Vec::new(),
                 batch: None,
             },
-        ],
-        cancels: vec![Seq(18)],
+        ]
+        .into(),
+        cancels: vec![Seq(18)].into(),
         questions: vec![Questioned {
             name: "way".to_string(),
             cell: "a".into(),
@@ -157,53 +168,62 @@ pub(super) fn every_kind() -> Records {
             waits: false,
             withdrawn: false,
             at: Seq(19),
-        }],
+        }]
+        .into(),
         answers: vec![Answered {
             question: "way".to_string(),
             version: Seq(19),
             option: 2,
             why: Some("The other way.".to_string()),
             at: Seq(20),
-        }],
-        releases: vec![Seq(21)],
+        }]
+        .into(),
+        releases: vec![Seq(21)].into(),
         hurried: vec![Hurried {
             run: a,
             block: "words".into(),
             version: Seq(8),
             at: Seq(22),
-        }],
+        }]
+        .into(),
         follows: vec![Follow {
             at: Seq(LAST - 6),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
-        }],
+        }]
+        .into(),
         clears: vec![Cleared {
             at: Seq(LAST - 5),
             upto: Seq(1),
             reach: Reach::Sections,
-        }],
+        }]
+        .into(),
         read_marks: vec![ReadMark {
             at: Seq(LAST - 4),
             of: Heard::Talk { n: 1 },
             read: false,
-        }],
+        }]
+        .into(),
         merge_sent: vec![MergeSent {
             at: Seq(LAST - 3),
             pull: 616,
             checked: "c0ffee".to_string(),
-        }],
+        }]
+        .into(),
         merge_settled: vec![MergeSettled {
             at: Seq(LAST - 2),
             sent: Seq(LAST - 3),
             landed: false,
-        }],
-        reopens: vec![Seq(LAST - 1)],
+        }]
+        .into(),
+        reopens: vec![Seq(LAST - 1)].into(),
         outside_merges: vec![OutsideMerge {
             at: Seq(LAST),
             pull: 559,
             why: Some("done in a session".to_string()),
-        }],
+        }]
+        .into(),
         index: decide::KeptIndex::default(),
     }
 }

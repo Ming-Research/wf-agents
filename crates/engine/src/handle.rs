@@ -963,7 +963,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         // Taken as the same result would be, and marked as one whose text the work's records keep.
         Event::Brought { halt, result } => {
             take_kept(end, let_go, work, Event::Done { halt, result })?;
-            work.brought.insert(halt);
+            work.brought.insert(halt, ());
         }
         Event::Ran { run, attempt, on } => {
             let number = began(work, run);

@@ -883,7 +883,7 @@ fn leave_out(words: &Agents, work: &Work, calls: &[HaltId], results: &mut [messa
     let mut total: usize = results.iter().map(size).sum();
     let not_kept = |call: &HaltId, r: &message::Result| match &r.halt {
         HaltHead::Tool { name, .. } => {
-            !work.brought.contains(call) && words.tools.get(name).is_some_and(|tool| !tool.kept)
+            !work.brought.contains_key(call) && words.tools.get(name).is_some_and(|tool| !tool.kept)
         }
         HaltHead::AtLimit | HaltHead::Unknown(_) => false,
     };
