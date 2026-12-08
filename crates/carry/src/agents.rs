@@ -171,6 +171,9 @@ struct Inner {
     programs: Programs,
     data: PathBuf,
     installation: Uuid,
+    /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
+    /// given ([`tools::files_dir`]): the machine's, or a test's own.
+    temp: PathBuf,
     /// Each project's, by its name, for the rounds of the works of its items.
     projects: BTreeMap<String, Result<Of, String>>,
     /// What is said of a result of the agents' program that cannot be read, in the words beside the flows: the same for
@@ -428,6 +431,7 @@ impl Agents {
                 programs,
                 data,
                 installation,
+                temp: std::env::temp_dir(),
                 // default: the program's words are taken from any project that is carried, and where none is carried no
                 // round runs, so the empty words are never used.
                 program: program.unwrap_or_default(),
@@ -675,13 +679,7 @@ impl Inner {
     /// What the program is let run for a round of the cell, of the project.
     fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path) -> Permissions {
         let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
-        Permissions::of(
-            cell.reads_only,
-            &of.beside.allowed.may,
-            worktree,
-            &std::env::temp_dir(),
-            &refused,
-        )
+        Permissions::of(cell.reads_only, &of.beside.allowed.may, worktree, &self.temp, &refused)
     }
 
     /// Whether the line of the cell, in the work, for the item, would begin a new session of it with another system
@@ -929,7 +927,7 @@ impl Inner {
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
                 // the agent of this round alone; and the version each call of `version` gave, as a message gives a
                 // version.
-                let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
+                let files = tools::files_dir(&self.temp, &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
@@ -2188,13 +2186,7 @@ impl Inner {
             on: last.on.clone(),
             system: began(system::Begun::System)?,
             form: began(system::Begun::Form)?,
-            permissions: Permissions::of(
-                reads_only,
-                &of.beside.allowed.may,
-                &worktree,
-                &std::env::temp_dir(),
-                &refused,
-            ),
+            permissions: Permissions::of(reads_only, &of.beside.allowed.may, &worktree, &self.temp, &refused),
             anew_at_limit,
         })
     }
@@ -2257,7 +2249,7 @@ impl Inner {
         // written again, from what the work holds, as a cut result's file is kept for the round it is given to alone.
         // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
         // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
-        let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), fork.work);
+        let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
         let given_calls = context::given_results(work, fork.run, fork.round);
         tools::keep_wholes(work, &of.beside.tools, &files, given_calls).await?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
@@ -5042,7 +5034,12 @@ mod tests {
     async fn a_fork_writes_the_files_of_its_rounds_cut_results() {
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
-        let (agents, _repo, mut fork) = forking(&data);
+        let (mut agents, _repo, mut fork) = forking(&data);
+        // The fork's files are written in a temporary directory of the test's own, not the machine's.
+        let temp = data.join("temp");
+        Arc::get_mut(&mut agents.inner)
+            .expect("the carrier is not shared yet")
+            .temp = temp.clone();
         let (given, other) = (HaltId(70_701), HaltId(70_702));
         let mut kept = (*fork.kept).clone();
         for call in [given, other] {
@@ -5052,13 +5049,8 @@ mod tests {
         kept.given
             .insert((fork.run, fork.round), work::Given::Results(vec![given]));
         fork.kept = Arc::new(kept);
-        let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&Uuid::nil()), fork.work);
+        let files = tools::files_dir(&temp, &git::tag(&Uuid::nil()), fork.work);
         let file = |call: HaltId| files.join(format!("{}.txt", call.0));
-        for call in [given, other] {
-            if file(call).exists() {
-                std::fs::remove_file(file(call)).expect("an earlier test's file is taken away");
-            }
-        }
         agents.inner.fork(&fork).await.expect("the fork is asked");
         assert_eq!(
             std::fs::read_to_string(file(given)).expect("the file of the round's cut result"),
