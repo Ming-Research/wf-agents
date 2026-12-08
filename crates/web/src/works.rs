@@ -10709,7 +10709,7 @@ pub(crate) mod tests {
         let flow = asking();
         let mut work = spoken_work(10);
         // Each run started from the owner's words before it, and the item is followed from the start.
-        for started in &mut work.records.started {
+        for started in work.records.started.iter_mut() {
             started.basis = BTreeMap::from([("write_words".into(), Some(Seq(started.at.0 - 1)))]);
         }
         let at = work.tick();

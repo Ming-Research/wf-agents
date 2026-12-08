@@ -431,17 +431,17 @@ impl Words {
         // The writes of the words blocks, a person's or the outside's and a run's, in the order of their places, a
         // person's or the outside's first at one place.
         let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
-        for (i, w) in r.written.iter().enumerate().skip(self.written.len) {
+        for (k, w) in r.written.after(self.written.len).iter().enumerate() {
             count_read(1);
             if key.declared.contains_key(&w.block) {
-                writes.push((w.at, WordsWrite::Written(i)));
+                writes.push((w.at, WordsWrite::Written(self.written.len + k)));
             }
         }
-        for (i, f) in r.finished.iter().enumerate().skip(self.finished.len) {
+        for (k, f) in r.finished.after(self.finished.len).iter().enumerate() {
             count_read(1);
             for (j, w) in f.writes.iter().enumerate() {
                 if key.declared.contains_key(&w.block) {
-                    writes.push((f.at, WordsWrite::Run(i, j)));
+                    writes.push((f.at, WordsWrite::Run(self.finished.len + k, j)));
                 }
             }
         }
@@ -489,11 +489,11 @@ impl Words {
                 .collect()
         };
         let mut told: Vec<(decide::RunId, CellId)> = Vec::new();
-        for s in r.started.iter().skip(self.started.len) {
+        for s in r.started.after(self.started.len) {
             count_read(1);
             told.push((s.run, s.cell.clone()));
         }
-        for p in r.put_in.iter().skip(self.put_in.len) {
+        for p in r.put_in.after(self.put_in.len) {
             count_read(1);
             if let Some(started) = r.started_of(p.run) {
                 told.push((p.run, started.cell.clone()));
