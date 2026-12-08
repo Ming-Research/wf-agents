@@ -1,6 +1,6 @@
 //! Records that hold their lists from a place on (`Records::hold_from`): a position stays counted from each list's first
 //! entry, so that the index kept of the records reads on from where it read, each list holds its last entry, and a
-//! reading that reaches before what is held is refused.
+//! reading that reaches before what is held is refused. Only records in order and at no fault are held.
 
 use decide::{Ending, Finished, Records, Returned, Round, RunId, Seq, Started};
 
@@ -46,7 +46,7 @@ fn held() -> Records {
         records.started_of(RunId(1)).is_some(),
         "the records are read and checked"
     );
-    records.hold_from(Seq(8));
+    assert!(records.hold_from(Seq(8)), "records in order and sound are held");
     records
 }
 
@@ -71,7 +71,7 @@ fn records_held_from_a_place_are_read_on_through_the_index_kept_of_them() {
 #[test]
 fn a_list_held_from_a_place_past_its_entries_holds_its_last() {
     let mut records = held();
-    records.hold_from(Seq(1_000));
+    assert!(records.hold_from(Seq(1_000)));
     assert_eq!(records.started.held_from(), 2);
     assert_eq!(records.finished.last().map(|f| f.at), Some(Seq(11)));
 }
@@ -103,13 +103,40 @@ fn records_held_while_the_index_lags_are_read_up_to_every_entry_first() {
     for n in 6..=10 {
         at = run(&mut records, n, at, false);
     }
-    records.hold_from(Seq(eighth));
+    assert!(records.hold_from(Seq(eighth)));
     assert_eq!(records.started.held_from(), 7);
     let open: Vec<RunId> = (6..=10).map(RunId).collect();
     assert_eq!(records.open_runs(), open);
-    assert_eq!(
-        records.started_of(RunId(6)).map(|s| s.run),
-        None,
-        "the sixth run's start is not held"
-    );
+    assert_eq!(records.rounds_of(RunId(6)), (1, 1));
+    assert_eq!(records.started_of(RunId(8)).map(|s| s.at), Some(Seq(eighth)));
+}
+
+// Records at fault, or out of order, are kept whole, as their readings read whole lists: a round of a run never
+// started, and a run started before the one recorded ahead of it. Fails where they are held, so that the next reading
+// is refused.
+#[test]
+fn records_at_fault_or_out_of_order_are_kept_whole() {
+    let mut faulty = Records::default();
+    let at = run(&mut faulty, 1, 0, true);
+    faulty.push_rounds(Round {
+        run: RunId(2),
+        at: Seq(at),
+    });
+    assert!(!faulty.hold_from(Seq(at)));
+    assert!(faulty.holds_every_entry());
+    let mut unordered = Records::default();
+    run(&mut unordered, 1, 10, true);
+    run(&mut unordered, 2, 0, true);
+    assert!(!unordered.hold_from(Seq(10)));
+    assert!(unordered.holds_every_entry());
+}
+
+// The index of records held from a place is not built anew, which would read every entry: a reading after the index
+// kept was emptied is refused. Fails where an index is built of the entries held alone, missing the runs dropped.
+#[test]
+#[should_panic(expected = "is to be built anew, which reads every entry")]
+fn an_index_built_anew_of_records_held_from_a_place_is_refused() {
+    let mut records = held();
+    records.forget_index();
+    records.open_runs();
 }

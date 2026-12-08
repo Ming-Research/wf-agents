@@ -1302,7 +1302,7 @@ mod tests {
             batch: None,
         });
         let (place, name) = (work.tick(), work.name());
-        work.records.hold_from(Seq(100));
+        assert!(work.records.hold_from(Seq(100)), "the records are in order and sound");
         assert!(!work.records.holds_every_entry());
         assert_eq!((work.tick(), work.name()), (place, name));
         assert_eq!((place, name), (Seq(13), 9));

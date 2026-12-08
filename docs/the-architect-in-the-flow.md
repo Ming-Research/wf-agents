@@ -407,8 +407,13 @@ is given are in the data's table above; the page's are in part 2.
   type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
   each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
   before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The
-  index kept of the records is brought up to them before they are held, so that it has read what is dropped. Nothing
-  holds the records so yet: W2-6b6 drops what lies before the window after each save. What still reads the whole
+  index kept of the records and its check are brought up to them before they are held, so that they have read what is
+  dropped, and the entries added after are checked alone. Only records in order and at no fault are held, as others
+  are read through their whole lists. An index built anew reads every entry, so it is refused of records held: after a
+  change in place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the
+  start or the returns of a run that finishes after, or the earlier versions of a question answered after. Nothing
+  holds the records so yet: W2-6b6 drops what lies before the window after each save, keeps the entries still to be
+  read back to, and reads the work whole again from the store where the index must be built anew. What still reads the whole
   records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds

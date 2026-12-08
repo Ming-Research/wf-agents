@@ -213,13 +213,21 @@ impl Records {
     }
 
     /// Holds each list of the records from its first entry at or after the place on, but its last entry, which a list
-    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. The index kept of the records is
-    /// brought up to them first, so that it has read every entry dropped; a position stays counted from each list's
-    /// first entry, so the index stays as it is, and reads only the entries added after. A reading that would reach
-    /// before what is held is refused, as one that would build the index anew from the whole records is.
-    pub fn hold_from(&mut self, place: Seq) {
-        // The index kept of the records is brought up to every entry first, so that none it has not read is dropped.
-        self.with_index(|_, _, _| ());
+    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. Whether the records were held: only
+    /// records in order and found at no fault by their check are, as only those are read through their index alone;
+    /// others are read through their whole lists, and stay whole. The index kept of the records and its check are
+    /// brought up to them first, so that they have read every entry dropped; a position stays counted from each list's
+    /// first entry, so the index stays as it is, and reads only the entries added after, which are checked alone. A
+    /// reading that would reach before what is held is refused: one that builds the index anew, as a change in place or
+    /// new entries out of order or at fault ask, and one that reads back to an entry dropped, such as the start of a
+    /// run that finishes after, so the place is to lie before every entry still to be read back to.
+    #[must_use]
+    pub fn hold_from(&mut self, place: Seq) -> bool {
+        // The index kept of the records and its check are brought up to every entry first, so that none they have not
+        // read is dropped.
+        if !self.with_index(|index, checked, _| index.orderly() && checked.result().is_ok()) {
+            return false;
+        }
         /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
         /// counting.
         fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {
@@ -252,6 +260,7 @@ impl Records {
         hold(&mut l.read_marks, place, |e| e.at);
         hold(&mut l.merge_sent, place, |e| e.at);
         hold(&mut l.merge_settled, place, |e| e.at);
+        true
     }
 
     /// Whether every list of the records holds every entry it has, none held from a position on ([`Records::hold_from`]).
