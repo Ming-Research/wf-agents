@@ -4,6 +4,7 @@ import { keyed } from '../testing';
 import type { Now, RanOn, Round, StateOf, Summary, Wait, Waited } from '../works-api';
 import {
   STATE,
+  asOf,
   callState,
   callsWaited,
   causeWords,
@@ -72,6 +73,17 @@ const limit: Wait = {
   why: '`review` sent the cell back, 3 in a row, which is its limit.',
   ends: { kind: 'letGo', cell: 'merge' },
 };
+
+describe('when what a view shows was read', () => {
+  // Fails where a reading of another day reads as one of today, as its minute alone would.
+  it('says the minute of a reading of the day it is now, and the day too of one of another day, in the browser\'s time zone', () => {
+    const at = new Date(2026, 10, 9, 14, 32, 10).getTime();
+    expect(asOf(at, new Date(2026, 10, 9, 23, 59).getTime())).toBe('as of 14:32');
+    expect(asOf(at, new Date(2026, 10, 10, 0, 1).getTime())).toBe('as of 11-09 14:32');
+    // The same day of the year a year on is another day.
+    expect(asOf(at, new Date(2027, 10, 9, 15, 0).getTime())).toBe('as of 11-09 14:32');
+  });
+});
 
 describe("a work's number and an item's, as the engine writes them", () => {
   it('writes a work as W and its number, an item as # and its number, and a holder of the turn as a work', () => {

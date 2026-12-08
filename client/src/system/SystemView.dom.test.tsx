@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyed } from '../testing';
 import type { Changed, Engine, Item, Items, Outage, Wait } from '../works-api';
 import { waitingCount } from '../works/waiting';
-import { fullTime, waitCount, waitCounted } from '../works/words';
+import { READ_ALL_TIME_AGAIN, fullTime, waitCount, waitCounted } from '../works/words';
 import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
-import { STANDING_WORDS, standingOf } from './standing';
+import { STANDING_WORDS, standingOf, weekStarts } from './standing';
 import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
 
@@ -651,6 +651,103 @@ describe('the System view', () => {
     expect(s.asked.length).toBe(read + 1);
   });
 
+  // All time reads everything the engine recorded, and a refresh of it grows slower over the years, so it is read once
+  // as the owner picks it and again only as the owner picks it again; what the Now part says is read meanwhile of the
+  // week under way, paced as the span is otherwise. Fails where a change, a minute, the stream opening again or a
+  // week's start reads All time again, where the Now part goes stale while All time is shown, or where the line does
+  // not say when All time was read.
+  it('reads All time once as it is picked and again as it is picked again, and the week under way for the Now part as changes come', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      // A Sunday two minutes before midnight, in the browser's time zone, so that a week begins within the test.
+      vi.setSystemTime(new Date(2026, 10, 15, 23, 58));
+      const s = sources();
+      // Every item added the week before, so that All time is two weeks and the week under way one: each week more
+      // draws more of the view at every reading.
+      const items = fixtureItems();
+      const added = new Date(2026, 10, 4).getTime();
+      s.works.loadItems = async () => ({ ...items, items: items.items.map((item) => ({ ...item, added })) });
+      let red = false;
+      s.system.loadSystem = async (weeks) => {
+        s.asked.push(weeks);
+        const span = fixtureSystem(weeks);
+        const main = {
+          project: 'Firn-wf',
+          since: Date.now(),
+          tests: [{ unit: 'firn', name: 'firn_runs_scripts', head: 'f4e3d6c0123456789' }],
+          waiting: [184],
+        };
+        return { ...span, redMain: red ? [main] : [] };
+      };
+      const allTime = () => s.asked.filter((weeks) => weeks.length > 1);
+      const weeks = () => s.asked.filter((weeks) => weeks.length === 1);
+      const { container } = draw(<SystemView period="all" />, s);
+      await pass(0);
+      expect(allTime(), 'All time from the week the items were added in').toEqual([
+        weekStarts('all', Date.now(), added),
+      ]);
+      expect(weeks(), 'and the week under way for the Now part').toEqual([[new Date(2026, 10, 9).getTime()]]);
+      const readAt = () => container.querySelector('.view-end .muted')?.textContent;
+      expect(readAt()).toBe('as of 23:58');
+      const inUse = container.querySelector('a.span-link[aria-current="true"]') as HTMLAnchorElement;
+      expect([inUse.textContent, inUse.title]).toEqual(['All time', READ_ALL_TIME_AGAIN]);
+
+      // Changes of works read the week at most once a minute, as they read the span of the other two.
+      const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
+      for (let i = 0; i < 2; i += 1) {
+        act(() => s.changed({ ...quiet, works: [41] }));
+        await pass(25_000);
+      }
+      expect(weeks(), 'two changes in under a minute read nothing yet').toHaveLength(1);
+      await pass(SPAN_EVERY_MS - 50_000);
+      expect(weeks()).toHaveLength(2);
+      // A main that turned red is read at once, of the week, and the Now part says it.
+      red = true;
+      act(() => s.changed({ ...quiet, main: true }));
+      await pass(0);
+      expect(weeks()).toHaveLength(3);
+      expect(texts(part(container, 'Now'), 'dt')).toContain('Main of Firn-wf');
+      act(() => s.opened());
+      await pass(0);
+      expect(weeks()).toHaveLength(4);
+      // Monday's midnight reads the week anew.
+      await pass(2 * 60_000);
+      expect(weeks().at(-1)).toEqual([new Date(2026, 10, 16).getTime()]);
+      expect(allTime(), 'none of which reads All time again').toHaveLength(1);
+      expect(readAt(), 'which was read the day before').toBe('as of 11-15 23:58');
+
+      // A click on All time, the span in use, reads it again, now with the week that began, and leaves the address.
+      const at = window.location.hash;
+      act(() => inUse.click());
+      await pass(0);
+      expect(allTime()).toHaveLength(2);
+      expect(allTime().at(-1)?.at(-1)).toBe(new Date(2026, 10, 16).getTime());
+      expect(readAt()).toBe('as of 00:01');
+      expect(window.location.hash).toBe(at);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The week and the four weeks are read as changes come, so the line says nothing of when they were read, and their
+  // reading serves the Now part: nothing more is read. Fails where those spans read the week twice or say a time.
+  it('reads the week and the four weeks once each as they are picked, and says no time for them', async () => {
+    const s = sources();
+    const { container, render } = draw(<SystemView period="week" />, s);
+    await settle();
+    expect(s.asked).toHaveLength(1);
+    render(<SystemView period="4w" />);
+    await settle();
+    expect(s.asked.map((weeks) => weeks.length)).toEqual([1, 4]);
+    expect(container.querySelector('.view-end .muted')).toBeNull();
+    const inUse = container.querySelector('a.span-link[aria-current="true"]') as HTMLAnchorElement;
+    expect([inUse.textContent, inUse.title]).toEqual(['4 weeks', 'From the Monday three weeks before this one']);
+  });
+
   // The engine gives the first rows of a long list with how many it has, and what the view shows of it whole: the
   // tiles and the rest each list holds read the counts, not the rows. Fails where the view counts the rows it was given.
   it('counts what the engine counted, not the rows it gave', async () => {
@@ -822,12 +919,15 @@ describe('the System view', () => {
       ['4 weeks', '#/system/4w', null],
       ['All time', '#/system/all', null],
     ]);
+    const before = s.asked.length;
     render(<SystemView period="all" />);
     await settle();
-    // All time from the week the earliest item was added in.
+    // All time from the week the earliest item was added in, and the week under way for the Now part.
     const earliest = Math.min(...fixtureItems().items.map((i) => i.added));
-    expect(s.asked.at(-1)?.[0]).toBeLessThanOrEqual(earliest);
-    expect(s.asked.at(-1)?.[0]).toBeGreaterThan(earliest - 7 * 24 * 60 * 60 * 1000);
+    const [allTime, week] = s.asked.slice(before).sort((a, b) => a[0] - b[0]);
+    expect(allTime[0]).toBeLessThanOrEqual(earliest);
+    expect(allTime[0]).toBeGreaterThan(earliest - 7 * 24 * 60 * 60 * 1000);
+    expect(week).toEqual(weekStarts('week', Date.now()));
     expect(
       [...container.querySelectorAll('a.span-link')].map((a) => [a.textContent, a.getAttribute('aria-current')]),
     ).toEqual([

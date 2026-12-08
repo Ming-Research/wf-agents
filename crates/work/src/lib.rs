@@ -316,6 +316,95 @@ impl Work {
         }
     }
 
+    /// Holds the work's records, and each of its lists and maps kept by the place of their entries, from the place on
+    /// ([`decide::List::hold_from`], [`decide::Map::hold_from`]): what lies before is not held, but each list's last
+    /// entry, and the moment that covers the place, so that the time of every entry held is read. A map kept by the
+    /// places of a list's entries is held from the first entry its list holds where that comes before the place, so
+    /// that what is kept of every entry held is read. What the work keeps by a run, a call or a block, and the
+    /// observations, kept by none, are held whole. Whether the work was held: it is kept whole where its records are
+    /// ([`decide::Records::hold_from`]).
+    #[must_use]
+    pub fn hold_from(&mut self, place: Seq) -> bool {
+        /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
+        /// counting.
+        fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {
+            let position = list.partition_point_held(|entry| at(entry) < place);
+            list.hold_from(position);
+        }
+        if !self.records.hold_from(place) {
+            return false;
+        }
+        // The key a map kept by the places of a list's entries is held from: the first entry the list holds where that
+        // comes before the place, as a list holds its last entry whatever it drops, and else the place.
+        // default: a list that holds no entry has no key of its own to keep, so its map is held from the place.
+        let key = |first: Option<Seq>| first.map_or(place, |at| at.min(place));
+        // The moment that covers the place is the latest that began at it or before.
+        let covering = self.moments.partition_point_held(|m| m.from <= place).saturating_sub(1);
+        self.moments.hold_from(covering);
+        hold(&mut self.filled, place, |e| e.at);
+        hold(&mut self.made_again, place, |e| e.at);
+        hold(&mut self.sessions, place, |e| e.at);
+        hold(&mut self.ran, place, |e| e.at);
+        hold(&mut self.measured, place, |e| e.at);
+        hold(&mut self.left_behind, place, |e| e.at);
+        hold(&mut self.said_sessions, place, |e| e.at);
+        hold(&mut self.pinged, place, |e| e.at);
+        hold(&mut self.forked, place, |e| e.at);
+        hold(&mut self.fork_began, place, |e| e.at);
+        hold(&mut self.began_on, place, |e| e.at);
+        hold(&mut self.timed, place, |e| e.at);
+        hold(&mut self.short_of_time, place, |e| e.at);
+        hold(&mut self.pulls, place, |e| e.at);
+        hold(&mut self.merges, place, |e| e.at);
+        hold(&mut self.flows, place, |e| e.at);
+        hold(&mut self.readings, place, |e| e.at);
+        hold(&mut self.kept_time, place, |e| e.at);
+        hold(&mut self.talked, place, |e| e.at);
+        hold(&mut self.remarks, place, |e| e.at);
+        let r = &self.records;
+        self.asked_at_finish
+            .hold_from(key(r.questions.first_held().map(|q| q.at)));
+        self.why_cancelled.hold_from(key(r.cancels.first_held().copied()));
+        self.why_reopened.hold_from(key(r.reopens.first_held().copied()));
+        self.acted.hold_from(key(self.moments.first_held().map(|m| m.from)));
+        true
+    }
+
+    /// Whether the work holds every entry of its records and of its lists and maps kept by place, none held from a place
+    /// on ([`Work::hold_from`]).
+    pub fn holds_every_entry(&self) -> bool {
+        let lists = [
+            self.moments.held_from(),
+            self.filled.held_from(),
+            self.made_again.held_from(),
+            self.sessions.held_from(),
+            self.ran.held_from(),
+            self.measured.held_from(),
+            self.left_behind.held_from(),
+            self.said_sessions.held_from(),
+            self.pinged.held_from(),
+            self.forked.held_from(),
+            self.fork_began.held_from(),
+            self.began_on.held_from(),
+            self.timed.held_from(),
+            self.short_of_time.held_from(),
+            self.pulls.held_from(),
+            self.merges.held_from(),
+            self.flows.held_from(),
+            self.readings.held_from(),
+            self.kept_time.held_from(),
+            self.talked.held_from(),
+            self.remarks.held_from(),
+        ];
+        let maps = [
+            self.asked_at_finish.held_from(),
+            self.why_cancelled.held_from(),
+            self.why_reopened.held_from(),
+            self.acted.held_from(),
+        ];
+        self.records.holds_every_entry() && lists.iter().all(|from| *from == 0) && maps.iter().all(Option::is_none)
+    }
+
     /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
     /// the engine did, and for one a person did before who did it was kept.
     pub fn acted_for(&self, place: Seq) -> Option<&Acted> {
@@ -335,7 +424,7 @@ impl Work {
         // Of records that hold their lists from a place on, the entries before are not there to hold the place to.
         #[cfg(debug_assertions)]
         {
-            if self.records.holds_every_entry() {
+            if self.holds_every_entry() {
                 // default: as above, a work with no entry has the first place next.
                 let whole = decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1));
                 assert!(
@@ -467,7 +556,7 @@ impl Work {
         // Of records that hold their lists from a place on, the starts and halts before are not there to hold it to.
         #[cfg(debug_assertions)]
         {
-            if self.records.holds_every_entry() {
+            if self.holds_every_entry() {
                 let whole = decide::uncounted(|| {
                     let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
                     // default: as above, a work with no run or call has the first name next.
@@ -1306,6 +1395,42 @@ mod tests {
         assert!(!work.records.holds_every_entry());
         assert_eq!((work.tick(), work.name()), (place, name));
         assert_eq!((place, name), (Seq(13), 9));
+    }
+
+    // A work held from a place reads the time of each entry it holds as before, and what was said of a cancel it holds,
+    // the moment that covers the place being held with what came after; and refuses what was said of a cancel before.
+    // Fails where the moment that covers the place goes, and an entry held has no time, or where a reason before the
+    // place is taken for none.
+    #[test]
+    fn a_work_held_from_a_place_reads_the_time_and_the_reasons_of_what_it_holds() {
+        let mut work = Work::default();
+        for n in 0..4u64 {
+            work.records.push_cancels(Seq(3 * n));
+            work.why_cancelled.insert(Seq(3 * n), format!("reason {n}"));
+            work.records.push_reopens(Seq(3 * n + 1));
+            work.moments.push(Moment {
+                from: Seq(3 * n),
+                at: Time(1_000 * n),
+                launch: None,
+            });
+        }
+        work.acted.insert(Seq(6), Acted::by(Actor::Owner));
+        let before = (work.time_of(Seq(7)), work.time_of(Seq(10)));
+        assert!(work.hold_from(Seq(7)), "the records are in order and sound");
+        assert!(!work.holds_every_entry());
+        assert_eq!((work.time_of(Seq(7)), work.time_of(Seq(10))), before);
+        assert!(
+            work.acted_for(Seq(7)).is_some(),
+            "who acted at the moment that covers the place is held"
+        );
+        assert_eq!(work.why_cancelled.get(&Seq(9)).map(String::as_str), Some("reason 3"));
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            work.why_cancelled.get(&Seq(3)).is_some()
+        }));
+        assert!(refused.is_err(), "a reason before the place is refused");
+        // Held past every cancel, the work keeps the reason of the last, which its list holds.
+        assert!(work.hold_from(Seq(1_000)));
+        assert_eq!(work.why_cancelled.get(&Seq(9)).map(String::as_str), Some("reason 3"));
     }
 
     // The run of a cell whose round is under way is found for a run that is open with a round begun and not ended, and

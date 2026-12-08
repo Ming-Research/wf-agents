@@ -411,19 +411,32 @@ is given are in the data's table above; the page's are in part 2.
   work's history. Each list of the records can hold its entries from a place on (`Records::hold_from`, crate `decide`,
   type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
   each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
-  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The
-  index kept of the records and its check are brought up to them before they are held, so that they have read what is
-  dropped, and the entries added after are checked alone. Only records in order and at no fault are held, as others
-  are read through their whole lists. An index built anew reads every entry, so it is refused of records held: after a
-  change in place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the
-  start or the returns of a run that finishes after, or the earlier versions of a question answered after. Nothing
-  holds the records so yet: W2-6b6 drops what lies before the window after each save, keeps the entries still to be
-  read back to, and reads the work whole again from the store where the index must be built anew. What still reads the whole
-  records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time bar and since
-  when a work has waited on the owner read each past moment through the kept index before the moment's place, with
-  no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest from its
-  next round in a room that keeps the work from the turn is the work read from a copy of what it recorded before the
-  place, as the engine reads a whole work):
+  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The index
+  kept of the records and its check are brought up to them before they are held, so that they have read what is dropped,
+  and the entries added after are checked alone. Only records in order and at no fault are held, as others are read
+  through their whole lists. An index built anew reads every entry, so it is refused of records held: after a change in
+  place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the start or the
+  returns of a run that finishes after, or the earlier versions of a question answered after. The work holds its own
+  lists and maps kept by place with its records (`Work::hold_from`, crate `work`; type `Map` for a map, crate `decide`):
+  each list from the place on, but its last entry; the moments from the one that covers the place, so that every entry
+  held has its time; and each map kept by the places of a list's entries (why the item was cancelled or reopened, what
+  was asked as a run finished, who acted in a moment) from the first entry its list holds, where that comes before the
+  place. A map held from a key refuses, in every build, a reading or a change below it and a reading of the whole map.
+  What the work keeps by a run, a call or a block, and its observations, are held whole, and a work whose records are
+  not held is kept whole. Nothing holds a work so yet: W2-6b6 drops what lies before the window after each save, keeps
+  the entries still to be read back to, and reads the work whole again from the store where the index must be built
+  anew. Before it does, it bounds each reading that a held work would refuse: the store's seam, which looks in the work
+  for the last entry it saved of each table, so a work is held only right after a save, and which reads a table it holds
+  nothing of from its first entry (`store` `after`, `placed_after`); the maps kept by place, which do not yet keep the
+  entry of their highest key, as the seam reads it (`acted`, `asked_at_finish`); the page's search and plan, which read
+  why the item was cancelled and reopened whole; the driver's watching, which looks for a cancel among every cancel;
+  `Records::cancelled`, which reads every cancel and reopen; and the turn, which starts over from the first moment.
+  `Work::untimed` reads every list too, and only the store's whole load reads it, before a work is held. What still
+  reads the whole records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time
+  bar and since when a work has waited on the owner read each past moment through the kept index before the moment's
+  place, with no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest
+  from its next round in a room that keeps the work from the turn is the work read from a copy of what it recorded
+  before the place, as the engine reads a whole work):
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
     round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
@@ -503,8 +516,11 @@ is given are in the data's table above; the page's are in part 2.
   first whose latest end up to it reaches the span. A read visits the parts of works going on and of works whose part
   holds something at or after the span's start, and no other, the works whose waits are not known counted among those;
   the list of a project's works that the commits of its main are compared with still names every work
-  (`outside::read`). The span of every week since the first thing recorded still reads each part whole, waiting for
-  the owner's choice.
+  (`outside::read`), and the parts are brought up to date by looking at the revision of every work the driver holds at
+  each read (`Parts::bring_up`), each still growing with the installation's life. All time, the span of every week
+  since the first thing recorded, still reads each part whole; it is read once as the owner picks it and again only as
+  the owner picks it again, the view's line saying when, and meanwhile the Now part reads the week under way as changes
+  come (decision the-system-views-all-time-is-read-as-the-owner-picks-it).
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
@@ -512,6 +528,12 @@ is given are in the data's table above; the page's are in part 2.
   held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
   misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
   long as the engine's process runs; the store keeps none of it.
+  The lines a round is judged by, the line of an act and the limit of calls are drawn from the history of every work on
+  the flow: the driver keeps each flow's values in order, smallest first, each put in its place as a work's tally adds
+  it, and a line reads its places with no sort (`history::InOrder`). A read after one more round reads that round's
+  values alone; only where a tally starts over, as where a work is read again from the store, or a work leaves the flow,
+  is the flow's history read anew from every tally. Each read still asks every work on the flow how far its tally
+  stands, and what the flow's other works spent in all is sorted at each round handed out.
 - The waits every work shares: what they read of each work's rounds (the latest round that came back under each
   account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
   not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,
