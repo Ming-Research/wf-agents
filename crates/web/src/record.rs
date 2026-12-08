@@ -147,7 +147,7 @@ impl<'r> Walk<'r> {
                 count_read(2);
                 (
                     item.added.0 < before,
-                    by_time.partition_point(|&p| item.changes[p].at.0 < before),
+                    by_time.partition_point(|&p| item.changes()[p].at.0 < before),
                     steps.partition_point(|(time, ..)| *time < before),
                 )
             }
@@ -166,7 +166,7 @@ impl<'r> Walk<'r> {
     fn head(&self) -> Option<(u64, u8)> {
         let by_time = self.item.changes_by_time();
         let step = (self.left.checked_sub(1)).map(|i| (self.steps[i].0, 2));
-        let change = (self.changes.checked_sub(1)).map(|i| (self.item.changes[by_time[i]].at.0, 1));
+        let change = (self.changes.checked_sub(1)).map(|i| (self.item.changes()[by_time[i]].at.0, 1));
         let added = self.added.then_some((self.item.added.0, 0));
         step.max(change).max(added)
     }
@@ -247,7 +247,7 @@ impl<'k> Record<'k> {
 
     /// How many entries it holds, its adding one of them.
     pub fn count(&self) -> usize {
-        1 + self.kept.item.changes.len() + self.steps.len()
+        1 + self.kept.item.changes().len() + self.steps.len()
     }
 
     /// A walk back over its entries made before this time, or over all, the latest first.
@@ -300,7 +300,7 @@ impl<'k> Record<'k> {
                 Found::Added => part.added = Some(time),
                 Found::Change(position) => part.changes.push(RecordChange {
                     number: position as u64 + 1,
-                    change: ItemChange::of(&item.changes[position]),
+                    change: ItemChange::of(&item.changes()[position]),
                 }),
                 Found::Step(by) => part.steps.push(works::step_by_a_person(kept, &versions, by)?),
             }
@@ -362,7 +362,7 @@ mod tests {
     /// The record whole, sorted as the record orders its entries, each by its time and what it is, a step by its place.
     fn whole(item: &store::Item, steps: &[(u64, Seq, ByAPerson)]) -> Vec<(u64, Of)> {
         let mut entries = vec![(item.added.0, Of::Added)];
-        entries.extend((item.changes.iter().enumerate()).map(|(i, change)| (change.at.0, Of::Change(i))));
+        entries.extend((item.changes().iter().enumerate()).map(|(i, change)| (change.at.0, Of::Change(i))));
         entries.extend((steps.iter().enumerate()).map(|(k, (time, at, _))| (*time, Of::Step(at.0, k))));
         entries.sort_unstable();
         entries

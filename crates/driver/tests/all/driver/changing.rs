@@ -15,7 +15,7 @@ use super::*;
 
 /// The changes kept of the item, as the driver holds it.
 fn changes(h: &H, work: WorkNumber) -> Vec<Change> {
-    h.d().work(work).expect("the work is there").item.changes.clone()
+    h.d().work(work).expect("the work is there").item.changes().to_vec()
 }
 
 /// Why changes asked together, for a reason, are refused; the driver and the store are left as they were.
@@ -148,7 +148,7 @@ fn a_started_work_takes_a_dependency_gives_it_up_and_takes_another_title_level_a
         ("what is left of a", Some("3"), ["parser".to_string()].as_slice())
     );
     assert_eq!(kept.first.title, "a");
-    assert_eq!(kept.changes.len(), 5, "a change that changed nothing was kept");
+    assert_eq!(kept.changes().len(), 5, "a change that changed nothing was kept");
     // A circle is refused for a started work as for any.
     let (c, _) = h.add(new_item("c", &[a], "short"));
     assert_eq!(
@@ -818,8 +818,8 @@ fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_dri
         );
         // What the store holds: the title changed and the cancel, both or neither.
         let held = |h: &H| {
-            let titled =
-                (h.reader.items().expect("the items are read").iter()).any(|i| i.number == b && !i.changes.is_empty());
+            let titled = (h.reader.items().expect("the items are read").iter())
+                .any(|i| i.number == b && !i.changes().is_empty());
             let cancelled = (h.reader.load(wa).expect("the work loads").records.cancelled()).is_some();
             (titled, cancelled)
         };

@@ -131,9 +131,10 @@ pub struct Item {
     pub continues: Option<Continues>,
     /// What it was as it was added.
     pub first: First,
-    /// Each change made to it since it was added, in the order they were made. Only [`Item::changed`] adds to it.
-    pub changes: Vec<Change>,
-    /// The position of each of its changes in [`Item::changes`], in the order of their times and then of their
+    /// Each change made to it since it was added, in the order they were made, read by [`Item::changes()`]. Only
+    /// [`Item::changed`] adds to it, so that the order of their times is kept with it.
+    changes: Vec<Change>,
+    /// The position of each of its changes in [`Item::changes()`], in the order of their times and then of their
     /// positions ([`Item::changes_by_time`]).
     by_time: Vec<usize>,
 }
@@ -229,7 +230,13 @@ impl Item {
         self.changes.push(change);
     }
 
-    /// The positions of its changes in [`Item::changes`], in the order of their times and, of one time, of their
+    /// Each change made to it since it was added, in the order they were made: a change's number among them is its
+    /// position plus one.
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    /// The positions of its changes in [`Item::changes()`], in the order of their times and, of one time, of their
     /// positions: what reads its changes by their times, such as a page of its record, finds a time in by halving, with
     /// no sort of every change.
     pub fn changes_by_time(&self) -> &[usize] {

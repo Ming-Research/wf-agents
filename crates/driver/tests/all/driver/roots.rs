@@ -210,7 +210,7 @@ fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_
         .find(|kept| kept.head.item == top)
         .expect("the item is there")
         .item
-        .changes
+        .changes()
         .iter()
         .map(|change| change.why.clone())
         .collect();

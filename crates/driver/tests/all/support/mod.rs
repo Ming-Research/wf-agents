@@ -2035,7 +2035,7 @@ impl H {
         // over every change of every item gives.
         let mut released: BTreeMap<(ItemNumber, Option<String>), Time> = BTreeMap::new();
         for item in &items {
-            for change in &item.changes {
+            for change in item.changes() {
                 if let ItemChange::NoLongerDependsOn(on) = &change.what {
                     let latest = released.entry((*on, item.project.clone())).or_insert(change.at);
                     *latest = (*latest).max(change.at);

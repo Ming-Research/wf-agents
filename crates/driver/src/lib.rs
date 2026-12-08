@@ -1392,7 +1392,7 @@ impl Driver {
                 return Err(Fault::NotOneWork(item.number));
             }
             for item in &items {
-                for change in &item.changes {
+                for change in item.changes() {
                     release(&mut driver.released, item, change);
                 }
             }
