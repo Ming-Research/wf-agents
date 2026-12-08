@@ -910,14 +910,16 @@ impl Inner {
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
-                // the agent; and the version each call of `version` gave, as a message gives a version.
+                // the agent of this round alone; and the version each call of `version` gave, as a message gives a
+                // version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
-                tools::keep_wholes(work, &of.beside.tools, &files).await?;
-                let mut results = tools::given(work, &of.beside.tools, &files, needs.calls.iter().copied());
-                results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
+                let calls = || needs.calls.iter().copied();
+                tools::keep_wholes(work, &of.beside.tools, &files, calls()).await?;
+                let mut results = tools::given(work, &of.beside.tools, &files, calls());
+                results.extend(tools::given_versions(flow, &of.beside, work, &files, calls()).await?);
                 let told = main.as_ref().and_then(CaughtUp::told);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
@@ -2237,6 +2239,13 @@ impl Inner {
             )
             .into());
         }
+        // The round's message named the files that hold its cut results whole, which the fork may read again: each is
+        // written again, from what the work holds, as a cut result's file is kept for the round it is given to alone.
+        // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
+        // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
+        let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), fork.work);
+        let calls = context::given_results(work, fork.run, fork.round);
+        tools::keep_wholes(work, &of.beside.tools, &files, calls).await?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
         if !texts.contains(&fork.into) {

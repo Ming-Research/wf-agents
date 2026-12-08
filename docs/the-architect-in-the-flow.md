@@ -446,13 +446,19 @@ is given are in the data's table above; the page's are in part 2.
     version the cell last worked from by reading the datum's versions back from the latest. What the session holds
     (`held`) is read from the session's start on: the sessions back from the latest, and the rounds, fills, readings and
     versions put in since, each run's rounds, returns and finish through the index; where the line recorded no session,
-    from the work's first entry. The number of a version among its datum's (`Records::number`, `place`, `next_number`)
-    is read through the kept index, and the questions as they stood before a place
-    (`decide::questions::questions_before`) by halving each question's versions and answers. The carrier works out only
-    what the round may be given (`context::needs`): the results of the calls its run's rounds are given, the cut of each
-    version of test results its kind may give, and what changed in each datum of the branch from the version the cell
-    last worked from. It still writes again, at each round, the file of every cut result and of every result of
-    `version` the work had, until the owner chooses how long a file a message names is kept (W2-6b5a);
+    from the work's first entry. So a line of a work that never ends must begin its sessions anew, as the architect's
+    does at the limit of its session (`anew_at_limit`): a line that only compacts records no session of its own after
+    its first, and is read from that one each time. A check that a flow that never ends begins each line's sessions anew
+    belongs to the flow's compiler, and is a piece of its own. The number of a version among its datum's
+    (`Records::number`, `place`, `next_number`) is read through the kept index, and the questions as they stood before a
+    place (`decide::questions::questions_before`) by halving each question's versions and answers. The carrier works out
+    only what the round may be given (`context::needs`): the results of the calls its run's rounds are given, the cut of
+    each version of test results its kind may give, and what changed in each datum of the branch from the version the
+    cell last worked from. It writes the file of each of those results that is cut, for that round alone, and a fork of
+    an old round writes again the files of that round's cut results from what the work holds: a cut result's file is for
+    the round it is given to (decision a-cut-results-file-is-for-the-round-it-is-given-to). A fork lacks the file of a
+    result whose text the work no longer holds, and of a result of `version`, whose file is made by the compiled flow of
+    the version the work is on, which a fork is not given;
   - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
   - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
     (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing

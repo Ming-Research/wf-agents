@@ -533,8 +533,8 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
 
 /// The calls whose results the rounds of the run up to the one of this number are given, in the order they are given,
 /// each once: those each round was given, but a round that failed, which the next gives again; and those of the round
-/// itself. The round is sent those its session lacks ([`enter`]).
-fn given_results(work: &Work, run: RunId, number: usize) -> Vec<HaltId> {
+/// itself. The round is sent those its session lacks ([`enter`]), and a fork of it may read the files of those cut.
+pub fn given_results(work: &Work, run: RunId, number: usize) -> Vec<HaltId> {
     let mut results: Vec<HaltId> = Vec::new();
     for k in 1..=number {
         let given = if k == number {

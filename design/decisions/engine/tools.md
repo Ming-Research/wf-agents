@@ -106,3 +106,10 @@ A tool's result is kept whole in the work's records only where the tool brings i
 - replaced: Keeping every tool's result whole was on main; the owner changed it, because a result the engine works out from its own records is a second copy of what the store holds, and only what comes from outside is worth keeping.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
+
+### decision a-cut-results-file-is-for-the-round-it-is-given-to
+The file that holds a cut result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.
+- replaced: Writing at every round the file of every cut result the work had, so that each stays as young as the work's last round, was on main; the owner changed it, because what comes back is used at once by the next round, and once that round has run it is of no use.
+- rejected: an agent proposed keeping the files the session's messages name, those of the calls the round is given and those the session holds; the owner rejected it, because a result the next round does not use will not be used later.
+- rejected: a reviewer agent proposed keeping the files named since the session's previous compaction; the owner rejected it, because a result the next round does not use will not be used later.
+- rejected: a reviewer agent proposed pointing a cut result at a reading the engine answers from the store, so that no file is needed; the owner rejected it, because once the round given the result has run, the result is of no use.

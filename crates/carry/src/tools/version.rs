@@ -95,21 +95,25 @@ fn text<'a>(beside: &'a Agents, name: &str) -> &'a str {
     (beside.tools.get(VERSION)).map_or("", |tool| tool.texts.get(name).map_or("", String::as_str))
 }
 
-/// What a round is given of each call of the tool the work holds a result of, and the whole of each it is given cut,
-/// written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as far as a message
-/// gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said it. The files
-/// are written each time, so that those of a work going on are as young as its last round, as the other tools' are
-/// ([`super::keep_wholes`]).
+/// What a round is given of each of the calls named of the tool the work holds a result of, and the whole of each it
+/// is given cut, written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as
+/// far as a message gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said
+/// it. The calls are those the round is given (`context::needs`), and the files are written for that round alone, as
+/// the other tools' are ([`super::keep_wholes`]).
 pub async fn given(
     flow: &Compiled,
     beside: &Agents,
     work: &work::Work,
     dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
 ) -> Result<BTreeMap<HaltId, String>, String> {
     let content_bytes = beside.given.bound.content_bytes;
     let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
-    for (call, asked) in &work.halts {
+    for call in calls {
+        let Some((call, asked)) = work.halts.get_key_value(&call) else {
+            continue;
+        };
         let Halt::Asked(Ask::Tool { name, .. }) = asked else {
             continue;
         };
