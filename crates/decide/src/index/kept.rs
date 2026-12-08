@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use super::{BlockAt, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, cell_mut, check, put_in_fault, told_of};
 use crate::flow::{BlockId, CellId};
 use crate::questions::Entries;
-use crate::records::{HaltId, Outsider, RecordFault, Records, RunId, Seq, Started};
+use crate::records::{HaltId, Outsider, Questioned, RecordFault, Records, RunId, Seq, Started};
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
 const LISTS: usize = 24;
@@ -239,6 +239,23 @@ impl Records {
     /// started, and none returned after it finished, as the engine writes them ([`Index::orderly`]).
     pub fn orderly(&self) -> bool {
         self.with_index(|index, _, _| index.orderly())
+    }
+
+    /// The latest question asked before the place `at`, and the place of the latest answer before it: what says who
+    /// wrote a version of a block of answers written from outside at `at` (`context::author_from`). Found by halving the
+    /// questions and the answers, each in the order of its places where the records are orderly ([`Records::orderly`]),
+    /// each found counted as read ([`crate::entries_read`]); and else by reading both lists whole, every entry counted.
+    pub fn asked_and_answered_before(&self, at: Seq) -> (Option<&Questioned>, Option<Seq>) {
+        if self.orderly() {
+            let asked = (self.questions.partition_point(|q| q.at < at).checked_sub(1)).map(|i| &self.questions[i]);
+            let answered = (self.answers.partition_point(|a| a.at < at).checked_sub(1)).map(|i| self.answers[i].at);
+            super::count_entries(u64::from(asked.is_some()) + u64::from(answered.is_some()));
+            return (asked, answered);
+        }
+        super::count_entries((self.questions.len() + self.answers.len()) as u64);
+        let asked = (self.questions.iter()).filter(|q| q.at < at).max_by_key(|q| q.at);
+        let answered = (self.answers.iter()).filter(|a| a.at < at).map(|a| a.at).max();
+        (asked, answered)
     }
 
     /// Where the call had its result, the first recorded, where it has one.
