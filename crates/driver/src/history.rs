@@ -406,11 +406,114 @@ impl Lately {
 }
 
 /// The line of each cell, and the source outside the work each block is written by, as the version a work is on has
-/// them: what a tally reads the work's rounds and its item's record by ([`Tally::catch_up`]).
+/// them; and the line of a cell at a place, as the version the work was on there has it: what a tally reads the work's
+/// rounds, its item's record and its usage by ([`Tally::catch_up`]).
 pub type OfVersion<'a> = (
     &'a dyn Fn(&CellId) -> Option<String>,
     &'a dyn Fn(&decide::BlockId) -> Option<String>,
+    &'a dyn Fn(&CellId, decide::Seq) -> Option<String>,
 );
+
+/// The line of a cell at any place, as `line_of` gives it: what a work that was on one version only gives the usage.
+pub fn line_now<'a>(
+    line_of: &'a dyn Fn(&CellId) -> Option<String>,
+) -> impl Fn(&CellId, decide::Seq) -> Option<String> + 'a {
+    move |cell, _| line_of(cell)
+}
+
+/// What a round of a work ran on as its usage tells rounds apart: the level, model and effort its last try recorded.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tried {
+    pub level: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+/// Where a round stands among a work's rounds as its usage orders them: when it began, in milliseconds, its run's
+/// position among the starts, and its number in the run.
+pub type RoundKey = (u64, usize, usize);
+
+/// What a work's usage keeps of one of its cells: where its first round stands, how many of its rounds began, how many
+/// of those that came back recorded a try, and what those that came back with a spend took, and how long.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedCell {
+    pub first: RoundKey,
+    pub rounds: usize,
+    pub tried: usize,
+    pub took: TookInAll,
+    pub ms: u64,
+}
+
+/// What a work's usage keeps of the rounds of one cell that ran on one thing ([`Tried`], none where no try was
+/// recorded) and came back with a spend: where the first of them stands, what they took, and how long.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedRan {
+    pub first: RoundKey,
+    pub took: TookInAll,
+    pub ms: u64,
+}
+
+/// What a work's usage keeps of one tool: where its first call stands among the calls, by its run's position among the
+/// starts and its own among the run's calls; how many calls were made; and how long those that had their result took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedTool {
+    pub first: (usize, usize),
+    pub calls: usize,
+    pub ms: u64,
+}
+
+/// What a work's usage keeps of one session of a line: where its first round stands, why it began (none for the line's
+/// first, and where the records do not say), what its rounds that came back with a spend took and how long, the context
+/// the latest of them that told one ended with, and their compactions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedSession {
+    pub line: String,
+    pub number: u32,
+    pub first: RoundKey,
+    pub why: Option<Why>,
+    pub took: TookInAll,
+    pub ms: u64,
+    pub context: Option<u64>,
+    pub compactions: u64,
+}
+
+/// What a work used, kept as its rounds begin and come back and its calls are made and have their result, so that its
+/// usage is read without reading every run ([`Tally::used`]): how many rounds began, the compactions of those that came
+/// back and the latest end, each cell's rounds, the rounds of each cell by what they ran on, each tool's calls, the
+/// calls that had their result by when, and each session in the order its first round began. A round's session is its
+/// line on the version the work was on as it began. What the rounds and calls under way have taken so far is the
+/// reader's to add ([`Ran`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Used {
+    pub rounds: usize,
+    /// When the earliest round began, none before one did.
+    pub first_began: Option<u64>,
+    pub compactions: u64,
+    /// The latest end of a round that came back, none before one did; a round that came back before it began ends as
+    /// it began.
+    pub latest_end: Option<u64>,
+    pub cells: BTreeMap<CellId, UsedCell>,
+    pub ran: BTreeMap<(CellId, Option<Tried>), UsedRan>,
+    pub tools: BTreeMap<String, UsedTool>,
+    /// How long the calls that had their result took in all, and each of them by its result's time and when it was made,
+    /// in the order of those results: what a reading of the work's time cuts at its end.
+    pub calls_ms: u64,
+    pub calls: Vec<(u64, u64)>,
+    /// In the order their first rounds began.
+    pub sessions: Vec<UsedSession>,
+}
+
+impl Used {
+    /// The position among the sessions of the line's session of this number, found by halving its first round's place
+    /// (`first`).
+    fn session(&mut self, first: RoundKey) -> Option<&mut UsedSession> {
+        let at = self
+            .sessions
+            .binary_search_by_key(&first, |session| session.first)
+            .ok()?;
+        self.sessions.get_mut(at)
+    }
+}
 
 /// What the rounds of one work come to, as far as its records were read ([`Tally::catch_up`]): its rounds that are
 /// history ([`Sample`]), its rounds that came back of an act ([`ActRound`]), what it spent in all and how long its rounds
@@ -504,6 +607,11 @@ pub struct Tally {
     /// The places of the work's reopens, in their order, which say of a pause one place after one that it is the
     /// reopen's and no entry of the item's record ([`Detail::record`]).
     reopened: Vec<decide::Seq>,
+    /// What the work used, kept as its rounds and calls come ([`Used`]).
+    used: Used,
+    /// The first round of each line's session read, by the line and the number: what a round that comes back adds what it
+    /// took to, as its session's row is made where it begins.
+    session_first: BTreeMap<(String, u32), RoundKey>,
 }
 
 /// Where each run's entries are in the lists of a work's records, kept as they grow, so that a reading of some of its
@@ -831,7 +939,7 @@ impl Tally {
         &mut self,
         by: (Option<&str>, usize),
         work: &Work,
-        (line_of, from): OfVersion<'_>,
+        of_version: OfVersion<'_>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
@@ -839,9 +947,9 @@ impl Tally {
         if self.by.as_ref() != Some(&by) || !self.goes_on(work) {
             *self = Tally::default();
         }
-        if !self.read(work, (line_of, from), now, model_of) {
+        if !self.read(work, of_version, now, model_of) {
             *self = Tally::default();
-            let anew = self.read(work, (line_of, from), now, model_of);
+            let anew = self.read(work, of_version, now, model_of);
             debug_assert!(
                 anew,
                 "a tally read from the first entry has nothing read before to be out of order with"
@@ -861,7 +969,7 @@ impl Tally {
         tally.catch_up(
             (None, work.readings.len()),
             work,
-            (&line_of, &from),
+            (&line_of, &from, &line_now(&line_of)),
             &|cell: &CellId| Some(cell.clone()),
             &as_recorded,
         );
@@ -906,6 +1014,23 @@ impl Tally {
     }
 
     /// How many of the work's rounds that began were given what the round before handed in, sent back.
+    /// What the work used, kept as its rounds and calls came ([`Used`]).
+    pub fn used(&self) -> &Used {
+        &self.used
+    }
+
+    /// The rounds under way, each by its run and its number.
+    pub fn rounds_under_way(&self) -> impl Iterator<Item = (RunId, usize)> + '_ {
+        count_read(self.ran.open_rounds.len());
+        self.ran.open_rounds.iter().copied()
+    }
+
+    /// The calls with no result yet.
+    pub fn calls_open(&self) -> impl Iterator<Item = decide::HaltId> + '_ {
+        count_read(self.ran.open_calls.len());
+        self.ran.open_calls.iter().copied()
+    }
+
     pub fn sent_back(&self) -> usize {
         self.sent_back
     }
@@ -1060,7 +1185,7 @@ impl Tally {
     fn read(
         &mut self,
         work: &Work,
-        (line_of, from): OfVersion<'_>,
+        (line_of, from, line_was): OfVersion<'_>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
@@ -1146,11 +1271,15 @@ impl Tally {
         // The rounds that have both begun and come back now and had not before: each by its position in the list of
         // rounds, its run and its number in the run.
         let mut complete: Vec<(usize, RunId, usize)> = Vec::new();
+        // The rounds that began now, each by its run, its number and its place, which the usage counts once the runs'
+        // starts are read.
+        let mut begun: Vec<(RunId, usize, decide::Seq)> = Vec::new();
         let first = m.rounds.len;
         for (i, round) in rounds.iter().enumerate() {
             let began = self.began.entry(round.run).or_default();
             began.push((first + i, round.at));
             let number = began.len();
+            begun.push((round.run, number, round.at));
             self.ran.open_rounds.insert((round.run, number));
             if let Some(line) = self.cells.get(&round.run).and_then(line_of) {
                 self.detail
@@ -1393,8 +1522,19 @@ impl Tally {
             }
             keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
         }
+        // The usage: the rounds that began, the calls made and those that had their result, then the rounds that came back.
+        for (run, number, began) in begun {
+            self.use_begun(work, (run, number, began), line_was);
+        }
+        for (j, h) in halted.iter().enumerate() {
+            self.use_made(work, h, m.halted.len + j);
+        }
+        for d in done {
+            self.use_done(work, d.halt, d.at);
+        }
         for (i, run, number) in complete {
             self.work_out(work, (i, run, number), line_of, now, model_of);
+            self.use_ended(work, (run, number), line_was);
         }
         // The rows of runs that only ask for calls ended by the runs that finished since: read from the cells of those
         // runs alone.
@@ -1431,6 +1571,212 @@ impl Tally {
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
+    }
+
+    /// Where the round of this run and number, which began at this place, stands among the work's rounds as its usage
+    /// orders them ([`RoundKey`]).
+    fn round_key(&self, work: &Work, run: RunId, number: usize, began: decide::Seq) -> RoundKey {
+        // default: a round at a place no moment covers is a fault the work's page names ([`Tally::check`]); it stands
+        // first meanwhile.
+        let time = work.time_of(began).map_or(0, |at| at.0);
+        // default: a round of a run that never started is no round of the usage, which reads only the runs' cells.
+        let start = self.detail.started.get(&run).copied().unwrap_or(0);
+        (time, start, number)
+    }
+
+    /// The session of its line a round of this cell that began at this place runs in: its line as the version the work
+    /// was on there has it (`line_was`), and the number of the sessions with an id of their own the line recorded before
+    /// it. None for a cell on no line.
+    fn session_of(
+        &self,
+        cell: &CellId,
+        began: decide::Seq,
+        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
+    ) -> Option<(String, u32)> {
+        let line = line_was(cell, began)?;
+        let number = self.number_at(&line, began);
+        Some((line, number))
+    }
+
+    /// Why the line's session of this number began: the reason of the line's session with an id of its own that the
+    /// number counts last; none for the line's first, the nought, and where the records hold no such session.
+    fn why_of(&self, work: &Work, line: &str, number: u32) -> Option<Why> {
+        let k = usize::try_from(number).ok()?.checked_sub(1)?;
+        let place = *self.own.get(line)?.get(k)?;
+        let sessions = self.detail.line_sessions.get(line)?;
+        let first = sessions.partition_point(|(at, _)| *at < place);
+        (sessions[first..].iter())
+            .take_while(|(at, _)| *at == place)
+            .map(|&(_, j)| &work.sessions[j])
+            .find(|session| session.why.own_id())
+            .map(|session| session.why.clone())
+    }
+
+    /// Counts in the usage a round that began: for its cell, and as the first of its session where it is, the session's
+    /// row made in the order the sessions' first rounds began.
+    fn use_begun(
+        &mut self,
+        work: &Work,
+        (run, number, began): (RunId, usize, decide::Seq),
+        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
+    ) {
+        let Some(cell) = self.cells.get(&run).cloned() else {
+            // default: a round of a run that never started is no round of the usage, as it reads the runs that started.
+            return;
+        };
+        let key = self.round_key(work, run, number, began);
+        self.used.rounds += 1;
+        self.used.first_began = Some(self.used.first_began.map_or(key.0, |first| first.min(key.0)));
+        let row = self.used.cells.entry(cell.clone()).or_insert(UsedCell {
+            first: key,
+            rounds: 0,
+            tried: 0,
+            took: TookInAll::default(),
+            ms: 0,
+        });
+        row.rounds += 1;
+        row.first = row.first.min(key);
+        let Some((line, session)) = self.session_of(&cell, began, line_was) else {
+            return;
+        };
+        match self.session_first.get(&(line.clone(), session)).copied() {
+            Some(first) if first <= key => {}
+            Some(first) => {
+                // A round that began before the first counted of its session, as a step back of the clock puts it:
+                // the session stands where it began.
+                if let Some(at) = (self.used.sessions.iter()).position(|row| row.first == first) {
+                    let mut row = self.used.sessions.remove(at);
+                    row.first = key;
+                    let at = self.used.sessions.partition_point(|was| was.first <= key);
+                    self.used.sessions.insert(at, row);
+                }
+                self.session_first.insert((line, session), key);
+            }
+            None => {
+                let row = UsedSession {
+                    why: self.why_of(work, &line, session),
+                    line: line.clone(),
+                    number: session,
+                    first: key,
+                    took: TookInAll::default(),
+                    ms: 0,
+                    context: None,
+                    compactions: 0,
+                };
+                let at = self.used.sessions.partition_point(|was| was.first <= key);
+                self.used.sessions.insert(at, row);
+                self.session_first.insert((line, session), key);
+            }
+        }
+    }
+
+    /// Counts in the usage a call made, at this position of the list of calls, where it is a call of a tool.
+    fn use_made(&mut self, work: &Work, halted: &decide::Halted, position: usize) {
+        let Some(work::Halt::Asked(work::Ask::Tool { name, .. })) = work.halts.get(&halted.halt) else {
+            return;
+        };
+        // default: a call of a run that never started is the work's page's fault to name; it stands first meanwhile.
+        let start = self.detail.started.get(&halted.run).copied().unwrap_or(0);
+        // default: the call was just put among its run's calls, so it is found; were it not, it would stand first.
+        let at = (self.detail.calls.get(&halted.run)).map_or(0, |calls| calls.partition_point(|&was| was < position));
+        let row = self.used.tools.entry(name.clone()).or_insert(UsedTool {
+            first: (start, at),
+            calls: 0,
+            ms: 0,
+        });
+        row.calls += 1;
+        row.first = row.first.min((start, at));
+    }
+
+    /// Counts in the usage a call of a tool that had its result at this place: how long it took, from when it was made.
+    fn use_done(&mut self, work: &Work, halt: decide::HaltId, at: decide::Seq) {
+        let Some(work::Halt::Asked(work::Ask::Tool { name, .. })) = work.halts.get(&halt) else {
+            return;
+        };
+        let (Some(&(_, made)), Some(row)) = (self.ran.made.get(&halt), self.used.tools.get_mut(name)) else {
+            return;
+        };
+        // default: a call at a place no moment covers is a fault the work's page names; it took no time meanwhile.
+        let (made, done) = (
+            work.time_of(made).map_or(0, |t| t.0),
+            work.time_of(at).map_or(0, |t| t.0),
+        );
+        let done = done.max(made);
+        row.ms += done - made;
+        self.used.calls_ms += done - made;
+        let calls = &mut self.used.calls;
+        calls.insert(calls.partition_point(|was| *was <= (done, made)), (done, made));
+    }
+
+    /// Counts in the usage a round that came back: whether it recorded a try, its end, and what it took, to its cell, to
+    /// its cell's rows by what it ran on and to its session.
+    fn use_ended(
+        &mut self,
+        work: &Work,
+        (run, number): (RunId, usize),
+        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
+    ) {
+        let (Some(cell), Some(&(_, began)), Some(&ended)) = (
+            self.cells.get(&run).cloned(),
+            self.began.get(&run).and_then(|began| began.get(number - 1)),
+            self.returns.get(&run).and_then(|ends| ends.get(number - 1)),
+        ) else {
+            // default: a round of a run that never started is no round of the usage.
+            return;
+        };
+        let key = self.round_key(work, run, number, began);
+        // default: a round at a place no moment covers is a fault the work's page names; it took no time meanwhile.
+        let (from, to) = (
+            work.time_of(began).map_or(0, |t| t.0),
+            work.time_of(ended).map_or(0, |t| t.0),
+        );
+        let end = to.max(from);
+        self.used.latest_end = self.used.latest_end.max(Some(end));
+        let tried = (self.tries.get(&(run, number))).map(|&j| {
+            count_read(1);
+            let on = &work.ran[j].on;
+            Tried {
+                level: on.level.clone(),
+                model: on.model.clone(),
+                effort: on.effort.clone(),
+            }
+        });
+        if let (Some(row), true) = (self.used.cells.get_mut(&cell), tried.is_some()) {
+            row.tried += 1;
+        }
+        let Some(spent) = work.spent.get(&(run, number)) else {
+            return;
+        };
+        self.used.compactions += u64::from(spent.compactions);
+        let Ok(took) = TookInAll::of(&spent.took) else {
+            // default: what a round took that breaks the rule its tokens are split by is a fault the tally names
+            // ([`Tally::fault`]), which the usage is refused with.
+            return;
+        };
+        let ms = end - from;
+        if let Some(row) = self.used.cells.get_mut(&cell) {
+            row.took = row.took.with(took);
+            row.ms += ms;
+        }
+        let row = self.used.ran.entry((cell.clone(), tried)).or_insert(UsedRan {
+            first: key,
+            took: TookInAll::default(),
+            ms: 0,
+        });
+        row.first = row.first.min(key);
+        row.took = row.took.with(took);
+        row.ms += ms;
+        if let Some((line, session)) = self.session_of(&cell, began, line_was)
+            && let Some(&first) = self.session_first.get(&(line, session))
+            && let Some(row) = self.used.session(first)
+        {
+            row.took = row.took.with(took);
+            row.ms += ms;
+            row.compactions += u64::from(spent.compactions);
+            if spent.context_tokens.is_some() {
+                row.context = spent.context_tokens;
+            }
+        }
     }
 
     /// Works out the round of this position in the list of rounds, run and number, which has begun and come back: how
@@ -3378,7 +3724,7 @@ mod tests {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
-            (&line_of_cell, &from_of_block),
+            (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
             now,
             &as_named,
         );
@@ -3645,7 +3991,7 @@ mod tests {
         tally.catch_up(
             (Some("1"), work.readings.len()),
             work,
-            (&line_of_cell, &from_of_block),
+            (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
             now,
             &as_named,
         );
@@ -3866,7 +4212,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block),
+                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -3933,7 +4279,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block),
+                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -3942,7 +4288,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block),
+                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4095,7 +4441,7 @@ mod tests {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
-            (&line_of_cell, from),
+            (&line_of_cell, from, &crate::history::line_now(&line_of_cell)),
             &now,
             &as_named,
         );
@@ -4237,7 +4583,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block),
+                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4246,7 +4592,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block),
+                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );

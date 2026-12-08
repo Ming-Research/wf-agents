@@ -464,6 +464,22 @@ fn a_work_going_on_is_put_on_the_version_installed_its_runs_read_as_the_cells_th
     h.hands_in(work, &[("reviewed", None)]);
     // The new T2 has no record, and runs.
     assert_eq!(h.round(work).1, "T2");
+    // What the work used, kept as its steps went before and after the move, each round's session read on the version
+    // the work was on as it began, is what a reading of every entry on those versions gives.
+    let kept = h.d().work(work).expect("the work is there");
+    let was_on = kept.was_on();
+    let line_was = |cell: &decide::CellId, at: Seq| was_on.cell(cell, at).and_then(|cell| cell.line.clone());
+    let mut whole = driver::history::Tally::default();
+    whole.catch_up(
+        (None, 0),
+        kept.work,
+        (&|_| None, &|_| None, &line_was),
+        &|_| None,
+        &|_, model| model.to_string(),
+    );
+    let used = h.d().tally(work).expect("the work has a tally").used();
+    assert_eq!(*used, *whole.used());
+    assert!(used.rounds >= 2 && !used.sessions.is_empty(), "{used:?}");
 }
 
 // Acceptance 12: a work put on the version installed is asked, with that version's flow, whether a new session of each

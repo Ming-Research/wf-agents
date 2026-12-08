@@ -520,3 +520,305 @@ fn a_rounds_line_is_its_cells_on_the_version_the_work_was_on_as_the_round_began(
     // The version the work was first on not kept, the round that ran on it is in no line's session.
     assert_eq!(lines(kept), [session(1, 2, "main", 1), session(2, 1, "main", 1)]);
 }
+
+/// A work built entry by entry, each at the next place, each in a moment of its own a second after the one before
+/// unless it falls in the moment before ([`Built::same`]).
+#[derive(Default)]
+struct Built {
+    work: work::Work,
+    place: u64,
+    time: u64,
+}
+
+impl Built {
+    /// The next place, in a moment of its own `ms` after the one before.
+    fn after(&mut self, ms: u64) -> Seq {
+        self.place += 1;
+        self.time += ms;
+        self.work.moments.push(work::Moment {
+            from: Seq(self.place),
+            at: Time(self.time),
+            launch: None,
+        });
+        Seq(self.place)
+    }
+
+    fn next(&mut self) -> Seq {
+        self.after(1_000)
+    }
+
+    /// The next place, in the moment before.
+    fn same(&mut self) -> Seq {
+        self.place += 1;
+        Seq(self.place)
+    }
+
+    fn start(&mut self, at: Seq, run: u64, cell: &str) {
+        self.work.records.push_started(decide::Started {
+            run: decide::RunId(run),
+            cell: cell.into(),
+            at,
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+    }
+
+    /// The run's next round begins at this place, given its task or, after the first, what the round before handed
+    /// in, sent back.
+    fn round(&mut self, at: Seq, run: u64) {
+        let run = decide::RunId(run);
+        self.work.records.push_rounds(decide::Round { run, at });
+        let number = self.work.records.rounds.iter().filter(|r| r.run == run).count();
+        let given = match number {
+            1 => work::Given::Task,
+            _ => work::Given::SentBack(Vec::new()),
+        };
+        self.work.given.insert((run, number), given);
+    }
+
+    /// A try of the run's round of this number on `model`.
+    fn tried(&mut self, run: u64, round: usize, model: &str) {
+        let at = self.next();
+        self.work.ran.push(work::Ran {
+            at,
+            run: decide::RunId(run),
+            round,
+            attempt: 1,
+            on: work::RanOn {
+                program: "claude".to_string(),
+                level: "2".to_string(),
+                model: model.to_string(),
+                effort: None,
+                directory: None,
+                account: None,
+            },
+        });
+    }
+
+    /// The run's latest round comes back, having cost so many millionths of a dollar, ending with this context and
+    /// compacted so often.
+    fn back(&mut self, run: u64, usd_micros: u64, context: Option<u64>, compactions: u32) {
+        let at = self.next();
+        let run = decide::RunId(run);
+        self.work.records.push_returned(decide::Returned {
+            run,
+            at,
+            calls_line: None,
+            ended: decide::Ending::CameBack,
+        });
+        let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
+        let mut took = work::Took::NOTHING;
+        took.usd_micros = usd_micros;
+        let spent = work::Spent {
+            took,
+            context_tokens: context,
+            compactions,
+        };
+        self.work.spent.insert((run, number), spent);
+    }
+
+    /// The run calls this tool, `halt` naming the call.
+    fn call(&mut self, run: u64, halt: u64, tool: &str) {
+        let at = self.next();
+        self.work.records.push_halted(decide::Halted {
+            halt: decide::HaltId(halt),
+            run: decide::RunId(run),
+            on: None,
+            at,
+        });
+        let ask = work::Ask::Tool {
+            name: tool.to_string(),
+            input: String::new(),
+        };
+        self.work.halts.insert(decide::HaltId(halt), work::Halt::Asked(ask));
+    }
+
+    fn done(&mut self, halt: u64) {
+        let at = self.next();
+        self.work.records.push_done(decide::Done {
+            halt: decide::HaltId(halt),
+            at,
+        });
+    }
+
+    /// A session of the line begins for this reason.
+    fn session(&mut self, line: &str, why: work::Why) {
+        let at = self.next();
+        self.work.sessions.push(work::Session {
+            at,
+            line: line.to_string(),
+            why,
+        });
+    }
+}
+
+/// What the work kept used, read from its tally caught up with its records, held to what reading every run gives.
+fn kept_as_whole(kept: driver::Kept<'_>, tally: &Tally, now: u64) -> UsagePage {
+    let page = UsagePage::kept(kept, tally, now, None, SESSIONS).expect("the usage is read from what is kept");
+    let runs = works::runs(kept, tally).expect("the runs are read");
+    let beside = works::spent_beside_rounds(kept.work, &|_| true).expect("the calls beside the rounds are read");
+    let whole = UsagePage::from_runs(kept, &runs, &Placed::of(kept), beside, now, None, SESSIONS);
+    assert_eq!(page, whole);
+    page
+}
+
+// The usage read from what the driver keeps as the work's records grow, its tally caught up after each entry, is what
+// reading every run gives after it, its rows in their order: of a work of the plain writer ([`flow`]) whose writer ran
+// in the line `old` on the version the work was first on and runs in `main` on the one it is on now. Run 1's round in
+// `old` begins before the move and comes back after run 2's round in `main`, so that the two lines overlap and an open
+// first round stands ahead of a later session that has come back; the merge's round and a round of a cell the version
+// does not name begin in one moment, of runs started in the other order, each costing nothing, as does a round of
+// that cell with no try; two tools' calls take the same time, and one call has no result; a flagged round's new
+// session, a compaction and a round sent back. Fails where a row is kept otherwise than the whole reading gives it, or
+// in another order.
+#[test]
+fn the_usage_kept_as_the_work_grows_is_what_reading_every_run_gives_after_each_entry() {
+    use std::sync::Arc;
+
+    let flow = flow();
+    let mut earlier = flow::Outline::of(&flow);
+    for cell in (earlier.cells.iter_mut()).filter(|cell| cell.id.as_str() == "write") {
+        cell.line = Some("old".to_string());
+    }
+    let passed = [Arc::new(earlier)];
+    // The place the work was put on the version it is on now, found by a first pass over the steps: the work's records
+    // say it from the first, as the driver holds them once the work has moved.
+    let moved = std::cell::Cell::new(0);
+    type Step<'a> = Box<dyn Fn(&mut Built) + 'a>;
+    let steps: Vec<Step<'_>> = vec![
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.start(at, 1, "write");
+        }),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.round(at, 1);
+        }),
+        Box::new(|b: &mut Built| b.tried(1, 1, "opus")),
+        Box::new(|b: &mut Built| b.session("main", work::Why::Owner)),
+        Box::new(|b: &mut Built| moved.set(b.next().0)),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.start(at, 2, "write");
+        }),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.round(at, 2);
+        }),
+        Box::new(|b: &mut Built| b.tried(2, 1, "opus")),
+        Box::new(|b: &mut Built| b.call(2, 101, "run_tests")),
+        Box::new(|b: &mut Built| b.call(2, 102, "look")),
+        Box::new(|b: &mut Built| b.done(101)),
+        Box::new(|b: &mut Built| b.done(102)),
+        Box::new(|b: &mut Built| b.back(2, 2_000, Some(5_000), 1)),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.start(at, 3, "merge");
+            let at = b.next();
+            b.start(at, 4, "ghost");
+        }),
+        // The round of the run started later is recorded first, in the moment of the other's.
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.round(at, 4);
+            let at = b.same();
+            b.round(at, 3);
+        }),
+        Box::new(|b: &mut Built| b.tried(4, 1, "haiku")),
+        Box::new(|b: &mut Built| b.back(3, 0, None, 0)),
+        Box::new(|b: &mut Built| b.back(4, 0, None, 0)),
+        Box::new(|b: &mut Built| b.back(1, 500, Some(9_000), 0)),
+        Box::new(|b: &mut Built| b.session("main", work::Why::Flagged)),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.round(at, 2);
+        }),
+        Box::new(|b: &mut Built| b.tried(2, 2, "sonnet")),
+        Box::new(|b: &mut Built| b.call(2, 103, "run_tests")),
+        Box::new(|b: &mut Built| {
+            let at = b.next();
+            b.start(at, 5, "ghost");
+            let at = b.next();
+            b.round(at, 5);
+        }),
+    ];
+    let mut first_pass = Built::default();
+    for step in &steps {
+        step(&mut first_pass);
+    }
+    let stored = Stored::new(&flow.name);
+    let on = driver::On::installed_flow(&flow);
+    let mut built = Built::default();
+    built.work.flows = [(0, "first"), (moved.get(), "now")]
+        .into_iter()
+        .map(|(at, version)| work::OnFlow {
+            at: Seq(at),
+            version: Some(version.to_string()),
+        })
+        .collect();
+    let mut tally = Tally::default();
+    for (n, step) in steps.iter().enumerate() {
+        step(&mut built);
+        let kept = driver::Kept {
+            passed: &passed,
+            ..stored.kept(&flow, &on, &built.work)
+        };
+        crate::works::tests::tally_up(&mut tally, kept);
+        let page = kept_as_whole(kept, &tally, built.time + 500);
+        if n + 1 == steps.len() {
+            let sessions: Vec<(&str, u32)> = (page.sessions.iter())
+                .map(|session| (session.line.as_str(), session.number))
+                .collect();
+            assert_eq!(sessions, [("main", 2), ("main", 1), ("old", 0)], "newest first");
+            assert_eq!(page.cells.len(), 3);
+            assert_eq!(page.tools.len(), 2);
+        }
+    }
+}
+
+/// A work of the endless writer ([`endless`]) that runs its writer once a day for `days` days, each run one round that
+/// costs a dollar: how many entries of its records, its index and the runs read in detail a read of its usage visits,
+/// with what it read.
+fn read_for_the_usage(days: u64) -> (u64, UsagePage) {
+    let flow = endless();
+    let mut built = Built::default();
+    for run in 1..=days {
+        let at = built.after(DAY);
+        built.start(at, run, "write");
+        let at = built.next();
+        built.round(at, run);
+        built.back(run, 1_000_000, Some(1_000), 0);
+    }
+    let stored = Stored::new(&flow.name);
+    let on = driver::On::installed_flow(&flow);
+    let kept = stored.kept(&flow, &on, &built.work);
+    let tally = crate::works::tests::tally_of(kept);
+    assert!(built.work.records.orderly(), "the records' index is built");
+    let now = built.time + 500;
+    let whole_reads = crate::works::WHOLE_READS.with(std::cell::Cell::get);
+    let before = decide::entries_read() + crate::works::DETAIL_READ.with(std::cell::Cell::get) as u64;
+    let page = UsagePage::kept(kept, &tally, now, None, SESSIONS).expect("the usage is read");
+    let read = decide::entries_read() + crate::works::DETAIL_READ.with(std::cell::Cell::get) as u64 - before;
+    assert_eq!(
+        crate::works::WHOLE_READS.with(std::cell::Cell::get),
+        whole_reads,
+        "no run is read whole"
+    );
+    (read, page)
+}
+
+// The usage of a work that never ends, running once a day for a year, visits as many entries as that of one running for
+// ten days: its totals as kept, the runs of its latest week read alone, and its one session; and it counts the whole
+// year in its totals. Fails where the usage reads every run, every round or every try of the work's life.
+#[test]
+fn the_usage_of_a_year_reads_as_many_entries_as_that_of_a_week() {
+    let (year, of_year) = read_for_the_usage(365);
+    let (week, of_week) = read_for_the_usage(10);
+    assert_eq!((of_year.rounds, of_week.rounds), (365, 10));
+    assert_eq!(
+        of_year.spent.usd_micros, 365_000_000,
+        "the whole year counts in what it spent"
+    );
+    assert_eq!(of_year.recent.rounds, of_week.recent.rounds);
+    assert_eq!(year, week);
+}

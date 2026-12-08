@@ -3137,8 +3137,8 @@ impl State {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WholeLife {
     pub(crate) spent: Spent,
-    pinged: Spent,
-    forked: Spent,
+    pub(crate) pinged: Spent,
+    pub(crate) forked: Spent,
     pub(crate) from: Option<u64>,
     sent_back: usize,
 }
@@ -6360,7 +6360,7 @@ pub(crate) mod tests {
         tally.catch_up(
             by,
             work,
-            (&|_| None, &|_| None),
+            (&|_| None, &|_| None, &|_, _| None),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -6373,20 +6373,29 @@ pub(crate) mod tests {
     }
 
     /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
-    /// each block's source as the version the work is on puts them.
+    /// each block's source as the version the work is on puts them, and a cell's line at a place as the version the work
+    /// was on there puts it.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
+        tally_up(&mut tally, kept);
+        tally
+    }
+
+    /// Catches the tally of the work kept up with its records, as [`tally_of`] reads them.
+    pub(crate) fn tally_up(tally: &mut Tally, kept: Kept<'_>) {
         let by = (kept.on.version(), kept.work.readings.len());
         let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
         let from = |block: &BlockId| kept.from(block).map(str::to_string);
+        // A cell's line at a place, as the version the work was on there has it, as the driver reads it.
+        let was_on = kept.was_on();
+        let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at).and_then(|cell| cell.line.clone());
         tally.catch_up(
             by,
             kept.work,
-            (&line_of, &from),
+            (&line_of, &from, &line_was),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
-        tally
     }
 
     /// The work's bar ([`bar`]), with what the driver keeps of it caught up with its records.
