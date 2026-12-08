@@ -18,14 +18,25 @@ const HELD: Room = Room {
     turn: Some(TurnWait { holder: 2, since: 700 }),
 };
 
+/// The wait of a call held, where the place lies after the engine made it and at or before the holding the engine writes
+/// next, in the same step: a place no step of the engine ends at, which the driver never reads a work before.
+fn inside_a_holding(records: &Records, place: Seq) -> Option<HaltId> {
+    (records.held.iter()).find_map(|held| {
+        let wait = (records.halted.iter()).find(|call| call.halt == held.wait)?;
+        (wait.at < place && place <= held.at).then_some(held.wait)
+    })
+}
+
 /// Each reading before the place, of the records, and of a copy of them with only the entries before the place; false,
-/// with nothing read, where the copy is at fault, as the records are at a place inside a step of the engine that writes
-/// two entries together (a call held: the engine's wait made, and the holding written next), which the engine never
-/// leaves them at and the driver never reads them before.
+/// with nothing read, at a place inside a step that holds a call ([`inside_a_holding`]), where the copy is at fault for
+/// the wait made after the run that asked ended, as the engine never leaves the records.
 fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
     let copy = records.before(before);
-    if matches!(decide_in(flow, &copy, Room::FREE), Decision::Fault(_)) {
-        return false;
+    if let Some(wait) = inside_a_holding(records, before) {
+        let copied = decide_in(flow, &copy, Room::FREE);
+        if copied == Decision::Fault(RecordFault::HaltedAfterEnd(wait)) {
+            return false;
+        }
     }
     let (at, what) = (Some(before), format!("before {before:?}"));
     for room in [Room::FREE, HELD] {
@@ -76,12 +87,13 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
     true
 }
 
-/// Each reading before every place of the records, and after the last, but inside a step of the engine ([`alike`]):
-/// most places are read.
+/// Each reading before every place of the records, and after the last, but inside a step that holds a call
+/// ([`alike`]).
 fn alike_at_every_place(flow: &Flow, records: &Records) {
-    let places = records.next_place().0 + 1;
-    let read = (0..places).filter(|&place| alike(flow, records, Seq(place))).count() as u64;
-    assert!(read * 2 > places, "{read} of {places} places read");
+    for place in 0..=records.next_place().0 {
+        let read = alike(flow, records, Seq(place));
+        assert!(read || inside_a_holding(records, Seq(place)).is_some());
+    }
 }
 
 /// A work whose check and merge take the turn: its plan run, its check's round ending at a call the engine made, then
@@ -195,4 +207,38 @@ fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_o
         read_long, read_short,
         "entries read after four times round and after one"
     );
+}
+
+/// How many entries deciding a work whose cell never ran reads, as its records stand and before its latest place, once
+/// the index of its records is kept: a person wrote the block the cell watches this many times, each write followed by a
+/// pause and its letting on.
+fn read_as_they_stand_and_before(writes: u64) -> (u64, u64) {
+    let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
+    for _ in 0..writes {
+        w.person_writes("p");
+        w.pause();
+        w.resume();
+    }
+    assert!(w.records.orderly(), "the index of the records is kept");
+    let read = entries_read();
+    decide_in(&w.flow, &w.records, Room::FREE);
+    let stand = entries_read() - read;
+    let last = Seq(w.records.next_place().0 - 1);
+    let read = entries_read();
+    decide_before(&w.flow, &w.records, Room::FREE, Some(last));
+    (stand, entries_read() - read)
+}
+
+// Deciding a work whose cell never ran before its latest place reads no more entries than deciding it as its records
+// stand: what grows with the work's history there is the walk's own, which reads as much with no place. Fails where a
+// reading before a place reads what the reading of the records as they stand does not.
+#[test]
+fn deciding_before_a_place_reads_no_more_than_deciding_as_the_records_stand() {
+    for writes in [10, 100] {
+        let (stand, before) = read_as_they_stand_and_before(writes);
+        assert!(
+            before <= stand,
+            "{before} entries read before the latest place, {stand} as the records stand, after {writes} writes"
+        );
+    }
 }

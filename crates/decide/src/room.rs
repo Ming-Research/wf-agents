@@ -129,6 +129,7 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
 /// place `before`, or as they stand where none is given: read through the index kept of them where it can read them so
 /// (`walk::read_then`), the latest round and the run's returns and pauses found through it, and else on the records
 /// whole or a copy of them with only the entries before the place.
+/// The place is one at which a step of the engine ended, as a moment's place is (`walk::read_then`).
 pub fn keeps_turn_before(flow: &Flow, records: &Records, before: Option<Seq>) -> bool {
     let read = read_then(records, before, |ix| keeps_turn_on(flow, &Walk::new(flow, ix)));
     // default: records the index cannot read so are read whole, or as a copy of them before the place, as the doc says.
@@ -244,6 +245,7 @@ pub fn comes_to_turn(flow: &Flow, records: &Records) -> bool {
 
 /// Whether the work's walk comes to a cell that takes the turn ([`comes_to_turn`]), on the records as they stood before
 /// the place `before`, or as they stand where none is given, as [`decide_before`] decides on them.
+/// The place is one at which a step of the engine ended, as a moment's place is (`walk::read_then`).
 pub fn comes_to_turn_before(flow: &Flow, records: &Records, before: Option<Seq>) -> bool {
     match decide_before(flow, records, Room::FREE, before) {
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => takes_turn(flow, &cell),

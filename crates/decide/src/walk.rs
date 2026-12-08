@@ -327,6 +327,7 @@ pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
 /// or as they stand where none is given: read through the index kept of them where it can read them so
 /// ([`read_then`]), each list it reads found up to the place by halving, and else on a copy of them with only the
 /// entries before the place.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Option<Seq> {
     let Some(place) = before else {
         return ended_at(end, records);
@@ -355,7 +356,10 @@ pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Opti
 /// kept of them, where it can read them so: where it finds them orderly ([`Index::orderly`]) and their check finds no
 /// fault, so that the entries before any place are those of records that went on in order and hold no fault. Gives what
 /// `read` gives of them; none where the index cannot, and the reading that asks then reads a copy of the records before
-/// the place, or the records as they stand, as it does with no place.
+/// the place, or the records as they stand, as it does with no place. A place given is one at which a step of the engine
+/// ended, as the place a moment begins at is: inside a step that writes two entries together (a call held: the engine's
+/// wait made, the holding written next), a copy of the records is at fault where the records as a whole are not, and
+/// the index, which found no fault in them, reads them there as at any other place.
 pub(crate) fn read_then<T>(records: &Records, before: Option<Seq>, read: impl FnOnce(Indexed<'_>) -> T) -> Option<T> {
     records.with_index(|index, checked, _| {
         if !index.orderly() || checked.result().is_err() {
@@ -378,6 +382,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 /// What the work does next in the room ([`decide_in`]), on the records as they stood before the place `before`, or as
 /// they stand where none is given: read through the index kept of them where it can read them so ([`read_then`]), with
 /// no copy, and else on a copy of them with only the entries before the place, which decides as the copy is.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn decide_before(flow: &Flow, records: &Records, room: Room, before: Option<Seq>) -> Decision {
     let Some(place) = before else {
         return decide_in(flow, records, room);
@@ -1018,6 +1023,7 @@ pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -
 /// What keeps the cell from running by the condition ([`keeping`]), on the records as they stood before the place
 /// `before`, or as they stand where none is given: read through the index kept of them where it can read them so
 /// ([`read_then`]), and else on a copy of them with only the entries before the place.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn keeping_before(
     flow: &Flow,
     records: &Records,
@@ -1177,6 +1183,7 @@ pub fn engine_hold(records: &Records) -> Option<&Pause> {
 /// The latest of the work's pauses and lettings on before the place `before`, or of them all where none is given
 /// ([`latest_pause`]): the index kept of the records holds them in the order of their places, and those before the
 /// place are found by halving them.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn latest_pause_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
     let latest = records.with_index(|index, _, _| pauses_read(records, index, before).last().copied())?;
     Some(records.pauses.at(latest))
@@ -1184,12 +1191,14 @@ pub fn latest_pause_before(records: &Records, before: Option<Seq>) -> Option<&Pa
 
 /// The pause that holds the work ([`pause`]), on the records as they stood before the place `before`, or as they stand
 /// where none is given.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn pause_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
     latest_pause_before(records, before).filter(|p| p.paused)
 }
 
 /// The engine's pause that holds the work ([`engine_hold`]), on the records as they stood before the place `before`,
 /// or as they stand where none is given: read back from the latest pause before it, as far as the last letting on.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn engine_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
     let held = records.with_index(|index, _, _| {
         let read = pauses_read(records, index, before);
