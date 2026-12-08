@@ -11,6 +11,7 @@ mod before;
 mod bounded;
 mod changed_flow;
 mod ending;
+mod ends;
 mod failing;
 mod faults;
 mod flows;

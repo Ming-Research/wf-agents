@@ -106,10 +106,10 @@ pub(crate) struct Index {
     /// The latest place of the records' entries.
     latest: Option<Seq>,
     /// Whether the records can be read as they stood before a place through this index ([`Indexed::before`]): each list
-    /// the index reads, and each list of the steps a work's history is read back through (its cancels, reopens and
-    /// merges from outside), is in the order of its entries' places, each run finished after it started, and none
+    /// the index reads, and each list of the steps a work's history is read back through (its cancels, reopens, merges
+    /// from outside and releases), is in the order of its entries' places, each run finished after it started, and none
     /// returned after it finished. The engine writes records so; records that are not are read before a place by a copy
-    /// of them.
+    /// of them, and as they stand by every entry of each list read.
     orderly: bool,
     /// Whether the questions and the answers are each in the order of their places, whatever the other lists are: what
     /// finds the latest question and answer before a place by halving ([`Records::asked_and_answered_before`]).
@@ -135,6 +135,8 @@ pub(crate) struct Index {
     pauses: SharedVec<usize>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
     own_letting_on: Option<usize>,
+    /// The place of the first answer that a merge request the engine sent landed ([`Records::merge_landed`]).
+    landed: Option<Seq>,
     /// The clears that read everything written up to their place, the conversation too, by their positions, in the
     /// order of the list: what a message of the conversation is read by ([`Records::bearing_on`]).
     everything: SharedVec<usize>,
@@ -192,6 +194,7 @@ impl Copies for Index {
             unanswered,
             pauses,
             own_letting_on: _,
+            landed: _,
             everything,
             marks,
             marked_unread,
@@ -776,6 +779,10 @@ impl Index {
         for (i, mark) in records.read_marks.tail_from(0).iter().enumerate() {
             index.mark(records, i, mark);
         }
+        index.landed = (records.merge_settled.tail_from(0).iter())
+            .filter(|s| s.landed)
+            .map(|s| s.at)
+            .min();
         index.orderly = orderly(records, &index);
         index.asked_in_order = asked_in_order(records);
         index
@@ -872,7 +879,8 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.reopens.tail_from(0), |at| *at)
         && in_order(r.outside_merges.tail_from(0), |e| e.at)
         && in_order(r.merge_sent.tail_from(0), |e| e.at)
-        && in_order(r.merge_settled.tail_from(0), |e| e.at);
+        && in_order(r.merge_settled.tail_from(0), |e| e.at)
+        && in_order(r.releases.tail_from(0), |at| *at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
@@ -886,11 +894,6 @@ fn run_in_order(r: &Records, run: &RunAt) -> bool {
 }
 
 impl Index {
-    /// Where the runs are, and what became of each.
-    pub(crate) fn runs(&self) -> &Runs {
-        &self.runs
-    }
-
     /// The place of the block's latest version a person or the outside wrote, where one did: read back from its latest
     /// version, past those runs wrote after it.
     pub(crate) fn latest_written(&self, block: &BlockId) -> Option<Seq> {
@@ -982,6 +985,7 @@ impl PartialEq for Index {
             && self.unanswered == other.unanswered
             && self.pauses == other.pauses
             && self.own_letting_on == other.own_letting_on
+            && self.landed == other.landed
             && self.everything == other.everything
             && self.marks == other.marks
             && self.marked_unread == other.marked_unread
@@ -1138,6 +1142,11 @@ pub(crate) struct Supposed<'a> {
 pub(crate) struct RunsRead<'a> {
     records: &'a Records,
     runs: &'a Runs,
+    /// Whether each list of the records is in the order of its entries' places, as the index found it
+    /// ([`Index::orderly`]): then the latest entry of a list is its last.
+    orderly: bool,
+    /// The place of the first answer that a merge request landed, as the records stand ([`Index::landed`]).
+    landed: Option<Seq>,
     /// The place before which the records are read, where they are read as they stood then: no entry at it or after
     /// it is read. Read so only of records the index says can be ([`Index::orderly`]).
     before: Option<Seq>,
@@ -1152,11 +1161,13 @@ pub(crate) struct RunsRead<'a> {
 }
 
 impl<'a> RunsRead<'a> {
-    /// These records with where their runs are, worked out from them.
-    pub(crate) fn new(records: &'a Records, runs: &'a Runs) -> Self {
+    /// These records with where their runs are, and whether they are in order, from the index built from them.
+    pub(crate) fn new(records: &'a Records, index: &'a Index) -> Self {
         Self {
             records,
-            runs,
+            runs: &index.runs,
+            orderly: index.orderly,
+            landed: index.landed,
             before: None,
             supposed: None,
             open: OnceCell::new(),
@@ -1300,30 +1311,41 @@ impl<'a> RunsRead<'a> {
     }
 
     /// The cancel that stands among the entries read ([`Records::cancelled`]): the latest cancel, where no reopen read
-    /// came after it.
+    /// came after it, read from the last of each list.
     pub(crate) fn cancelled(&self) -> Option<Seq> {
-        if self.before.is_none() {
-            return self.records.cancelled();
+        if !self.orderly {
+            return crate::records::cancelled_of(self.records);
         }
         let cancel = *self.last_read(&self.records.cancels, |at| *at)?;
         let reopened = (self.last_read(&self.records.reopens, |at| *at)).is_some_and(|at| *at > cancel);
         (!reopened).then_some(cancel)
     }
 
-    /// The merge outside the engine that stands among the entries read ([`Records::merged_outside`]).
+    /// The merge outside the engine that stands among the entries read ([`Records::merged_outside`]): the last.
     pub(crate) fn merged_outside(&self) -> Option<&'a OutsideMerge> {
-        if self.before.is_none() {
-            return self.records.merged_outside();
+        if !self.orderly {
+            return crate::records::merged_outside_of(self.records);
         }
         self.last_read(&self.records.outside_merges, |e| e.at)
     }
 
     /// Where a merge request the engine sent landed, among the entries read ([`Records::merge_landed`]): the first
-    /// answer that it landed. A pull request merges once, so the answer that landed before the place is the first of
-    /// all, read as the records stand read it.
+    /// answer that it landed, which the index keeps. A pull request merges once, so the answer that landed before the
+    /// place is the first of all.
     pub(crate) fn merge_landed(&self) -> Option<Seq> {
-        let landed = self.records.merge_landed();
-        landed.filter(|&at| self.reads(at))
+        self.note();
+        self.landed.filter(|&at| self.reads(at))
+    }
+
+    /// When what the work held outside was let go among the entries read, where it was since the latest reopen read
+    /// ([`Records::released`]): the last release, where no reopen read came after it.
+    pub(crate) fn released(&self) -> Option<Seq> {
+        if !self.orderly {
+            return crate::records::released_of(self.records);
+        }
+        let reopened = self.last_read(&self.records.reopens, |at| *at).copied();
+        let release = *self.last_read(&self.records.releases, |at| *at)?;
+        reopened.is_none_or(|reopened| release > reopened).then_some(release)
     }
 
     /// Where a person stopped the work from outside, among the entries read ([`Records::stopped`]): the cancel that
@@ -1478,7 +1500,7 @@ impl<'a> Indexed<'a> {
     /// These records with the index built from them.
     pub(crate) fn new(records: &'a Records, index: &'a Index) -> Self {
         Self {
-            runs: RunsRead::new(records, &index.runs),
+            runs: RunsRead::new(records, index),
             index,
             questions_since: OnceCell::new(),
         }

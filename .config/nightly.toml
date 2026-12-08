@@ -153,3 +153,21 @@ paths = [
   "flow/agents/",
 ]
 rust = ["binary_id(=engine::all) & test(=engine_loop::merge_landed_orders::no_order_of_what_happens_to_a_work_whose_merge_is_being_made_ends_it_wrongly_or_lets_it_go_twice)"]
+
+[group.engine-turns]
+why = "Two of the engine's tests that take a turn of one kind of a work that never ends, once after a history of one turn of every kind and once after a turn of every other kind besides, and hold the entries the engine reads for each thing of the turn to be as many both times: a turn of questions (two questions asked anew, the owner's two answers, one of which runs the writer, and its return), and a turn of the talk (the owner's message and the architect's answer, the owner's marks of them, and the owner's clear). They catch the engine reading the questions, the talk or the marks in a way that grows with the work's history, at any step of such a turn: no test run before every merge takes these steps through the engine's loop after a long history. Each takes 13 turns of the engine's loop, and with the debug assertions the tests are built with, each reading that brings the index kept of the records up also builds the index anew to hold it to, so they took 138 ms and 155 ms in a fast run of 8 December 2026, 69% and 78% of the limit for one test. A shorter history would leave a list of the records or of the work that does not grow between the two turns. `paths` holds the crates the loop and the walk are made of, the words of the flows the tests include, and the workspace's manifest and lock, so a merge that changes them still runs them."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "flow/agents/",
+]
+rust = [
+  "binary_id(=engine::all) & test(=engine_loop::bounded::a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one)",
+  "binary_id(=engine::all) & test(=engine_loop::bounded::the_talk_and_its_marks_read_as_many_entries_of_a_long_history_as_of_a_short_one)",
+]

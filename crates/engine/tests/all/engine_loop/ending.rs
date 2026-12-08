@@ -147,3 +147,122 @@ fn a_cancelled_work_lets_go_once_its_calls_are_withdrawn() {
     );
     assert_eq!(w.done(call), vec![CANCELLED]);
 }
+
+/// The records of a work the owner wrote two requests to, and paused and let on this many times, then cancelled, whose
+/// letting go failed, and which the owner let on; then let go, reopened, paused and let on by the owner, cancelled
+/// again, and whose letting go failed again: each entry at a place of its own, in the order of their places.
+fn let_go_after(pauses: u64) -> decide::Records {
+    let mut r = decide::Records::default();
+    let mut at = 0;
+    let mut next = || {
+        at += 1;
+        Seq(at)
+    };
+    let pause = |paused: bool, by: Pauser, at: Seq| decide::Pause {
+        paused,
+        at,
+        by,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    for _ in 0..2 {
+        r.push_written(decide::Written {
+            block: "request".into(),
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            said_to: None,
+            empty: false,
+            at: next(),
+        });
+    }
+    for _ in 0..pauses {
+        r.push_pauses(pause(true, Pauser::Person, next()));
+        r.push_pauses(pause(false, Pauser::Person, next()));
+    }
+    r.push_cancels(next());
+    r.push_pauses(pause(true, Pauser::Engine, next()));
+    r.push_pauses(pause(false, Pauser::Person, next()));
+    r.push_releases(next());
+    r.push_reopens(next());
+    r.push_pauses(pause(true, Pauser::Person, next()));
+    r.push_pauses(pause(false, Pauser::Person, next()));
+    r.push_cancels(next());
+    r.push_pauses(pause(true, Pauser::Engine, next()));
+    r
+}
+
+/// Whether what the work on these records holds is let go, the work having ended where the walk reads that it has, with
+/// how many entries the engine read to say so, once the index kept of the records has been brought up to them.
+fn lets_go(records: &decide::Records) -> (bool, u64) {
+    let end = decide::ended(&[], records);
+    let work = Work {
+        records: records.clone(),
+        ..Work::default()
+    };
+    engine::letting_go_after(end, &work);
+    let before = decide::entries_read();
+    let lets = engine::letting_go_after(end, &work);
+    (lets, decide::entries_read() - before)
+}
+
+// Whether the work lets go, read as its records stood before each place, is what the same entries give with the
+// person's two writes listed in the other order, which the engine reads of every pause, cancel, reopen and release, as
+// it reads records not in the order of their places: it lets go once cancelled, not while its failure to let go waits
+// for the owner, again once let on, not once let go until it ends again, and not once its second failure waits. Fails
+// where the pauses after the end alone, or the last release and reopen, give another answer than every one of them.
+#[test]
+fn whether_an_ended_work_lets_go_is_read_of_its_last_entries_as_of_every_entry_at_every_place() {
+    let full = let_go_after(2);
+    assert!(full.orderly(), "the records went on in order");
+    let mut lets = Vec::new();
+    for place in 0..=full.next_place().0 {
+        let r = full.before(Seq(place));
+        let mut whole = r.clone();
+        whole.change_in_place(|lists| lists.written.reverse());
+        assert_eq!(place < 3, whole.orderly(), "read of every entry from place 3 on");
+        let (read, _) = lets_go(&r);
+        assert_eq!(read, lets_go(&whole).0, "whether it lets go before place {place}");
+        lets.push(read);
+    }
+    // Not before the first cancel; let go after each cancel, and again once let on after the first failure.
+    let expected = [false; 8]
+        .into_iter()
+        .chain([true, false, true, false, false, false, false, true, false]);
+    assert_eq!(lets, expected.collect::<Vec<_>>());
+}
+
+/// How many entries the engine reads to say whether the work lets go ([`lets_go`]), of the records of a work paused and
+/// let on this many times before it ended ([`let_go_after`]): as they stand, and once the owner lets it on after its
+/// second failure.
+fn read_to_let_go(pauses: u64) -> [(bool, u64); 2] {
+    let mut r = let_go_after(pauses);
+    let failed = lets_go(&r);
+    let at = r.next_place();
+    r.push_pauses(decide::Pause {
+        paused: false,
+        at,
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    [failed, lets_go(&r)]
+}
+
+// Whether a work lets go reads as many entries after twenty pauses before its end as after ten, whether its failure to
+// let go waits for the owner or the owner let it on. Fails where the pauses are read back past the end, or the cancels,
+// reopens or releases read whole.
+#[test]
+fn whether_an_ended_work_lets_go_reads_as_many_entries_after_twenty_pauses_as_after_ten() {
+    let short = read_to_let_go(10);
+    let long = read_to_let_go(20);
+    assert_eq!(
+        short.map(|(lets, _)| lets),
+        [false, true],
+        "it waits for the owner, then lets go"
+    );
+    assert!(short.iter().all(|(_, read)| *read > 0), "the engine read nothing");
+    assert_eq!(long, short, "entries read after twenty pauses and after ten");
+}
