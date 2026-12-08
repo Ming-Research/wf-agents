@@ -23,6 +23,7 @@ export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkP
   const blocks = new Map<string, Block>();
   for (const part of [...read.map((p) => p.blocks), latest.blocks]) {
     for (const block of part) {
+      // default: a block no part read before holds has no version from them.
       const versions = new Map((blocks.get(block.name)?.versions ?? []).map((v) => [v.number, v]));
       for (const version of block.versions) versions.set(version.number, version);
       blocks.set(block.name, { ...block, versions: [...versions.values()].sort((a, b) => a.number - b.number) });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
 import { CHOICE_KEYS } from '../kept';
-import { levelWords } from '../marks';
+import { levelWords, markName } from '../marks';
 import { keyed } from '../testing';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
@@ -22,12 +22,23 @@ import {
   fixtureTold,
   fixtureVersion,
   fixtureWork,
+  manyRuns,
 } from './fixtures';
 import { pauseDiffers } from './marks';
-import { runPageOf } from './pages';
+import { latestPartOf, partOf, runPageOf } from './pages';
 import { placeSteps } from './placing';
 import { type Source, SourceContext, readerOf } from './source';
-import { CHOSEN_SECTION, NOT_KEPT, RESULT_NOT_KEPT, clock, dollars, duration, ranLast, runTook } from './words';
+import {
+  CHOSEN_SECTION,
+  EARLIER_RUNS_WORDS,
+  NOT_KEPT,
+  RESULT_NOT_KEPT,
+  clock,
+  dollars,
+  duration,
+  ranLast,
+  runTook,
+} from './words';
 import { WorkScreen, WorkView } from './WorkView';
 import { WorksList, WorksTable } from './WorksList';
 
@@ -1122,5 +1133,99 @@ describe('what the owner does', () => {
     await click(button(window, 'Pause'));
     expect(source.acts).toEqual([{ work: 42, what: { kind: 'pause' } }]);
     expect(acted.times).toBe(1);
+  });
+});
+
+describe("a work's history read a part at a time", () => {
+  /// A source of the long work `whole` as it stands now, which gives its latest part and each part before a place as
+  /// the engine gives them, and keeps the places the parts before were read before.
+  function partsSource(whole: { page: WorkPage }) {
+    const before: number[] = [];
+    const source = fixtureSource({
+      loadWork: async () => latestPartOf(whole.page),
+      loadSteps: async (_work, at) => {
+        before.push(at);
+        return partOf(whole.page, at);
+      },
+      loadRun: async (_work, run) => runPageOf(whole.page, run),
+    });
+    return { source, before };
+  }
+  const earlierRow = (page: HTMLElement) => page.querySelector<HTMLButtonElement>('tr.earlier-row button');
+  const runsOf = (page: WorkPage) => page.steps.filter((s) => s.kind === 'run');
+  const chosenKey = (page: HTMLElement) => page.querySelector('tr.step-row.chosen th')?.getAttribute('data-key');
+  const quiet = { works: [900], items: false, copies: false, accounts: false, observations: false };
+
+  // The chart draws the latest 50 runs and, above them, how many came before, which a press reads 50 at a time and puts
+  // above, saying on pointing at it how many it reads; the row chosen stays chosen as rows come above it, and once every
+  // run is read the row is gone. Fails where the chart draws every run at first, where a press reads anything but the
+  // part before those read, or where a part read above moves the choice to another row.
+  it('draws the latest 50 runs and the runs before them as a row that reads 50 more at a press, keeping the row chosen', async () => {
+    const whole = { page: manyRuns(130) };
+    const all = runsOf(whole.page).length;
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    expect(runRows(page)).toHaveLength(50);
+    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(all - 50));
+    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(50));
+    await chooseRun(page, 0);
+    const chosen = chosenKey(page);
+    expect(chosen).toBeTruthy();
+    await click(earlierRow(page));
+    expect(runRows(page)).toHaveLength(100);
+    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(all - 100));
+    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(all - 100));
+    expect(chosenKey(page), 'the same step stays chosen').toBe(chosen);
+    await click(earlierRow(page));
+    expect(runRows(page)).toHaveLength(all);
+    expect(earlierRow(page)).toBeNull();
+    expect(before).toHaveLength(2);
+  });
+
+  // A change of the work reads its latest part again and no part before it, but a part that held a run still open as
+  // it was read: once that run has ended, which the latest part no longer holds, its part is read again and the run is
+  // drawn as it ended. Fails where a change reads every part, or where a run of a part read before is drawn open after
+  // it ended.
+  it('reads the latest part again as the work changes, and a part read before again once a run it held open has ended', async () => {
+    const ended = manyRuns(130);
+    const open = structuredClone(ended);
+    const run = runsOf(open)[10];
+    if (run.kind !== 'run') throw new Error('a run');
+    run.end = null;
+    const whole = { page: open };
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    // The run still open is held by the latest part, above its 50.
+    expect(runRows(page)).toHaveLength(51);
+    await click(earlierRow(page));
+    await click(earlierRow(page));
+    expect(before).toHaveLength(2);
+    const mark = () => page.querySelector(`th[data-key="step:${run.at}"]`)?.closest('tr')?.querySelector('.spot.ran');
+    expect(mark()?.getAttribute('title')).not.toContain(markName('handedIn'));
+    const reads = source.reads.work;
+    act(() => source.changed(quiet));
+    await settle();
+    expect(source.reads.work).toBe(reads + 1);
+    expect(before, 'nothing ended: no part is read again').toHaveLength(2);
+    whole.page = ended;
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(before, 'the part that held the run is read again').toHaveLength(3);
+    expect(before[2]).toBe(before[1]);
+    expect(mark()?.getAttribute('title')).toContain(markName('handedIn'));
+  });
+
+  // A work of fewer than 50 runs is drawn whole, as before: no row of earlier runs, every run's row.
+  it('draws a work of fewer than 50 runs whole, with no row of earlier runs', async () => {
+    const whole = { page: manyRuns(30) };
+    const { source, before } = partsSource(whole);
+    const page = draw(<WorkView work={900} />, source);
+    await settle();
+    expect(runRows(page)).toHaveLength(runsOf(whole.page).length);
+    expect(earlierRow(page)).toBeNull();
+    expect(before).toHaveLength(0);
   });
 });

@@ -14,12 +14,15 @@ import type {
   RoundSession,
   Run,
   Step,
+  StepsPart,
   Summary,
   Wait,
   Writer,
 } from '../works-api';
 import { keyed, outlineOf } from '../testing';
-import { FLOW, fixtureWork } from './fixtures';
+import { FLOW, fixtureWork, manyRuns } from './fixtures';
+import { joinParts } from './history-parts';
+import { latestPartOf, partOf } from './pages';
 import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, standingRun } from './placing';
 import { partsText } from './words';
 
@@ -359,6 +362,38 @@ describe('the rows of a history', () => {
     const gone = rows[7];
     expect(gone.run).toBeNull();
     expect(partsText(gone.did)).toBe('gone, which the outline does not have · it had not run before');
+  });
+});
+
+describe("the rows of a history read a part at a time", () => {
+  // The rows of the parts read, joined, are the rows the whole history gives of the same steps, for every number of
+  // parts read: what a part's rows read from before it comes with it, when each cell ran before and the calls made
+  // before it whose results started a run of it. A work of 150 runs of the plan and of the implementation, every third
+  // run of the implementation started for the results of the call before it, the review two parts apart, and a pause
+  // and a letting on after every tenth run. Fails where a row of a part's first run of a cell, of a run started for the
+  // results of a call made before its part, or a line at a part's start, is drawn otherwise than the whole history
+  // draws it.
+  it('draws the rows of the parts read as the whole history draws them, however many parts are read', () => {
+    const whole = manyRuns(150);
+    const all = placeSteps(whole);
+    const latest = latestPartOf(whole);
+    expect(latest.earlier?.halts.length ?? 0, 'a call before the latest part started a run of it').toBeGreaterThan(0);
+    const reviews = whole.steps.filter((s) => s.kind === 'run' && s.cell === 'review');
+    expect(latest.earlier?.began.review, 'the review ran two parts before').toBe(reviews[0].time);
+    const read: StepsPart[] = [];
+    let page = latest;
+    for (;;) {
+      const from = page.steps[0].at;
+      const rows = placeSteps(page);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows, `${read.length} parts before the latest read`).toEqual(all.filter((row) => row.at >= from));
+      const before = page.earlier?.before;
+      if (before === undefined) break;
+      read.push(partOf(whole, before));
+      page = joinParts(latest, read);
+    }
+    expect(read.length, '152 runs, 50 a part').toBe(3);
+    expect(page.steps).toEqual(whole.steps);
   });
 });
 

@@ -3,11 +3,12 @@
 The list of works and the page of one work, whose history is drawn as the flow's matrix.
 
 ### decision a-works-history-is-the-flows-matrix
-A work's history is drawn as the flow's matrix: the cells across, under the matrix's headers and the rows of its lines; one row per run, holding only the run's mark, in its cell's column, outlined.
+A work's history is drawn as the flow's matrix: cells across, under its headers and lines; one outlined mark per run in its cell's column; the latest 50 runs, and a row reading 50 more at a press.
 - replaced: A long list of the engine's records, one line each, was on main; the owner changed it, because the matrix's logic is the flow's, so the page should draw the history the same way.
 - rejected: an agent proposed a box for each run in the matrix's columns with a short text after each row; the owner rejected it, because a cell full of words says less than the matrix's one mark.
 - replaced: A history that did not show the lines, by which cells share a session, was on main; the owner changed it, because the lines should show plainly, drawn with the flow's own parts so that the two never drift apart.
 - replaced: A light background on the cell that ran, instead of its outline, was on main; the owner changed it, because on a dark page the background could hardly be seen.
+- replaced: Drawing every run of the work at once was on main; the owner changed it, because whatever grows for as long as a work runs is read in bounded parts (principle what-grows-is-read-in-bounded-parts).
 
 ### decision the-page-lists-a-tries-returned-keys-as-the-program-printed-them
 The page lists the keys of a try's return as the program printed them, with their values, and knows none of them by name.

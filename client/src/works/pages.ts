@@ -200,6 +200,7 @@ function haltsBefore(all: Step[], steps: Step[]): HaltRow[] {
 function blocksNamed(page: WorkPage, steps: Step[], also: Map<string, Set<number>>): Block[] {
   const named = new Map<string, Set<number>>([...also].map(([block, numbers]) => [block, new Set(numbers)]));
   const name = (block: string, number: number) => {
+    // default: a block nothing named yet has no number named.
     const numbers = named.get(block) ?? new Set<number>();
     numbers.add(number);
     named.set(block, numbers);
