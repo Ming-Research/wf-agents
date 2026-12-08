@@ -425,7 +425,14 @@ is given are in the data's table above; the page's are in part 2.
   What the work keeps by a run, a call or a block, and its observations, are held whole, and a work whose records are
   not held is kept whole. Nothing holds a work so yet: W2-6b6 drops what lies before the window after each save, keeps
   the entries still to be read back to, and reads the work whole again from the store where the index must be built
-  anew. What still reads the whole records on the engine's paths, each to be brought to the kept index:
+  anew. Before it does, it bounds each reading that a held work would refuse: the store's seam, which looks in the work
+  for the last entry it saved of each table, so a work is held only right after a save, and which reads a table it holds
+  nothing of from its first entry (`store` `after`, `placed_after`); the maps kept by place, which do not yet keep the
+  entry of their highest key, as the seam reads it (`acted`, `asked_at_finish`); the page's search and plan, which read
+  why the item was cancelled and reopened whole; the driver's watching, which looks for a cancel among every cancel;
+  `Records::cancelled`, which reads every cancel and reopen; and the turn, which starts over from the first moment.
+  `Work::untimed` reads every list too, and only the store's whole load reads it, before a work is held. What still
+  reads the whole records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
     that began in it (W2-8b);
@@ -523,6 +530,12 @@ is given are in the data's table above; the page's are in part 2.
   held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
   misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
   long as the engine's process runs; the store keeps none of it.
+  The lines a round is judged by, the line of an act and the limit of calls are drawn from the history of every work on
+  the flow: the driver keeps each flow's values in order, smallest first, each put in its place as a work's tally adds
+  it, and a line reads its places with no sort (`history::InOrder`). A read after one more round reads that round's
+  values alone; only where a tally starts over, as where a work is read again from the store, or a work leaves the flow,
+  is the flow's history read anew from every tally. Each read still asks every work on the flow how far its tally
+  stands, and what the flow's other works spent in all is sorted at each round handed out.
 - The waits every work shares: what they read of each work's rounds (the latest round that came back under each
   account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
   not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,
