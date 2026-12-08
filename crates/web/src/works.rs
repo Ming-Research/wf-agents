@@ -3442,6 +3442,56 @@ impl HeldAll {
         }
     }
 
+    /// The earliest time at which what this holds a work of `project` by differs from what `other` holds it by, none
+    /// where the two are the same: before it, the two hold such a work alike. Of a stretch in one and not in the other,
+    /// its start; of a stretch in both that ends otherwise, the earlier of its two ends, an open one having none; of a
+    /// stretch a service was held in whose causes differ, the time of the first cause that differs; of a turn that
+    /// stands otherwise, its start. Of the turns, only those of the works of `project` are compared, as a work of it
+    /// reads only those. Each list is compared in one pass, in the order of the stretches' starts ([`first_difference`]).
+    pub(crate) fn differs_from(&self, other: &HeldAll, project: Option<&String>) -> Option<Time> {
+        if self == other {
+            return None;
+        }
+        let ended = |a: Option<Time>, b: Option<Time>| (a != b).then(|| a.into_iter().chain(b).min()).flatten();
+        let retired = first_difference(
+            &self.retired,
+            &other.retired,
+            |x| (x.from, 0),
+            |x, y| ended(x.until, y.until),
+        );
+        let stops = first_difference(
+            &self.stops,
+            &other.stops,
+            |x| (x.from, 0),
+            |x, y| ended(x.until, y.until),
+        );
+        let outside = first_difference(
+            &self.outside,
+            &other.outside,
+            |x| (x.from, u8::from(x.service == driver::Service::Host)),
+            |x, y| {
+                let (a, b) = (&x.failures, &y.failures);
+                let differing = (0..a.len().max(b.len()))
+                    .find(|&i| a.get(i) != b.get(i))
+                    .and_then(|i| [a.get(i), b.get(i)].into_iter().flatten().map(|(at, _, _)| *at).min());
+                [ended(x.until, y.until), differing].into_iter().flatten().min()
+            },
+        );
+        let turns_of = |all: &HeldAll| -> Vec<(store::WorkNumber, work::TurnSpan)> {
+            (all.turns.iter())
+                .filter(|(of, _, _)| of.as_ref() == project)
+                .flat_map(|(_, work, spans)| spans.iter().map(|span| (*work, *span)))
+                .collect()
+        };
+        let turns = first_difference(
+            &turns_of(self),
+            &turns_of(other),
+            |x| (x.1.from, x.0.0),
+            |x, y| (x.1.stand == y.1.stand).then(|| ended(x.1.until, y.1.until)).flatten(),
+        );
+        [retired, stops, outside, turns].into_iter().flatten().min()
+    }
+
     /// Each stretch each work of the work's project, its own among them, held or wanted the turn, which the work's own
     /// bar is read by.
     pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, Vec<work::TurnSpan>)> {
@@ -3451,6 +3501,68 @@ impl HeldAll {
             .map(|(_, work, spans)| (*work, spans.clone()))
             .collect()
     }
+}
+
+/// The earliest time at which the stretches `a` and `b` differ ([`HeldAll::differs_from`]), none where they are the same:
+/// each in the order of `key`, a stretch's start and what tells two stretches of one start apart, and compared in one
+/// pass, two of one key being the same stretch. Of the same stretch otherwise in each, the time `differ` gives, or else
+/// its start; of a stretch only one has, its start. The pass stops once every stretch left starts at or after the
+/// earliest time found, and counts each stretch it looks at ([`DIFFERS_READ`]).
+fn first_difference<T: PartialEq, K: Ord + Copy>(
+    a: &[T],
+    b: &[T],
+    key: impl Fn(&T) -> (Time, K),
+    differ: impl Fn(&T, &T) -> Option<Time>,
+) -> Option<Time> {
+    if a == b {
+        return None;
+    }
+    let ordered = |list: &[T]| -> Vec<usize> {
+        let mut order: Vec<usize> = (0..list.len()).collect();
+        if !list.is_sorted_by_key(&key) {
+            order.sort_by_key(|&i| key(&list[i]));
+        }
+        order
+    };
+    let (in_a, in_b) = (ordered(a), ordered(b));
+    let (mut i, mut j) = (0, 0);
+    let mut earliest: Option<Time> = None;
+    loop {
+        let (x, y) = (in_a.get(i).map(|&k| &a[k]), in_b.get(j).map(|&k| &b[k]));
+        let Some(next) = [x, y].into_iter().flatten().map(|s| key(s).0).min() else {
+            break;
+        };
+        if earliest.is_some_and(|at| next >= at) {
+            break;
+        }
+        count_differs_read(1);
+        let found = match (x, y) {
+            (Some(x), Some(y)) if key(x) == key(y) => {
+                i += 1;
+                j += 1;
+                // default: the same stretch that differs in no way `differ` reads differs from its start.
+                (x != y).then(|| differ(x, y).unwrap_or(key(x).0))
+            }
+            (Some(x), Some(y)) if key(x) < key(y) => {
+                i += 1;
+                Some(key(x).0)
+            }
+            (Some(x), None) => {
+                i += 1;
+                Some(key(x).0)
+            }
+            (_, Some(y)) => {
+                j += 1;
+                Some(key(y).0)
+            }
+            (None, None) => None,
+        };
+        if let Some(at) = found {
+            // default: the first difference found is the earliest so far.
+            earliest = Some(earliest.map_or(at, |was| was.min(at)));
+        }
+    }
+    earliest
 }
 
 /// What a work's bar is drawn from (decision `a-work-keeps-what-its-time-went-to`).
@@ -4730,7 +4842,20 @@ thread_local! {
     /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
     /// every version of each block it can have written ([`can_have_written`]), what the tests of a run's page count.
     static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many stretches comparing what held every work at once looked at on this thread ([`HeldAll::differs_from`]):
+    /// what the test of that comparing counts.
+    pub(crate) static DIFFERS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// Counts stretches the comparing of what held every work looked at ([`DIFFERS_READ`]).
+#[cfg(test)]
+fn count_differs_read(stretches: usize) {
+    DIFFERS_READ.with(|read| read.set(read.get() + stretches));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_differs_read(_: usize) {}
 
 /// Counts versions a reading of one run looked through ([`VERSIONS_READ`]).
 #[cfg(test)]
