@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::{BlockAt, Copies, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of};
+use super::{
+    BlockAt, Copies, FinishAt, Index, Placed, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of,
+};
 use crate::flow::{BlockId, CellId};
 use crate::questions::Entries;
 use crate::records::{HaltId, Outsider, Questioned, RecordFault, Records, RunId, Seq, Started};
@@ -516,7 +518,7 @@ impl Kept {
         // The versions of each block: those added come after every version read, and are put in the order of their
         // places, a person's or the outside's before a run's at one place.
         // Each with whether it holds nothing, as its write recorded it, read with the write.
-        let mut grown: BTreeMap<&BlockId, Vec<(VersionAt, bool)>> = BTreeMap::new();
+        let mut grown: BTreeMap<&BlockId, Vec<Placed>> = BTreeMap::new();
         for (i, w) in r.written.tail_from(0).iter().enumerate().skip(from[WRITTEN]) {
             let block = block_in(&mut index.blocks, &w.block);
             if w.by == Outsider::Person {
@@ -545,7 +547,7 @@ impl Kept {
                 let empty = (versions.iter().enumerate())
                     .filter(|(_, (_, empty))| *empty)
                     .map(|(k, _)| from + k);
-                block.empty.extend(empty.collect::<Vec<usize>>());
+                block.empty.extend(empty);
                 block.versions.extend(versions.into_iter().map(|(version, _)| version));
             }
         }

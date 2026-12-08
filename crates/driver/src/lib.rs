@@ -882,6 +882,9 @@ struct Held {
     /// what it spent and how long its rounds took in all, which the works of its flow are judged by. Caught up each time
     /// the work grows, and started over where its records are read again ([`history::Tally`]).
     tally: history::Tally,
+    /// What is said in each words block of the work: its replies, its messages and what its cell was told
+    /// ([`news::Words`]). Caught up with the tally, and started over with it.
+    words: news::Words,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Caught
@@ -3151,6 +3154,12 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered)
     }
 
+    /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for
+    /// a work the driver does not hold.
+    pub fn words(&self, work: WorkNumber) -> Option<&news::Words> {
+        self.works.get(&work).map(|held| &held.words)
+    }
+
     /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
     /// of the work's whole life without reading every round. None for a work the driver does not hold.
     pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
@@ -5348,6 +5357,7 @@ impl Held {
             standing: Standing::Going,
             stalled: false,
             tally: history::Tally::default(),
+            words: news::Words::default(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -5366,6 +5376,7 @@ impl Held {
         self.stored = kept.results.keys().copied().collect();
         self.work = kept;
         self.tally = history::Tally::default();
+        self.words = news::Words::default();
         self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
@@ -5418,9 +5429,19 @@ impl Held {
     /// version the work is on tells it, its cell as it is on the flow installed, through the renumberings since for a
     /// work on an earlier version, and none for a work on no version kept, whose rounds are history of the flow's alone;
     /// its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do
-    /// not change under a tally.
+    /// not change under a tally. The words of its words blocks are caught up with it ([`news::Words`]).
     fn tally_up(&mut self, policy: Option<&Policy>) {
         tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
+        let kept = Kept {
+            head: &self.head,
+            item: &self.item,
+            flow: &self.flow,
+            on: &self.on,
+            passed: &self.passed,
+            work: &self.work,
+        };
+        self.words
+            .catch_up(&kept, (self.on.version(), self.work.readings.len()));
     }
 
     /// Works out again how the work stands, the sessions it keeps warm and what it adds to the judgments of its flow,
@@ -5628,6 +5649,7 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.tally = history::Tally::default();
+    held.words = news::Words::default();
     // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
     held.rounds = outage::Rounds::default();
     held.update(policy).map_err(StepFailed::Refused)?;
