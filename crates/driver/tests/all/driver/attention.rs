@@ -1490,7 +1490,7 @@ fn a_model() -> driver::Policy {
         model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     }
 }
 

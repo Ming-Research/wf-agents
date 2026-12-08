@@ -799,6 +799,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         notes: vec!["test: its latest run on this commit passed; its earlier runs on it: failure.".to_string()],
         observations: Vec::new(),
         asks: None,
+        hold: None,
     };
     let outputs = vec![
         ("passed".into(), Some(vec!["yes".to_string(), "no".to_string()])),

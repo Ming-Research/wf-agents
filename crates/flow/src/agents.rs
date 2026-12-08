@@ -1883,6 +1883,19 @@ pub struct Return {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Asks {
     pub protected: AskProtected,
+    pub hold: AskHold,
+}
+
+/// The question the engine asks where the check before the merge finds that the work's item holds before its merge
+/// (`holds_before_merge` of the item), once for the work: it waits for the owner, and the host is asked, the check going
+/// on, only once it is answered. It recommends the option `merges` names, which is the one that lets the check go on.
+#[derive(Clone, Debug, Deserialize)]
+pub struct AskHold {
+    pub name: String,
+    pub ask: String,
+    pub options: Vec<AskOption>,
+    /// The number of the option, counted from 1, by which the owner lets the check go on to the merge.
+    pub merges: u64,
 }
 
 /// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
@@ -3621,6 +3634,19 @@ fn asks(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Asks, 
             "[protected] merges is {}, which is not the number of one of its {count} options",
             protected.merges
         );
+        return Err(format!("{}: {what}", path.display()));
+    }
+    let hold = &asks.hold;
+    let count = hold.options.len() as u64;
+    if !(1..=count).contains(&hold.merges) {
+        let what = format!(
+            "[hold] merges is {}, which is not the number of one of its {count} options",
+            hold.merges
+        );
+        return Err(format!("{}: {what}", path.display()));
+    }
+    if hold.name == asks.protected.name {
+        let what = format!("[hold] and [protected] both name the question `{}`", hold.name);
         return Err(format!("{}: {what}", path.display()));
     }
     Ok(asks)

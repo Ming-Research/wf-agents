@@ -164,6 +164,14 @@ pub struct Agents {
     inner: Arc<Inner>,
 }
 
+/// The agents' program a call runs with, which the binary registers, and what the settings give its table that a call
+/// needs: the program of the account the call runs under ([`Inner::using`]).
+struct Using {
+    program: Arc<dyn Program>,
+    command: String,
+    warm_minutes: u64,
+}
+
 struct Inner {
     settings: Settings,
     /// The agents' programs the engine's binary registers, by which each try is read with the program it ran with, and
@@ -189,6 +197,12 @@ struct Inner {
     said: std::sync::Mutex<Tellings>,
     /// What keeps the tokens of the accounts the rounds run under.
     tokens: Arc<dyn Tokens>,
+}
+
+/// The agents' program an account was added for, by its name; none where there is no account, or it is the program in
+/// use.
+fn program_of(account: Option<&service::Account>) -> Option<&str> {
+    account.and_then(|account| account.program.as_deref())
 }
 
 /// The lock of each line of each work, by the work and the line's name.
@@ -660,6 +674,23 @@ impl Rounds for Agents {
 }
 
 impl Inner {
+    /// The agents' program of this name, which a call runs with, with its table of the settings: the program of the
+    /// account the call runs under, the one the installation names where none is given. Why not, in words, where the
+    /// binary registers no program of the name, or the settings give it no table.
+    fn using(&self, name: Option<&str>) -> Result<Using, String> {
+        // default: a call under an account of the program in use, or under none, runs with the program in use.
+        let name = name.unwrap_or(&self.settings.agents.program);
+        let program = (self.programs.registered().get(name).cloned())
+            .ok_or_else(|| format!("the engine's binary registers no agents' program named {name}"))?;
+        let table = (self.settings.program_named(name))
+            .ok_or_else(|| format!("agents.programs.{name}: the settings give the program no table"))?;
+        Ok(Using {
+            program,
+            command: table.command.clone(),
+            warm_minutes: table.warm_minutes,
+        })
+    }
+
     /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
     /// the shape the service of the program of a stream prices them, by the program and the name of the model its
     /// program gives it.
@@ -772,6 +803,8 @@ impl Inner {
         // program running unseen.
         process::stop_left(&group, &place.dir).await?;
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
+        // The agents' program of the account the round runs under, which every try of it runs with.
+        let using = self.using(program_of(round.account.as_ref()))?;
         // A round given again after the process of the engine that gave it ended while a try of it ran goes on from
         // that try, where its program said it began, reached the service or printed its result: what the try kept of
         // its stream says what came of it. It is read before anything that can end the round here, so that what the try
@@ -801,6 +834,7 @@ impl Inner {
             None => {
                 let profile = account::profile(&self.data);
                 let on = self.settings.ran_on(
+                    using.program.name(),
                     round.item.level.as_deref(),
                     &round.cell,
                     &profile,
@@ -1006,8 +1040,8 @@ impl Inner {
                     keep_told(&base, n, &told_at, told).await?;
                     let (system, form) = begun_with()?;
                     let before = before_messages(&on, account::named(round.account.as_ref()), &system, &form);
-                    let id = self.session_id(work, line, cli::on_line(flow, work, line), number, session);
-                    let start = self.programs.in_use().round(&RoundStart {
+                    let id = self.session_id(&using, work, line, cli::on_line(flow, work, line), number, session);
+                    let start = using.program.round(&RoundStart {
                         model: &on.model,
                         effort: on.effort.as_deref(),
                         system: &system,
@@ -1015,13 +1049,14 @@ impl Inner {
                         permissions: &permissions,
                         hooks: &cli::hooks(&compacted, &words, &calls),
                         dir: &own_files(&base, &n.to_string()),
-                        compact_at: self.settings.compact_at(&on.level)?,
+                        compact_at: self.settings.compact_at(&on.program, &on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
                     });
                     write_files(&start.files).await?;
                     let command = self.started(
+                        &using,
                         &start,
                         &dir,
                         of,
@@ -1039,10 +1074,10 @@ impl Inner {
                     // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
                     // the run guard judges each call as the stream tells it, stopping the program at a signal past its
                     // lines.
-                    let mut kept = Keeping::to(&stream_at, self.programs.in_use(), Some(&calls))?;
+                    let mut kept = Keeping::to(&stream_at, &using.program, Some(&calls))?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
-                    kept.stream.learned = self.learned(&round.flow, &round.kept, self.programs.in_use().as_ref());
+                    kept.stream.learned = self.learned(&round.flow, &round.kept, using.program.as_ref());
                     // What the engine gave the round in its session: its message, and the return before it, which the
                     // session has held only since its last call, so that a short message after a long return is no
                     // jump.
@@ -1148,7 +1183,7 @@ impl Inner {
                         Ok(ran) => ran,
                         Err(why) => {
                             let said = program::Fields::default();
-                            let kind = failure::of(&why, &said, None, self.programs.in_use().as_ref());
+                            let kind = failure::of(&why, &said, None, using.program.as_ref());
                             return Ok(Carried::Failed(why, kind, said, kept.stream.spent()));
                         }
                     };
@@ -1223,10 +1258,10 @@ impl Inner {
                 said,
                 spent,
                 &*self.clock,
-                self.programs.in_use().as_ref(),
+                using.program.as_ref(),
             ))
         };
-        let command = &self.settings.program().command;
+        let command = &using.command;
         let read = match (read, status) {
             (Ok(read), _) => read,
             (Err(no), Some(status)) if status.success() => {
@@ -1345,19 +1380,20 @@ impl Inner {
     /// commit with the item and the work ([`commit_lines::environment`]).
     fn started(
         &self,
+        using: &Using,
         start: &program::Start,
         dir: &Path,
         of: &Of,
         credential: &Credential,
         lines: &[(String, String)],
     ) -> Command {
-        let mut command = crate::programs::command(Purpose::Round(&self.settings.program().command));
+        let mut command = crate::programs::command(Purpose::Round(&using.command));
         command
             .args(&start.args)
             .env_clear()
             .envs(cli::environment(
                 &self.settings.agents,
-                self.programs.in_use().as_ref(),
+                using.program.as_ref(),
                 &self.data,
                 crate::programs::engine().iter().cloned(),
                 &of.declared().declaration.environment,
@@ -1374,13 +1410,14 @@ impl Inner {
     /// it, `on_line` saying whether a run is of the line; none of a session it has said none of.
     fn session_id(
         &self,
+        using: &Using,
         work: &Work,
         line: &str,
         on_line: impl Fn(RunId) -> bool,
         number: u32,
         session: Uuid,
     ) -> Option<String> {
-        match self.programs.in_use().naming() {
+        match using.program.naming() {
             program::Naming::Engine => Some(session.to_string()),
             program::Naming::Program => work::sessions::said_id(work, line, on_line, number).map(str::to_string),
         }
@@ -1467,7 +1504,14 @@ impl Inner {
         let profile = account::profile(&self.data);
         let on = ran_on.cloned().or_else(|| {
             (self.settings)
-                .ran_on(round.item.level.as_deref(), &round.cell, &profile, account.as_deref())
+                .ran_on(
+                    // default: a round under an account of the program in use, or none, runs with the program in use.
+                    program_of(round.account.as_ref()).unwrap_or(&self.settings.agents.program),
+                    round.item.level.as_deref(),
+                    &round.cell,
+                    &profile,
+                    account.as_deref(),
+                )
                 // default: a try that the settings can no longer place has no `on`, and no earlier messages are then
                 // counted for it.
                 .ok()
@@ -1603,7 +1647,17 @@ impl Inner {
         let base = kept::base(&self.data, left.work, left.run, left.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let program = self.programs.in_use();
+        // The program the fork's session was begun with, as its last round recorded: the fork ran with it.
+        let ran_with = (left.kept.ran.iter())
+            .rfind(|r| r.run == left.run && r.round == left.round)
+            .map(|r| r.on.program.as_str());
+        let program = match self.using(ran_with) {
+            Ok(using) => using.program,
+            Err(why) => {
+                engine_log::say!("{}: what the fork took was not read: {why}", left.work);
+                return Took::not_known();
+            }
+        };
         let learned = self.learned_in(&left.outline, &left.kept, program.as_ref());
         let mut took = Took::NOTHING;
         for n in left.n.. {
@@ -1619,7 +1673,7 @@ impl Inner {
                     return Took::not_known();
                 }
             };
-            let mut stream = cli::Stream::of(program);
+            let mut stream = cli::Stream::of(&program);
             stream.learned = learned.clone();
             let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
             for line in lines() {
@@ -1661,6 +1715,10 @@ impl Inner {
     async fn tell(&self, round: &Round, told: Telling) {
         let failed =
             |why: String| engine_log::say!("{}: what the owner said was not handed to its round: {why}", round.work);
+        let using = match self.using(program_of(round.account.as_ref())) {
+            Ok(using) => using,
+            Err(why) => return failed(why),
+        };
         let said = match crate::projects::of(&self.projects, &round.item) {
             Ok(of) => said(&of.beside, &told),
             Err(why) => return failed(why),
@@ -1674,7 +1732,7 @@ impl Inner {
             return;
         }
         if let Err(why) = words(&self.kept(round))
-            .put(&said, &told.versions, self.programs.in_use().as_ref())
+            .put(&said, &told.versions, using.program.as_ref())
             .await
         {
             failed(why);
@@ -1967,6 +2025,8 @@ impl Inner {
             permissions,
             ..
         } = made;
+        // The program its session's last call ran with, which the account it is handed out under was added for.
+        let using = self.using(Some(&on.program)).map_err(failed)?;
         // The account it was handed out with, which its session's last call ran under, whose cache holds the session.
         let credential = account::credential_of(&self.tokens, ping.account.as_ref(), &of.beside.cost.check.no_account)
             .await
@@ -1988,7 +2048,7 @@ impl Inner {
         cleared(&calls_at).await.map_err(failed)?;
         // A ping's compaction gives the session nothing again: its next round is filled from the top.
         write(&compacted.again, b"").await.map_err(failed)?;
-        let start = self.programs.in_use().ping(&RoundStart {
+        let start = using.program.ping(&RoundStart {
             model: &on.model,
             effort: on.effort.as_deref(),
             system: &system,
@@ -1996,19 +2056,18 @@ impl Inner {
             permissions: &permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &own_files(&base, "ping"),
-            compact_at: self.settings.compact_at(&on.level).map_err(failed)?,
+            compact_at: self.settings.compact_at(&on.program, &on.level).map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
         });
         write_files(&start.files).await.map_err(failed)?;
-        let command = self.started(&start, &dir, of, &credential, &[]);
+        let command = self.started(&using, &start, &dir, of, &credential, &[]);
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
-        let warm_ms = self.settings.program().warm_minutes.saturating_mul(60_000);
-        let left = self
-            .programs
-            .in_use()
+        let warm_ms = using.warm_minutes.saturating_mul(60_000);
+        let left = using
+            .program
             .cache_ms()
             .map(|life| life.saturating_sub(warm_ms))
             // default: a program that gives no cache life leaves no time to wait, and the ping is then sent at once.
@@ -2019,8 +2078,8 @@ impl Inner {
             // default: the send fails only where the try already ended, and then no one waits for the `enough`.
             let _ = enough.send(());
         });
-        let mut stream = cli::Stream::of(self.programs.in_use());
-        stream.learned = self.learned(flow, work, self.programs.in_use().as_ref());
+        let mut stream = cli::Stream::of(&using.program);
+        stream.learned = self.learned(flow, work, using.program.as_ref());
         let mut lines = Vec::new();
         // The lines a hook appends for the calls come in the order they were made, before the program's own after
         // them ([`Keeping::calls_in`]).
@@ -2087,7 +2146,7 @@ impl Inner {
         if let Some(why) = &unread {
             return Err((why.clone(), priced()));
         }
-        let spent = cli::took(self.programs.in_use(), &lines, stream.learned.clone());
+        let spent = cli::took(&using.program, &lines, stream.learned.clone());
         let spent = Spent {
             compactions: marks,
             ..spent
@@ -2097,7 +2156,7 @@ impl Inner {
             return Ok(spent);
         }
         let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-        let why = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
+        let why = process::ended(&of.beside.cost.program, &using.command, status, &end);
         Err((why, spent))
     }
 }
@@ -2146,6 +2205,8 @@ impl Inner {
             line_of_run(r.run).as_deref() == Some(line) && work::sessions::number_at(work, line, at) == of_session
         };
         let last = (work.ran.iter().rev()).find(in_session).ok_or(NoLine::Round)?;
+        // The session is named by the program its last try ran with.
+        let using = self.using(Some(&last.on.program)).map_err(NoLine::System)?;
         let began = |what| {
             let at = system::kept_at(&self.data, session, what);
             std::fs::read_to_string(&at)
@@ -2157,6 +2218,7 @@ impl Inner {
         let worktree = git::place(&self.data, &git::tag(&self.installation), number).dir;
         Ok(SessionLine {
             id: self.session_id(
+                &using,
                 work,
                 line,
                 |run| line_of_run(run).as_deref() == Some(line),
@@ -2212,16 +2274,21 @@ impl Inner {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
             })?;
-        // A session another program made is that program's: the one in use can neither read it nor go on in it.
-        if made.on.program != self.programs.in_use().name() {
+        // A session another program made is that program's: the program the fork's account was added for can neither
+        // read it nor go on in it. That account is the pinned one where the item pins one, else one of the program in
+        // use.
+        let expected =
+            // default: an item pinned to none runs with the program the installation names.
+            (fork.item.account.as_ref()).map_or(self.settings.agents.program.as_str(), |pin| pin.program.as_str());
+        if made.on.program != expected {
             return Err(format!(
-                "The session was made by the agents' program {}, and the installation runs its rounds with {} now: no \
-                 fork of it can be run.",
-                made.on.program,
-                self.programs.in_use().name()
+                "The session was made by the agents' program {}, and the account the fork runs under was added for {}: \
+                 no fork of it can be run.",
+                made.on.program, expected
             )
             .into());
         }
+        let using = self.using(Some(&made.on.program))?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
         if !texts.contains(&fork.into) {
@@ -2261,13 +2328,13 @@ impl Inner {
         // that is found before anything is written.
         let begins = match until {
             None => None,
-            Some(_) if !self.programs.in_use().forks_at_earlier_round() => {
+            Some(_) if !using.program.forks_at_earlier_round() => {
                 return Err(format!(
                     "The session went on past run {} round {}, and the agents' program {} can fork a session only at \
                      its end: no fork can begin at that round's end.",
                     fork.run.0,
                     fork.round,
-                    self.programs.in_use().name()
+                    using.program.name()
                 )
                 .into());
             }
@@ -2290,7 +2357,7 @@ impl Inner {
                     return Err(format!("The session was {how}: no fork can begin at that round's end.").into());
                 }
                 let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                Some(last_message_of(&base, self.programs.in_use().as_ref()).await?.ok_or(
+                Some(last_message_of(&base, using.program.as_ref()).await?.ok_or(
                     "The session went on past the round, and no stream of the round's tries names a message of it: no \
                      fork can begin at its end.",
                 )?)
@@ -2300,7 +2367,12 @@ impl Inner {
         // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
         // use, no token can be given and nothing is run.
         let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
-        let (mut account, mut instead) = fork.accounts.of_session(made.on.account.as_deref(), &fork.limits, now);
+        let (mut account, mut instead) = fork.accounts.of_session(
+            made.on.account.as_deref(),
+            fork.item.account.as_ref().map(|pin| pin.account.as_str()),
+            &fork.limits,
+            now,
+        );
         let no_account = &of.beside.cost.check.no_account;
         let credential = account::credential_of(
             &self.tokens,
@@ -2349,7 +2421,9 @@ impl Inner {
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
         let in_use = fork.accounts.in_use().map(str::to_string);
+        // An item pinned to its account has no other to run under: it waits for the account at its limit.
         let again = matches!(&asked, Err(Unforked { limited: true, .. }))
+            && fork.item.account.is_none()
             && instead.is_none()
             && in_use.is_some()
             && in_use != account;
@@ -2401,7 +2475,7 @@ impl Inner {
         // on past it, so that no later call read that again; where that call came after the cache had let it go, the
         // round's end.
         let time = |at: Seq| work.time_of(at).map(|t| t.0);
-        let life = self.programs.in_use().cache_ms();
+        let life = using.program.cache_ms();
         let pings: Vec<Seq> = (work.pinged.iter())
             .filter(|p| p.line == line && p.session == of_session && p.failed.is_none())
             .map(|p| p.at)
@@ -2462,6 +2536,7 @@ impl Inner {
         (dir, credential): (&Path, &Credential),
         first: bool,
     ) -> Result<Forking, Unforked> {
+        let using = self.using(Some(&made.on.program))?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -2510,23 +2585,22 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &at("files"),
-            compact_at: self.settings.compact_at(&made.on.level)?,
+            compact_at: self.settings.compact_at(&made.on.program, &made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
         };
-        let start = self
-            .programs
-            .in_use()
+        let start = using
+            .program
             .fork(&round, begins, &of.beside.cost.fork.first, &question);
         write_files(&start.files).await?;
-        let command = self.started(&start, dir, of, credential, &[]);
+        let command = self.started(&using, &start, dir, of, credential, &[]);
         let messages = start.messages;
-        let mut stream = cli::Stream::of(self.programs.in_use());
+        let mut stream = cli::Stream::of(&using.program);
         // A program that reports no cost has the fork's calls priced at the settings' prices; one that reports its cost
         // prices a call its result does not tell, as a round's calls are, at the prices the work's own reports tell, by
         // the version of its flow the work is on.
-        stream.learned = self.learned_in(&fork.outline, &fork.kept, self.programs.in_use().as_ref());
+        stream.learned = self.learned_in(&fork.outline, &fork.kept, using.program.as_ref());
         let mut lines = Lines::of(&at("stream.jsonl"))?;
         // The lines a hook appends for the calls come in the order they were made, before the program's own after
         // them ([`Keeping::calls_in`]).
@@ -2618,7 +2692,7 @@ impl Inner {
         let limited = || {
             let report =
                 (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
-            limit_met(self.programs.in_use(), &lines.bytes, report, &of.beside.cost.program)
+            limit_met(&using.program, &lines.bytes, report, &of.beside.cost.program)
         };
         // The question is the last of the messages the start gives: a stream that holds fewer results than the start
         // gives messages holds no answer to it, the last result it holds answering an earlier message.
@@ -2629,7 +2703,7 @@ impl Inner {
             );
             if !status.success() {
                 let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                let ended = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
+                let ended = process::ended(&of.beside.cost.program, &using.command, status, &end);
                 why = format!("{why}; {ended}");
             }
             return Err(Unforked {
@@ -2646,7 +2720,7 @@ impl Inner {
         // with no result.
         let text = stream.answer().unwrap_or_default();
         // Read whole again, at the prices the stream was read at.
-        let mut whole = cli::whole(self.programs.in_use(), &lines.bytes);
+        let mut whole = cli::whole(&using.program, &lines.bytes);
         whole.learned = stream.learned.clone();
         let (answer, took) = match whole.read(&of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent.took),
@@ -2657,7 +2731,7 @@ impl Inner {
                 let mut why = no.why.trim_end_matches('.').to_string();
                 if !status.success() {
                     let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                    let ended = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
+                    let ended = process::ended(&of.beside.cost.program, &using.command, status, &end);
                     why = format!("{why}; {ended}");
                 }
                 return Err(Unforked {
@@ -5236,6 +5310,135 @@ mod tests {
         assert!(refused.why.contains("was not answered"), "{}", refused.why);
     }
 
+    // A fork of an item pinned to an account runs under that account whatever account its session's last try ran
+    // under, and where the account is at a usage limit that no limit standing told of, it is asked no more under the
+    // account in use: the item waits for its account. Fails where the fork is asked once more under the account in
+    // use, as that of an item pinned to none is. One fork of a stand-in program that refuses one token: tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_an_item_pinned_to_an_account_at_its_limit_is_not_asked_under_the_one_in_use() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let limit = [
+            r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0}"#,
+        ];
+        let printed =
+            |stream: &[&str]| -> String { stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect() };
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CODE_OAUTH_TOKEN\" >> '{0}/tokens'\ncat > /dev/null\n\
+             if [ \"$CLAUDE_CODE_OAUTH_TOKEN\" = 'sk-ant-oat01-home' ]; then\n{1}exit 1\nfi\n{2}",
+            data.display(),
+            printed(&limit),
+            printed(&FORK_STREAM),
+        );
+        std::fs::write(data.join("program.sh"), script).expect("written");
+        let tokens = || {
+            let given = std::fs::read_to_string(data.join("tokens")).unwrap_or_default();
+            std::fs::remove_file(data.join("tokens")).expect("taken away");
+            given.lines().map(str::to_string).collect::<Vec<_>>()
+        };
+        // The session's last try ran under `work`, the account in use; the item is pinned to `home`, at its limit.
+        let mut kept = (*fork.kept).clone();
+        kept.ran[0].on.account = Some("work".to_string());
+        let mut item = fork.item.clone();
+        item.account = Some(store::Pin {
+            account: "home".to_string(),
+            program: "claude".to_string(),
+        });
+        let pinned = Fork {
+            kept: Arc::new(kept),
+            item,
+            ..fork.clone()
+        };
+        let refused = agents.inner.fork(&pinned).await.expect_err("at its limit");
+        assert_eq!(
+            tokens(),
+            ["sk-ant-oat01-home"],
+            "asked under the pinned account alone, and no more"
+        );
+        assert!(refused.why.contains("was not answered"), "{}", refused.why);
+    }
+
+    // A fork of an item pinned to an account added for another program than the one that made its session is refused,
+    // saying so, and runs nothing: no program goes on in a session another made. Fails where the fork is asked under
+    // the program in use whatever the account says. One fork, no program run.
+    #[tokio::test]
+    async fn a_fork_of_a_session_another_program_made_than_its_pinned_accounts_is_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let mut item = fork.item.clone();
+        item.account = Some(store::Pin {
+            account: "home".to_string(),
+            program: "codex".to_string(),
+        });
+        let pinned = Fork { item, ..fork.clone() };
+        let refused = agents.inner.fork(&pinned).await.expect_err("another program's session");
+        assert!(
+            refused.why.contains("made by the agents' program claude") && refused.why.contains("was added for codex"),
+            "{}",
+            refused.why
+        );
+        assert!(!data.join("input").exists(), "no program was run");
+    }
+
+    // A call under an account added for another program runs with that program, its command and its table of the
+    // settings; one under none, or under an account of the program in use, with the program the installation names; a
+    // program the binary does not register is refused, saying so. Fails where a call runs with the program in use
+    // whatever its account says. Two programs, nothing run.
+    #[test]
+    fn a_call_under_an_account_of_another_program_runs_with_that_program_and_its_command() {
+        let codex = "\n[agents.programs.codex]\ncommand = \"the-codex\"\n\
+                     [agents.programs.codex.models]\n1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n\
+                     3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n\
+                     [agents.programs.codex.compact_at]\n1 = 230000\n2 = 430000\n3 = 430000\n4 = 230000\n";
+        let prices: String = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]
+            .iter()
+            .map(|model| {
+                format!("[agents.programs.codex.prices.\"{model}\"]\ninput = 1.0\ncached = 0.1\noutput = 5.0\n")
+            })
+            .collect();
+        let registered =
+            Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], "claude").expect("two programs");
+        let text = format!("{}{codex}{prices}", include_str!("../install.sample.toml"));
+        let settings = Settings::read(&text, &registered).expect("the sample and a table of Codex's read");
+        let in_use = settings.in_use(registered).expect("the sample names Claude");
+        let claude_command = settings.program().command.clone();
+        let agents = Agents::with_clock(
+            settings,
+            in_use,
+            std::env::temp_dir(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+            Arc::new(service::TokioClock::new(work::Time(10_000_000))),
+        );
+        let using = |name: Option<&str>| {
+            agents
+                .inner
+                .using(name)
+                .map(|using| (using.program.name().to_string(), using.command))
+        };
+        assert_eq!(
+            using(Some("codex")),
+            Ok(("codex".to_string(), "the-codex".to_string())),
+            "an account added for Codex"
+        );
+        assert_eq!(
+            using(None),
+            Ok(("claude".to_string(), claude_command.clone())),
+            "an account of the program in use, or none"
+        );
+        assert_eq!(using(Some("claude")), using(None));
+        assert_eq!(
+            using(Some("nobody")),
+            Err("the engine's binary registers no agents' program named nobody".to_string())
+        );
+    }
+
     #[tokio::test]
     async fn a_fork_runs_on_its_sessions_round_command_line_in_the_worktree_and_keeps_its_answer() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -6099,6 +6302,7 @@ mod tests {
             account: account.map(|name| service::Account {
                 name: name.to_string(),
                 kind: store::AccountKind::Token,
+                program: None,
             }),
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
@@ -6212,6 +6416,7 @@ mod tests {
             account: Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Token,
+                program: None,
             }),
         };
         // A round of another line of the work is under way: the engineer's session is pinged and forked beside it.

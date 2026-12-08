@@ -56,7 +56,7 @@ use decide::run::Failure;
 use decide::{RunId, Seq};
 use engine::Refused;
 use flow::Outline;
-use store::WorkNumber;
+use store::{Item, WorkNumber};
 use work::{Back, Time, Work};
 
 use crate::accounts::Accounts;
@@ -484,6 +484,11 @@ struct Taken {
     number: usize,
     /// The account its last try ran under; none where it ran under none, or recorded no try.
     account: Option<String>,
+    /// Whether its work's item was pinned to the account it ran under as the round began: its usage limit is the
+    /// pinned account's, which holds the rounds of the items pinned to it and no other work's rounds
+    /// ([`outage_under`]). It is as the item was then, so that an item taken off the account, or put on another, is
+    /// not held for the limit of an account it no longer runs under.
+    pinned: bool,
     began: Time,
     /// The place of the entry of its beginning, in its work.
     began_at: Seq,
@@ -494,9 +499,14 @@ struct Taken {
 
 impl Rounds {
     /// The rounds of the work of this number, from its records, each served as the version the work is on has its cell,
-    /// with the account its last try ran under: none of a work on no version kept, of whose cells that version does not
-    /// say which an agent carries out.
-    pub fn of(number: WorkNumber, outline: Option<&Outline>, work: &Work) -> Result<Rounds, Refused> {
+    /// with the account its last try ran under, and whether the work's `item` was pinned to that account as the round
+    /// began: none of a work on no version kept, of whose cells that version does not say which an agent carries out.
+    pub fn of(
+        number: WorkNumber,
+        outline: Option<&Outline>,
+        work: &Work,
+        item: Option<&Item>,
+    ) -> Result<Rounds, Refused> {
         let mut rounds = Rounds::default();
         let Some(outline) = outline else {
             return Ok(rounds);
@@ -555,6 +565,7 @@ impl Rounds {
                         run: started.run,
                         number: i + 1,
                         account: account.map(str::to_string),
+                        pinned: account.is_some() && item.and_then(|item| item.pin_at(time)) == account,
                         began: time,
                         began_at: *at,
                         ended: end.map(|(time, at, back)| (time, at, back.cloned())),
@@ -620,6 +631,32 @@ pub fn outage<'a>(
     in_use: Option<&str>,
     well: &BTreeMap<Option<String>, Time>,
 ) -> Option<Outage> {
+    outage_in(service, works, answered, in_use, well, false)
+}
+
+/// The wait the rounds of the items pinned to an account share, which is the account's: its usage limit, and every
+/// cause outside every work that holds all the agents' rounds. A usage limit of another account holds none of them, and
+/// the usage limit of the account holds the rounds of the items pinned to it, and those of no other: the engine moves
+/// none of them to another account, and checks the outside under the account alone ([`outage`] gives the wait the
+/// rounds of every item pinned to none share).
+pub fn outage_under<'a>(
+    works: impl Iterator<Item = &'a Rounds> + Clone,
+    answered: &BTreeSet<(WorkNumber, RunId, usize)>,
+    account: &str,
+    well: &BTreeMap<Option<String>, Time>,
+) -> Option<Outage> {
+    outage_in(Service::Agents, works, answered, Some(account), well, true)
+}
+
+/// The wait [`outage`] and [`outage_under`] work out, `own` saying whether it is an account's own wait.
+fn outage_in<'a>(
+    service: Service,
+    works: impl Iterator<Item = &'a Rounds> + Clone,
+    answered: &BTreeSet<(WorkNumber, RunId, usize)>,
+    in_use: Option<&str>,
+    well: &BTreeMap<Option<String>, Time>,
+    own: bool,
+) -> Option<Outage> {
     #[cfg(test)]
     WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
     // A usage limit of the account in use holds the rounds until a round under it comes back; one of another account
@@ -630,7 +667,12 @@ pub fn outage<'a>(
         in_use_well.is_some_and(|at| at >= m.time) || well.get(&m.round.account).is_some_and(|at| *at >= m.time)
     };
     let standing: Vec<Met> = (standing(service, works.clone(), answered, &cleared).into_iter())
-        .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use || !m.later)
+        .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use || (!own && !m.later))
+        // The usage limit of an account an item is pinned to, which is not the one in use, holds the rounds of the items
+        // pinned to it alone.
+        .filter(|m| {
+            own || !(m.failure == Failure::UsageLimit && m.round.pinned && m.round.account.as_deref() != in_use)
+        })
         .collect();
     // The latest of those not over, which says the cause; of two that ended at one time, the later in its work, and of
     // two works, the one numbered higher, as the driver takes works in their order. Where the latest is over, every
@@ -1815,7 +1857,7 @@ mod tests {
             let works = drawn(&mut draw);
             let answered = answered_of(&mut draw, &works);
             let kept: Vec<Rounds> = (works.iter())
-                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work).expect("the rounds are timed"))
+                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work, None).expect("the rounds are timed"))
                 .collect();
             // When a check under each account found it well, as drawn: in none of the histories, in some, in all.
             let mut well: BTreeMap<Option<String>, Time> = BTreeMap::new();
@@ -1870,7 +1912,7 @@ mod tests {
             growing.end(run, round, Some(offline), 1_001);
             let round = growing.begin(run, &[None], 1_002);
             let works = vec![(WorkNumber(1), Some(outline()), growing.work)];
-            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2).expect("the rounds are timed")];
+            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2, None).expect("the rounds are timed")];
             for answered in [BTreeSet::new(), BTreeSet::from([(WorkNumber(1), run, round)])] {
                 let wait = outage(service, kept.iter(), &answered, None, &BTreeMap::new());
                 assert_eq!(
@@ -1905,7 +1947,7 @@ mod tests {
         };
         growing.end(run, round, Some(failed.clone()), 3_001);
         let work = growing.work;
-        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work).expect("the rounds are timed");
+        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work, None).expect("the rounds are timed");
         let latest = |account: &str, nth: usize| Latest {
             account: Some(account.to_string()),
             began: when(&work, work.records.rounds[nth].at),
@@ -1925,7 +1967,7 @@ mod tests {
         assert_eq!(rounds.agents.began.len(), 201);
         assert_eq!(rounds.host, Served::default());
         assert_eq!(
-            Rounds::of(WorkNumber(1), None, &work),
+            Rounds::of(WorkNumber(1), None, &work, None),
             Ok(Rounds::default()),
             "on no version kept"
         );
@@ -1939,16 +1981,16 @@ mod tests {
         let run = growing.start("a", 1_000);
         growing.begin(run, &[None], 1_001);
         let mut work = growing.work;
-        assert!(Rounds::of(WorkNumber(1), Some(&outline()), &work).is_ok());
+        assert!(Rounds::of(WorkNumber(1), Some(&outline()), &work, None).is_ok());
         work.moments.clear();
         assert_eq!(
-            Rounds::of(WorkNumber(1), Some(&outline()), &work),
+            Rounds::of(WorkNumber(1), Some(&outline()), &work, None),
             Err(Refused::RunLacks {
                 run,
                 what: "the time of one of its rounds"
             })
         );
         // A work on no version kept has no rounds to place, and is let be.
-        assert_eq!(Rounds::of(WorkNumber(1), None, &work), Ok(Rounds::default()));
+        assert_eq!(Rounds::of(WorkNumber(1), None, &work, None), Ok(Rounds::default()));
     }
 }

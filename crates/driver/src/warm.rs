@@ -93,7 +93,15 @@ pub fn kept(
     now: Time,
 ) -> Vec<Kept> {
     let kept = of_records(flow, number, work, item, policy);
-    as_of(&kept, keep_warm, accounts, now).cloned().collect()
+    as_of(
+        &kept,
+        keep_warm,
+        accounts,
+        item.account.as_ref().map(|pin| pin.account.as_str()),
+        now,
+    )
+    .cloned()
+    .collect()
 }
 
 /// Each line's session the work of this number keeps warm as its records, its item and the policy say, in the order
@@ -105,7 +113,7 @@ pub fn kept(
 /// each work, worked out again as the work grows or its item changes, so that a wake does not go through every work's
 /// sessions again.
 pub fn of_records(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, policy: &Policy) -> Vec<Kept> {
-    let Some(warm) = policy.warm.as_ref() else {
+    let Some(warm) = policy.warm_of(item) else {
         return Vec::new();
     };
     let decision = decide(&flow.flow, &work.records);
@@ -123,20 +131,22 @@ pub fn of_records(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item,
 
 /// Of the sessions a work's records keep warm ([`of_records`]), those kept warm as of `now`: none where `keep_warm`,
 /// the engine's own state, says sessions are not kept warm; none whose last call ran under another account than the
-/// one in use, or under none, and none while none is in use, as the accounts say; and none whose cache has let it go
+/// one the work's item runs under (`pin`: the account it is pinned to, else the one in use), or under none, and none
+/// while there is none, as the accounts say; and none whose cache has let it go
 /// by `now`, which a ping would write again whole, for nothing.
 pub fn as_of<'a>(
     kept: &'a [Kept],
     keep_warm: bool,
     accounts: &'a Accounts,
+    pin: Option<&'a str>,
     now: Time,
 ) -> impl Iterator<Item = &'a Kept> {
     (kept.iter())
         .filter(move |_| keep_warm)
         .filter(move |kept| {
             accounts
-                .in_use()
-                .is_some_and(|in_use| kept.account.as_deref() == Some(in_use))
+                .of_item(pin)
+                .is_some_and(|account| kept.account.as_deref() == Some(account))
         })
         .filter(move |kept| now < kept.life)
 }
@@ -196,7 +206,7 @@ fn over_budget(work: &Work, warm: &Warm) -> bool {
 /// has come, when the cache lets the session go, and the account its last call ran under; none where it is not to be
 /// kept warm.
 fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &str, policy: &Policy) -> Option<Kept> {
-    let warm = policy.warm.as_ref()?;
+    let warm = policy.warm_of(item)?;
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = work::sessions::number_at(work, line, work.tick());
     // The session's latest round that called the model, by the place it ended. A round whose cost is not known may

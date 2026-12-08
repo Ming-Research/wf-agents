@@ -344,6 +344,9 @@ pub struct Forked {
 pub struct Account {
     pub name: String,
     pub kind: AccountKind,
+    /// The agents' program the account was added for, by its name, whose command line a call under the account runs
+    /// with; none where it is the program in use.
+    pub program: Option<String>,
 }
 
 /// A keep-warm ping of the session of this number of a line of the work.
@@ -840,6 +843,17 @@ pub trait Tokens: Send + Sync {
         Err(format!(
             "the agents' program has no login accounts, so {name} cannot be one"
         ))
+    }
+
+    /// As [`Tokens::enter_login`], for an account added for the program of this name, which an item pinned to the
+    /// account runs its rounds with whichever program is in use; none is the program in use. Called off the loop.
+    fn enter_login_of(&self, name: &str, program: Option<&str>) -> Result<Login, String> {
+        match program {
+            Some(program) => Err(format!(
+                "the agents' program {program} has no login accounts, so {name} cannot be one"
+            )),
+            None => self.enter_login(name),
+        }
     }
 
     /// Whether the program in use says what the usage of an account is, in windows: the page does not say "not seen" of

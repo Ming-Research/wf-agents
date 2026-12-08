@@ -1,0 +1,358 @@
+//! An item pinned to an account, and an item held before its merge: the driver keeps the account with the program it
+//! was added for, refuses an account that is not added and the removal of one an unended item is pinned to, holds only
+//! the rounds of the items pinned to an account at its usage limit, and keeps the rounds of the others going.
+
+use decide::run::Failure;
+use driver::{Asked, Found};
+use store::{ItemChange, Pin};
+
+use super::outage::{agents_rounds, fails};
+use super::*;
+
+const HOUR: u64 = 3_600_000;
+
+fn pin(account: &str) -> ItemChange {
+    ItemChange::Account(Some(Pin {
+        account: account.to_string(),
+        // The driver fills in the program the account was added for.
+        program: String::new(),
+    }))
+}
+
+/// The item's pin as the driver holds it.
+fn pinned(h: &H, work: WorkNumber) -> Option<Pin> {
+    h.d().work(work).expect("the work is there").item.account.clone()
+}
+
+#[test]
+fn an_item_is_pinned_to_an_account_with_the_program_it_was_added_for_and_not_to_one_that_is_not_added() {
+    let mut h = H::new();
+    h.add_account("first");
+    let (a, work) = h.add(new_item("a", &[], "plain"));
+    assert_eq!(pinned(&h, work), None);
+    let refused = h.changes(vec![(a, Asked::Item(pin("nobody")))]).err();
+    assert_eq!(refused, Some(Failed::NoSuchAccount("nobody".to_string())));
+    assert!(h.change(a, pin("first")).0);
+    let program = h
+        .d()
+        .accounts()
+        .holder("first")
+        .expect("the account is added")
+        .to_string();
+    assert_eq!(
+        pinned(&h, work),
+        Some(Pin {
+            account: "first".to_string(),
+            program
+        })
+    );
+    assert!(!h.change(a, pin("first")).0, "it is pinned to it already");
+    assert!(h.change(a, ItemChange::Account(None)).0);
+    assert_eq!(pinned(&h, work), None);
+    assert!(
+        !h.change(a, ItemChange::Account(None)).0,
+        "it is pinned to none already"
+    );
+}
+
+#[test]
+fn an_account_an_unended_item_is_pinned_to_is_not_removed_until_the_item_has_ended() {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("second");
+    let (a, _) = h.add(new_item("a", &[], "plain"));
+    h.change(a, pin("first"));
+    let why = h.refused(|d, now| d.remove_account(now, "first"));
+    assert_eq!(
+        why,
+        Failed::Pinned {
+            name: "first".to_string(),
+            items: vec![a]
+        }
+    );
+    h.changes(vec![(a, Asked::Cancel)]).expect("the item is cancelled");
+    h.remove_account("first");
+}
+
+#[test]
+fn an_item_holds_before_its_merge_and_no_more_by_changes_that_keep_their_why() {
+    let mut h = H::new();
+    let (a, work) = h.add(new_item("a", &[], "plain"));
+    assert!(!h.d().work(work).unwrap().item.holds_before_merge);
+    assert!(h.change(a, ItemChange::HoldsBeforeMerge(true)).0);
+    assert!(h.d().work(work).unwrap().item.holds_before_merge);
+    assert!(!h.change(a, ItemChange::HoldsBeforeMerge(true)).0, "it holds already");
+    assert!(h.change(a, ItemChange::HoldsBeforeMerge(false)).0);
+    assert!(!h.d().work(work).unwrap().item.holds_before_merge);
+    let kept = h.d().work(work).unwrap().item.changes.clone();
+    assert!(
+        kept.iter()
+            .all(|change| change.why.as_deref() == Some("the planner says why"))
+    );
+}
+
+/// Three works of the plain flow beside one the first account's limit holds: the account in use is `second`, the first
+/// work is pinned to `first`, which its round ran under and which has met its usage limit.
+fn limited() -> (H, ItemNumber) {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("second");
+    let (a, work) = h.add(new_item("a", &[], "plain"));
+    h.change(a, pin("first"));
+    h.let_on(work);
+    h.ran_under(work, "first");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, work, Failure::UsageLimit, Some(resets));
+    (h, a)
+}
+
+// A pinned account's usage limit is its items' wait alone: the account in use has none, an item pinned to the account
+// begins no round, and an item of the account in use begins its first at once. Fails where the limit holds every work,
+// or none.
+#[test]
+fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_others() {
+    let (mut h, _) = limited();
+    assert!(h.d().outage().is_none(), "the account in use is not at a limit");
+    let waits = h.d().pinned_waits();
+    assert_eq!(waits.keys().map(String::as_str).collect::<Vec<_>>(), ["first"]);
+    assert!(waits["first"].holds());
+    let (_, other) = h.add(new_item("other", &[], "plain"));
+    assert_eq!(
+        agents_rounds(&h.let_on(other)),
+        vec![(other, "write".to_string(), 1)],
+        "an item of the account in use goes on"
+    );
+    let (again, held) = h.add(new_item("again", &[], "plain"));
+    h.change(again, pin("first"));
+    assert_eq!(
+        agents_rounds(&h.let_on(held)),
+        vec![],
+        "an item pinned to the account waits for it"
+    );
+}
+
+// The account in use at its limit holds the works of the items pinned to none, and an item pinned to another account
+// goes on under it. Fails where the limit of the account in use holds a pinned work.
+#[test]
+fn the_account_in_use_at_its_usage_limit_does_not_hold_an_item_pinned_to_another_account() {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("second");
+    let (_, plain) = h.add(new_item("plain", &[], "plain"));
+    h.let_on(plain);
+    h.ran_under(plain, "second");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, plain, Failure::UsageLimit, Some(resets));
+    assert!(h.d().outage().expect("the account in use is at its limit").holds());
+    let (unpinned, free) = h.add(new_item("unpinned", &[], "plain"));
+    assert_eq!(agents_rounds(&h.let_on(free)), vec![], "an item pinned to none waits");
+    let (kept, work) = h.add(new_item("kept", &[], "plain"));
+    h.change(kept, pin("first"));
+    assert_eq!(
+        agents_rounds(&h.let_on(work)),
+        vec![(work, "write".to_string(), 1)],
+        "an item pinned to another account goes on"
+    );
+    let _ = unpinned;
+}
+
+// The engine moves the agents off the account in use only, never off a pinned account: with the owner's switch on and
+// another account to move to, a pinned account at its limit moves nothing and the account in use stays; the engine
+// checks the outside under the pinned account itself, at its reset, and its items go on once that check finds it well.
+// Fails where the pinned wait is not checked under its own account, or where a check finds the account in use moved
+// for it.
+#[test]
+fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_it() {
+    let (mut h, _) = limited();
+    h.add_account("third");
+    h.set_moving_on(true);
+    assert!(h.d().outage().is_none(), "the account in use is not at a limit");
+    let wake = h.d().wake().expect("the check of the pinned account is asked for");
+    assert!(wake.check);
+    assert_eq!(
+        wake.candidate.as_deref(),
+        Some("first"),
+        "under the pinned account, not under one to move to"
+    );
+    let todos = h.tick_candidate(wake.at, "first", Found::Well);
+    assert_eq!(h.d().accounts().in_use(), Some("second"), "the account in use stays");
+    assert_eq!(h.d().moves(), vec![], "nothing was moved");
+    assert!(
+        h.d().pinned_waits().is_empty(),
+        "the check found the pinned account well"
+    );
+    assert_eq!(
+        agents_rounds(&todos).len(),
+        1,
+        "the item pinned to it goes on under it, as it had no other account to go on under"
+    );
+}
+
+/// Like [`limited`], with the number of the pinned item's work too.
+fn limited_work() -> (H, ItemNumber, WorkNumber) {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("second");
+    let (a, work) = h.add(new_item("a", &[], "plain"));
+    h.change(a, pin("first"));
+    h.let_on(work);
+    h.ran_under(work, "first");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, work, Failure::UsageLimit, Some(resets));
+    (h, a, work)
+}
+
+// Reference: acceptance 4 and decision a-shared-cause-is-one-wait: a usage limit holds the rounds of the items that run
+// under its account, an item pinned to none running under the account in use. The account `second` is in use, and the
+// limit is met by an item running under it (pinned to none) or by one pinned to `first`; the probe, pinned to none, to
+// `first` or to `second`, is held exactly where its account is the one at its limit. Fails where a limit holds a pinned
+// item of another account, lets one of the account at the limit through, or holds an unpinned item for the limit of an
+// account it does not run under. Six small drivers: no smaller set of cases shows each of the three.
+#[test]
+fn an_accounts_usage_limit_holds_the_items_that_run_under_it_and_no_others_whichever_account_is_in_use() {
+    let in_use = "second";
+    for limited in ["first", "second"] {
+        for probe_pin in [None, Some("first"), Some("second")] {
+            let mut h = H::new();
+            h.add_account("first");
+            h.add_account("second");
+            h.take_account(in_use);
+            let (limiter_item, limiter) = h.add(new_item("limiter", &[], "plain"));
+            if limited != in_use {
+                h.change(limiter_item, pin(limited));
+            }
+            h.let_on(limiter);
+            h.ran_under(limiter, limited);
+            let resets = Time(h.clock + 3 * HOUR);
+            fails(&mut h, limiter, Failure::UsageLimit, Some(resets));
+            let (probe_item, probe) = h.add(new_item("probe", &[], "plain"));
+            if let Some(account) = probe_pin {
+                h.change(probe_item, pin(account));
+            }
+            let held = agents_rounds(&h.let_on(probe)).is_empty();
+            assert_eq!(
+                held,
+                probe_pin.unwrap_or(in_use) == limited,
+                "in use {in_use}, limit of {limited}, probe pinned to {probe_pin:?}"
+            );
+        }
+    }
+}
+
+// Reference: decision a-shared-cause-is-one-wait: a cause outside every work holds the rounds of every work, a usage limit
+// alone being its account's. A pinned item's round that met no network is no account's wait: the item of the account in
+// use, an item pinned to none and an item pinned to a third account are all held. Fails where a pinned account's
+// wait leaves a work of another account going for a cause that is not a usage limit.
+#[test]
+fn a_cause_that_is_no_usage_limit_met_by_a_pinned_item_holds_every_work() {
+    let mut h = H::new();
+    for name in ["first", "second", "third"] {
+        h.add_account(name);
+    }
+    h.take_account("second");
+    let (a, work) = h.add(new_item("a", &[], "plain"));
+    h.change(a, pin("first"));
+    h.let_on(work);
+    h.ran_under(work, "first");
+    fails(&mut h, work, Failure::Offline, None);
+    assert!(h.d().outage().expect("the network is down for every work").holds());
+    for (name, account) in [("plain", None), ("in-use", Some("second")), ("third", Some("third"))] {
+        let (item, probe) = h.add(new_item(name, &[], "plain"));
+        if let Some(account) = account {
+            h.change(item, pin(account));
+        }
+        assert_eq!(
+            agents_rounds(&h.let_on(probe)),
+            vec![],
+            "an item pinned to {account:?} goes on in an outage"
+        );
+    }
+}
+
+// Reference: acceptance 4 and decision a-shared-cause-is-one-wait. A pinned account's limit is waited for by the items
+// pinned to it alone: an item taken off the account runs under the account in use at once, and is not held for the limit
+// of an account it no longer runs under. Fails where the limit of the account it was pinned to, met by its own round,
+// goes on holding it as the limit of an account the engine moved from.
+#[test]
+fn an_item_taken_off_the_account_at_its_limit_goes_on_under_the_account_in_use_at_once() {
+    let (mut h, a, work) = limited_work();
+    let (_, todos) = h.change(a, ItemChange::Account(None));
+    assert_eq!(agents_rounds(&todos), vec![(work, "write".to_string(), 2)]);
+    assert!(
+        h.d().outage().is_none(),
+        "no work waits for the limit of an account nothing runs under"
+    );
+}
+
+// The same reference, for an item pinned instead to the account in use, which is what an item pinned to none runs under.
+#[test]
+fn an_item_pinned_instead_to_the_account_in_use_goes_on_under_it_at_once() {
+    let (mut h, a, work) = limited_work();
+    let (_, todos) = h.change(a, pin("second"));
+    assert_eq!(agents_rounds(&todos), vec![(work, "write".to_string(), 2)]);
+}
+
+// Reference: acceptance 4. An item moved to another account that is not at its limit goes on under it at once, and the
+// account's wait it left stays with its other items. Fails where the new account's rounds are held by the old one's limit.
+#[test]
+fn an_item_pinned_instead_to_an_account_that_is_not_at_its_limit_goes_on_under_it() {
+    let (mut h, a, work) = limited_work();
+    h.add_account("third");
+    let (_, todos) = h.change(a, pin("third"));
+    assert_eq!(agents_rounds(&todos), vec![(work, "write".to_string(), 2)]);
+}
+
+// Reference: decision the-engine-moves-to-the-account-whose-usage-resets-first and acceptance 4: the engine moves from the
+// account in use only, and never takes an item off its pinned account. With the switch on, an item pinned to the account
+// in use and an item pinned to none both meet its limit: the engine moves to the account found well, the item pinned to
+// none goes on under it, the item pinned to the account left waits for it alone and is checked under it, and goes on once
+// that check finds it well, the account in use staying the one moved to. Fails where the engine takes the pinned item
+// along, or leaves it held after its account is found well.
+#[test]
+fn the_engine_moving_from_the_account_in_use_leaves_an_item_pinned_to_it_waiting_for_it() {
+    let (mut h, plain_work, pinned_work) = two_at_the_limit();
+    let wake = h.d().wake().expect("a check to move is asked for");
+    assert_eq!(wake.candidate.as_deref(), Some("second"));
+    let todos = h.tick_candidate(wake.at, "second", Found::Well);
+    assert_eq!(h.d().accounts().in_use(), Some("second"));
+    assert_eq!(
+        agents_rounds(&todos),
+        vec![(plain_work, "write".to_string(), 2)],
+        "only the item pinned to none goes on under the account moved to"
+    );
+    assert_eq!(
+        h.d().pinned_waits().keys().map(String::as_str).collect::<Vec<_>>(),
+        ["first"]
+    );
+    let wake = h.d().wake().expect("the pinned account is checked");
+    assert_eq!(wake.candidate.as_deref(), Some("first"));
+    let todos = h.tick_candidate(wake.at, "first", Found::Well);
+    assert_eq!(agents_rounds(&todos), vec![(pinned_work, "write".to_string(), 2)]);
+    assert_eq!(h.d().accounts().in_use(), Some("second"), "nothing moved back");
+    assert_eq!(h.d().moves().len(), 1);
+}
+
+/// Two works of the plain flow, the account `first` in use and the engine let move: the first work is pinned to
+/// `first` and the second to none, and both have met `first`'s usage limit. Gives the work pinned to none, then the pinned one.
+fn two_at_the_limit() -> (H, WorkNumber, WorkNumber) {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("first");
+    let (pinned_item, pinned_work) = h.add(new_item("pinned", &[], "plain"));
+    let (_, plain_work) = h.add(new_item("plain", &[], "plain"));
+    h.change(pinned_item, pin("first"));
+    h.let_on(pinned_work);
+    h.let_on(plain_work);
+    h.ran_under(pinned_work, "first");
+    h.ran_under(plain_work, "first");
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, pinned_work, Failure::UsageLimit, Some(resets));
+    fails(&mut h, plain_work, Failure::UsageLimit, Some(resets));
+    (h, plain_work, pinned_work)
+}

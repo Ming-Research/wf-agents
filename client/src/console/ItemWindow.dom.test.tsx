@@ -292,6 +292,14 @@ describe('the panel of the item selected', () => {
     expect(el.querySelector('.drawer-belongs')).toBeNull();
   });
 
+  it('names the account an item is pinned to with its program, and says it holds before its merge, and nothing of an item that does neither', () => {
+    const item = itemOf(12);
+    const el = draw({ ...item, account: { account: 'codex-2', program: 'codex' }, holdsBeforeMerge: true }, answered([]));
+    expect(text(el, '.drawer-belongs')).toEqual(['wf-agents', 'codex-2 (codex)', 'Holds before merge']);
+    draw({ ...item, account: null, holdsBeforeMerge: false }, answered([]));
+    expect(text(el, '.drawer-belongs')).toEqual(['wf-agents']);
+  });
+
   it("says a work the engine paused as waiting for you, its reason on its card, which alone lets it on: the switch shows the owner's own pause", () => {
     const sent: Sent = [];
     const el = draw(4, answered(sent));

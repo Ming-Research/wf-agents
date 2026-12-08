@@ -116,8 +116,10 @@ fault. A red run of the head is one: the commit does not build on macOS, and the
 
 The agents' program runs under no credential but the accounts added on the Settings view (decision
 no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the engine
-ran when it was added: the engine uses only the accounts of the program it runs, and keeps the others as they are, to
-be used again where their program is run again. A name is one account's, whichever program it belongs to. Switching the
+ran when it was added: for work pinned to no account the engine uses only the accounts of the program it runs, and keeps
+the others as they are, to be used again where their program is run again; an item pinned to an account (below) runs
+under that account with the program it belongs to, whichever program the engine runs. A name is one account's,
+whichever program it belongs to. Switching the
 program on the Settings view takes effect as the engine starts again, which holds every work as it starts; the program
 then has no account in use until one is added for it, which can be done only once the engine runs it, and taken.
 
@@ -149,6 +151,28 @@ until it reaches its limit again, after a restart too. A check that finds an acc
 that account met before the check, at once and for every work: every round begins, none goes first and none waits for
 it, and the Settings view and `wf-agents wait` say the limit no more. A limit otherwise lapses once a round under the
 account comes back.
+
+### Running an item under an account, and holding it before its merge
+
+To compare models, two items that are the same but for their numbers each run under an account of its own, and stop
+before they merge; one is then cancelled and the other let merge. The commands are the architect's to run:
+
+- `wf-agents change N:account=NAME` pins item `N` to an account added under that name, whichever program it belongs to;
+  `N:no-account` takes the pin away. Every round, keep-warm ping and fork of the item's work then runs under that
+  account, with the program it belongs to and the model that program's table gives the item's level. The engine never
+  moves such a work to another account: where the account is at its usage limit the item's work waits for it, and the
+  works of other items go on. An account an unended item is pinned to is not removed. An item taken off its account,
+  or put on another, goes on at once under the one it then runs under, and is not held for the limit of the account it
+  left.
+- `wf-agents change N:hold-before-merge` makes the work stop at the check before its merge, after everything before it
+  has passed and before the host is asked to build or test anything. It asks the owner once, in the questions of the
+  cell that implements, and waits for the answer `Let it merge`; cancelling the item merges nothing. An item that holds
+  no more (`N:no-hold-before-merge`) does not withdraw a question already asked: the answer lets the work on. The
+  question is asked by the check, so an item set to hold after its work's check has passed asks nothing and its work
+  merges: set it while the work is still paused, before it goes on.
+
+A login account of a program other than the one in use is run in the login directory of its own program, which is
+`logins/<name>/` as for the program in use.
 
 ## The engine's GitHub App
 

@@ -196,7 +196,11 @@ enum Command {
     /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
-    /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
+    /// continue-pull=PULL, no-longer-continues, account=ACCOUNT (every round of the item's work runs under that
+    /// account, of whichever agents' program it was added for, with that program's model of the item's level; where
+    /// its usage limit stands the work waits for it and takes no other account), no-account, hold-before-merge (the work
+    /// stops before the check that precedes the merge, and goes on once the owner lets it merge) and
+    /// no-hold-before-merge, cancel, merged-outside=PULL (the item's work was done and merged
     /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
     /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
     /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by

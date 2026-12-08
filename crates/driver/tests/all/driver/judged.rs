@@ -20,7 +20,7 @@ fn policy() -> driver::Policy {
         model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(on().model)),
         changed: None,
-        warm: None,
+        warm: Default::default(),
     }
 }
 

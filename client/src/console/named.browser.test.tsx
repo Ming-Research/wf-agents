@@ -28,6 +28,16 @@ function opened(named: number) {
   return {
     name,
     title: () => container.querySelector('.drawer-title')?.textContent ?? null,
+    /// What the window's header says beside the title: the project, and, of an item pinned to an account or held before
+    /// its merge, the account and that it holds, each of them shown whole inside the header.
+    belongs: () => {
+      const frame = container.querySelector<HTMLElement>('.drawer-head')?.getBoundingClientRect();
+      return [...container.querySelectorAll<HTMLElement>('.drawer-belongs')].map((el) => {
+        const box = el.getBoundingClientRect();
+        const whole = box.width > 0 && el.scrollWidth <= el.clientWidth + 1 && box.right <= (frame?.right ?? 0) + 1;
+        return whole ? (el.textContent ?? '') : `${el.textContent} (cut off)`;
+      });
+    },
     ticked: (box: string) =>
       [...container.querySelectorAll<HTMLLabelElement>('.console-shows label')]
         .find((l) => l.textContent === box)
@@ -60,9 +70,12 @@ describe('the console page, moved by the address to an item of a kind the tree d
       page.name(35);
       await expect.poll(page.title).toBe('Try the tree as a flat list');
       expect(page.ticked('Cancelled')).toBe(true);
+      // This item is pinned to an account and held before its merge, which its header says beside the project.
+      expect(page.belongs()).toEqual(['wf-agents', 'gpt-2 (codex)', 'Holds before merge']);
       page.name(12);
       await expect.poll(page.title).toBe('Show the cost of a work');
       expect(page.ticked('Cancelled')).toBe(true);
+      expect(page.belongs()).toEqual(['wf-agents']);
     } finally {
       page.close();
     }

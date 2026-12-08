@@ -742,6 +742,124 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
+/// The question the engine asks of a work whose item holds before its merge, as the check asks it, in the words of
+/// `flow/agents/asks.toml`.
+fn hold_question() -> (String, Question) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let words = flow::agents::read(&root)
+        .expect("the words beside the flows are read")
+        .asks
+        .hold;
+    let question = Question::Asked {
+        name: words.name.clone(),
+        waits: true,
+        recommends: Some(words.merges),
+        ask: words.ask.clone(),
+        options: (words.options.iter())
+            .map(|o| Way {
+                does: o.does.clone(),
+                follows: o.follows.clone(),
+            })
+            .collect(),
+        about: None,
+        reasons: Default::default(),
+    };
+    (words.name, question)
+}
+
+// The check of a work whose item holds before its merge hands in the question alone, with no choice and no check: the
+// work waits for the owner at the cell the flow names for what the engine asks, and no cell of an agent runs for it,
+// nor the check again. The owner's answer tells that cell once, it having nothing to do, and runs the check, which
+// passes, and the merge follows. Fails where the work does not wait for the answer, a cell of an agent runs before the
+// answer, or the answer does not lead to the merge.
+#[test]
+fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the_merge() {
+    let (name, question) = hold_question();
+    let mut w = W::reviewed();
+    w.hands_in("M1", &[], vec![question]);
+    let Decision::Wait { at, on } = w.decision() else {
+        panic!("the work does not wait for the answer: {:?}", w.decision());
+    };
+    assert_eq!(at.as_str(), "I1");
+    assert!(
+        on.iter().any(|waited| matches!(waited, Waited::Answer { .. })),
+        "{on:?}"
+    );
+    assert_eq!(
+        runs(&w, "M1"),
+        1,
+        "the check does not run again while the question waits"
+    );
+    let implementing = runs(&w, "I1");
+    let version = version(&w, &name);
+    w.on(Event::Answer {
+        question: name,
+        version,
+        option: 1,
+    });
+    // The answer is a version of the questions of the cell the flow names for what the engine asks, which that cell
+    // watches: it is told of it once, has nothing to do, and the check follows.
+    assert_eq!(w.round().1, "I1", "the cell the question is in is told of the answer");
+    w.hands_in("I1", &[], Vec::new());
+    assert_eq!(
+        runs(&w, "I1"),
+        implementing + 1,
+        "one round of it, for the answer alone"
+    );
+    assert_eq!(w.round().1, "M1", "the answer runs the check");
+    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M2", &[], Vec::new());
+    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+}
+
+// Reference: acceptance 6 and decision a-question-says-whether-its-cell-waits. A work waiting for the owner's answer to
+// the hold before its merge does not begin the check when main moves: the look at whether it merges runs, the check does
+// not, the question stays unanswered, and once the owner answers the check runs on the new main and the merge follows.
+// Fails where main moving, or the look that follows it, runs the check, and so builds and tests for a work the owner has
+// not let merge.
+#[test]
+fn main_moving_while_the_hold_before_the_merge_waits_does_not_run_the_check_before_the_answer() {
+    let (name, question) = hold_question();
+    let mut w = W::reviewed();
+    w.hands_in("M1", &[], vec![question]);
+    w.on(wrote("main", Outsider::Outside, None));
+    w.looks();
+    let Decision::Wait { at, .. } = w.decision() else {
+        panic!("the work does not wait for the answer: {:?}", w.decision());
+    };
+    assert_eq!(at.as_str(), "I1");
+    assert_eq!(runs(&w, "M1"), 1, "the check ran while the hold waited");
+    let version = version(&w, &name);
+    w.on(Event::Answer {
+        question: name,
+        version,
+        option: 1,
+    });
+    w.hands_in("I1", &[], Vec::new());
+    w.looks();
+    assert_eq!(w.round().1, "M1", "the answer runs the check");
+    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M2", &[], Vec::new());
+    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+}
+
+// Reference: acceptance 7 and the item's words (#915): cancelling a held work merges nothing. The work waits for the
+// owner's answer to the hold, is cancelled, and ends as cancelled with neither the merge request nor the merge run.
+// Fails where a cancel at the hold lets the work go on to the merge, or leaves it open.
+#[test]
+fn cancelling_a_work_that_waits_at_the_hold_before_its_merge_ends_it_with_nothing_merged() {
+    let (_, question) = hold_question();
+    let mut w = W::reviewed();
+    w.hands_in("M1", &[], vec![question]);
+    w.on(Event::Cancelled { why: None });
+    assert_eq!(w.decision(), Decision::Ended(End::Cancelled));
+    assert_eq!(runs(&w, "M1"), 1);
+    assert_eq!(runs(&w, "M2"), 0, "the merge request was made for a cancelled work");
+    assert_eq!(runs(&w, "M3"), 0, "a cancelled work merged");
+}
+
 /// The work from its start to a check held for main: what fails also fails on main, so the work waits for main with the
 /// check's run and its choice, and not for the owner.
 fn held_for_main() -> W {

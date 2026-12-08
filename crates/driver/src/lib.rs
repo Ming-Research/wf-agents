@@ -833,6 +833,10 @@ pub struct AtOnce {
     pub agents: Option<Outage>,
     /// The wait of the acts' host, if one stands.
     pub host: Option<Outage>,
+    /// The wait of each account an item is pinned to, by its name, where one stands.
+    pub pinned: BTreeMap<String, Outage>,
+    /// The account in use, whose wait the works of the items pinned to none, and of those pinned to it, share.
+    pub in_use: Option<String>,
     /// The works whose round under way takes a slot.
     taking: BTreeSet<WorkNumber>,
     /// Whose turn it is to check and merge in each project that has a work that holds or wants it, by the project's name:
@@ -863,6 +867,25 @@ impl AtOnce {
         owner::Shared {
             cannot_run: self.cannot_run().map(|(_, why)| why),
         }
+    }
+}
+
+/// Which rounds may begin, as the waits and the stop of the engine say: the gate the items pinned to none share, and, of
+/// each account an item is pinned to that is not the one in use, the gate of that account's own wait. It is worked out
+/// once for a look at many works ([`Driver::waits`]), so that a look works out each wait once, whatever the number of
+/// works and of the items pinned to an account.
+struct Holding {
+    shared: Gate,
+    pinned: BTreeMap<String, Gate>,
+}
+
+impl Holding {
+    /// The gate of a work whose item is pinned to this account, or to none.
+    fn of(&self, pin: Option<&str>) -> Gate {
+        pin.and_then(|account| self.pinned.get(account))
+            .copied()
+            // default: an item pinned to none, or to the account in use, is held by the wait every work shares.
+            .unwrap_or(self.shared)
     }
 }
 
@@ -1167,6 +1190,9 @@ pub enum Failed {
     NoSuchAccount(String),
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
+    /// An account was to be removed that these items, whose works have not ended, are pinned to: their works would
+    /// run under none. Nothing was changed.
+    Pinned { name: String, items: Vec<ItemNumber> },
 }
 
 impl Failed {
@@ -1637,7 +1663,8 @@ impl Driver {
             slot: false,
             turn: None,
         };
-        let gate = self.holding();
+        // The item is new and pinned to none: the rounds the waits every work shares hold.
+        let gate = self.holding().shared;
         for (event, by_person) in first {
             let before = work.tick();
             effects.extend(
@@ -1890,9 +1917,19 @@ impl Driver {
         now: Time,
         why: Option<&str>,
         by: &Actor,
-        asked: Vec<(ItemNumber, Asked)>,
+        mut asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
         self.going()?;
+        // An item is pinned only to an account that is added and not removed, of whichever program: a pin to none would
+        // leave its work's rounds with no credential. The program the account was added for is kept with the pin.
+        for (_, asked) in &mut asked {
+            if let Asked::Item(ItemChange::Account(Some(pin))) = asked {
+                match self.accounts.holder(&pin.account) {
+                    Some(program) => pin.program = program.to_string(),
+                    None => return Err(Failed::NoSuchAccount(pin.account.clone())),
+                }
+            }
+        }
         let planned = self.planned();
         let changed = (changes::judge(&planned, &asked)).map_err(|refused| Failed::NotChanged {
             asked: asked.len(),
@@ -2885,6 +2922,20 @@ impl Driver {
         self.keep_account(now, name, AccountAct::Added, Some(kind))
     }
 
+    /// The items whose works have not ended and that are pinned to the account of this name, in the order of their
+    /// numbers.
+    pub fn pinned_to(&self, name: &str) -> Vec<ItemNumber> {
+        let mut items: Vec<ItemNumber> = (self.works.values())
+            .filter(|held| {
+                !matches!(held.standing, Standing::Ended(_))
+                    && held.item.account.as_ref().is_some_and(|pin| pin.account == name)
+            })
+            .map(|held| held.item.number)
+            .collect();
+        items.sort();
+        items
+    }
+
     /// Removes the account of this name, at the time the caller's clock gives, which is then the caller's to let go of
     /// the token of: refused where there is no such account, or it is the one in use.
     pub fn remove_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
@@ -2894,6 +2945,13 @@ impl Driver {
         }
         if self.accounts.in_use() == Some(name) {
             return Err(Failed::RemovingInUse(name.to_string()));
+        }
+        let pinned = self.pinned_to(name);
+        if !pinned.is_empty() {
+            return Err(Failed::Pinned {
+                name: name.to_string(),
+                items: pinned,
+            });
         }
         self.keep_account(now, name, AccountAct::Removed, None)?;
         self.usage.keep_only(&self.accounts);
@@ -3035,14 +3093,14 @@ impl Driver {
     }
 
     /// The rounds of the work that missed their session's prompt cache ([`cache`]); none for a work the driver does not
-    /// hold, or where the agents' program keeps no cache.
+    /// hold, or where the program its item runs with keeps no cache.
     pub fn misses(&self, work: WorkNumber) -> Vec<cache::Miss> {
-        let life = (self.policy.as_ref())
-            .and_then(|policy| policy.warm.as_ref())
-            .map(|warm| warm.life_ms);
-        match (life, self.works.get(&work)) {
-            (Some(life), Some(held)) => cache::misses_by(&held.line_of(), &held.work, life),
-            _ => Vec::new(),
+        let Some(held) = self.works.get(&work) else {
+            return Vec::new();
+        };
+        match (self.policy.as_ref()).and_then(|policy| policy.warm_of(&held.item)) {
+            Some(warm) => cache::misses_by(&held.line_of(), &held.work, warm.life_ms),
+            None => Vec::new(),
         }
     }
 
@@ -3099,7 +3157,8 @@ impl Driver {
         };
         // A cell whose level has no model has no round to judge: the round's start is refused for it
         // (`paused.no_model`), so that none of its rounds is under way and no line is given.
-        let Some(model) = ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(&policy.program, &model))
+        let Some(model) =
+            ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(policy.program_of(&held.item), &model))
         else {
             return history::Lines::default();
         };
@@ -3269,9 +3328,37 @@ impl Driver {
         self.works.values().map(|held| &held.rounds)
     }
 
-    /// The waits of every service, as they stand.
-    fn outages(&self) -> (Option<Outage>, Option<Outage>) {
-        (self.agents_wait(), self.host_outage())
+    /// The waits of every service, as they stand, and the wait of each account an item is pinned to.
+    fn outages(&self) -> (Option<Outage>, Option<Outage>, BTreeMap<String, Outage>) {
+        (self.agents_wait(), self.host_outage(), self.pinned_waits())
+    }
+
+    /// The accounts the items of the works that have not ended are pinned to, but for the one in use, whose wait the
+    /// items pinned to none share: each has a wait of its own ([`Driver::pinned_wait`]).
+    fn pinned_accounts(&self) -> BTreeSet<&str> {
+        let in_use = self.accounts.in_use();
+        (self.works.values())
+            .filter(|held| held.standing == Standing::Going)
+            .filter_map(|held| held.pin())
+            .filter(|account| Some(*account) != in_use)
+            .collect()
+    }
+
+    /// The wait the rounds of the items pinned to this account share, if one stands: its usage limit holds them, and
+    /// no other work's rounds, and the engine moves none of them to another account ([`outage::outage_under`]).
+    fn pinned_wait(&self, account: &str) -> Option<Outage> {
+        let mut outage = outage::outage_under(self.rounds(), &self.answered, account, &self.well)?;
+        outage.checked = (self.checked.get(&Some(account.to_string())))
+            .filter(|(of, _)| *of == outage.began)
+            .map(|(_, checked)| checked.clone());
+        Some(outage)
+    }
+
+    /// The wait of each account an item is pinned to, by the account's name, where one stands.
+    pub fn pinned_waits(&self) -> BTreeMap<String, Outage> {
+        (self.pinned_accounts().into_iter())
+            .filter_map(|account| self.pinned_wait(account).map(|outage| (account.to_string(), outage)))
+            .collect()
     }
 
     /// What carries out a round or a call of the work says where it stands now, or, with none, that it no longer says
@@ -3403,13 +3490,14 @@ impl Driver {
     /// looked at then, and what still waits waits for a round to end.
     pub fn wake(&self) -> Option<Wake> {
         let ticked = self.ticked;
-        let (agents, host) = self.outages();
+        let (agents, host) = (self.agents_wait(), self.host_outage());
         let other = self
             .next_wake(agents.as_ref(), host.as_ref())
             .filter(|wake| ticked.is_none_or(|at| wake.at > at));
         // A check to move to an account is asked for by what has been checked, never by the time it was last told: a
         // check that is taken is kept, and is not asked for again. It goes before another wake no later than it.
-        match (self.next_move_check(agents.as_ref()), other) {
+        let checks = [self.next_move_check(agents.as_ref()), self.next_pinned_check()];
+        match (checks.into_iter().flatten().min_by_key(|(at, _)| *at), other) {
             (Some((at, name)), other) if other.as_ref().is_none_or(|wake| at <= wake.at) => Some(Wake {
                 at,
                 check: true,
@@ -3418,6 +3506,20 @@ impl Driver {
             }),
             (_, other) => other,
         }
+    }
+
+    /// The check of the outside under an account an item is pinned to that is due first, and when: the account whose
+    /// usage limit holds the rounds of its items, which no other account's check ends.
+    fn next_pinned_check(&self) -> Option<(Time, String)> {
+        (self.pinned_accounts().into_iter())
+            .filter_map(|account| {
+                let outage = self.pinned_wait(account).filter(|outage| outage.holds())?;
+                match wake_of(&outage, None) {
+                    Some((at, false)) => Some((at, account.to_string())),
+                    _ => None,
+                }
+            })
+            .min_by_key(|(at, _)| *at)
     }
 
     /// The check to move to an account that is due first, and when, where the owner has let the engine move, some work
@@ -3530,6 +3632,27 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        // A check under an account an item is pinned to is of the wait of that item's rounds, and moves nothing.
+        if self.accounts.in_use() != Some(account) && self.pinned_accounts().contains(account) {
+            if let Some(outage) = self.pinned_wait(account) {
+                let key = Some(account.to_string());
+                let before = (self.checked.get(&key)).filter(|(of, _)| *of == outage.began);
+                // default: the first check counts as one.
+                let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+                if found == Found::Well {
+                    self.well.insert(key.clone(), now);
+                }
+                self.checked
+                    .insert(key, (outage.began, Checked { taken, at: now, found }));
+            }
+            return match self.look(now) {
+                Ok(todos) => self.filled(now, todos),
+                Err(fault) => {
+                    self.stop(fault.clone(), true);
+                    Err(fault)
+                }
+            };
+        }
         if self.accounts.in_use() != Some(account)
             && let Some(outage) = self.agents_wait()
         {
@@ -3567,15 +3690,25 @@ impl Driver {
     /// rounds do ([`warm`]). They are taken from the sessions each work keeps warm ([`Held::warm`]), which are as the
     /// work stands: the look at every work just before ([`Driver::tick`]) records each new session a line is to begin.
     fn pings(&mut self, now: Time) -> Vec<Todo> {
-        if self.policy.is_none() || self.gate().holds_agents() {
+        if self.policy.is_none() {
             return Vec::new();
         }
+        // The stop of the engine holds no ping: the waits hold it as they hold a round.
+        let waits = self.waits();
         let mut todos = Vec::new();
         for (number, held) in &self.works {
-            if held.standing != Standing::Going {
+            if held.standing != Standing::Going || waits.of(held.pin()).holds_agents() {
                 continue;
             }
-            for kept in warm::as_of(&held.warm, self.keep_warm, &self.accounts, now).filter(|kept| kept.at <= now) {
+            for kept in warm::as_of(
+                &held.warm,
+                self.keep_warm,
+                &self.accounts,
+                held.item.account.as_ref().map(|pin| pin.account.as_str()),
+                now,
+            )
+            .filter(|kept| kept.at <= now)
+            {
                 if self.pinging.contains(&(*number, kept.due.line.clone())) {
                     continue;
                 }
@@ -3607,11 +3740,17 @@ impl Driver {
         (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going)
             .flat_map(|(number, held)| {
-                (warm::as_of(&held.warm, self.keep_warm, &self.accounts, now))
-                    .filter(|kept| !self.pinging.contains(&(*number, kept.due.line.clone())))
-                    .map(|kept| (kept.at.max(soonest), kept.life))
-                    .filter(|(at, life)| at < life)
-                    .map(|(at, _)| at)
+                (warm::as_of(
+                    &held.warm,
+                    self.keep_warm,
+                    &self.accounts,
+                    held.item.account.as_ref().map(|pin| pin.account.as_str()),
+                    now,
+                ))
+                .filter(|kept| !self.pinging.contains(&(*number, kept.due.line.clone())))
+                .map(|kept| (kept.at.max(soonest), kept.life))
+                .filter(|(at, life)| at < life)
+                .map(|(at, _)| at)
             })
             .min()
     }
@@ -3621,14 +3760,14 @@ impl Driver {
     /// once the ping has ended, after whatever the ping did to the session, and is filled as it then stands. The
     /// rounds of the work's other lines begin as they would without the ping.
     pub fn gate_of(&self, work: WorkNumber) -> Hold {
-        self.hold_with(work, self.holding())
+        self.hold_with(work, &self.holding())
     }
 
-    /// The rounds a work is stepped with held back ([`Driver::gate_of`]), the waits every work shares and the stop of the
-    /// engine holding those `holding` says.
-    fn hold_with(&self, work: WorkNumber, holding: Gate) -> Hold {
+    /// The rounds a work is stepped with held back ([`Driver::gate_of`]), the waits and the stop of the engine holding
+    /// what `holding` says.
+    fn hold_with(&self, work: WorkNumber, holding: &Holding) -> Hold {
         Hold {
-            gate: holding,
+            gate: holding.of(self.works.get(&work).and_then(Held::pin)),
             lines: (self.pinging.iter())
                 .filter(|(w, _)| *w == work)
                 .map(|(_, line)| line.clone())
@@ -3636,12 +3775,30 @@ impl Driver {
         }
     }
 
-    /// Which rounds may begin now, as the waits every work shares and the stop of the engine say: while a stop stands,
-    /// none.
-    fn holding(&self) -> Gate {
+    /// Which rounds the waits hold as they stand: the wait every work shares, and, for each account an item is pinned
+    /// to that is not the one in use, the wait of that account, each worked out once, whatever the number of the items
+    /// pinned to it.
+    fn waits(&self) -> Holding {
+        let host = self.host_outage();
+        Holding {
+            shared: self.gate(),
+            pinned: (self.pinned_accounts().into_iter())
+                .map(|account| {
+                    let wait = self.pinned_wait(account);
+                    (account.to_string(), gate_of_waits(wait.as_ref(), host.as_ref()))
+                })
+                .collect(),
+        }
+    }
+
+    /// Which rounds may begin now, as the waits and the stop of the engine say: while a stop stands, none.
+    fn holding(&self) -> Holding {
         match self.stopping() {
-            Some(_) => Gate::Every,
-            None => self.gate(),
+            Some(_) => Holding {
+                shared: Gate::Every,
+                pinned: BTreeMap::new(),
+            },
+            None => self.waits(),
         }
     }
 
@@ -3678,7 +3835,7 @@ impl Driver {
                 number,
                 (Source::Look, Event::Look, None),
                 false,
-                holding,
+                &holding,
                 &mut todos,
             )? {
                 holding = self.holding();
@@ -3712,7 +3869,7 @@ impl Driver {
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
         let holding = self.holding();
-        self.step_with(now, number, (from, event, acted), slot, holding, todos)
+        self.step_with(now, number, (from, event, acted), slot, &holding, todos)
             .map(|_| ())
     }
 
@@ -3725,7 +3882,7 @@ impl Driver {
         number: WorkNumber,
         (from, event, acted): (Source, Event, Option<&Acted>),
         slot: bool,
-        holding: Gate,
+        holding: &Holding,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
         let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
@@ -3824,8 +3981,9 @@ impl Driver {
         let mut todos = Vec::new();
         let (mut failed, mut written) = (None, false);
         let holding = self.holding();
-        let gates: BTreeMap<WorkNumber, Hold> =
-            (self.works.keys()).map(|n| (*n, self.hold_with(*n, holding))).collect();
+        let gates: BTreeMap<WorkNumber, Hold> = (self.works.keys())
+            .map(|n| (*n, self.hold_with(*n, &holding)))
+            .collect();
         let numbers: Vec<WorkNumber> = self.works.keys().copied().collect();
         for number in &numbers {
             // The turn is the work's as the works written before it left it, so that where several are due to check at
@@ -4771,6 +4929,8 @@ impl Driver {
             stopping: self.stopping(),
             agents: self.outage(),
             host: self.host_outage(),
+            pinned: self.pinned_waits(),
+            in_use: self.accounts.in_use().map(str::to_string),
             taking: self.taking(),
             turn: self.turns(),
         }
@@ -5238,9 +5398,10 @@ impl Held {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
+        let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
         // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
         // it has none to wait on, and holding the work must not fail.
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
+        self.rounds = rounds.unwrap_or_default();
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
@@ -5270,7 +5431,7 @@ impl Held {
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
         self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.act_rounds = history::act_rounds_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item))?;
         if self.on.installed() {
             self.turned
                 .update(&self.flow.flow, &self.work, self.standing == Standing::Going);
@@ -5281,6 +5442,11 @@ impl Held {
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
         Ok(())
+    }
+
+    /// The account the work's item is pinned to, by its name.
+    fn pin(&self) -> Option<&str> {
+        self.item.account.as_ref().map(|pin| pin.account.as_str())
     }
 
     /// Works out again the sessions the work keeps warm as its records, its item and the policy say: none of a work
@@ -5418,7 +5584,7 @@ fn step(
     let then = |flow: &Compiled, work: &Work| {
         let mut events = sessions::follow(flow, number, work, item, policy);
         events.extend(start(flow, work));
-        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, on, policy, run)));
+        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, item, on, policy, run)));
         events
     };
     let taken = Taken {
@@ -5559,11 +5725,12 @@ fn pause_unsaved_in(
 fn paused_by_a_miss(
     flow: &Compiled,
     work: &Work,
+    item: &Item,
     on: &On,
     policy: Option<&Policy>,
     run: decide::RunId,
 ) -> Option<Event> {
-    let life = policy?.warm.as_ref()?.life_ms;
+    let life = policy?.warm_of(item)?.life_ms;
     let line_of = |cell: &CellId| -> Option<String> {
         let outline = on.outline()?;
         outline.cell(cell).and_then(|c| c.line.clone())
@@ -5803,9 +5970,10 @@ mod tests {
         compile(&source, &has).expect("the definition compiles")
     }
 
-    /// How many times a tick works out a wait every work shares, with this many works let on, all but the first
-    /// waiting for the one slot, as a tick before it left them.
-    fn worked_out_in_a_tick(works: usize) -> usize {
+    /// How many times a tick works out a wait, with this many works let on, all but the first waiting for the one
+    /// slot, as a tick before it left them, of which this many are items pinned to an account that is not the one in
+    /// use.
+    fn worked_out_in_a_tick(works: usize, pinned: usize) -> usize {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
@@ -5819,6 +5987,10 @@ mod tests {
             Launch::new("test", "claude"),
         )
         .expect("the driver opens");
+        for account in ["in-use", "pinned-to"] {
+            driver.add_account(now, account).expect("the account is added");
+        }
+        driver.take_account(now, "in-use").expect("the account is taken");
         let home = home(&mut driver, &mut now);
         for i in 0..works {
             now.0 += 1_000;
@@ -5837,7 +6009,15 @@ mod tests {
                 under: vec![home],
                 root: false,
             };
-            let (_, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
+            let (item, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
+            if i < pinned {
+                let pin = store::Pin {
+                    account: "pinned-to".to_string(),
+                    program: String::new(),
+                };
+                let asked = vec![(item, Asked::Item(ItemChange::Account(Some(pin))))];
+                (driver.change(now, None, &work::Actor::Owner, asked)).expect("the item is pinned");
+            }
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
         }
         now.0 += 1_000;
@@ -5852,7 +6032,17 @@ mod tests {
     // work shares as often with thirty works as with three. Fails where the step of each work works them out again.
     #[test]
     fn a_tick_works_out_the_shared_waits_as_often_for_many_works_as_for_few() {
-        assert_eq!(worked_out_in_a_tick(30), worked_out_in_a_tick(3));
+        assert_eq!(worked_out_in_a_tick(30, 0), worked_out_in_a_tick(3, 0));
+    }
+
+    // Items pinned to an account add the wait of that account to what a tick works out, however many are pinned to it:
+    // five of six items pinned to one account work out as many waits as one of six, and more than none pinned. Fails
+    // where the step of each pinned work works out its account's wait again.
+    #[test]
+    fn a_tick_works_out_the_wait_of_an_account_items_are_pinned_to_once_however_many_are() {
+        let one = worked_out_in_a_tick(6, 1);
+        assert_eq!(worked_out_in_a_tick(6, 5), one);
+        assert!(one > worked_out_in_a_tick(6, 0), "the account's wait is worked out");
     }
 
     /// The round of the work given to be done.
@@ -5980,7 +6170,7 @@ mod tests {
             model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
-            warm: None,
+            warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
@@ -6238,7 +6428,7 @@ mod tests {
             model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
-            warm: None,
+            warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
@@ -6286,7 +6476,7 @@ mod tests {
             model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
-            warm: None,
+            warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
@@ -6351,7 +6541,7 @@ mod tests {
             model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
-            warm: None,
+            warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),

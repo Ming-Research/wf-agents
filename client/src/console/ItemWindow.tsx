@@ -1039,6 +1039,16 @@ function ItemView({
             )}
           </h2>
           {item.project !== null && <span className="drawer-belongs mono">{item.project}</span>}
+          {item.account != null && (
+            <span className="drawer-belongs mono" title="Every round of its work runs under this account">
+              {`${item.account.account} (${item.account.program})`}
+            </span>
+          )}
+          {item.holdsBeforeMerge === true && (
+            <span className="drawer-belongs" title="Its work waits for your yes before the check that precedes the merge">
+              Holds before merge
+            </span>
+          )}
         </header>
         <ItemLine
           item={item}

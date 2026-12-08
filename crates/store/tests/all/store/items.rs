@@ -2,7 +2,7 @@
 //! and each added together with the work done for it and what is kept of that work from its start.
 
 use decide::{Pause, Seq};
-use store::{Continues, Fault, First, Item, ItemChange, ItemNumber, WorkHead};
+use store::{Change, Continues, Fault, First, Item, ItemChange, ItemNumber, Pin, WorkHead};
 
 use super::*;
 
@@ -418,4 +418,43 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
     );
     assert_eq!(store.items().expect("the items are read").len(), 3);
     assert_eq!(store.works().expect("the works are read").len(), 3);
+}
+
+// The account an item's work was pinned to at a time is the latest pin change made by then, a change of anything else
+// and a time before the first change saying none. Fails where the pin is the item's latest at any time, or a change of
+// another kind ends a pin.
+#[test]
+fn an_items_pin_at_a_time_is_the_latest_pin_change_made_by_then() {
+    let pin = |account: &str| {
+        ItemChange::Account(Some(Pin {
+            account: account.to_string(),
+            program: "claude".to_string(),
+        }))
+    };
+    let change = |at: u64, what: ItemChange| Change {
+        at: Time(at),
+        what,
+        why: None,
+        by: None,
+    };
+    let first = First {
+        title: "an item".to_string(),
+        level: None,
+        project: None,
+        depends_on: Vec::new(),
+        tags: Vec::new(),
+        continues: None,
+    };
+    let changes = vec![
+        change(10, pin("a")),
+        change(15, ItemChange::Title("renamed".to_string())),
+        change(20, ItemChange::Account(None)),
+        change(30, pin("b")),
+    ];
+    let item = Item::new(ItemNumber(1), Time(1), first, changes);
+    let at = |time: u64| item.pin_at(Time(time));
+    assert_eq!(
+        [at(5), at(10), at(19), at(20), at(29), at(30), at(99)],
+        [None, Some("a"), Some("a"), None, None, Some("b"), Some("b")]
+    );
 }

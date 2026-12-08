@@ -58,6 +58,7 @@ mod file_changes;
 pub mod git;
 pub mod head;
 mod held;
+mod hold;
 mod host;
 mod kept;
 pub mod live;
@@ -207,22 +208,40 @@ fn shared_app(
     Ok(Some(app))
 }
 
+/// Each agents' program the settings name a table of that the binary registers, with the command that starts it: the
+/// programs an account may have been added for, whichever is in use.
+pub(crate) fn named_programs(settings: &Settings, registered: &Registry) -> Vec<(Arc<dyn program::Program>, String)> {
+    (settings.programs(registered).into_iter())
+        .filter_map(|program| {
+            let command = settings.program_named(program.name())?.command.clone();
+            Some((program, command))
+        })
+        .collect()
+}
+
 /// The login keychain of the installation of this id, which keeps the tokens of the accounts, and the login directories
 /// of the accounts whose credential is one, in the data directory `data`, for the program in use, which `command`
-/// starts. The carriers and the check of the settings ([`look`]) make it the one way.
+/// starts, and for each program of `named`, which the accounts added for it are run in. The carriers and the check of
+/// the settings ([`look`]) make it the one way.
 fn login_keychain(
     installation: &uuid::Uuid,
     data: &Path,
     program: &Arc<dyn program::Program>,
     command: &str,
+    named: Vec<(Arc<dyn program::Program>, String)>,
 ) -> Arc<dyn service::Tokens> {
-    let keychain = keychain::Keychain::new(
+    let mut keychain = keychain::Keychain::new(
         Path::new(keychain::SECURITY),
         installation,
         program.adding(command),
         program.token_life_ms(),
     )
     .with_logins(account::Logins::new(data, program, command));
+    // An account of another program than the one in use is run in the login directory of its own program, which an item
+    // pinned to it runs its rounds with.
+    for (other, command) in &named {
+        keychain = keychain.with_logins_of(other.name(), account::Logins::new(data, other, command));
+    }
     Arc::new(if program.reports_usage() {
         keychain
     } else {
@@ -251,7 +270,13 @@ fn carry_keeping(
     // No tokens given means the login keychain, which the doc says.
     let tokens: Arc<dyn service::Tokens> = match tokens {
         Some(tokens) => tokens,
-        None => login_keychain(&installation, &data, &program, &settings.program().command),
+        None => login_keychain(
+            &installation,
+            &data,
+            &program,
+            &settings.program().command,
+            named_programs(&settings, programs.registered()),
+        ),
     };
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
@@ -318,6 +343,7 @@ fn carry_keeping(
         let protecting = Swap::new(acts::Protecting {
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
+            hold: Some(beside.asks.hold.clone()),
             tree: declaration.tree.clone(),
             judging: None,
         });
@@ -429,7 +455,16 @@ fn carry_keeping(
     let slots = settings.agents.slots;
     let children = Some(settings.items.children());
     let engine_project = settings.engine.project.clone();
-    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &data, program)?;
+    // A check of the outside is the check of the program an account was added for: one for each program the settings
+    // name a table of, and the one in use is among them.
+    let mut checks = BTreeMap::new();
+    for named in settings.programs(programs.registered()) {
+        checks.insert(
+            named.name().to_string(),
+            outside::Check::of(&settings, &beside, tokens.clone(), &data, named.clone())?,
+        );
+    }
+    let outside = outside::Checks::new(program.name(), checks);
     let carriers = Carriers {
         slots,
         engine_project,
@@ -607,12 +642,12 @@ mod tests {
     fn the_login_keychain_is_told_by_the_program_how_long_a_token_lasts_and_whether_its_usage_is_said() {
         let (data, id) = (tempfile::tempdir().unwrap(), uuid::Uuid::nil());
         let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
-        let keychain = super::login_keychain(&id, data.path(), &claude, "claude");
+        let keychain = super::login_keychain(&id, data.path(), &claude, "claude", Vec::new());
         assert_eq!(keychain.life_ms(), Some(claude::account::LIFE_MS));
         assert!(keychain.usage_reported());
         assert_eq!(keychain.login_command(), None);
         let codex: Arc<dyn program::Program> = Arc::new(codex::Codex);
-        let keychain = super::login_keychain(&id, data.path(), &codex, "codex");
+        let keychain = super::login_keychain(&id, data.path(), &codex, "codex", Vec::new());
         assert_eq!(keychain.life_ms(), None);
         assert!(!keychain.usage_reported());
         assert!(keychain.login_command().is_some());

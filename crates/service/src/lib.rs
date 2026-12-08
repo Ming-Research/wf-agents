@@ -69,7 +69,7 @@ use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountAct, AccountKind, EndHow, ItemNumber, Storage, WorkNumber};
+use store::{AccountAct, AccountKind, EndHow, Item, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
 use work::{Ask, Halt, RanOn, Time};
@@ -1446,13 +1446,20 @@ impl Service {
         Some(Account {
             name: name.to_string(),
             kind,
+            program: self.driver.accounts().other_program_of(name).map(str::to_string),
         })
     }
 
-    /// The account in use, as the carriers are handed it; none where none is.
-    fn account_in_use(&self) -> Option<Account> {
-        let name = self.driver.accounts().in_use()?;
-        self.account_named(name)
+    /// The account the rounds of the work of this item run under, as the carriers are handed it: the one the item is
+    /// pinned to, which no usage limit moves it from; else the account in use. None where none is.
+    fn account_of(&self, item: &Item) -> Option<Account> {
+        match &item.account {
+            Some(pin) => self.account_named(&pin.account),
+            None => {
+                let name = self.driver.accounts().in_use()?;
+                self.account_named(name)
+            }
+        }
     }
 
     /// How long from now until this time; nothing where it has come, or the clock cannot be read, when the time is
@@ -1799,7 +1806,7 @@ impl Service {
                 kept: Arc::new(kept.work.clone()),
                 lines,
                 known_tests,
-                account: self.account_in_use(),
+                account: self.account_of(kept.item),
             };
             Ok((round, spec.kind))
         };
@@ -1822,7 +1829,7 @@ impl Service {
                     session: *session,
                     item: kept.item.clone(),
                     kept: Arc::new(kept.work.clone()),
-                    account: self.account_in_use(),
+                    account: self.account_of(kept.item),
                 };
                 let reply = PingReply::new(work, line.clone(), *session, self.to.clone());
                 self.carriers.agents.ping(ping, reply);

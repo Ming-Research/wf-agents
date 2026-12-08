@@ -319,7 +319,7 @@ fn changed_on_the_renumbered_version() -> driver::Policy {
         changed: Some(Box::new(move |flow, _, _, _, session| {
             session == 0 && work::version_of(&flow.files).version == renumbered
         })),
-        warm: None,
+        warm: Default::default(),
     }
 }
 

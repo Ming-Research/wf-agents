@@ -1055,6 +1055,7 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
             account: Some(service::Account {
                 name: ACCOUNT.to_string(),
                 kind: store::AccountKind::Token,
+                program: None,
             }),
         }
     };

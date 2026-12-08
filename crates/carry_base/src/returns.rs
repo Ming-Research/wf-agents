@@ -324,11 +324,12 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
 }
 
 /// What is wrong with the questions the return asks that its reading sees, in the order it wrote them: one that
-/// recommends none of its options, or has none; and one with the name of the question the engine itself asks.
+/// recommends none of its options, or has none; and one with the name of a question the engine itself asks.
 fn questions(asked: &[Question], words: &Agents, found: &mut Vec<Unmet>) {
     for question in asked {
         let name = || question.name().to_string();
-        if question.name() == words.asks.protected.name {
+        let engine = [&words.asks.protected.name, &words.asks.hold.name];
+        if engine.iter().any(|taken| question.name() == taken.as_str()) {
             found.push(Unmet::QuestionTaken { name: name() });
             continue;
         }

@@ -151,6 +151,14 @@ fn failed_words(failed: &Failed) -> String {
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
+        Failed::Pinned { name, items } => {
+            let items: Vec<String> = items.iter().map(ToString::to_string).collect();
+            format!(
+                "{name} is the account of {}, whose work has not ended: put it at another account or none first, \
+                 then remove it",
+                items.join(", ")
+            )
+        }
     }
 }
 

@@ -1152,6 +1152,12 @@ impl Settings {
         &self.agents.programs[&self.agents.program]
     }
 
+    /// The table of the agents' program of this name, which an account added for it runs a round under; none where the
+    /// settings give the program no table.
+    pub fn program_named(&self, name: &str) -> Option<&Program> {
+        self.agents.programs.get(name)
+    }
+
     /// The agents' programs the engine's binary registers, with the one these settings name in use found among them;
     /// why not, where the binary registers no program of that name, which settings read with these programs never
     /// name.
@@ -1205,20 +1211,22 @@ impl Settings {
     }
 
     /// What a round of this cell, for an item at this level, runs on, under the account it was handed out with: the
-    /// program in use, the level of its item, or above it as far as the cell's line says, with that level's model and the cell's effort,
+    /// agents' program of this name (the program of the account the round runs under, the program in use where it runs
+    /// under none pinned), the level of its item, or above it as far as the cell's line says, with that level's model and the cell's effort,
     /// the program's directory of settings and sessions, `profile`, the engine's, and the account by its name (a round
     /// under an account of a login directory is run in that one, which the round then records); or why
     /// it cannot run, in words. An item added before items had levels is at the default.
     pub fn ran_on(
         &self,
+        program: &str,
         item_level: Option<&str>,
         cell: &CellSpec,
         profile: &Path,
         account: Option<&str>,
     ) -> Result<RanOn, String> {
-        let (level, model) = self.model_of(item_level, cell)?;
+        let (level, model) = self.model_of(program, item_level, cell)?;
         Ok(RanOn {
-            program: self.agents.program.clone(),
+            program: program.to_string(),
             level,
             model,
             effort: cell.effort.map(|effort| effort.name().to_string()),
@@ -1227,60 +1235,66 @@ impl Settings {
         })
     }
 
-    /// The context at which the program in use compacts the session of a round at this level, as its table gives it;
+    /// The context at which the program of this name compacts the session of a round at this level, as its table gives it;
     /// or why there is none, in words, which settings that were read never say of one of their levels.
-    pub fn compact_at(&self, level: &str) -> Result<u64, String> {
-        (self.program().compact_at.get(level).copied()).ok_or_else(|| {
-            format!(
-                "agents.programs.{}.compact_at: level {level:?} has no context at which a session is compacted",
-                self.agents.program
-            )
-        })
+    pub fn compact_at(&self, program: &str, level: &str) -> Result<u64, String> {
+        (self.program_named(program))
+            .and_then(|table| table.compact_at.get(level).copied())
+            .ok_or_else(|| {
+                format!(
+                    "agents.programs.{program}.compact_at: level {level:?} has no context at which a session is compacted"
+                )
+            })
     }
 
     /// The level a round of this cell, for an item at this level, runs at, and the model of that level of the program
-    /// in use; or why it cannot run, in words.
-    fn model_of(&self, item_level: Option<&str>, cell: &CellSpec) -> Result<(String, String), String> {
+    /// of this name; or why it cannot run, in words.
+    fn model_of(&self, program: &str, item_level: Option<&str>, cell: &CellSpec) -> Result<(String, String), String> {
         let level = self.levels()?.of_round(item_level, cell.levels_above)?.level;
-        let model = (self.agents.programs.get(&self.agents.program))
-            .and_then(|program| program.models.get(&level))
+        let model = (self.program_named(program))
+            .and_then(|table| table.models.get(&level))
             .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "agents.programs.{}.models: level {level:?} has no model",
-                    self.agents.program
-                )
-            })?;
+            .ok_or_else(|| format!("agents.programs.{program}.models: level {level:?} has no model"))?;
         Ok((level, model))
     }
 
     /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
     /// its rounds run on now; the model a try ran on, as its program among those registered names it; and how its
-    /// sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt cache, in the
-    /// shape its service prices tokens in. A session past the installation's context is compacted by the agents'
+    /// sessions are kept warm while it waits, for each program that keeps a session in its prompt cache, in the shape
+    /// its service prices tokens in. A session past the installation's context is compacted by the agents'
     /// program, not replaced, so the number is no part of the policy. Whether a new session would begin with another
     /// system prompt or form is what the agents that keep the sessions say (`carry::Agents`): none here.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
+        let default_program = self.agents.program.clone();
         let in_use = programs.in_use();
-        let warm = in_use.cache_ms().map(|life_ms| {
-            let shape = shape(in_use.price_shape());
-            Warm {
-                life_ms,
-                after_ms: self.program().warm_minutes.saturating_mul(MINUTE),
-                unmeasured_pings: shape.unmeasured_pings(),
-                shape,
-                budget: self.budget(),
-            }
-        });
+        // Each registered program that keeps a prompt cache and has a table in the settings is kept warm by its own
+        // life, time and prices: an item pinned to an account of another program is pinged as that program says.
+        let warm = (programs.registered().programs())
+            .filter_map(|program| {
+                let life_ms = program.cache_ms()?;
+                let after_ms = self.program_named(program.name())?.warm_minutes.saturating_mul(MINUTE);
+                let shape = shape(program.price_shape());
+                let warm = Warm {
+                    life_ms,
+                    after_ms,
+                    unmeasured_pings: shape.unmeasured_pings(),
+                    shape,
+                    budget: self.budget(),
+                };
+                Some((program.name().to_string(), warm))
+            })
+            .collect();
         let registered = programs.registered().clone();
         Policy {
             samples: driver::HISTORY_SAMPLES,
             program: in_use.name().to_string(),
             model_of: Box::new(move |program, model| model_id(&registered, program, model)),
             model: Box::new(move |item, cell| {
+                // default: an item pinned to none runs with the program the installation names.
+                let program = (item.account.as_ref()).map_or(default_program.as_str(), |pin| pin.program.as_str());
                 settings
-                    .model_of(item.level.as_deref(), cell)
+                    .model_of(program, item.level.as_deref(), cell)
                     // default: the model of a cell that cannot run is none, as the field's doc says, and the driver
                     // handles none by not running it.
                     .ok()
@@ -1489,7 +1503,9 @@ mod tests {
         let without = SAMPLE.replace("warm_minutes = 55\n", "");
         assert_ne!(without, SAMPLE, "the sample sets it");
         let settings = Settings::read(&without, &programs()).expect("it reads without");
-        let warm = (settings.policy(&settings.in_use(programs()).unwrap()).warm).expect("kept warm");
+        let warm = (settings.policy(&settings.in_use(programs()).unwrap()).warm)
+            .remove("claude")
+            .expect("kept warm");
         let budget = Budget {
             work: 5_000_000,
             let_on: 2_000_000,
@@ -1568,8 +1584,17 @@ mod tests {
         ] {
             match Settings::read(&of(at), &programs()) {
                 Ok(settings) if read => {
-                    assert_eq!(settings.compact_at("2").map(|n| n.to_string()), Ok(at.to_string()));
-                    assert_eq!(settings.compact_at("1"), Ok(500_000), "each level its own");
+                    assert_eq!(
+                        settings
+                            .compact_at(&settings.agents.program, "2")
+                            .map(|n| n.to_string()),
+                        Ok(at.to_string())
+                    );
+                    assert_eq!(
+                        settings.compact_at(&settings.agents.program, "1"),
+                        Ok(500_000),
+                        "each level its own"
+                    );
                 }
                 Ok(_) => panic!("{at} is no context the program compacts at"),
                 Err(why) if read => panic!("{at}: {why}"),
@@ -1805,7 +1830,11 @@ mod tests {
     fn a_round_runs_on_the_model_of_its_item_s_level_raised_as_its_line_says_and_at_its_cell_s_effort() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
         let profile = Path::new("/data/profile");
-        let ran = |item: Option<&str>, cell: &CellSpec| settings.ran_on(item, cell, profile, None).unwrap();
+        let ran = |item: Option<&str>, cell: &CellSpec| {
+            settings
+                .ran_on(&settings.agents.program, item, cell, profile, None)
+                .unwrap()
+        };
         let at = ran(Some("1"), &cell(0, None));
         assert_eq!(
             (at.level.as_str(), at.model.as_str(), at.effort),
@@ -1820,9 +1849,46 @@ mod tests {
         assert_eq!(ran(Some("3"), &cell(1, None)).model, "claude-fable-5-1");
         assert_eq!(ran(None, &cell(0, None)).level, "2");
         let gone = settings
-            .ran_on(Some("7"), &cell(0, None), profile, None)
+            .ran_on(&settings.agents.program, Some("7"), &cell(0, None), profile, None)
             .expect_err("there is no level 7");
         assert!(gone.contains("7 is no level"), "{gone}");
+    }
+
+    // A round runs on the model of the item's level in the table of the program it runs with, which the account an item is
+    // pinned to chooses, and a session is compacted at that table's number; the program in use is only the default. Fails
+    // where a pinned round is given the model or the number of the program in use.
+    #[test]
+    fn a_round_runs_on_the_model_and_the_compaction_of_the_program_it_runs_with_and_not_the_one_in_use() {
+        let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
+        let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
+                      4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
+        let prices = "[agents.programs.uncached.prices.\"claude-haiku-5-5\"]\ninput = 1.0\ncached = 0.1\noutput = 5.0\n\
+                      [agents.programs.uncached.prices.\"claude-sonnet-5-5\"]\ninput = 3.0\ncached = 0.3\noutput = 15.0\n\
+                      [agents.programs.uncached.prices.\"claude-opus-5-5\"]\ninput = 5.0\ncached = 0.5\noutput = 25.0\n";
+        let text = format!("{SAMPLE}\n[agents.programs.uncached]\ncommand = \"uncached\"\n{models}\n{prices}");
+        let settings = Settings::read(&text, &both).expect("both programs have a table");
+        let profile = Path::new("/data/profile");
+        let on = |program: &str| {
+            settings
+                .ran_on(program, Some("1"), &cell(0, None), profile, None)
+                .expect("the level has a model")
+        };
+        let (in_use, other) = (on("claude"), on("uncached"));
+        assert_eq!(
+            (in_use.program.as_str(), in_use.model.as_str()),
+            ("claude", "claude-haiku-5-5")
+        );
+        assert_eq!(
+            (other.program.as_str(), other.model.as_str()),
+            ("uncached", "claude-sonnet-5-5")
+        );
+        assert_eq!(settings.compact_at("uncached", "1"), Ok(5));
+        assert_ne!(settings.compact_at("claude", "1"), Ok(5));
+        assert_eq!(
+            settings.program_named("uncached").map(|table| table.command.as_str()),
+            Some("uncached")
+        );
+        assert!(settings.program_named("nobody").is_none());
     }
 
     #[test]
@@ -1831,7 +1897,7 @@ mod tests {
         let ran = |text: &str, item: &str| {
             let settings = Settings::read(text, &programs()).unwrap();
             settings
-                .ran_on(Some(item), &cell(1, None), profile, None)
+                .ran_on(&settings.agents.program, Some(item), &cell(1, None), profile, None)
                 .unwrap()
                 .level
         };
@@ -1867,7 +1933,14 @@ mod tests {
     #[test]
     fn a_round_records_the_engines_directory_it_ran_with_and_the_account_it_was_handed_out_with_apart() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
-        let under = (settings.ran_on(None, &cell(0, None), Path::new("/data/profile"), Some("work"))).unwrap();
+        let under = (settings.ran_on(
+            &settings.agents.program,
+            None,
+            &cell(0, None),
+            Path::new("/data/profile"),
+            Some("work"),
+        ))
+        .unwrap();
         assert_eq!(
             (under.directory.as_deref(), under.account.as_deref()),
             (Some("/data/profile"), Some("work"))
@@ -2699,12 +2772,10 @@ mod tests {
             "agents.programs.uncached.compact_at.1: uncached compacts a session within 1 and 10 tokens"
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
-        assert_eq!(read.compact_at("1"), Ok(5));
-        assert_eq!(
-            read.policy(&read.in_use(both).unwrap()).warm,
-            None,
-            "a program that keeps no cache"
-        );
+        assert_eq!(read.compact_at(&read.agents.program, "1"), Ok(5));
+        let warm = read.policy(&read.in_use(both).unwrap()).warm;
+        assert!(warm.contains_key("claude"), "Claude's own cache");
+        assert!(!warm.contains_key("uncached"), "a program that keeps no cache");
         assert_eq!(
             read.agents.programs["claude"].compact_at["1"], 500_000,
             "Claude's own number"

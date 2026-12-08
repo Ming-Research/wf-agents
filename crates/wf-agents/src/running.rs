@@ -897,12 +897,14 @@ fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, sto
     let token = || service::Account {
         name: name.to_string(),
         kind: store::AccountKind::Token,
+        program: None,
     };
     match recorded {
         Ok(Some(accounts)) => match accounts.live().into_iter().find(|live| live.name == name) {
             Some(live) => Named::Added(service::Account {
                 name: name.to_string(),
                 kind: live.kind,
+                program: None,
             }),
             None => Named::Wrong(format!(
                 "{}: no account named {name} is added: the engine runs the agents' program under an account the store \
@@ -940,6 +942,7 @@ fn in_use(
     Ok(accounts.kind_of(name).map(|kind| service::Account {
         name: name.to_string(),
         kind,
+        program: None,
     }))
 }
 
@@ -1758,6 +1761,7 @@ mod tests {
         let login = service::Account {
             name: "work".to_string(),
             kind: store::AccountKind::Login,
+            program: None,
         };
         assert_eq!(
             account_named(dir.path(), "work", temp.path(), "codex"),
@@ -1885,6 +1889,7 @@ mod tests {
             Ok(Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
+                program: None,
             })),
             "the account in use is known by what its credential was as it was added"
         );
@@ -1903,6 +1908,7 @@ mod tests {
         let account = |name: &str, kind| service::Account {
             name: name.to_string(),
             kind,
+            program: None,
         };
         let token = |name: &str| account(name, store::AccountKind::Token);
         let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path(), "codex") else {

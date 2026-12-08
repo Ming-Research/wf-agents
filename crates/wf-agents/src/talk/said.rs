@@ -32,6 +32,16 @@ pub(super) fn item_changed(what: &ItemChanged) -> String {
             format!("came to continue {}", continues_words(continues))
         }
         ItemChanged::Continues { continues: None } => "no longer continues anything".to_string(),
+        ItemChanged::Account { account: Some(pin) } => {
+            format!("pinned to the account {} of the program {}", pin.account, pin.program)
+        }
+        ItemChanged::Account { account: None } => "no longer pinned to an account".to_string(),
+        ItemChanged::HoldsBeforeMerge { holds: true } => {
+            "comes to stop before the check that precedes the merge".to_string()
+        }
+        ItemChanged::HoldsBeforeMerge { holds: false } => {
+            "no longer stops before the check that precedes the merge".to_string()
+        }
     }
 }
 

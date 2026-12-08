@@ -3,7 +3,7 @@
 What the owner's page holds and how it treats the owner.
 
 ### principle the-console-is-where-the-owner-works
-The owner does everything day to day in the console, where each question, approval and word to a line shows and is answered on its own item; the command line is never the only way.
+The owner does everything day to day in the console, where each question, approval and word to a line shows and is answered on its own item; the command line is never the only way, but for what is set only now and then to compare models, which the page shows.
 Why: The owner works from one place and must find everything there, and does not like a command line: editing the configuration and the database by hand failed. The page is judged by the owner's use (principle owner-taste-judges). (Article 8)
 
 ### principle owner-taste-judges

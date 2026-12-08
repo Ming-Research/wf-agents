@@ -487,6 +487,12 @@ export type Ends =
 /// starts from.
 export type Continues = { kind: 'branch'; name: string } | { kind: 'pull'; number: number };
 
+/// The account an item is pinned to: its name, and the agents' program it was added for, by which its work's rounds run.
+export interface Pin {
+  account: string;
+  program: string;
+}
+
 export interface Item {
   number: number;
   title: string;
@@ -506,6 +512,12 @@ export interface Item {
   /// What its work starts from, where it continues a branch or a pull request and not the head of main; absent from an
   /// engine that does not give it yet.
   continues?: Continues | null;
+  /// The account every round of its work runs under; absent where it is pinned to none and its work runs under the
+  /// account in use, and from an engine that does not give it yet.
+  account?: Pin | null;
+  /// Whether its work stops before the check that precedes the merge until the owner lets it merge; absent where it
+  /// does not, and from an engine that does not give it yet.
+  holdsBeforeMerge?: boolean;
   /// What it was as it was added, and each change made to it since: what it said before, and when it changed.
   history: ItemHistory;
   /// The one work done for it, which was added with it.
@@ -536,7 +548,11 @@ export type ItemChanged =
   | { kind: 'main'; item: number }
   | { kind: 'tagged'; tag: string }
   | { kind: 'untagged'; tag: string }
-  | { kind: 'continues'; continues: Continues | null };
+  | { kind: 'continues'; continues: Continues | null }
+  /// Its work's rounds came to run under this account, or, with none, under the account in use.
+  | { kind: 'account'; account: Pin | null }
+  /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
+  | { kind: 'holdsBeforeMerge'; holds: boolean };
 
 export interface Items {
   items: Item[];
@@ -1031,6 +1047,10 @@ export type ChangeAsked =
   | { kind: 'tag'; item: number; tag: string }
   | { kind: 'untag'; item: number; tag: string }
   | { kind: 'continues'; item: number; continues: Continues | null }
+  /// The item is pinned to this account, by its name, or, with none, to none.
+  | { kind: 'account'; item: number; account: string | null }
+  /// The item's work stops, or stops no more, before the check that precedes the merge.
+  | { kind: 'holdsBeforeMerge'; item: number; holds: boolean }
   | { kind: 'cancel'; item: number }
   | { kind: 'reopen'; item: number };
 
