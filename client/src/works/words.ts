@@ -7,6 +7,7 @@ import type {
   Ends,
   HaltRow,
   Cause,
+  GuardedLately,
   Failure,
   Halt,
   HeldCall,
@@ -132,6 +133,24 @@ export function latelyWords(lately: Lately): string {
   }
   const how = lately.past ? 'Far above what it usually spends' : 'Within what it usually spends';
   return `${spent} ${how}: its line is ${dollars(lately.line.value)}, which ${lineWords(lately.line)}.`;
+}
+
+/// The name of a round, as the owner copies it: `W12 run 340 round 2`.
+export function roundName(work: number, run: number, round: number): string {
+  return `W${work} run ${run} round ${round}`;
+}
+
+/// What pointing at the mark of the runs of a project's architect abandoned for the run guard over the last 24 hours
+/// says: how many, the engine's words of why such a run is abandoned, once, then each of the latest given, its time and
+/// its cell, how many more there were, and what a click opens: the latest one's last round, by its name.
+export function guardedWords(work: number, guarded: GuardedLately): string {
+  const runs = guarded.runs.map((r) => `${clock(r.time)}, run ${r.run} of \`${r.cell}\``).join('; ');
+  const more = guarded.count - guarded.runs.length;
+  const rest = more > 0 ? `; and ${more} more` : '';
+  const latest = guarded.runs[0];
+  const opens = latest === undefined ? '' : ` A click opens ${roundName(work, latest.run, latest.round)}.`;
+  const how = guarded.count === 1 ? '1 run' : `${guarded.count} runs`;
+  return `${how} abandoned for the run guard over the last 24 hours. ${guarded.why} ${runs}${rest}.${opens}`;
 }
 
 /// A count in full, its thousands apart: `12,345`.

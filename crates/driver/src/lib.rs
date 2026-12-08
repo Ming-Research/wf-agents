@@ -462,6 +462,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("stalled.and", &waits.stalled.and),
         ("stalled.or", &waits.stalled.or),
         ("stalled.then", &waits.stalled.then),
+        ("abandoned.guarded", &waits.abandoned.guarded),
     ];
     let empty: Vec<&str> = (words.iter())
         .filter(|(_, text)| text.trim().is_empty())
