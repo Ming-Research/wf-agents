@@ -3804,7 +3804,7 @@ mod tests {
     }
 
     // What holds every work at once, found by halving within the times a reading asks about, is what a scan of every
-    // stretch of the lists gives: at each of 300 times, within the time alone and within a stretch of times around
+    // stretch of the lists gives: at each of 1,000 times, within the time alone and within a stretch of times around
     // it; the edges a reading lists over a span; the stretches and cuts of a work's waits; and its waits at runs of
     // times. On lists generated as the driver gives them. Fails where halving misses a stretch, a failure or a work
     // that holds or wants the turn, or where cutting a list to the times leaves out one that reaches them.
@@ -3824,8 +3824,8 @@ mod tests {
                 };
                 let (mut halved, mut scanned) = (waits(false), waits(true));
                 let whole = scanned.within(Time(0), Time(9000));
-                for i in 0..300 {
-                    let at = Time(i * 30 + seed);
+                for i in 0..1000 {
+                    let at = Time(i * 9 + seed);
                     for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
                         assert_eq!(
                             halved.held_at(at, &halved.within(lo, hi)),
