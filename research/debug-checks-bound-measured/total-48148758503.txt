@@ -1,0 +1,122 @@
+summed Rust test time 341.9 s; depth read 36928870 calls x 8.95 ns = 0.33 s
+  check_catch_up                   9.273 s  (56334 calls)
+  plumb_copy_before                1.386 s  (38406 calls)
+  check_walk_stalled               0.990 s  (3598 calls)
+  check_walk_told                  0.955 s  (28922 calls)
+  check_work_tick                  0.846 s  (229005 calls)
+  check_view_latest_version        0.211 s  (20265 calls)
+  check_view_version_number        0.070 s  (13654 calls)
+  assert_keyed_once                0.065 s  (196012 calls)
+  check_view_version_view          0.043 s  (6211 calls)
+  check_view_seen_by               0.022 s  (51 calls)
+  the rest                         0.056 s
+total own 14.25 s; of it the catch-up check 9.27 s; the rest 4.97 s; over the 10 s bound by 4.25 s
+  (a) one catch-up in 2 checked: catch-up 4.64 s, total 9.61 s
+  (a) one catch-up in 3 checked: catch-up 3.09 s, total 8.06 s
+  (a) one catch-up in 4 checked: catch-up 2.32 s, total 7.29 s
+H: tests 5515, failed 0 [], summed test time 341.9 s, processes printing 5443, refused a counter 0
+   calibrated in 34 processes: an empty phase's own instructions median 1073 (min 1073, max 1073); the depth read per call median 61.0 (min 61.0, max 69.0)
+
+site                              calls   own s  incl s  own Gins    (net)  ins/call    allocs      MB
+assert_history                        4   0.000   0.000     0.000    0.000         5         0     0.0
+assert_index_before_orderly       72277   0.006   0.006     0.078    0.000         3         0     0.0
+assert_index_blocks               79588   0.008   0.008     0.087    0.002        26         0     0.0
+assert_index_cells                 2451   0.000   0.000     0.003    0.000        21         0     0.0
+assert_judged                         0   0.000   0.000     0.000    0.000         0         0     0.0
+assert_keyed_once                196012   0.065   0.065     0.340    0.130       662         0     0.0
+assert_news_1                         1   0.000   0.000     0.000    0.000         5         0     0.0
+assert_news_2                         1   0.000   0.000     0.000    0.000         5         0     0.0
+assert_outage                         2   0.000   0.000     0.000    0.000        14         0     0.0
+assert_store_order                  174   0.000   0.000     0.001    0.000      2057         0     0.0
+assert_time_agents_first           9917   0.001   0.001     0.012    0.001       109         0     0.0
+assert_time_in_order               9917   0.002   0.002     0.018    0.008       772         0     0.0
+assert_time_spans                  9917   0.004   0.004     0.014    0.003       308         0     0.0
+assert_time_stops                  9917   0.001   0.001     0.014    0.003       317         0     0.0
+check_answers                         0   0.000   0.000     0.000    0.000         0         0     0.0
+check_catch_up                    56334   9.273   9.273    19.146   19.085    338791   4153381   789.9
+check_done_held                       0   0.000   0.000     0.000    0.000         0         0     0.0
+check_finished_rounds                 0   0.000   0.000     0.000    0.000         0         0     0.0
+check_places                          0   0.000   0.000     0.000    0.000         0         0     0.0
+check_put_in                          0   0.000   0.000     0.000    0.000         0         0     0.0
+check_questions                      40   0.001   0.001     0.002    0.002     39612      1029     0.1
+check_reopens_halts_dealt             0   0.000   0.000     0.000    0.000         0         0     0.0
+check_runs_named                      0   0.000   0.000     0.000    0.000         0         0     0.0
+check_view_latest_version         20265   0.211   0.370     0.307    0.285     14083     82529    13.2
+check_view_seen_by                   51   0.022   0.022     0.088    0.088   1720485     23754     3.2
+check_view_version_count             15   0.000   0.000     0.000    0.000      9822        48     0.0
+check_view_version_number         13654   0.070   0.070     0.152    0.138     10080     16216     0.5
+check_view_version_places            14   0.003   0.003     0.009    0.009    612321      3647     0.5
+check_view_version_view            6211   0.043   0.043     0.116    0.109     17563     41369     6.7
+check_walk_finish_fault               0   0.000   0.000     0.000    0.000         0         0     0.0
+check_walk_stalled                 3598   0.990   0.990     2.344    2.340    650410    729094   101.6
+check_walk_told                   28922   0.955   2.182     1.527    1.496     51711    330147    67.9
+check_work_name                    8088   0.022   0.022     0.021    0.013      1564         0     0.0
+check_work_tick                  229005   0.846   0.846     1.084    0.838      3659         8     0.0
+count_catch_up_added                  0   0.000   0.000     0.000    0.000         0         0     0.0
+count_catch_up_distinct               0   0.000   0.000     0.000    0.000         0         0     0.0
+count_catch_up_distinct_records          0   0.000   0.000     0.000    0.000         0         0     0.0
+count_catch_up_entries                0   0.000   0.000     0.000    0.000         0         0     0.0
+count_catch_up_with_check             0   0.000   0.000     0.000    0.000         0         0     0.0
+count_copied_entries             183068   0.000   0.000     0.000    0.000         0         0     0.0
+count_copies_made                  9371   0.000   0.000     0.000    0.000         0         0     0.0
+count_distinct_by_id_lengths          0   0.000   0.000     0.000    0.000         0         0     0.0
+count_distinct_by_id_lengths_added          0   0.000   0.000     0.000    0.000         0         0     0.0
+count_latest_version_copies_made        994   0.000   0.000     0.000    0.000         0         0     0.0
+count_latest_version_fresh_copies      10781   0.000   0.000     0.000    0.000         0         0     0.0
+count_latest_version_kept_reads       9484   0.000   0.000     0.000    0.000         0         0     0.0
+count_tick_own_entries                0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_blocks                             0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_by_field                           0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_cells                              0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_did                                0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_halts                              0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_pauses_clears_marks                0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_questions                          0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_runs                               0   0.000   0.000     0.000    0.000         0         0     0.0
+eq_scalars                            0   0.000   0.000     0.000    0.000         0         0     0.0
+latest_version_copy                   0   0.000   0.000     0.000    0.000         0         0     0.0
+latest_version_versions               0   0.000   0.000     0.000    0.000         0         0     0.0
+max_copies_kept_at_once            5040   0.000   0.000     0.000    0.000         0         0     0.0
+of_blocks                             0   0.000   0.000     0.000    0.000         0         0     0.0
+of_cells                              0   0.000   0.000     0.000    0.000         0         0     0.0
+of_did_halts                          0   0.000   0.000     0.000    0.000         0         0     0.0
+of_latest                             0   0.000   0.000     0.000    0.000         0         0     0.0
+of_let_go                             0   0.000   0.000     0.000    0.000         0         0     0.0
+of_orderly                            0   0.000   0.000     0.000    0.000         0         0     0.0
+of_pauses_clears_marks                0   0.000   0.000     0.000    0.000         0         0     0.0
+of_questions                          0   0.000   0.000     0.000    0.000         0         0     0.0
+of_runs                               0   0.000   0.000     0.000    0.000         0         0     0.0
+outside                               0   0.000   0.000     0.000    0.000         0 111789394 24682.0
+plumb_copy_before                 38406   1.386   1.386     2.726    2.685     69903   1280841   203.9
+plumb_depth_read               36928870   0.000   0.000     0.000    2.253        61         0     0.0
+plumb_kept_clone_befores           4383   0.009   0.009     0.009    0.005      1039      2909     0.6
+plumb_uncounted                  366233   0.000   0.000     0.000    0.000         0         0     0.0
+probe_catch_up_key                    0   0.000   0.000     0.000    0.000         0         0     0.0
+stalled_copy                          0   0.000   0.000     0.000    0.000         0         0     0.0
+stalled_decide                        0   0.000   0.000     0.000    0.000         0         0     0.0
+sub_catch_up_build                    0   0.000   0.000     0.000    0.000         0         0     0.0
+sub_catch_up_check                    0   0.000   0.000     0.000    0.000         0         0     0.0
+sub_catch_up_compare                  0   0.000   0.000     0.000    0.000         0         0     0.0
+sub_tick_latest_place                 0   0.000   0.000     0.000    0.000         0         0     0.0
+sub_tick_own_walk                     0   0.000   0.000     0.000    0.000         0         0     0.0
+told_copy_now                         0   0.000   0.000     0.000    0.000         0         0     0.0
+told_reading                          0   0.000   0.000     0.000    0.000         0         0     0.0
+
+the checks' own time per net instruction: 0.510 ns
+kind assert    own time   0.086 s, net own instructions    0.147 G (at the checks' rate  0.075 s), allocs 0, MB 0.0
+kind check     own time  12.435 s, net own instructions   24.402 G (at the checks' rate 12.435 s), allocs 5381222, MB 983.6
+kind count     own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind eq        own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind latest    own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind max       own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind of        own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind outside   own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 111789394, MB 24682.0
+kind plumb     own time   1.395 s, net own instructions    4.942 G (at the checks' rate  2.518 s), allocs 1283750, MB 204.4
+kind probe     own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind stalled   own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind sub       own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+kind told      own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 0, MB 0.0
+
+programs the tests started, with their totals: 561 in 91 tests
+child outside                               0   0.000   0.000     0.000    0.000   1711707   565.0
+child kind outside   own time   0.000 s, net own instructions    0.000 G, allocs 1711707, MB 565.0

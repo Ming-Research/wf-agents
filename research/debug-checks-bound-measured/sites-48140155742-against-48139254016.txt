@@ -1,0 +1,51 @@
+H: tests 5510, failed 0 [], summed test time 353.9 s, processes printing 5438, refused a counter 0
+   calibrated in 45 processes: an empty phase's own instructions median 1073 (min 1073, max 1073); the depth read per call median 61.0 (min 61.0, max 69.0)
+D: tests 5510, failed 2 ['decide::all::walk::kept::records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_new_one_after', 'wf-agents::bin/wf-agents::silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why'], summed test time 327.9 s, processes printing 5438, refused a counter 0
+   calibrated in 2 processes: an empty phase's own instructions median 1073 (min 1073, max 1073); the depth read per call median 61.0 (min 61.0, max 61.0)
+
+site                              calls   own s  incl s  own Gins    (net)  ins/call    allocs      MB
+assert_history                        4   0.000   0.000     0.000    0.000         5         0     0.0
+assert_index_before_orderly       72277   0.007   0.007     0.078    0.000         3         0     0.0
+assert_index_blocks               79432   0.008   0.008     0.087    0.002        26         0     0.0
+assert_index_cells                 2451   0.000   0.000     0.003    0.000        21         0     0.0
+assert_judged                         0   0.000   0.000     0.000    0.000         0         0     0.0
+assert_keyed_once                196022   0.056   0.056     0.340    0.130       662         0     0.0
+assert_news_1                         1   0.000   0.000     0.000    0.000         5         0     0.0
+assert_news_2                         1   0.000   0.000     0.000    0.000         5         0     0.0
+assert_outage                         2   0.000   0.000     0.000    0.000        14         0     0.0
+assert_store_order                  174   0.000   0.000     0.001    0.000      2057         0     0.0
+assert_time_agents_first           9917   0.001   0.001     0.012    0.001       109         0     0.0
+assert_time_in_order               9917   0.002   0.002     0.018    0.008       772         0     0.0
+assert_time_spans                  9917   0.003   0.003     0.014    0.003       308         0     0.0
+assert_time_stops                  9917   0.001   0.001     0.014    0.003       317         0     0.0
+check_catch_up                    56307  10.452  10.452    22.584   22.523    400007   5048209  1014.5
+check_questions                      40   0.004   0.004     0.002    0.002     39575      1029     0.1
+check_view_latest_version         18012   1.302   1.302     3.003    2.984    165662   1231134   184.2
+check_view_seen_by                   51   0.038   0.038     0.094    0.094   1843182     24101     3.2
+check_view_version_count             15   0.000   0.000     0.000    0.000      9794        48     0.0
+check_view_version_number         13654   0.057   0.057     0.162    0.147     10785     16979     0.5
+check_view_version_places            14   0.003   0.003     0.009    0.009    622398      3647     0.5
+check_view_version_view            6211   0.045   0.045     0.116    0.109     17561     41369     6.7
+check_walk_finish_fault               0   0.000   0.000     0.000    0.000         0         0     0.0
+check_walk_stalled                 3598   1.113   1.113     2.515    2.511    697974    729418   101.4
+check_walk_told                   28922   0.963   2.133     1.532    1.501     51894    330147    67.9
+check_work_name                    8088   0.028   0.028     0.034    0.025      3115         0     0.0
+check_work_tick                  229019   5.030   5.030     8.520    8.274     36129     56986     3.2
+outside                               0   0.000   0.000     0.000    0.000         0 111750109 24681.0
+plumb_copy_before                 28922   1.170   1.170     2.397    2.366     81816   1142049   181.2
+plumb_depth_read               41129894   0.000   0.000     0.000    2.509        61         0     0.0
+plumb_kept_clone_befores           4383   0.004   0.004     0.009    0.005      1032      2905     0.6
+plumb_uncounted                  363967   0.000   0.000     0.000    0.000         0         0     0.0
+
+the checks' own time per net instruction: 0.499 ns
+kind assert    own time   0.078 s, net own instructions    0.147 G (at the checks' rate  0.073 s), allocs 0, MB 0.0
+kind check     own time  19.035 s, net own instructions   38.180 G (at the checks' rate 19.035 s), allocs 7483067, MB 1382.2
+kind outside   own time   0.000 s, net own instructions    0.000 G (at the checks' rate  0.000 s), allocs 111750109, MB 24681.0
+kind plumb     own time   1.174 s, net own instructions    4.880 G (at the checks' rate  2.433 s), allocs 1144954, MB 181.8
+
+programs the tests started, with their totals: 562 in 91 tests
+child outside                               0   0.000   0.000     0.000    0.000   1712806   565.5
+child kind outside   own time   0.000 s, net own instructions    0.000 G, allocs 1712806, MB 565.5
+
+outside every site: allocs H 111750109 D 111707238 (H-D +42871), MB H 24681.0 D 24655.6
+summed test time H 353.9 s, D 327.9 s, H-D +26.0 s
