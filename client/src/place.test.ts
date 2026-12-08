@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { placeOf, reach, sameRecord, trailing, withPlace } from './place';
+import { movedByContent, placeOf, reach, sameRecord, trailing, withPlace } from './place';
 
 describe('the place of a window kept in a history record', () => {
   it('is read back as it was written, for what the window showed then', () => {
@@ -39,6 +39,23 @@ describe('where a window is brought to', () => {
   it('is the end of a window shorter than the place, and the top of one that cannot scroll', () => {
     expect(reach(5000, 2000, 400)).toBe(1600);
     expect(reach(600, 300, 400)).toBe(0);
+  });
+});
+
+describe('a scroll that is the content\'s doing and not the owner\'s', () => {
+  it('is one that leaves the window where it was, as one the browser made before the page looked', () => {
+    expect(movedByContent(0, 0, 2000, 400)).toBe(true);
+  });
+
+  it('is one told after the content grew shorter than the place the window was at', () => {
+    expect(movedByContent(600, 100, 500, 400)).toBe(true);
+    expect(movedByContent(600, 0, 300, 400)).toBe(true);
+  });
+
+  it('is not one that moves a window to a place the content still reaches', () => {
+    expect(movedByContent(0, 600, 2000, 400)).toBe(false);
+    expect(movedByContent(600, 300, 2000, 400)).toBe(false);
+    expect(movedByContent(1600, 1000, 2000, 400)).toBe(false);
   });
 });
 

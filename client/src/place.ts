@@ -36,6 +36,14 @@ export function reach(top: number, scrollHeight: number, clientHeight: number): 
 /// holds it, so that a write that comes after the owner moved on does not land on the record moved to.
 export const sameRecord = (then: string, now: string): boolean => then === now;
 
+/// Whether a scroll of a window to `top` is the content's doing and not the owner's: the window was at `last` and the
+/// content grew shorter than that place or was swapped for what is shorter, so that the browser took the window back to
+/// where its end is now, or the scroll left the window where it was. The window's scroll height and client height are
+/// as they stand when the scroll is told.
+export function movedByContent(last: number, top: number, scrollHeight: number, clientHeight: number): boolean {
+  return top === last || last > scrollHeight - clientHeight;
+}
+
 /// A run that waits `ms` after the last time it is asked for: `again` asks for it, `cancel` withdraws a run waited for.
 export function trailing(run: () => void, ms: number): { again: () => void; cancel: () => void } {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -55,35 +63,48 @@ export function trailing(run: () => void, ms: number): { again: () => void; canc
   };
 }
 
-/// Keeps the place of the window `scroller` in the history record while it shows `shows` and is `open`, and brings the
-/// window back to the place the record holds on arriving at it: when what the window shows is drawn (`shows` is given
-/// only then), when the window is shown again, and when the history goes to a record. The restore is a single scroll
-/// and nothing stays running after it, so a window that grows later is not moved. With no `shows` nothing is written or
-/// scrolled.
-export function useKeptPlace(scroller: RefObject<HTMLElement | null>, shows: string | undefined, open: boolean) {
+/// Keeps the place of the window `scroller` in the history record while it shows `shows` (what is in it, given as soon as
+/// the window is the window of something) and is `open`, and brings the window back to the place the record holds on
+/// arriving at it: when the content is `drawn` (so that it is as tall as the owner read it), when the window is shown
+/// again, and when the history goes to a record. What the owner scrolls before the content is drawn is kept as well; a
+/// scroll the browser makes because the content grew shorter is not the owner's and is not kept. The restore is a
+/// single scroll and nothing stays running after it, so a window that grows later is not moved; and where the owner
+/// has scrolled in this record and the place is not written yet, nothing is brought back, since the owner's place is
+/// the newer. With no `shows` nothing is written or scrolled.
+export function useKeptPlace(
+  scroller: RefObject<HTMLElement | null>,
+  shows: string | undefined,
+  drawn: boolean,
+  open: boolean,
+) {
   // The scroll position this code gave the window, the scroll event of which is not the owner's.
   const given = useRef<number | null>(null);
   // The address of the record the owner last scrolled the window in, while a write of it is waited for.
   const dirty = useRef<string | null>(null);
+  // Where the window was as the owner or the code last left it, to tell a scroll of the content's doing.
+  const last = useRef(0);
 
   const restore = () => {
     const el = scroller.current;
-    if (el === null || shows === undefined) return;
+    if (el === null || shows === undefined || !drawn) return;
+    // The owner scrolled in this record and the place waits to be written: it is newer than the one the record holds.
+    if (dirty.current === window.location.hash) return;
     const top = placeOf(window.history.state, shows);
     if (top === null) return;
     const to = reach(top, el.scrollHeight, el.clientHeight);
     if (to === el.scrollTop) return;
     given.current = to;
+    last.current = to;
     el.scrollTop = to;
   };
 
   useLayoutEffect(() => {
     if (open) restore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shows, open]);
+  }, [shows, drawn, open]);
 
   useEffect(() => {
-    if (shows === undefined || !open) return;
+    if (shows === undefined || !open || !drawn) return;
     const on = () => restore();
     window.addEventListener('popstate', on);
     window.addEventListener('hashchange', on);
@@ -92,11 +113,14 @@ export function useKeptPlace(scroller: RefObject<HTMLElement | null>, shows: str
       window.removeEventListener('hashchange', on);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shows, open]);
+  }, [shows, drawn, open]);
 
   useEffect(() => {
     const el = scroller.current;
     if (el === null || shows === undefined || !open) return;
+    // What the window was brought to as it stands, which the browser may already have taken from a place the content
+    // no longer reaches.
+    last.current = el.scrollTop;
     // A write that is waited for and has been made already finds nothing to write.
     const flush = () => {
       const then = dirty.current;
@@ -110,11 +134,14 @@ export function useKeptPlace(scroller: RefObject<HTMLElement | null>, shows: str
     };
     const later = trailing(() => flush(), WRITE_AFTER_MS);
     const scrolled = () => {
+      const was = last.current;
+      last.current = el.scrollTop;
       if (given.current === el.scrollTop) {
         given.current = null;
         return;
       }
       given.current = null;
+      if (movedByContent(was, el.scrollTop, el.scrollHeight, el.clientHeight)) return;
       dirty.current = window.location.hash;
       later.again();
     };

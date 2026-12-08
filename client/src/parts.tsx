@@ -438,8 +438,9 @@ function keptWindow(key: string): number {
 /// window in along the edge, the tab with it, and another slides it back. Its left edge dragged changes its width,
 /// which the browser keeps under `widthKey`. It floats over the view, which keeps its whole width under it. When it
 /// comes and goes besides the tab is its view's to say (`open`); `label` names it, and `hide` and `show` say what the
-/// tab does. A window given `shows`, what it shows once that is drawn, keeps where it is scrolled in the history record
-/// (`useKeptPlace`); with none it keeps nothing.
+/// tab does. A window given `shows`, what it shows, keeps where it is scrolled in the history record from the time it is
+/// given (`useKeptPlace`), and brings it back once its content is `drawn` (read, where it is read after the window comes);
+/// with no `shows` it keeps nothing.
 export function Drawer({
   open,
   onToggle,
@@ -449,6 +450,7 @@ export function Drawer({
   show,
   widthKey,
   shows,
+  drawn = true,
   children,
 }: {
   open: boolean;
@@ -459,11 +461,12 @@ export function Drawer({
   show: string;
   widthKey: string;
   shows?: string;
+  drawn?: boolean;
   children: ReactNode;
 }) {
   const [width, setWidth] = useState(() => keptWindow(widthKey));
   const inner = useRef<HTMLDivElement>(null);
-  useKeptPlace(inner, shows, open);
+  useKeptPlace(inner, shows, drawn, open);
   // Dragging the left edge: the window keeps its right side and takes the rest, within its least width and most of
   // the screen; the width is kept once the drag ends.
   const drag = (e: Press<HTMLDivElement>) => {
