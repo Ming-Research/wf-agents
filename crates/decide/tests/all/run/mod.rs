@@ -59,6 +59,7 @@ impl Spec {
             questions: self.questions.as_ref(),
             words: self.words.as_ref(),
             stuck: None,
+            asked: None,
         }
     }
 }

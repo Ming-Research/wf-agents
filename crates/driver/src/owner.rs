@@ -288,8 +288,8 @@ fn at_cell(
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
         Waited::Answer { question: name } => {
-            if let Some(standing) = questions_then(records, before).get(name.as_str()) {
-                question(kept, name, standing, waits);
+            if let Some(standing) = questions::question(records, name, before) {
+                question(kept, name, &standing, waits);
             }
         }
         Waited::Precondition { .. } | Waited::New { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
@@ -297,20 +297,11 @@ fn at_cell(
 }
 
 /// What its source writes changes as the owner answers the work's questions: each that stands without the owner's
-/// answer to its latest version, which the cell waits for, is a wait on them.
+/// answer to its latest version, which the cell waits for, is a wait on them. Read of the questions not answered
+/// alone, as they stood before the place given or stand where none is ([`questions::unanswered`]).
 fn unanswered(kept: &Kept<'_>, (records, before): (&Records, Option<Seq>), waits: &mut Vec<Waiting>) {
-    for (name, standing) in questions_then(records, before) {
-        if standing.unanswered() {
-            question(kept, name, &standing, waits);
-        }
-    }
-}
-
-/// The work's questions as they stood before the place given, or as they stand where none is.
-fn questions_then(records: &Records, before: Option<Seq>) -> std::collections::BTreeMap<&str, Standing<'_>> {
-    match before {
-        Some(before) => questions::questions_before(records, before),
-        None => questions::questions(records),
+    for (name, standing) in questions::unanswered(records, before) {
+        question(kept, name, &standing, waits);
     }
 }
 
