@@ -112,19 +112,28 @@ fn turned() -> World {
     w
 }
 
-// A work that takes the turn, a work that went round twice, and records with an entry of every kind, read before each
-// of their places through the index kept of them: fails where a reading before a place gives another answer than the
-// same reading of a copy with only the entries before it, as a reading that reads an entry at the place or after it
-// does.
+// A work that takes the turn, read before each of its places through the index kept of its records: fails where a
+// reading before a place gives another answer than the same reading of a copy with only the entries before it, as a
+// reading that reads an entry at the place or after it does.
 #[test]
-fn each_reading_before_a_place_gives_what_the_reading_of_a_copy_of_the_records_before_it_gives() {
+fn each_reading_before_a_place_of_a_work_that_takes_the_turn_is_the_reading_of_a_copy_before_it() {
     let w = turned();
     assert!(w.records.orderly(), "the work went on in order");
     alike_at_every_place(&w.flow, &w.records);
+}
+
+// The same of a work that went round twice, with every kind of entry the walk reads.
+#[test]
+fn each_reading_before_a_place_of_a_work_that_went_round_twice_is_the_reading_of_a_copy_before_it() {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
     super::bounded::time_round(&mut w);
     alike_at_every_place(&w.flow, &w.records);
+}
+
+// The same of records with an entry of every kind each list can hold, the lists kept whole among them.
+#[test]
+fn each_reading_before_a_place_of_records_with_an_entry_of_every_kind_is_the_reading_of_a_copy_before_it() {
     let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
     alike_at_every_place(&w.flow, &super::before::every_kind());
 }
