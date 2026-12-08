@@ -10354,7 +10354,7 @@ pub(crate) mod tests {
 
     // A part of a work's history reads the version each of its writes wrote through the records' index, by the write:
     // the latest part and the part before it each read as many entries of the index of a work of 5,000 versions of the
-    // owner's words and the answers to them as of one of 120, and give what reading every version gives. Fails where a
+    // owner's words and the answers to them as of one of 240, and give what reading every version gives. Fails where a
     // write's version is found among every version of its block, or another version is taken for it.
     #[test]
     fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
@@ -10371,7 +10371,7 @@ pub(crate) mod tests {
                     .ok_or_else(|| Broken(format!("the write at {i} is no version")))
             };
             // Of the short work, what reading every version gives.
-            let view = (runs < 100).then(|| decide::view(&flow.flow, &work.records));
+            let view = (runs < 200).then(|| decide::view(&flow.flow, &work.records));
             assert!(work.records.orderly(), "the records' index is built");
             let mut counts = Vec::new();
             let mut cut = Cut::Latest;
@@ -10389,7 +10389,7 @@ pub(crate) mod tests {
             }
             counts
         };
-        let short = read(60);
+        let short = read(120);
         assert_eq!(short.len(), 2, "a part before the latest");
         assert_eq!(read(2_500), short);
     }
