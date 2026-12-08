@@ -1220,7 +1220,7 @@ pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
         let cells: Vec<&CellId> = match after {
             None => ix.cells().collect(),
             Some(_) => {
-                let mut cells: Vec<&CellId> = (records.finished.iter().rev())
+                let mut cells: Vec<&CellId> = (records.finished.back())
                     .take_while(|f| later(f.at))
                     .filter_map(|f| ix.run(f.run))
                     .map(|run| &run.started.cell)

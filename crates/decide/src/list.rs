@@ -8,9 +8,9 @@
 //! every entry. Its own methods count only the entries they give: by position, the last, those after a position, those
 //! from a place on, and those from the end back, each as it is given. A [`Map`] does the same for an ordered map. The
 //! index in this crate turns positions into entries through an access that does not count ([`List::at`],
-//! [`List::tail_from`]), as it counts each entry it gives by hand; and what checks the index built anew against the one
-//! kept reads in a scope that counts nothing ([`crate::index::uncounted`]), so that a test counts what the engine's own
-//! path reads.
+//! [`List::tail_from`]), as it counts each entry it gives by hand; and a debug check, as of the index built anew against
+//! the one kept, reads in a scope that counts nothing ([`crate::uncounted`]), so that a test counts what the engine's
+//! own path reads.
 
 use std::borrow::Borrow;
 use std::collections::BTreeMap;

@@ -39,7 +39,7 @@ pub mod walk;
 pub use flow::{
     Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
 };
-pub use index::{KeptIndex, entries_read};
+pub use index::{KeptIndex, entries_read, uncounted};
 pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{

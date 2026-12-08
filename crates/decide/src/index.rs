@@ -67,9 +67,10 @@ thread_local! {
 }
 
 /// What `read` gives, counting nothing it reads ([`ENTRIES_READ`]): what holds the index brought up against the index
-/// built anew, or a reading against a copy of the records, built with debug assertions, reads in it, so that a test
-/// counts what the engine's own path reads.
-pub(crate) fn uncounted<T>(read: impl FnOnce() -> T) -> T {
+/// built anew, a reading against a copy of the records, or a reading of the last entries against the whole lists, built
+/// with debug assertions, reads in it, so that a test counts what the engine's own path reads. For debug checks alone.
+#[doc(hidden)]
+pub fn uncounted<T>(read: impl FnOnce() -> T) -> T {
     /// Leaves the reading that counts nothing as it ends, whether it ends or panics.
     struct Within;
     impl Drop for Within {

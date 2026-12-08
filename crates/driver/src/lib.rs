@@ -669,8 +669,9 @@ struct Checks {
 
 #[cfg(test)]
 thread_local! {
-    /// How many entries of records were read through their index on this thread as steps read their works before the
-    /// walk ([`follows`]): what a test of what one more step reads counts, beside what the tally reads.
+    /// How many entries of works were read on this thread as steps read their works before the walk ([`follows`]),
+    /// through the index kept of their records or from their lists, which count what is read of them: what a test of
+    /// what one more step reads counts, beside what the tally reads.
     static FOLLOWS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the merged checks of a project were worked out from the works' records on this thread
     /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
@@ -5846,8 +5847,9 @@ fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, p
 /// the work's tally caught up with the work as the step grew it; then each new session its lines begin and the writes
 /// they call for ([`sessions::follow`]), the write of its block of [`START`] where the owner has just started it
 /// ([`start`]), and, where the step ended a round of the run `ended`, the pause for a miss of its session's cache
-/// ([`paused_by_a_miss`]). The sessions, the rounds and their misses are read through the tally, and the rest of the
-/// records through the index kept of them, so that what a step reads does not grow with the work's history.
+/// ([`paused_by_a_miss`]). The sessions, the rounds and their misses are read through the tally, the rest of the
+/// records through the index kept of them, and the next place from the last entry of each list ([`Work::tick`]), so
+/// that what a step reads does not grow with the work's history.
 pub(crate) fn follows(
     flow: &Compiled,
     work: &Work,
@@ -6736,10 +6738,9 @@ mod tests {
     // caught up inside the step and after it, and from the index kept of the records, which read as many entries of a
     // longer history as of a shorter one; and so do the misses of the latest run as a page reads them. Fails where the
     // tally starts over at a step, as where a step's moment came after a catch-up inside it, or where a reading inside a
-    // step or of a page reads every round, or every entry of a list, of the work through the tally or the index. What
-    // it counts is what the tally and the kept index count; a plain scan of a list of the records, as of the pauses in
-    // `start`, is counted by neither, and this test does not see one until the lists of the records count what is read
-    // through them, as is planned, with a test of every kind of event the engine takes that covers `start`.
+    // step or of a page reads every round, or every entry of a list, of the work, through the tally, the index or the
+    // list itself. What it counts is what the tally, the kept index and the work's lists count, so a plain scan of a
+    // list inside a step, as of the pauses in `start` or of every list for the next place, is counted too.
     #[test]
     fn a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
         let mut now = Time(1_800_000_000_000);

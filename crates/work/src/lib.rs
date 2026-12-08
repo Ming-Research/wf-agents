@@ -215,6 +215,23 @@ impl Acted {
     }
 }
 
+/// How much of each of a work's lists a reading of all of them reads: the whole list, or its last entry alone.
+#[derive(Clone, Copy)]
+enum Extent {
+    Whole,
+    Last,
+}
+
+impl Extent {
+    /// The entries of the list this reading reads, each counted as read.
+    fn of<T>(self, list: &List<T>) -> &[T] {
+        match self {
+            Extent::Whole => list.after(0),
+            Extent::Last => list.after(list.len().saturating_sub(1)),
+        }
+    }
+}
+
 impl Work {
     /// What is kept of this work, with these records in the place of its own: for reading the work as its records
     /// stood at an earlier place. Each field is named, so that a field added to [`Work`] is a compile error here until
@@ -303,68 +320,79 @@ impl Work {
     }
 
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
-    /// adds an entry to the records asks for it, and gives the entry this place.
+    /// adds an entry to the records asks for it, and gives the entry this place. The engine adds each entry at the
+    /// next place, at the end of its list, so the latest entry is the last of one of the lists: the last entry of each
+    /// list is read alone, and a debug check holds the place to the one after the latest of every entry, read without
+    /// counting it ([`decide::uncounted`]).
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
-        Seq(self.places().map(|at| at.0).max().unwrap_or(0) + 1)
+        let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
+        debug_assert_eq!(
+            next,
+            // default: as above, a work with no entry has the first place next.
+            decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1)),
+            "the latest entry of the work is the last of one of its lists"
+        );
+        next
     }
 
     /// The place of the earliest entry of the work that no moment covers, so that [`Work::time_of`] has no time for it:
     /// none where every entry has a time, as every work the engine writes does. The entry at place 0, which puts the
     /// work on its flow as it is added ([`Work::added_on`]), comes before every moment and is no entry that lacks one.
     pub fn untimed(&self) -> Option<Seq> {
-        self.places()
+        self.places(Extent::Whole)
             .filter(|at| at.0 > 0)
             .min()
             .filter(|at| self.time_of(*at).is_none())
     }
 
-    /// The place of each entry of the work, kind by kind.
-    fn places(&self) -> impl Iterator<Item = Seq> + '_ {
+    /// The place of each entry of the work, kind by kind, each list read as far as `read` says: whole, or its last
+    /// entry alone.
+    fn places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
         let r = &self.records;
-        (r.started.iter().map(|e| e.at))
-            .chain(r.rounds.iter().map(|e| e.at))
-            .chain(r.returned.iter().map(|e| e.at))
-            .chain(r.halted.iter().map(|e| e.at))
-            .chain(r.done.iter().map(|e| e.at))
-            .chain(r.held.iter().map(|e| e.at))
-            .chain(r.finished.iter().map(|e| e.at))
-            .chain(r.abandoned.iter().map(|e| e.at))
-            .chain(r.put_in.iter().map(|e| e.at))
-            .chain(r.hurried.iter().map(|e| e.at))
-            .chain(r.written.iter().map(|e| e.at))
-            .chain(r.questions.iter().map(|e| e.at))
-            .chain(r.answers.iter().map(|e| e.at))
-            .chain(r.let_go.iter().map(|e| e.at))
-            .chain(r.pauses.iter().map(|e| e.at))
-            .chain(r.cancels.iter().copied())
-            .chain(r.reopens.iter().copied())
-            .chain(r.outside_merges.iter().map(|e| e.at))
-            .chain(r.releases.iter().copied())
-            .chain(r.follows.iter().map(|e| e.at))
-            .chain(r.clears.iter().map(|e| e.at))
-            .chain(r.read_marks.iter().map(|e| e.at))
-            .chain(r.merge_sent.iter().map(|e| e.at))
-            .chain(r.merge_settled.iter().map(|e| e.at))
-            .chain(self.sessions.iter().map(|s| s.at))
-            .chain(self.filled.iter().map(|f| f.at))
-            .chain(self.ran.iter().map(|r| r.at))
-            .chain(self.measured.iter().map(|m| m.at))
-            .chain(self.left_behind.iter().map(|l| l.at))
-            .chain(self.said_sessions.iter().map(|s| s.at))
-            .chain(self.pinged.iter().map(|p| p.at))
-            .chain(self.forked.iter().map(|f| f.at))
-            .chain(self.fork_began.iter().map(|f| f.at))
-            .chain(self.began_on.iter().map(|b| b.at))
-            .chain(self.timed.iter().map(|t| t.at))
-            .chain(self.short_of_time.iter().map(|s| s.at))
-            .chain(self.pulls.iter().map(|p| p.at))
-            .chain(self.merges.iter().map(|m| m.at))
-            .chain(self.flows.iter().map(|f| f.at))
-            .chain(self.kept_time.iter().map(|k| k.at))
-            .chain(self.talked.iter().map(|t| t.at))
-            .chain(self.remarks.iter().map(|r| r.at))
-            .chain(self.made_again.iter().map(|m| m.at))
+        (read.of(&r.started).iter().map(|e| e.at))
+            .chain(read.of(&r.rounds).iter().map(|e| e.at))
+            .chain(read.of(&r.returned).iter().map(|e| e.at))
+            .chain(read.of(&r.halted).iter().map(|e| e.at))
+            .chain(read.of(&r.done).iter().map(|e| e.at))
+            .chain(read.of(&r.held).iter().map(|e| e.at))
+            .chain(read.of(&r.finished).iter().map(|e| e.at))
+            .chain(read.of(&r.abandoned).iter().map(|e| e.at))
+            .chain(read.of(&r.put_in).iter().map(|e| e.at))
+            .chain(read.of(&r.hurried).iter().map(|e| e.at))
+            .chain(read.of(&r.written).iter().map(|e| e.at))
+            .chain(read.of(&r.questions).iter().map(|e| e.at))
+            .chain(read.of(&r.answers).iter().map(|e| e.at))
+            .chain(read.of(&r.let_go).iter().map(|e| e.at))
+            .chain(read.of(&r.pauses).iter().map(|e| e.at))
+            .chain(read.of(&r.cancels).iter().copied())
+            .chain(read.of(&r.reopens).iter().copied())
+            .chain(read.of(&r.outside_merges).iter().map(|e| e.at))
+            .chain(read.of(&r.releases).iter().copied())
+            .chain(read.of(&r.follows).iter().map(|e| e.at))
+            .chain(read.of(&r.clears).iter().map(|e| e.at))
+            .chain(read.of(&r.read_marks).iter().map(|e| e.at))
+            .chain(read.of(&r.merge_sent).iter().map(|e| e.at))
+            .chain(read.of(&r.merge_settled).iter().map(|e| e.at))
+            .chain(read.of(&self.sessions).iter().map(|s| s.at))
+            .chain(read.of(&self.filled).iter().map(|f| f.at))
+            .chain(read.of(&self.ran).iter().map(|r| r.at))
+            .chain(read.of(&self.measured).iter().map(|m| m.at))
+            .chain(read.of(&self.left_behind).iter().map(|l| l.at))
+            .chain(read.of(&self.said_sessions).iter().map(|s| s.at))
+            .chain(read.of(&self.pinged).iter().map(|p| p.at))
+            .chain(read.of(&self.forked).iter().map(|f| f.at))
+            .chain(read.of(&self.fork_began).iter().map(|f| f.at))
+            .chain(read.of(&self.began_on).iter().map(|b| b.at))
+            .chain(read.of(&self.timed).iter().map(|t| t.at))
+            .chain(read.of(&self.short_of_time).iter().map(|s| s.at))
+            .chain(read.of(&self.pulls).iter().map(|p| p.at))
+            .chain(read.of(&self.merges).iter().map(|m| m.at))
+            .chain(read.of(&self.flows).iter().map(|f| f.at))
+            .chain(read.of(&self.kept_time).iter().map(|k| k.at))
+            .chain(read.of(&self.talked).iter().map(|t| t.at))
+            .chain(read.of(&self.remarks).iter().map(|r| r.at))
+            .chain(read.of(&self.made_again).iter().map(|m| m.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
