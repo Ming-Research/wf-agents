@@ -223,12 +223,18 @@ macro_rules! each_list {
 /// chained over the lists, as an unoptimised build pays for each step of a chain at every list after it: the latest of
 /// `Records::entry_places`, and refused, as it is, of records held from a place on.
 pub(super) fn latest_of_every_entry(r: &Records) -> Option<Seq> {
+    /// The latest place of the list's entries.
+    fn latest_in<T>(list: &List<T>, at: impl Fn(&T) -> Seq) -> Option<Seq> {
+        let mut latest = None;
+        for entry in list.tail_from(0) {
+            latest = latest.max(Some(at(entry)));
+        }
+        latest
+    }
     let mut latest = None;
     macro_rules! latest_of {
         ($list:expr, $position:expr, $at:expr) => {
-            for entry in $list.tail_from(0) {
-                latest = latest.max(Some($at(entry)));
-            }
+            latest = latest.max(latest_in($list, $at))
         };
     }
     let _each: [(); LISTS] = each_list!(r, latest_of);
@@ -241,7 +247,7 @@ pub(super) fn every_place(r: &Records) -> Vec<Seq> {
     let mut places = Vec::new();
     macro_rules! places_of {
         ($list:expr, $position:expr, $at:expr) => {
-            places.extend($list.tail_from(0).iter().map($at));
+            places.extend($list.tail_from(0).iter().map($at))
         };
     }
     let _each: [(); LISTS] = each_list!(r, places_of);
