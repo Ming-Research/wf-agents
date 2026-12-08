@@ -411,15 +411,21 @@ is given are in the data's table above; the page's are in part 2.
   work's history. Each list of the records can hold its entries from a place on (`Records::hold_from`, crate `decide`,
   type `List`): a position stays counted from the list's first entry, so the kept index reads on from where it read;
   each list holds its last entry, which the next place and the next name are read from; and a reading that reaches
-  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The
-  index kept of the records and its check are brought up to them before they are held, so that they have read what is
-  dropped, and the entries added after are checked alone. Only records in order and at no fault are held, as others
-  are read through their whole lists. An index built anew reads every entry, so it is refused of records held: after a
-  change in place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the
-  start or the returns of a run that finishes after, or the earlier versions of a question answered after. Nothing
-  holds the records so yet: W2-6b6 drops what lies before the window after each save, keeps the entries still to be
-  read back to, and reads the work whole again from the store where the index must be built anew. What still reads the whole
-  records on the engine's paths, each to be brought to the kept index:
+  before what is held is refused, a panic in every build, as is a change that would leave a list holding none. The index
+  kept of the records and its check are brought up to them before they are held, so that they have read what is dropped,
+  and the entries added after are checked alone. Only records in order and at no fault are held, as others are read
+  through their whole lists. An index built anew reads every entry, so it is refused of records held: after a change in
+  place, or new entries out of order or at fault. So is a reading back to an entry dropped, such as the start or the
+  returns of a run that finishes after, or the earlier versions of a question answered after. The work holds its own
+  lists and maps kept by place with its records (`Work::hold_from`, crate `work`; type `Map` for a map, crate `decide`):
+  each list from the place on, but its last entry; the moments from the one that covers the place, so that every entry
+  held has its time; and each map kept by the places of a list's entries (why the item was cancelled or reopened, what
+  was asked as a run finished, who acted in a moment) from the first entry its list holds, where that comes before the
+  place. A map held from a key refuses, in every build, a reading or a change below it and a reading of the whole map.
+  What the work keeps by a run, a call or a block, and its observations, are held whole, and a work whose records are
+  not held is kept whole. Nothing holds a work so yet: W2-6b6 drops what lies before the window after each save, keeps
+  the entries still to be read back to, and reads the work whole again from the store where the index must be built
+  anew. What still reads the whole records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches as the driver opens or reads a work again from the store: a copy of the records up to each
     past moment, indexed whole. A step decides only its own moment, from the records as they stand and the rounds
     that began in it (W2-8b);
