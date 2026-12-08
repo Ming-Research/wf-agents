@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
 import { CHOICE_KEYS } from '../kept';
-import { levelWords, markName } from '../marks';
+import { levelWords } from '../marks';
 import { keyed } from '../testing';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
@@ -1184,8 +1184,8 @@ describe("a work's history read a part at a time", () => {
   });
 
   /// What the view draws its history from, read as the view reads it (`useWorkParts`, read again as the work changes)
-  /// and drawn as no more than how many runs the page holds, how many come before them, and the press that reads the
-  /// part before them: the tests of the parts held as the work goes on read it, and leave the drawing of the rows to the
+  /// and drawn as no more than how many runs the page holds, how many of them are open, how many come before them, and
+  /// the press that reads the part before them: the tests of the parts held as the work goes on read it, and leave the drawing of the rows to the
   /// tests that draw the view.
   function PartsHeld({ work }: { work: number }) {
     const { value, read, more } = useWorkParts(work);
@@ -1196,6 +1196,7 @@ describe("a work's history read a part at a time", () => {
       <p
         className="parts-held"
         data-runs={value === null ? 0 : runsOf(value).length}
+        data-open={value === null ? 0 : runsOf(value).filter((s) => s.kind === 'run' && s.end === null).length}
         // default: nothing comes before the parts held.
         data-earlier={more?.runs ?? 0}
       >
@@ -1212,6 +1213,8 @@ describe("a work's history read a part at a time", () => {
     const p = page.querySelector<HTMLElement>('p.parts-held');
     return { runs: Number(p?.dataset.runs), earlier: Number(p?.dataset.earlier) };
   };
+  /// How many of the runs the parts held hold are open, as `PartsHeld` draws them.
+  const openRuns = (page: HTMLElement) => Number(page.querySelector<HTMLElement>('p.parts-held')?.dataset.open);
 
   /// A work of 55 runs read as the view reads it, its part before the latest read at a press: the source, the places
   /// the parts before were read before, the page drawn, how many runs it has, and when it began.
@@ -1252,8 +1255,8 @@ describe("a work's history read a part at a time", () => {
 
   // A change of the work reads its latest part again and no part before it, but a part that held a run still open as
   // it was read: once that run has ended, which the latest part no longer holds, its part is read again and the run is
-  // drawn as it ended. Fails where a change reads every part, or where a run of a part read before is drawn open after
-  // it ended.
+  // held as it ended. That a run held as ended is drawn as handed in is the chart's own tests'. Fails where a change
+  // reads every part, or where a run of a part read before is held open after it ended.
   it('reads the latest part again as the work changes, and a part read before again once a run it held open has ended', async () => {
     // The fewest runs that put a run before the latest part's 50, and the run open among them.
     const ended = manyRuns(55);
@@ -1263,14 +1266,13 @@ describe("a work's history read a part at a time", () => {
     run.end = null;
     const whole = { page: open };
     const { source, before } = partsSource(whole);
-    const page = draw(<WorkView work={900} />, source);
+    const page = draw(<PartsHeld work={900} />, source);
     await settle();
     // The run still open is held by the latest part, above its 50.
-    expect(runRows(page)).toHaveLength(51);
-    await click(earlierRow(page));
+    expect(held(page).runs).toBe(51);
+    await click(button(page, 'earlier'));
     expect(before).toHaveLength(1);
-    const mark = () => page.querySelector(`th[data-key="step:${run.at}"]`)?.closest('tr')?.querySelector('.spot.ran');
-    expect(mark()?.getAttribute('title')).not.toContain(markName('handedIn'));
+    expect(openRuns(page)).toBe(1);
     const reads = source.reads.work;
     act(() => source.changed(quiet));
     await settle();
@@ -1282,7 +1284,7 @@ describe("a work's history read a part at a time", () => {
     await settle();
     expect(before, 'the part that held the run is read again').toHaveLength(2);
     expect(before[1]).toBe(before[0]);
-    expect(mark()?.getAttribute('title')).toContain(markName('handedIn'));
+    expect(openRuns(page), 'the run is held as it ended').toBe(0);
   });
 
   // A work of fewer than 50 runs is drawn whole, as before: no row of earlier runs, every run's row.
