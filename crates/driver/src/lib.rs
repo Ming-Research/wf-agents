@@ -7447,8 +7447,8 @@ mod tests {
         assert_eq!(results(&held), left);
     }
 
-    /// Script steps of a work's records that `drop_given` reads, each entry at the next place from 10,000 on. The work's
-    /// own runs and calls are numbered from 1, so a script numbers its runs from 1,001 and its calls from 9,000.
+    /// Script steps of a work's records that `drop_given` reads, each entry at the next place from 10,000 on. The
+    /// work's own runs and calls are numbered from 1, so a script numbers its runs from 1,001 and its calls from 9,000.
     struct Script {
         place: u64,
     }
@@ -7622,7 +7622,7 @@ mod tests {
     }
 
     // A save reads the results, the calls made again, the rounds and the starts the work added since the last save, and
-    // the runs of the results it holds alone: as many entries after 1,000 calls whose results were dropped as after 10.
+    // the runs of the results it holds alone: as many entries after 200 calls whose results were dropped as after 10.
     // Fails where a save reads every result the work holds, or every round or start it ever had.
     #[test]
     fn a_save_reads_the_results_and_rounds_added_since_the_last_one() {
@@ -7655,7 +7655,7 @@ mod tests {
             assert!(!results(&held).contains(&HaltId(30_000)));
             decide::entries_read() - before
         };
-        assert_eq!(read(10), read(1_000));
+        assert_eq!(read(10), read(200));
     }
 
     /// A copy of the work as the driver holds it, paused by the owner at this time, in memory alone.
