@@ -49,13 +49,17 @@ fn covered(needs: &Needs, entries: &[Entered], tests: &str) {
     }
 }
 
-/// A flow of one cell, `look`, on the line `one`, run by `check`, which holds what the CI found of the tests and is
-/// written by the owner, and given it in this kind, as its file writes it.
+/// A flow of one cell, `look`, on the line `one`, run by `check`, which holds what the CI found of the tests, each
+/// version an entry beside those before it, written from outside by `ci`, and given it in this kind, as its file writes
+/// it.
 fn checked(kind: &str) -> flow::Compiled {
     let flow = "name = \"checked\"\norder = [\"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
     let files = test_support::texts(&[
         ("lines/one.toml", ""),
-        ("blocks/check.toml", "from = \"owner\"\nholds_test_results = true\n"),
+        (
+            "blocks/check.toml",
+            "from = \"ci\"\nholds_test_results = true\nrecords_entries = true\n",
+        ),
     ]);
     let look = format!(
         "title = \"Look\"\nkind = \"agent\"\neffort = \"high\"\nline = \"one\"\ntask = \"Look.\"\n\
@@ -66,17 +70,21 @@ fn checked(kind: &str) -> flow::Compiled {
         cells: [("look".to_string(), look)].into(),
         files,
     };
-    flow::compile(&source, &flow::Has::default()).expect("the flow compiles")
+    let has = flow::Has {
+        sources: ["ci".to_string()].into(),
+        ..flow::Has::default()
+    };
+    flow::compile(&source, &has).expect("the flow compiles")
 }
 
-/// A work of the flow with the check given in this kind, the owner having written the check three times, each read by
-/// a round of `look` but the last, whose round is given and not carried out.
+/// A work of the flow with the check given in this kind, the CI having written the check three times, each read by a
+/// round of `look` but the last, whose round is given and not carried out.
 fn written_three_times(kind: &str) -> (Sim, support::Given) {
     let mut sim = support::sim_of(checked(kind), support::words());
     for n in 1..=3 {
         sim.take(Event::Wrote {
             block: BlockId::from("check"),
-            by: Outsider::Person,
+            by: Outsider::Outside,
             content: format!("The run {n} of the tests."),
             matters: true,
             value: None,

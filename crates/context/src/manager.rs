@@ -155,7 +155,7 @@ fn entered(
     let records = &work.records;
     let held = match anew {
         true => Held::default(),
-        false => held(flow, work, line, run, number, began),
+        false => held(flow, work, line, run, began),
     };
     // What the walk reads of the records as the round began, once for the entry: of the cell, and of each block it is
     // given or may write, which is what a round is told of.
@@ -604,9 +604,7 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
     // the latest version before the latest that the session holds, where it does not hold the one the cell last worked
     // from. A round anew holds nothing.
     let held = match cell.line.as_deref() {
-        Some(line) if read.iter().any(|given| compared.contains(&given.block)) => {
-            held(flow, work, line, run, number, began)
-        }
+        Some(line) if read.iter().any(|given| compared.contains(&given.block)) => held(flow, work, line, run, began),
         _ => Held::default(),
     };
     for given in read {
@@ -1019,9 +1017,8 @@ struct Held {
     taken: Vec<(BlockId, Seq)>,
 }
 
-/// What the session the round of this number of the run runs in, on this line, holds as the round begins, at this
-/// place.
-fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, began: Seq) -> Held {
+/// What the session a round of the run runs in, on this line, holds as the round begins, at this place.
+fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Held {
     let records = &work.records;
     // Whether a run is of the line: the cell its start names, as the index kept of the records finds it, is on it.
     let on_line = |r: RunId| {
@@ -1216,7 +1213,7 @@ mod tests {
         // default: a round not yet recorded begins at the next place, as `entered` reads it.
         let began = began_at(&sim.work, round.run, round.number).unwrap_or_else(|| sim.work.tick());
         let before = decide::entries_read();
-        let held = held(&sim.flow, &sim.work, "one", round.run, round.number, began);
+        let held = held(&sim.flow, &sim.work, "one", round.run, began);
         let read = decide::entries_read() - before;
         assert!(
             !held.versions.is_empty(),
