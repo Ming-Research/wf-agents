@@ -2,15 +2,19 @@
 //!
 //! Each rule of the choice is shown through the store, one small case each: the first dependency on an item is its main
 //! one; one made the main one takes the place of the one before, and stays, though it goes round; where the main one is
-//! taken away, or its item is cancelled, the one of those left that goes round no other, then of an item not cancelled,
-//! then of the item's own project, then made first, then of the lowest number takes its place, and the main one stays
-//! where every item that depends on the item is cancelled; and a dependency added, or an item reopened, takes the place
-//! of a main one whose item is cancelled by the same choice. A dependency goes round where its item reaches the item
-//! depended on through another that depends on it and is of the same project. The choice itself is shown apart from the
-//! store on items made for each case (`store::settled` and `store::detours`).
+//! taken away, or fails the first of the two rules of the order while another meets it, the one of those left that goes
+//! round no other, then the first by the two rules, then made first, then of the lowest number takes its place. Of an
+//! item not cancelled, the rules are an item not cancelled and then one of the item's own project; of a cancelled item,
+//! one of its own project and then one not cancelled. So a main one whose item is cancelled stays where every item that
+//! depends on an item not cancelled is cancelled, and a dependency added, or an item reopened, takes its place by the
+//! same choice; and a cancelled item stands under an item of its own project wherever one depends on it, and goes back
+//! under one not cancelled once it is reopened. A dependency goes round where its item reaches the item depended on
+//! through another that depends on it and is of the same project. The choice itself is shown apart from the store on
+//! items made for each case (`store::settled` and `store::detours`).
 //!
-//! A file as the store made it before it kept main dependencies, is opened with the main
-//! dependency of each item marked by the same choice.
+//! A file as the store made it before it kept main dependencies, is opened with the main dependency of each item marked
+//! by the same choice; and a store that kept a main dependency by the order before a cancelled item had its own is
+//! brought right by its next write.
 
 use store::{First, ItemChange, ItemNumber, Mains};
 
@@ -18,14 +22,18 @@ use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before
 use super::*;
 
 /// The main dependencies the store gives, checked against the items it gives: one of each item some item depends on,
-/// of an item that depends on it, of a cancelled item only where every other item that depends on it is cancelled or
-/// goes round (`goes_round`, as the model says it), and none of any other.
+/// of an item that depends on it; of an item not cancelled, of a cancelled item only where every other item that
+/// depends on it is cancelled or goes round (`goes_round`, as the model says it); of a cancelled item, of an item of
+/// another project only where no item of its own project depends on it; and none of any other.
 fn checked(store: &Store, cancelled: &BTreeSet<u64>, goes_round: &dyn Fn(u64, u64) -> bool, said: &str) -> Mains {
     let mains = store
         .mains()
         .unwrap_or_else(|fault| panic!("{said}: the store refuses its mains: {fault:?}"));
+    let items = store.items().expect("the items are read");
+    let project: BTreeMap<ItemNumber, Option<String>> =
+        (items.iter()).map(|item| (item.number, item.project.clone())).collect();
     let mut by: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
-    for item in store.items().expect("the items are read") {
+    for item in &items {
         for on in &item.depends_on {
             by.entry(*on).or_default().push(item.number);
         }
@@ -42,10 +50,20 @@ fn checked(store: &Store, cancelled: &BTreeSet<u64>, goes_round: &dyn Fn(u64, u6
             dependents.contains(main),
             "{said}: the main dependency of {on} is {main}'s"
         );
-        assert!(
-            !is_cancelled(main) || (dependents.iter()).all(|other| is_cancelled(other) || goes_round(on.0, other.0)),
-            "{said}: the main dependency of {on} is that of {main}, which is cancelled, while another is not"
-        );
+        if is_cancelled(on) {
+            let own = |item: &ItemNumber| project[item] == project[on];
+            assert!(
+                own(main) || !dependents.iter().any(own),
+                "{said}: the main dependency of {on}, which is cancelled, is that of {main}, of another project, while \
+                 an item of its own depends on it"
+            );
+        } else {
+            assert!(
+                !is_cancelled(main)
+                    || (dependents.iter()).all(|other| is_cancelled(other) || goes_round(on.0, other.0)),
+                "{said}: the main dependency of {on} is that of {main}, which is cancelled, while another is not"
+            );
+        }
     }
     mains
 }
@@ -60,8 +78,13 @@ struct Kept {
 
 impl Kept {
     fn new() -> Self {
+        Self::over(Store::in_memory().expect("the store opens"))
+    }
+
+    /// Items kept in this store, which holds none yet.
+    fn over(store: Store) -> Self {
         Self {
-            store: Store::in_memory().expect("the store opens"),
+            store,
             works: BTreeMap::new(),
             at: START,
         }
@@ -215,10 +238,10 @@ fn a_dependency_that_goes_round_is_passed_over_when_one_is_chosen() {
     assert_eq!(k.mains(), mains_of(&[(one, four), (four, three)]));
 }
 
-// The main dependency of a cancelled item moves to one of an item not cancelled, and stays where every item that
-// depends on the item is cancelled; a dependency added then takes its place. Fails where a cancelled main one stays
-// beside one that is not cancelled, where it moves with nowhere to go, or where a dependency added leaves a cancelled
-// one. Milliseconds, in memory.
+// Of an item not cancelled, the main dependency of a cancelled item moves to one of an item not cancelled, and stays
+// where every item that depends on the item is cancelled; a dependency added then takes its place. Fails where a
+// cancelled main one stays beside one that is not cancelled, where it moves with nowhere to go, or where a dependency
+// added leaves a cancelled one. Milliseconds, in memory.
 #[test]
 fn a_main_dependency_whose_item_is_cancelled_moves_to_one_not_cancelled_and_stays_where_every_one_is() {
     let mut k = Kept::new();
@@ -251,6 +274,72 @@ fn an_item_reopened_takes_the_place_of_a_main_dependency_whose_item_is_cancelled
     assert_eq!(k.mains(), mains_of(&[(one, two)]));
     k.reopen(three);
     assert_eq!(k.mains(), mains_of(&[(one, three)]));
+}
+
+// A cancelled item stands under an item of its own project, cancelled too, rather than under an open item of another,
+// and goes back under the open one once it is reopened: 2 of its project and then 3 of another depend on 1; 2 is
+// cancelled, and 1 goes to 3; 1 is cancelled, and goes to 2; 1 is reopened, and goes back to 3. Fails where a cancelled
+// item is left under an item of another project while one of its own depends on it, or an item reopened is left under
+// a cancelled one. Milliseconds, in memory.
+#[test]
+fn a_cancelled_item_stands_under_an_item_of_its_own_project_and_goes_back_under_an_open_one_once_reopened() {
+    let mut k = Kept::new();
+    let one = k.add("one", &[]);
+    let two = k.add("one", &[one]);
+    let three = k.add("two", &[one]);
+    k.cancel(two);
+    assert_eq!(k.mains(), mains_of(&[(one, three)]), "not cancelled first");
+    k.cancel(one);
+    assert_eq!(k.mains(), mains_of(&[(one, two)]), "its own project first");
+    k.reopen(one);
+    assert_eq!(k.mains(), mains_of(&[(one, three)]), "not cancelled first again");
+}
+
+// A cancelled item that only an item of another project depends on stays under it, and goes under an item of its own
+// project that comes to depend on it: 2 of another project depends on 1, which is cancelled; 3 of its project is added
+// depending on 1. Fails where the cancel moves the main one with nowhere better to go, or the item added does not take
+// the place. Milliseconds, in memory.
+#[test]
+fn an_item_of_its_own_project_that_comes_to_depend_on_a_cancelled_item_takes_the_place_of_one_of_another() {
+    let mut k = Kept::new();
+    let one = k.add("one", &[]);
+    let two = k.add("two", &[one]);
+    k.cancel(one);
+    assert_eq!(k.mains(), mains_of(&[(one, two)]));
+    let three = k.add("one", &[one]);
+    assert_eq!(k.mains(), mains_of(&[(one, three)]));
+}
+
+// A store that kept the main dependency of a cancelled item by the order before, on an item of another project while a
+// cancelled item of its own depended on it, is brought right by its next write, though the write touches no dependency:
+// the row the order before kept is put in the file by hand, and a title changed moves it, at the time of that write.
+// Fails where a write settles again only the items it touches. Milliseconds, on a file.
+#[test]
+fn a_main_dependency_kept_by_the_order_before_is_brought_right_by_the_next_write() {
+    let db = Db::new();
+    let mut k = Kept::over(db.open());
+    let one = k.add("one", &[]);
+    let two = k.add("one", &[one]);
+    let three = k.add("two", &[one]);
+    k.cancel(two);
+    k.cancel(one);
+    assert_eq!(k.mains(), mains_of(&[(one, two)]));
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute(
+        "INSERT INTO mains (on_item, item, at) VALUES (?1, ?2, NULL)",
+        rusqlite::params![one, three],
+    )
+    .expect("the row of the order before is kept");
+    assert_eq!(k.mains(), mains_of(&[(one, three)]), "as the order before kept it");
+    k.change(&[(three, ItemChange::Title("again".into()))]);
+    assert_eq!(k.mains(), mains_of(&[(one, two)]));
+    let (item, at): (Option<u64>, Option<u64>) = (file.query_row(
+        "SELECT item, at FROM mains WHERE on_item = ?1 ORDER BY n DESC LIMIT 1",
+        [one],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ))
+    .expect("the latest row of 1 is read");
+    assert_eq!((item, at), (Some(two), Some(k.at)));
 }
 
 /// Keeps an item of number `number` in a file made before main dependencies were kept, of its project, added at `added` depending on `on`, with
@@ -286,7 +375,8 @@ fn changed_at_37(file: &Connection, item: u64, n: u64, at: u64, change: &str) {
 
 // The store before it kept main dependencies drew an item under the item of the lowest number that depends on it, a
 // cancelled one too. Opened, a file of then marks each item's main dependency by the store's own choice: of an item not
-// cancelled before a cancelled one, of the item's own project before another, made first, of the lowest number.
+// cancelled, one of an item not cancelled before a cancelled one, then of the item's own project before another; of a
+// cancelled item, one of its own project first, then of an item not cancelled; then made first, of the lowest number.
 #[test]
 fn a_file_before_main_dependencies_were_kept_is_opened_with_the_main_dependency_of_each_item_marked() {
     let db = Db::new();
@@ -333,13 +423,19 @@ fn a_file_before_main_dependencies_were_kept_is_opened_with_the_main_dependency_
         changed_at_37(&file, 14, 2, 170, r#"{"DependsOn":13}"#);
         // Nothing depends on 16.
         kept_at_37(&file, 16, "one", 180, &[]);
+        // 18, open and of another project, and then 19, cancelled and of its project, depend on 17, cancelled.
+        kept_at_37(&file, 17, "one", 190, &[]);
+        kept_at_37(&file, 18, "two", 200, &[17]);
+        kept_at_37(&file, 19, "one", 210, &[17]);
+        file.execute("INSERT INTO cancelled (work, at) VALUES (17, 1), (19, 1)", [])
+            .expect("their cancels are kept");
     }
     let store = db.open();
     assert_eq!(done(&db.path), all_migrations());
-    let cancelled = BTreeSet::from([2, 8, 9]);
+    let cancelled = BTreeSet::from([2, 8, 9, 17, 19]);
     // No item of the file goes round, as no item of it depends on another through a third.
     let mains = checked(&store, &cancelled, &|_, _| false, "as the file was opened");
-    let expected: Mains = [(1, 3), (4, 6), (7, 8), (10, 11), (13, 15)]
+    let expected: Mains = [(1, 3), (4, 6), (7, 8), (10, 11), (13, 15), (17, 19)]
         .into_iter()
         .map(|(on, main)| (ItemNumber(on), ItemNumber(main)))
         .collect();
@@ -582,6 +678,92 @@ fn the_item_to_stand_under_is_the_lowest_of_those_that_reach_no_other_dependent(
     assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
     assert_eq!(
         store::settled(&items, &BTreeSet::new(), &mains_of(&[]))[&ItemNumber(1)],
+        ItemNumber(2)
+    );
+}
+
+// The order of the choice by whether the item depended on is cancelled, on items made for it: 2 of the item's project
+// and 3 of another depend on 1, and then 4 of its project. Of 1 cancelled, 2 is chosen though it is cancelled too, over
+// 3, which is not, and of its own project 4, not cancelled, over 2; of 1 not cancelled, 3 over 2. Fails where the
+// order is one for every item, or the second rule is left out.
+#[test]
+fn of_a_cancelled_item_one_of_its_own_project_comes_first_and_of_any_other_one_not_cancelled() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1]),
+        item_of(3, "two", 30, &[1]),
+    ];
+    let cancelled = |numbers: &[u64]| numbers.iter().copied().map(ItemNumber).collect::<BTreeSet<_>>();
+    let none = mains_of(&[]);
+    assert_eq!(store::settled(&items, &cancelled(&[1, 2]), &none), mains_of(&[(1, 2)]));
+    assert_eq!(store::settled(&items, &cancelled(&[2]), &none), mains_of(&[(1, 3)]));
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1]),
+        item_of(3, "two", 30, &[1]),
+        item_of(4, "one", 40, &[1]),
+    ];
+    assert_eq!(store::settled(&items, &cancelled(&[1, 2]), &none), mains_of(&[(1, 4)]));
+}
+
+// A main dependency kept is held to the first rule of the order alone: of 1 cancelled, one on 3, of another project,
+// moves to 4, of its own and not cancelled; one on 2, cancelled, stays beside 4, as it is of 1's project; and where
+// only items of other projects depend on 1, one stays whichever it is. Fails where a kept one is held to both rules,
+// or a cancelled item is left under an item of another project while one of its own depends on it.
+#[test]
+fn a_kept_main_dependency_of_a_cancelled_item_is_held_to_its_own_project_alone() {
+    let cancelled = BTreeSet::from([ItemNumber(1), ItemNumber(2)]);
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1]),
+        item_of(3, "two", 30, &[1]),
+        item_of(4, "one", 40, &[1]),
+    ];
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[(1, 3)])),
+        mains_of(&[(1, 4)])
+    );
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[(1, 2)])),
+        mains_of(&[(1, 2)])
+    );
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "two", 20, &[1]),
+        item_of(3, "three", 30, &[1]),
+    ];
+    for main in [2, 3] {
+        assert_eq!(
+            store::settled(&items, &cancelled, &mains_of(&[(1, main)])),
+            mains_of(&[(1, main)])
+        );
+    }
+}
+
+// A dependency that goes round is passed over before the order of a cancelled item is looked at: 2 depends on 1 and 3,
+// 3 on 1, both of 1's project, and 4 of another project on 1; 1 and 3 are cancelled. 2 goes round 3, so 3 is chosen,
+// over 4; a kept one on 2, going round, stays, as the store keeps what it is given. Fails where the choice takes one
+// that goes round, or puts the item under another project's item while one of its own that goes round no other is
+// there.
+#[test]
+fn a_dependency_that_goes_round_is_passed_over_by_the_order_of_a_cancelled_item() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3]),
+        item_of(3, "one", 30, &[1]),
+        item_of(4, "two", 40, &[1]),
+    ];
+    let cancelled = BTreeSet::from([ItemNumber(1), ItemNumber(3)]);
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[]))[&ItemNumber(1)],
+        ItemNumber(3)
+    );
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[(1, 4)]))[&ItemNumber(1)],
+        ItemNumber(3)
+    );
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[(1, 2)]))[&ItemNumber(1)],
         ItemNumber(2)
     );
 }

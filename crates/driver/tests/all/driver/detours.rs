@@ -235,9 +235,11 @@ fn a_dependency_taken_away_in_the_act_that_makes_the_main_one_leaves_nothing_goi
     }
 }
 
-// The rule of the mains (module `mains` of the store): a main dependency stays only while its item is not cancelled, or
-// every item that depends on the item is. A main dependency an act asks for is the one it leaves, or the act is refused
-// (principle `nothing-passes-for-normal`): a change reported as made that the driver then does not show is not one.
+// The rule of the mains (module `mains` of the store): of an item not cancelled, a main dependency stays only while its
+// item is not cancelled, or every item that depends on the item is; of a cancelled item, only while it is of the item's
+// own project, or no item of its own project depends on it. A main dependency an act asks for is the one it leaves, or
+// the act is refused (principle `nothing-passes-for-normal`): a change reported as made that the driver then does not
+// show is not one.
 #[test]
 fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_refused_naming_the_one_that_stands() {
     let mut h = H::new();
@@ -291,4 +293,36 @@ fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reope
         .expect("a is made the main one, every item that depends on x being cancelled");
     assert_eq!(changed, [true]);
     assert_eq!(h.d().main_dependent(x), Some(a));
+}
+
+// 2026-12-07: Whitefoot's cancelled #112 stood at Whitefoot's root, under Firn's open #118, though Whitefoot's
+// cancelled #115 depended on it. A cancelled item stands under an item of its own project that depends on it, so a main
+// one of another project asked in the act that cancels the item is refused, naming the one of its own project that the
+// act leaves: the cancel can move the main one, and the main one before is no longer known to stand. x, made with
+// `leaf` so that no home stands over it, is depended on first by f of another project, its main one, then by a of its
+// own. Fails where the main one asked with the cancel is said to be the main one already, or the cancelled x is left
+// under f. Which item the store chooses, and when it moves it, is held by the tests of the store's module `mains`.
+#[test]
+fn a_main_dependency_of_another_project_asked_with_the_cancel_of_its_item_is_refused_beside_one_of_its_own() {
+    let mut h = H::with(vec![short()]);
+    // The calls that make the items are checked by other tests, and that a refusal leaves the driver and the store as
+    // they were by the other tests of this module: the harness checks all the store holds once, after the refusal.
+    h.checking = false;
+    let x = leaf(&mut h, "x");
+    let (f, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("f", &[x], "short")
+    });
+    let (a, _) = h.add(new_item("a", &[x], "short"));
+    assert_eq!(h.d().main_dependent(x), Some(f), "the first made, and not cancelled");
+    let asked = vec![(x, Asked::Cancel), (f, Asked::Item(ItemChange::Main(x)))];
+    assert_eq!(
+        h.changes(asked).expect_err("the act is refused"),
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked: f,
+            instead: Some(a),
+        }])
+    );
+    h.check();
 }

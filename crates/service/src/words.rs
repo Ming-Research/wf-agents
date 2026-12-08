@@ -148,9 +148,10 @@ fn act_parts(failed: &Failed) -> Vec<String> {
                     None => "none, as no item would depend on it".to_string(),
                 };
                 format!(
-                    "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
-                     beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
-                     main one would be {instead}",
+                    "the dependency of {asked} on {of} would not be its main one: {asked} would no longer depend on \
+                     {of}; or, {of} not being cancelled, {asked} would be cancelled beside an item that depends on \
+                     {of} and is not; or, {of} being cancelled, {asked} would be of another project beside an item \
+                     of {of}'s own that depends on it; and the main one would be {instead}",
                     of = not.of,
                     asked = not.asked,
                 )
@@ -677,9 +678,10 @@ mod tests {
         };
         assert_eq!(
             failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
-            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
-             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
-             so nothing was changed"
+            "the dependency of #9 on #7 would not be its main one: #9 would no longer depend on #7; or, #7 not being \
+             cancelled, #9 would be cancelled beside an item that depends on #7 and is not; or, #7 being cancelled, #9 \
+             would be of another project beside an item of #7's own that depends on it; and the main one would be the \
+             dependency of #4 on it; so nothing was changed"
         );
         let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
         assert!(
