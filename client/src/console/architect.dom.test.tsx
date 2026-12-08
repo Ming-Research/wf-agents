@@ -535,9 +535,9 @@ describe("the window of a project's root, whose card names the parts of every wo
 
   // An act reads as the owner's design writes it: a change that gave a title says the title it gave, not today's title
   // beside it; a pause says what it waits for after "until"; words told another project's architect follow its name in
-  // the page's font, as an observation's title does; and an add of a batch whose being made is not known says nothing of
-  // its number. Fails where a title is said twice, words are set as a name in the monospace, or an add the engine may
-  // have refused is said to have made an item.
+  // the page's font, as an observation's title does, and words told the overseer follow "the overseer"; and an add of a
+  // batch whose being made is not known says nothing of its number. Fails where a title is said twice, words are set as
+  // a name in the monospace, or an add the engine may have refused is said to have made an item.
   it('reads each act as the design writes it: a title given once, until, the architect told, and no number of an add not known', async () => {
     const { item, page } = architectPage(Date.now());
     const cut = (text: string) => ({ text, cut: false });
@@ -558,6 +558,13 @@ describe("the window of a project's root, whose card names the parts of every wo
               sets: [{ key: 'title', items: [], more: 0, text: cut('Count the sentences') }],
             },
             { act: cut('tell'), names: cut('beta'), item: null, own: { key: 'text', text: cut('Yes, it does.') }, sets: [] },
+            {
+              act: cut('tell'),
+              names: cut('overseer'),
+              item: null,
+              own: { key: 'text', text: cut('Install the linker.') },
+              sets: [],
+            },
             { act: cut('add'), names: cut('Give beta an entry'), item: null, own: null, sets: [] },
             { act: cut('observe'), names: cut('The count misses empty lines'), item: null, own: null, sets: [] },
           ],
@@ -574,12 +581,15 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
       'Changed #3, titled Count the sentences',
       "Told beta's architect: Yes, it does.",
+      'Told the overseer: Install the linker.',
       'Added Give beta an entry',
       'Reported The count misses empty lines',
     ]);
-    // The architect told and the observation reported are words, in the page's font; no title is said twice.
+    // The architect told, the overseer told and the observation reported are words, in the page's font; no title is
+    // said twice.
     expect(block.querySelector('.cw-did li:nth-child(2) .mono')).toBeNull();
-    expect(block.querySelector('.cw-did li:nth-child(4) .mono')).toBeNull();
+    expect(block.querySelector('.cw-did li:nth-child(3) .mono')).toBeNull();
+    expect(block.querySelector('.cw-did li:nth-child(5) .mono')).toBeNull();
   });
 
   // The owner's clear while the window is open leaves nothing of what it holds new: what the work did is read from its

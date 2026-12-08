@@ -271,6 +271,10 @@ impl Storage for Unreadable {
     ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, Fault> {
         self.store.batch_outcomes(work, calls)
     }
+
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), Fault> {
+        self.store.keep_overseer_request(by, words, at)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its

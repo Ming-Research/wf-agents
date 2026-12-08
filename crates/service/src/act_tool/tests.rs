@@ -168,10 +168,11 @@ fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
 }
 
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
-// and the answer of a split, each of a version of a question; a talk after the message read; words to another
-// project's architect; an observation of the project's, and one of the engine's project where it says so; observations
-// taken into an item, one act each, and deleted; and a pull request closed with the act's `comment` said on it, or the
-// batch's reason where it gives none. Fails where one is read as another, or a number, a flag or words are lost.
+// and the answer of a split, each of a version of a question; a talk after the message read; words to another project's
+// architect, and a request of the overseer, named by its own name; an observation of the project's, and one of the
+// engine's project where it says so; observations taken into an item, one act each, and deleted; and a pull request
+// closed with the act's `comment` said on it, or the batch's reason where it gives none. Fails where one is read as
+// another, or a number, a flag or words are lost.
 #[test]
 fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_their_own_act() {
     let input = request(concat!(
@@ -179,6 +180,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         r##"{"answer_split": "#2", "question": "split", "version": 1, "option": 2}, "##,
         r##"{"talk": "#2", "after": 4, "text": "Done."}, "##,
         r##"{"tell": "two", "text": "Your item waits."}, "##,
+        r##"{"tell": "overseer", "text": "Install the linker."}, "##,
         r##"{"observe": "Slow start", "text": "It took a minute.", "tags": ["speed"], "engine": true}, "##,
         r##"{"observe": "Slow page", "text": "It took a second.", "engine": false}, "##,
         r##"{"observations": ["O12", "O13"], "take_into": "#2"}, "##,
@@ -206,8 +208,12 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 text: "Done.".to_string(),
             },
             BatchAct::Tell {
-                project: "two".to_string(),
+                to: Hearer::Architect("two".to_string()),
                 words: "Your item waits.".to_string(),
+            },
+            BatchAct::Tell {
+                to: Hearer::Overseer,
+                words: "Install the linker.".to_string(),
             },
             BatchAct::Observe(Observing {
                 title: "Slow start".to_string(),
@@ -352,7 +358,7 @@ fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() 
     assert_eq!(
         acts(&tell(most)),
         [BatchAct::Tell {
-            project: "two".to_string(),
+            to: Hearer::Architect("two".to_string()),
             words: "a".repeat(most),
         }]
     );
@@ -363,6 +369,19 @@ fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() 
     );
     let line = said(&acting.tool, "at", &[("n", "1"), ("act", "tell"), ("why", &long)]);
     assert_eq!(refused(&tell(most + 1)), refusals(&acting.tool, &[line]));
+}
+
+// The owner's page says a `tell` to the overseer in its own words, telling it from one to a project's architect by the
+// overseer's name, which it keeps beside its words (`client/src/console/overseer.json`): this holds that name to the
+// engine's own, so that the two cannot drift apart. Fails where they differ.
+#[test]
+fn the_page_keeps_the_name_the_overseer_is_told_by() {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/src/console/overseer.json"
+    ));
+    let kept: String = serde_json::from_str(file).expect("the page's name of the overseer reads");
+    assert_eq!(kept, work::OVERSEER);
 }
 
 // The owner's page names each act the engine takes in its own words, and its tests hold those words to the list of acts

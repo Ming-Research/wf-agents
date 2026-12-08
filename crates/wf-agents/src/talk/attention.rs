@@ -378,6 +378,22 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 of.item
             ),
         ),
+        Line::Requests {
+            of,
+            since,
+            project,
+            requests,
+        } => (
+            of,
+            format!(
+                "the architect of {project} asked the overseer {} it has not answered, the oldest {} ago",
+                match requests {
+                    1 => "1 thing".to_string(),
+                    n => format!("{n} things"),
+                },
+                duration(now.saturating_sub(*since)),
+            ),
+        ),
         Line::Unremarked { of, questions, .. } => {
             let each: Vec<String> = (questions.iter())
                 .map(|Unremarked { name, version, since }| {
@@ -1166,6 +1182,30 @@ mod tests {
             heed(&line, 3 * hour),
             "Item #7 \"Greet\", work W3: the owner said 2 messages in its talk that the architect has not answered, the \
              oldest 2h 00m ago: `wf-agents talk 7` reads it."
+        );
+    }
+
+    // The line of `wait` for what a project's architect asked the overseer says the project, how many things and since
+    // when, on the line of the architect's own item and work. Fails where it names no project, or counts or times
+    // wrong.
+    #[test]
+    fn what_an_architect_asked_the_overseer_is_said_in_a_line_of_wait() {
+        let hour = 3_600_000;
+        let of = Of {
+            work: 3,
+            item: 1,
+            title: "wf-agents".to_string(),
+        };
+        let line = Line::Requests {
+            of,
+            since: hour,
+            project: "wf-agents".to_string(),
+            requests: 2,
+        };
+        assert_eq!(
+            heed(&line, 3 * hour),
+            "Item #1 \"wf-agents\", work W3: the architect of wf-agents asked the overseer 2 things it has not \
+             answered, the oldest 2h 00m ago."
         );
     }
 

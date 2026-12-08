@@ -331,7 +331,10 @@ impl Page {
             levels(),
             projects(),
             crate::routes::times(),
-            web::talks::Talks::none(),
+            (
+                web::talks::Talks::none(),
+                web::overseer_messages::OverseerMessages::none(),
+            ),
         );
         let from_nothing = read(&whole, None).await;
         let mut wholly: BTreeMap<u64, Value> = BTreeMap::new();

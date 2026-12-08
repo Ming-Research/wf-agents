@@ -1078,6 +1078,12 @@ impl Settings {
                      character"
                 ));
             }
+            if name == work::OVERSEER {
+                wrong.push(format!(
+                    "projects.{name}: `{name}` is the overseer's name, which a project's architect tells the overseer \
+                     something by: give the project another name"
+                ));
+            }
             if project.main.is_empty() {
                 wrong.push(format!("projects.{name}.main: the main branch has a name"));
             }
@@ -2577,6 +2583,19 @@ mod tests {
             Settings::read(&spaced, &programs())
                 .expect_err("refused")
                 .contains("a project's name is some text")
+        );
+    }
+
+    // No project is named as the overseer is, since an architect's `tell` names the overseer by that name in place of a
+    // project's: the settings refuse it, saying why. Fails where such a project is taken.
+    #[test]
+    fn a_project_named_as_the_overseer_is_refused() {
+        let named = (SAMPLE.replace("[projects.example]", &format!("[projects.{}]", work::OVERSEER)))
+            .replace("project = \"example\"", &format!("project = \"{}\"", work::OVERSEER));
+        let refused = Settings::read(&named, &programs()).expect_err("refused");
+        assert!(
+            refused.contains("projects.overseer: `overseer` is the overseer's name"),
+            "{refused}"
         );
     }
 

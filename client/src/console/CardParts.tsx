@@ -40,6 +40,7 @@ import {
   ACT_WORDS,
   ACTOR_WORDS,
   DID_WORDS,
+  OVERSEER,
   PART_WORDS,
   VERSION_WORDS,
   WINDOW_SECTIONS,
@@ -235,9 +236,9 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
 /// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, with its
 /// title as the page holds it today, which pointing at it says, else an add's with the title the add gave it, but where
 /// the act set the title, which follows; what it names as written where it reaches none, in the page's font where that
-/// is words (`ACT_PROSE`), another project as its architect, and of an add of a batch made whose item's number was not
-/// kept, that it was not; what it set beside the item; and its own words, what a pause waits for after `until`, any
-/// other after a colon.
+/// is words (`ACT_PROSE`), another project as its architect, the overseer as itself, and of an add of a batch made
+/// whose item's number was not kept, that it was not; what it set beside the item; and its own words, what a pause
+/// waits for after `until`, any other after a colon.
 function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
   const name = act.act.text;
   const verb = ACT_WORDS.get(name);
@@ -276,7 +277,7 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
         </>
       ) : name === 'tell' ? (
         <>
-          {DID_WORDS.architectOf(act.names.text)}
+          {act.names.text === OVERSEER ? DID_WORDS.overseer : DID_WORDS.architectOf(act.names.text)}
           <CutMark cut={act.names} />
         </>
       ) : (
