@@ -1115,9 +1115,10 @@ pub struct H {
     pub let_on: BTreeSet<WorkNumber>,
     /// Whether every call is followed by the checks; a long run of histories checks only where it says.
     pub checking: bool,
-    /// Whether the checks also hold what the driver keeps of every work at once to what reading every work whole gives:
-    /// on in the tests that drive stops, outages and turns, where what holds every work changes, and off elsewhere, as
-    /// reading every work whole at every call costs every test (CI runs 48013116918 and 48013522457).
+    /// Whether the checks also hold what the driver keeps of every work at once, and the times it says that changed, to
+    /// what reading every work whole gives: on in the tests that drive stops, outages and turns, where what holds every
+    /// work changes, and off elsewhere, as reading every work whole at every call costs every test (CI runs 48013116918
+    /// and 48013522457).
     pub checking_held: bool,
     /// The works a test made faulty behind the driver's back, whose decisions are not checked.
     pub faulty: BTreeSet<WorkNumber>,
@@ -2122,17 +2123,17 @@ impl H {
                     );
                 }
             }
-        }
-        // What the driver says changed of what holds every work since it was last asked reaches every change a copy of
-        // it before and after shows: a reading of a work's waits again from the times it says misses nothing.
-        let held = driver::HeldAll::of(d);
-        let taken = d.take_held_changed();
-        if let Some(before) = self.held_before.replace(Some(held.clone())) {
-            let whole = held.changed_from(&before);
-            assert!(
-                taken.reaches(&whole),
-                "the driver says what holds every work changed {taken:?}, later than {whole:?}"
-            );
+            // What the driver says changed of what holds every work since it was last asked reaches every change a copy
+            // of it before and after shows: a reading of a work's waits again from the times it says misses nothing.
+            let held = driver::HeldAll::of(d);
+            let taken = d.take_held_changed();
+            if let Some(before) = self.held_before.replace(Some(held.clone())) {
+                let whole = held.changed_from(&before);
+                assert!(
+                    taken.reaches(&whole),
+                    "the driver says what holds every work changed {taken:?}, later than {whole:?}"
+                );
+            }
         }
         // How the work of each item ended, if it has.
         let ends: BTreeMap<ItemNumber, Option<End>> = (d.works())
