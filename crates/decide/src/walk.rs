@@ -750,9 +750,11 @@ pub fn told_before(flow: &Flow, records: &Records, run: RunId, before: Seq) -> O
 /// them, and those read through it, as the records stand and as they stood when the run began. A test holds by it that
 /// what a run was told is read of a long history on as many entries as of a short one. Built with debug assertions, as
 /// the tests are, what is read is held to what a copy of the records as they stood gives: a copy before the run began,
-/// and before the place where one is given. As they stand, the records are read again through the index this reading
-/// holds, which is the index built anew of them: every catch-up of it is held to one built anew (`brought_up`, which
-/// this check rests on), and no entry changes in place without emptying it.
+/// and before the place where one is given. The copy before the run began is kept with the index kept of the records
+/// and made once while that index lives, as the entries before a place it read do not change; a call for another run,
+/// or after the index was built anew, makes its own. As they stand, the records are read again through the index this
+/// reading holds, which is the index built anew of them: every catch-up of it is held to one built anew (`brought_up`,
+/// which this check rests on), and no entry changes in place without emptying it.
 #[doc(hidden)]
 pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option<Seq>) -> (Option<Told>, u64) {
     records.with_index(|index, checked, caught| {
@@ -783,9 +785,8 @@ pub fn told_and_count(flow: &Flow, records: &Records, run: RunId, before: Option
                     // holds, as the doc says.
                     None => Walk::new(flow, Indexed::new(records, index)),
                 };
-                let then = records.before(r.started.at);
-                let then_index = Index::of(&then);
-                let began = Walk::new(flow, Indexed::new(&then, &then_index));
+                let then = checked.copy_before(r.started.at);
+                let began = Walk::new(flow, Indexed::new(&then.0, &then.1));
                 let copied = walk.ix().run(run).map(|r| told_on(flow, &walk, &began, &r));
                 assert!(
                     copied.as_ref() == Some(&told),
