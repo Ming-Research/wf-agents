@@ -3810,7 +3810,8 @@ mod tests {
     #[test]
     fn what_holds_every_work_found_by_halving_is_what_a_scan_of_every_stretch_gives() {
         let flow = flow();
-        let work = held_back(&flow);
+        // What holds every work is read of the lists alone, and of the work only its number: a work with no records.
+        let work = Work::default();
         for seed in 1..=2 {
             let (retired, stops, outside, turns) = generated(seed);
             with_kept(&flow, &work, |kept| {
