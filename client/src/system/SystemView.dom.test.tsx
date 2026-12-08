@@ -663,12 +663,13 @@ describe('the System view', () => {
         act(async () => {
           await vi.advanceTimersByTimeAsync(ms);
         });
-      // A Sunday ten minutes before midnight, in the browser's time zone, so that a week begins within the test.
-      vi.setSystemTime(new Date(2026, 10, 15, 23, 50));
+      // A Sunday two minutes before midnight, in the browser's time zone, so that a week begins within the test.
+      vi.setSystemTime(new Date(2026, 10, 15, 23, 58));
       const s = sources();
-      // Every item added in September, so that All time is many weeks and the week under way one.
+      // Every item added the week before, so that All time is two weeks and the week under way one: each week more
+      // draws more of the view at every reading.
       const items = fixtureItems();
-      const added = new Date(2026, 8, 20).getTime();
+      const added = new Date(2026, 10, 4).getTime();
       s.works.loadItems = async () => ({ ...items, items: items.items.map((item) => ({ ...item, added })) });
       let red = false;
       s.system.loadSystem = async (weeks) => {
@@ -691,7 +692,7 @@ describe('the System view', () => {
       ]);
       expect(weeks(), 'and the week under way for the Now part').toEqual([[new Date(2026, 10, 9).getTime()]]);
       const readAt = () => container.querySelector('.view-end .muted')?.textContent;
-      expect(readAt()).toBe('as of 23:50');
+      expect(readAt()).toBe('as of 23:58');
       const inUse = container.querySelector('a.span-link[aria-current="true"]') as HTMLAnchorElement;
       expect([inUse.textContent, inUse.title]).toEqual(['All time', READ_ALL_TIME_AGAIN]);
 
@@ -714,10 +715,10 @@ describe('the System view', () => {
       await pass(0);
       expect(weeks()).toHaveLength(4);
       // Monday's midnight reads the week anew.
-      await pass(10 * 60_000);
+      await pass(2 * 60_000);
       expect(weeks().at(-1)).toEqual([new Date(2026, 10, 16).getTime()]);
       expect(allTime(), 'none of which reads All time again').toHaveLength(1);
-      expect(readAt(), 'which was read the day before').toBe('as of 11-15 23:50');
+      expect(readAt(), 'which was read the day before').toBe('as of 11-15 23:58');
 
       // A click on All time, the span in use, reads it again, now with the week that began, and leaves the address.
       const at = window.location.hash;
