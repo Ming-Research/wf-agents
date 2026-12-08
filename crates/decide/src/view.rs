@@ -238,6 +238,98 @@ pub fn versions_of_blocks(records: &Records, blocks: &[BlockId]) -> BTreeMap<Blo
     })
 }
 
+/// A page of a block's versions that hold something ([`version_page`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionPage {
+    /// Its versions, in the order they were written.
+    pub versions: Vec<PagedVersion>,
+    /// How many versions that hold something come before them.
+    pub earlier: u64,
+    /// How many versions the block has.
+    pub count: u64,
+}
+
+/// A version on a page of its block's versions, with its number among them, counted from one, and the number of the
+/// first version written at the place of its meaning, where it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagedVersion {
+    pub number: u64,
+    pub version: VersionView,
+    pub meaning: Option<u64>,
+}
+
+/// The latest `count` versions of the block that hold something and are numbered below `below`, or of all where none
+/// is given, as [`ruled_versions_of_blocks`] gives them where the flow is given, else as [`versions_of_blocks`] does,
+/// with how many that hold something come before them and how many the block has: read through the records' index from
+/// the page's versions alone ([`Indexed::page_of`]), each with its meaning read back and that meaning's number found by
+/// halving, not from every version of the block. None where the block has no version.
+pub fn version_page(
+    flow: Option<&Flow>,
+    records: &Records,
+    block: &BlockId,
+    below: Option<u64>,
+    count: usize,
+) -> Option<VersionPage> {
+    records.with_index(|index, _, _| {
+        read_meanings(flow, records, index, |meanings, ruled| {
+            let b = meanings.ix.block(block)?;
+            let (page, earlier) = meanings.ix.page_of(b, below, count);
+            let versions = (page.into_iter())
+                .map(|k| {
+                    let version = view_of(meanings, block, b, k, &ruled);
+                    let meaning = (version.meaning)
+                        .and_then(|at| meanings.ix.first_at(b, at, b.count()))
+                        .map(|first| first as u64 + 1);
+                    PagedVersion {
+                        number: k as u64 + 1,
+                        version,
+                        meaning,
+                    }
+                })
+                .collect();
+            Some(VersionPage {
+                versions,
+                earlier: earlier as u64,
+                count: b.count() as u64,
+            })
+        })
+    })
+}
+
+/// The version the write at this position of the records' list of writes wrote, as [`ruled_versions_of_blocks`] gives
+/// it where the flow is given, else as [`versions_of_blocks`] does: named by the write, read through the records'
+/// index with its meaning read back, not from every version of its block. None where there is no such write.
+pub fn written_version(flow: Option<&Flow>, records: &Records, i: usize) -> Option<VersionView> {
+    let block = &records.written.get(i)?.block;
+    records.with_index(|index, _, _| {
+        read_meanings(flow, records, index, |meanings, ruled| {
+            let b = meanings.ix.block(block)?;
+            let k = meanings.ix.written_at(b, i)?;
+            Some(view_of(meanings, block, b, k, &ruled))
+        })
+    })
+}
+
+/// Reads the records through the meanings the walk of `flow` gives their versions, with which are a judge's points the
+/// owner ruled on, where a flow is given; else through the meanings the records alone give, none ruled on.
+fn read_meanings<T>(
+    flow: Option<&Flow>,
+    records: &Records,
+    index: &crate::index::Index,
+    read: impl FnOnce(&Meanings<'_>, &dyn Fn(&BlockId, &Raw<'_>) -> bool) -> T,
+) -> T {
+    match flow {
+        Some(flow) => {
+            let walk = Walk::new(flow, Indexed::new(records, index));
+            read(&walk.meanings, &|block, v| walk.ruled(block, v))
+        }
+        None => {
+            let meanings = Meanings::new(Indexed::new(records, index), None);
+            read(&meanings, &|_, _| false)
+        }
+    }
+}
+
 /// The versions the run wrote, by block, each block's in the order they were written, as [`ruled_versions_of_blocks`]
 /// gives them where the flow is given, else as [`versions_of_blocks`] does: the versions its finish wrote, each named by
 /// its write, and, of `answers`, the blocks whose versions answer the questions of a cell's run, each version written

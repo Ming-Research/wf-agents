@@ -203,8 +203,13 @@ impl Copies for Rises {
 
 impl Copies for BlockAt {
     fn copies(&self) -> usize {
-        let BlockAt { n: _, versions, people } = self;
-        versions.copies() + people.copies()
+        let BlockAt {
+            n: _,
+            versions,
+            people,
+            empty,
+        } = self;
+        versions.copies() + people.copies() + empty.copies()
     }
 }
 
@@ -429,6 +434,9 @@ struct BlockAt {
     versions: SharedVec<VersionAt>,
     /// The places of the versions a person wrote, in order: the latest is the last.
     people: SharedVec<Seq>,
+    /// The positions among `versions` of those that hold nothing, in order: what a page of the versions that hold
+    /// something counts and skips them by ([`Indexed::page_of`]).
+    empty: SharedVec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,10 +609,15 @@ impl Index {
             .map(|(n, (block, (mut versions, mut people)))| {
                 versions.sort_by_key(|v| v.at);
                 people.sort();
+                let empty: Vec<usize> = (versions.iter().enumerate())
+                    .filter(|(_, v)| holds_nothing_at(records, v.write))
+                    .map(|(k, _)| k)
+                    .collect();
                 let at = BlockAt {
                     n,
                     versions: versions.into(),
                     people: people.into(),
+                    empty: empty.into(),
                 };
                 (block, at)
             })
@@ -795,7 +808,20 @@ impl PartialEq for Index {
 /// number each index gave the block.
 impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
-        self.versions == other.versions && self.people == other.people
+        self.versions == other.versions && self.people == other.people && self.empty == other.empty
+    }
+}
+
+/// Whether the version holds nothing, as its write recorded it.
+fn empty_version(records: &Records, version: &VersionAt) -> bool {
+    holds_nothing_at(records, version.write)
+}
+
+/// Whether the version this entry wrote holds nothing, as its write recorded it.
+fn holds_nothing_at(records: &Records, write: WriteAt) -> bool {
+    match write {
+        WriteAt::Written(i) => records.written[i].empty,
+        WriteAt::Run(f, j) => records.finished[f].writes[j].empty,
     }
 }
 
@@ -878,6 +904,8 @@ pub(crate) struct Versions<'a> {
     /// The block's number among the index's blocks.
     pub(crate) n: usize,
     list: Part<'a, VersionAt>,
+    /// The positions in `list` of the versions that hold nothing, in order.
+    empty: Part<'a, usize>,
     /// A version of the block that the finish a reading supposes writes, after every one of the list: the position of
     /// its write among that finish's writes ([`Supposed`]).
     supposed: Option<usize>,
@@ -1529,10 +1557,13 @@ impl<'a> Indexed<'a> {
     fn versions_of(&self, block: &BlockId, at: &'a BlockAt) -> Versions<'a> {
         let list = at.versions.all();
         let list = list.take(self.read_of(list, |v| v.at));
+        let empty = at.empty.all();
+        let empty = empty.take(empty.partition_point(|k| *k < list.len()));
         let supposed = (self.supposed).and_then(|s| s.finish.writes.iter().position(|w| &w.block == block));
         Versions {
             n: at.n,
             list,
+            empty,
             supposed,
         }
     }
@@ -1548,6 +1579,7 @@ impl<'a> Indexed<'a> {
                 Versions {
                     n: self.index.blocks.len() + j,
                     list: Part::none(),
+                    empty: Part::none(),
                     supposed: Some(j),
                 }
             }
@@ -1655,6 +1687,53 @@ impl<'a> Indexed<'a> {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The positions among the block's versions (`versions`) of the latest `count` that hold something and are numbered
+    /// below `below`, a version's number being its position counted from one, or of the latest of all where none is
+    /// given, in order; and how many that hold something come before them. The versions that hold nothing are counted
+    /// by halving the list of their positions, and the page is found by walking back from the number asked, past those
+    /// that hold nothing, each position walked counted.
+    pub(crate) fn page_of(&self, versions: Versions<'a>, below: Option<u64>, count: usize) -> (Vec<usize>, usize) {
+        let all = versions.list.len();
+        // default: a page asked for below no number is the latest.
+        let end = below.map_or(all, |below| {
+            usize::try_from(below.saturating_sub(1)).map_or(all, |end| end.min(all))
+        });
+        let empty = versions.empty;
+        let mut skipped = empty.partition_point(|k| *k < end);
+        self.note();
+        let holding = end - skipped;
+        let mut page = Vec::with_capacity(count.min(holding));
+        let mut k = end;
+        while page.len() < count && k > 0 {
+            k -= 1;
+            self.note();
+            if skipped > 0 && empty.get(skipped - 1) == Some(&k) {
+                skipped -= 1;
+                continue;
+            }
+            page.push(k);
+        }
+        page.reverse();
+        let earlier = holding - page.len();
+        (page, earlier)
+    }
+
+    /// The position among the block's versions (`versions`) of the version the write at this position of the list of
+    /// writes wrote: named by the write, not only by its place, where a run's finish shares it. Found by halving.
+    pub(crate) fn written_at(&self, versions: Versions<'a>, i: usize) -> Option<usize> {
+        let at = self.records.written.get(i)?.at;
+        let list = versions.list;
+        let mut k = list.partition_point(|v| v.at < at);
+        while let Some(v) = list.get(k).filter(|v| v.at == at) {
+            self.note();
+            if v.write == WriteAt::Written(i) {
+                return Some(k);
+            }
+            k += 1;
+        }
+        None
     }
 
     /// The window of each question the run's own agent asked, not the engine as the run, in the order of the list: from

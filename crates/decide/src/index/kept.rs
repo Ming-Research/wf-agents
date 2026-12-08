@@ -525,6 +525,12 @@ impl Kept {
         for (block, mut versions) in grown {
             versions.sort_by_key(|v| v.at);
             if let Some(block) = index.blocks.get_mut(block) {
+                let from = block.versions.len();
+                for (k, version) in versions.iter().enumerate() {
+                    if super::empty_version(r, version) {
+                        block.empty.push(from + k);
+                    }
+                }
                 block.versions.extend(versions);
             }
         }
