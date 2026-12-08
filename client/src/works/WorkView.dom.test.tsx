@@ -1142,7 +1142,10 @@ describe("a work's history read a part at a time", () => {
   function partsSource(whole: { page: WorkPage }) {
     const before: number[] = [];
     const source = fixtureSource({
-      loadWork: async () => latestPartOf(whole.page),
+      loadWork: async () => {
+        source.reads.work += 1;
+        return latestPartOf(whole.page);
+      },
       loadSteps: async (_work, at) => {
         before.push(at);
         return partOf(whole.page, at);

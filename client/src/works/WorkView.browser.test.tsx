@@ -250,15 +250,17 @@ describe("a work's history read a part at a time", () => {
     // A work of 130 runs, and the same work one run on, its runs before alike.
     const start = Date.now();
     const whole = { page: manyRuns(130, start) };
-    let changed: (c: Changed) => void = () => undefined;
+    // Every part of the view that listens to the stream of changes, each told of a change.
+    const listening = new Set<(c: Changed) => void>();
+    const changed = (c: Changed) => listening.forEach((l) => l(c));
     const parts: Source = {
       ...source,
       loadWork: async () => latestPartOf(whole.page),
       loadSteps: async (_work, before) => partOf(whole.page, before),
       loadRun: async (_work, run) => runPageOf(whole.page, run),
       changes: (onChanged) => {
-        changed = onChanged;
-        return () => undefined;
+        listening.add(onChanged);
+        return () => listening.delete(onChanged);
       },
     };
     const host = document.createElement('div');
