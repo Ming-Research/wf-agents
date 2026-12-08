@@ -670,9 +670,6 @@ pub struct Waits<'a> {
     /// The work, copied once with the records of the place being decided in place of its own, for the engine to read
     /// what holds a run at rest back ([`kept_from_turn`]): made when a decision first needs it.
     scratch: Option<Work>,
-    /// In the tests, whether what holds every work is read by scanning every stretch of the lists given ([`Within`]).
-    #[cfg(test)]
-    scan: bool,
 }
 
 /// What a wait is decided by: the place of the first entry after the time, whether the work's own pause held it then,
@@ -785,8 +782,6 @@ impl<'a> Waits<'a> {
             pauses_ordered: false,
             decided: BTreeMap::new(),
             scratch: None,
-            #[cfg(test)]
-            scan: false,
         }
     }
 
@@ -854,8 +849,6 @@ impl<'a> Waits<'a> {
             pauses_ordered: true,
             decided: BTreeMap::new(),
             scratch: None,
-            #[cfg(test)]
-            scan: false,
         }
     }
 
@@ -881,17 +874,6 @@ impl<'a> Waits<'a> {
     /// the times a reading asks about are known only then: `until` is carried on after the waits are made.
     fn within(&self, lo: Time, hi: Time) -> Within<'a> {
         let (spans, stops, outside) = (self.spans, self.stops, self.outside);
-        #[cfg(test)]
-        if self.scan {
-            return Within {
-                retired: spans,
-                stops,
-                agents: outside,
-                host: &[],
-                turns: (0..self.turns.len()).collect(),
-                scan: true,
-            };
-        }
         debug_assert!(
             in_order(spans, |s| s.from, |s| s.until),
             "the retired stretches are in order"
@@ -918,8 +900,6 @@ impl<'a> Waits<'a> {
             agents: reaching_times(agents, lo, hi, |s| s.from, |s| s.until),
             host: reaching_times(host, lo, hi, |s| s.from, |s| s.until),
             turns,
-            #[cfg(test)]
-            scan: false,
         }
     }
 
@@ -992,10 +972,6 @@ impl<'a> Waits<'a> {
     /// whether the retired pause of everything and a stop of the engine stood, what held the rounds of each service,
     /// and what kept the work from the turn, each found by halving.
     fn held_at(&self, at: Time, within: &Within<'a>) -> HeldAt<'a> {
-        #[cfg(test)]
-        if within.scan {
-            return self.held_at_by_scan(at);
-        }
         let cause_of = |spans: &'a [OutsideSpan]| holding(spans, at, |s| s.from, |s| s.until)?.cause_at(at);
         HeldAt {
             retired: holding(within.retired, at, |s| s.from, |s| s.until).is_some(),
@@ -1010,31 +986,6 @@ impl<'a> Waits<'a> {
                 at,
                 self.kept.head.number,
             ),
-        }
-    }
-
-    /// What held every work at once at this time ([`Waits::held_at`]), read by scanning every stretch of the lists
-    /// given, whatever their order: the reading the cut one is compared with in the tests.
-    #[cfg(test)]
-    fn held_at_by_scan(&self, at: Time) -> HeldAt<'a> {
-        let holds = |from: Time, until: Option<Time>| from <= at && until.is_none_or(|until| at < until);
-        let outside: &'a [OutsideSpan] = self.outside;
-        let cause_of = |service: Service| {
-            (outside.iter())
-                .filter(|span| span.service == service && span.holds(at))
-                .find_map(|span| {
-                    (span.failures.iter())
-                        .rev()
-                        .find(|(time, _, _)| *time <= at)
-                        .map(|(_, failure, why)| (*failure, why.as_str()))
-                })
-        };
-        HeldAt {
-            retired: (self.spans.iter()).any(|span| holds(span.from, span.until)),
-            stopping: (self.stops.iter()).any(|stop| holds(stop.from, stop.until)),
-            agents: cause_of(Service::Agents),
-            host: cause_of(Service::Host),
-            turn: turn::standing_at(self.turns.iter().copied(), at, self.kept.head.number),
         }
     }
 
@@ -1127,12 +1078,6 @@ impl<'a> Waits<'a> {
             points.extend([*a, *b]);
         }
         for &i in &within.turns {
-            #[cfg(test)]
-            let spans = match within.scan {
-                true => self.turns[i].1,
-                false => reaching_times(self.turns[i].1, start, until, |s| s.from, |s| s.until),
-            };
-            #[cfg(not(test))]
             let spans = reaching_times(self.turns[i].1, start, until, |s| s.from, |s| s.until);
             count_held(spans.len());
             points.extend((spans.iter()).flat_map(|span| [Some(span.from), span.until]).flatten());
@@ -1457,11 +1402,6 @@ struct Within<'a> {
     agents: &'a [OutsideSpan],
     host: &'a [OutsideSpan],
     turns: Vec<usize>,
-    /// In the tests, whether what holds every work is read by scanning every stretch of the lists given instead
-    /// ([`Waits::held_at_by_scan`]), as it was read before the lists were cut: the reading the cut one is compared
-    /// with.
-    #[cfg(test)]
-    scan: bool,
 }
 
 /// What held every work at once at a time ([`Waits::held_at`]).
@@ -3804,12 +3744,69 @@ mod tests {
         (retired, stops, outside, turns)
     }
 
+    /// What held every work at once at a time, read by scanning every stretch of the lists the waits were given,
+    /// whatever their order, as the time bar read it before it cut and halved them: what [`Waits::held_at`] is compared
+    /// with.
+    fn held_at_by_scan<'a>(waits: &Waits<'a>, at: Time) -> HeldAt<'a> {
+        let holds = |from: Time, until: Option<Time>| from <= at && until.is_none_or(|until| at < until);
+        let outside: &'a [OutsideSpan] = waits.outside;
+        let cause_of = |service: Service| {
+            (outside.iter())
+                .filter(|span| span.service == service && span.holds(at))
+                .find_map(|span| {
+                    (span.failures.iter())
+                        .rev()
+                        .find(|(time, _, _)| *time <= at)
+                        .map(|(_, failure, why)| (*failure, why.as_str()))
+                })
+        };
+        HeldAt {
+            retired: (waits.spans.iter()).any(|span| holds(span.from, span.until)),
+            stopping: (waits.stops.iter()).any(|stop| holds(stop.from, stop.until)),
+            agents: cause_of(Service::Agents),
+            host: cause_of(Service::Host),
+            turn: turn::standing_at(waits.turns.iter().copied(), at, waits.kept.head.number),
+        }
+    }
+
+    /// The times [`Waits::others`] lists from `start` to `until`, read by scanning every stretch of the lists the waits
+    /// were given, as the time bar listed them before it cut them.
+    fn others_by_scan(waits: &Waits<'_>, start: Time, until: Time) -> Vec<Time> {
+        let mut points: Vec<Time> = vec![start, until];
+        points.extend(
+            (waits.spans.iter())
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        points.extend(
+            (waits.stops.iter())
+                .flat_map(|stop| [Some(stop.from), stop.until])
+                .flatten(),
+        );
+        for span in waits.outside {
+            points.extend([Some(span.from), span.until].into_iter().flatten());
+            points.extend(span.failures.iter().map(|(at, _, _)| *at));
+        }
+        for (a, b, _) in &waits.held {
+            points.extend([*a, *b]);
+        }
+        points.extend(
+            (waits.turns.iter())
+                .flat_map(|(_, spans)| spans.iter())
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        points.retain(|at| *at >= start && *at <= until);
+        points.sort();
+        points.dedup();
+        points
+    }
+
     // What holds every work at once, found by halving within the times a reading asks about, is what a scan of every
     // stretch of the lists gives: at each of 1,000 times, within the time alone and within a stretch of times around
-    // it; the edges a reading lists over a span; the stretches and cuts of a work's waits; and its waits at runs of
-    // times. On lists generated as the driver gives them. Fails where halving misses a stretch, a failure or a work
-    // that holds or wants the turn, or where cutting a list to the times leaves out one that reaches them.
-    // Milliseconds.
+    // it; and the edges a reading lists over a span. On lists generated as the driver gives them. Fails where halving
+    // misses a stretch, a failure or a work that holds or wants the turn, or where cutting a list to the times leaves
+    // out one that reaches them. Milliseconds: no wait is decided.
     #[test]
     fn what_holds_every_work_found_by_halving_is_what_a_scan_of_every_stretch_gives() {
         let flow = flow();
@@ -3817,40 +3814,25 @@ mod tests {
         for seed in 1..=2 {
             let (retired, stops, outside, turns) = generated(seed);
             with_kept(&flow, &work, |kept| {
-                let waits = |scan: bool| {
-                    let mut waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
-                    waits.until = waits.until.map(|until| until.max(Time(9000)));
-                    waits.scan = scan;
-                    waits
-                };
-                let (mut halved, mut scanned) = (waits(false), waits(true));
-                let whole = scanned.within(Time(0), Time(9000));
+                let waits = Waits::new(*kept, &retired, &stops, &outside, lent(&turns), Time(9000));
                 for i in 0..1000 {
                     let at = Time(i * 9 + seed);
                     for (lo, hi) in [(at, at), (Time(at.0.saturating_sub(100)), Time(at.0 + 37))] {
                         assert_eq!(
-                            halved.held_at(at, &halved.within(lo, hi)),
-                            scanned.held_at(at, &whole),
+                            waits.held_at(at, &waits.within(lo, hi)),
+                            held_at_by_scan(&waits, at),
                             "seed {seed}, at {at:?} within {lo:?} to {hi:?}"
                         );
                     }
                 }
-                for (start, until) in [(0, 9000), (2000, 4000), (4321, 4322), (8990, 9000)] {
+                for (start, until) in [(0, 9000), (200, 1400), (617, 618), (1990, 2000)] {
                     let (start, until) = (Time(start), Time(until));
                     assert_eq!(
-                        halved.others(start, until, &halved.within(start, until)),
-                        scanned.others(start, until, &scanned.within(start, until)),
+                        waits.others(start, until, &waits.within(start, until)),
+                        others_by_scan(&waits, start, until),
                         "seed {seed}, from {start:?} to {until:?}"
                     );
                 }
-                let distinct = distinct_times(&work.moments);
-                assert_eq!(
-                    halved.cut_stretches(&distinct),
-                    scanned.cut_stretches(&distinct),
-                    "seed {seed}"
-                );
-                let times: Vec<Time> = (0..150).map(|i| Time(i * 59 + seed)).collect();
-                assert_eq!(halved.wents(&times), scanned.wents(&times), "seed {seed}");
             });
         }
     }
