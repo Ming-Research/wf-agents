@@ -644,19 +644,19 @@ impl Index {
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         // Each version with whether it holds nothing, as its write recorded it, read with the write.
-        let mut blocks: BTreeMap<BlockId, (Vec<Placed>, Vec<Seq>, Option<Seq>)> = BTreeMap::new();
+        let mut blocks: BTreeMap<BlockId, Gathered> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
-            let (versions, people, spoken) = named(&mut blocks, &w.block);
+            let gathered = named(&mut blocks, &w.block);
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
             };
-            versions.push((version, w.empty));
+            gathered.versions.push((version, w.empty));
             if w.by == Outsider::Person {
-                people.push(w.at);
+                gathered.people.push(w.at);
             }
             if !w.empty {
-                *spoken = (*spoken).max(Some(w.at));
+                gathered.spoken = gathered.spoken.max(Some(w.at));
             }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
@@ -665,11 +665,16 @@ impl Index {
                     at: f.at,
                     write: WriteAt::Run(i, j),
                 };
-                named(&mut blocks, &w.block).0.push((version, w.empty));
+                named(&mut blocks, &w.block).versions.push((version, w.empty));
             }
         }
         index.blocks = (blocks.into_iter().enumerate())
-            .map(|(n, (block, (mut versions, mut people, spoken)))| {
+            .map(|(n, (block, gathered))| {
+                let Gathered {
+                    mut versions,
+                    mut people,
+                    spoken,
+                } = gathered;
                 versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
                 let empty: Vec<usize> = (versions.iter().enumerate())
@@ -958,6 +963,16 @@ impl PartialEq for BlockAt {
 
 /// A version as the index is built, with whether it holds nothing as its write recorded it.
 type Placed = (VersionAt, bool);
+
+/// What a build of the index gathers of one block before it puts its versions in order: its versions, each with whether
+/// it holds nothing; the places a person wrote it; and the latest place a person or the outside wrote it with something
+/// in it.
+#[derive(Default)]
+struct Gathered {
+    versions: Vec<Placed>,
+    people: Vec<Seq>,
+    spoken: Option<Seq>,
+}
 
 /// The entry of the cell, block or other name, made where it has none. The name is copied only then: the map's entry
 /// would take a copy of it for every entry found under it.
