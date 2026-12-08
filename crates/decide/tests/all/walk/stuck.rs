@@ -139,7 +139,7 @@ fn one_copy_for_each_block(
             value: value.map(str::to_string),
             empty: false,
         }));
-        with.finished.push(decide::Finished {
+        with.push_finished(decide::Finished {
             run,
             at,
             writes,
@@ -296,14 +296,14 @@ fn a_call_held_as_the_last_entry_of_the_records_does_not_hide_a_work_stuck_for_t
     w.returns("research");
     let wait = HaltId(w.id());
     let at = w.tick();
-    w.records.halted.push(decide::Halted {
+    w.records.push_halted(decide::Halted {
         halt: wait,
         run: asking,
         on: None,
         at,
     });
     let held = w.tick();
-    w.records.held.push(decide::Held {
+    w.records.push_held(decide::Held {
         halt: asked,
         wait,
         at: held,

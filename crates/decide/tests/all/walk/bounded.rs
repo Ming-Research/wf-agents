@@ -31,14 +31,14 @@ pub(super) fn time_round(w: &mut World) {
     let asker = w.records.halted.last().expect("the call was made").run;
     let wait = HaltId(w.id());
     let at = w.tick();
-    w.records.halted.push(decide::Halted {
+    w.records.push_halted(decide::Halted {
         halt: wait,
         run: asker,
         on: None,
         at,
     });
     let at = w.tick();
-    w.records.held.push(Held {
+    w.records.push_held(Held {
         halt: call,
         wait,
         at,

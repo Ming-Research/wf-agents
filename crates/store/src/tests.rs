@@ -133,7 +133,7 @@ fn grown(calls: u64) -> Work {
         at: Time(1),
         launch: None,
     });
-    work.records.started.push(Started {
+    work.records.push_started(Started {
         run: RunId(1),
         cell: "write".into(),
         at: Seq(1),
@@ -149,7 +149,7 @@ fn grown(calls: u64) -> Work {
 /// Adds the work's call numbered `n`, from nought, with its result, and a version of a block written beside it.
 fn call(work: &mut Work, n: u64) {
     let (at, halt) = (2 + 2 * n, HaltId(n + 1));
-    work.records.halted.push(Halted {
+    work.records.push_halted(Halted {
         halt,
         run: RunId(1),
         on: None,
@@ -159,7 +159,7 @@ fn call(work: &mut Work, n: u64) {
     let name = "search".to_string();
     work.halts.insert(halt, Halt::Asked(Ask::Tool { name, input }));
     work.results.insert(halt, format!("the result of {n}").into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: "request".into(),
         by: Outsider::Person,
         matters: true,
@@ -271,16 +271,16 @@ fn runs(count: u64) -> Work {
     });
     for k in 0..count {
         let (run, halt, at) = (RunId(k + 1), HaltId(k + 1), 1 + 6 * k);
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run,
             cell: "write".into(),
             at: Seq(at),
             because: Vec::new(),
             basis: BTreeMap::from([("request".into(), None)]),
         });
-        work.records.rounds.push(Round { run, at: Seq(at + 1) });
+        work.records.push_rounds(Round { run, at: Seq(at + 1) });
         work.given.insert((run, 1), Given::Task);
-        work.records.halted.push(Halted {
+        work.records.push_halted(Halted {
             halt,
             run,
             on: None,
@@ -288,9 +288,9 @@ fn runs(count: u64) -> Work {
         });
         let (name, input) = ("search".to_string(), format!("the call {k}"));
         work.halts.insert(halt, Halt::Asked(Ask::Tool { name, input }));
-        work.records.done.push(Done { halt, at: Seq(at + 3) });
+        work.records.push_done(Done { halt, at: Seq(at + 3) });
         work.results.insert(halt, format!("the result of {k}").into());
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run,
             at: Seq(at + 4),
             ended: decide::Ending::CameBack,
@@ -298,7 +298,7 @@ fn runs(count: u64) -> Work {
         });
         work.back.insert((run, 1), Back::HandedIn(Vec::new()).into());
         work.spent.insert((run, 1), Spent::NOTHING);
-        work.records.finished.push(Finished {
+        work.records.push_finished(Finished {
             run,
             at: Seq(at + 5),
             writes: vec![Write {

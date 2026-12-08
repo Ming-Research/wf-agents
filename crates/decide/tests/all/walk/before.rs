@@ -293,10 +293,8 @@ fn reversed(r: &Records) -> Records {
         read_marks,
         merge_sent,
         merge_settled,
-        index,
+        index: _,
     } = &mut r;
-    // Every entry is moved in place: the index kept of the records read before reads them anew.
-    *index = decide::KeptIndex::default();
     started.reverse();
     rounds.reverse();
     returned.reverse();
@@ -324,6 +322,8 @@ fn reversed(r: &Records) -> Records {
     read_marks.reverse();
     merge_sent.reverse();
     merge_settled.reverse();
+    // Every entry is moved in place, which the index kept of the records read before cannot see: it is read anew.
+    r.forget_index();
     r
 }
 

@@ -169,7 +169,7 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
     w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()).into());
     let limit = HaltId(w.work.name());
     let at = w.work.tick();
-    w.work.records.halted.push(decide::Halted {
+    w.work.records.push_halted(decide::Halted {
         halt: limit,
         run: write,
         on: Some(Who::Owner),

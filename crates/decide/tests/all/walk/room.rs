@@ -41,7 +41,7 @@ fn paused_itself(w: &World) -> decide::Records {
         .chain(records.pauses.iter().map(|e| e.at))
         .max()
         .unwrap_or_default();
-    records.pauses.push(decide::Pause {
+    records.push_pauses(decide::Pause {
         paused: true,
         at: Seq(last.0 + 1),
         by: Pauser::Person,

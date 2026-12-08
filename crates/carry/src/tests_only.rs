@@ -474,7 +474,7 @@ mod tests {
         let (repo, place) = started().await;
         let mut kept = Work::default();
         for round in 1..=3u64 {
-            kept.records.rounds.push(decide::records::Round {
+            kept.records.push_rounds(decide::records::Round {
                 run: RunId(7),
                 at: decide::Seq(round),
             });

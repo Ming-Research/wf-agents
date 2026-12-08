@@ -576,7 +576,7 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     );
     // The migrated file takes a follow for words said to a cell, and keeps all it had.
     let at = d.work.tick();
-    d.work.records.follows.push(decide::Follow {
+    d.work.records.push_follows(decide::Follow {
         at,
         followed: true,
         cause: decide::FollowCause::Said,
@@ -1145,7 +1145,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     };
     let run = loaded.records.returned.last().expect("a return").run;
     let at = loaded.records.next_place();
-    loaded.records.returned.push(decide::Returned {
+    loaded.records.push_returned(decide::Returned {
         run,
         at,
         ended: decide::Ending::Guarded,

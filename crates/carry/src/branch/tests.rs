@@ -127,7 +127,7 @@ async fn the_tree_and_the_head_are_read_in_one_step_each_a_version_only_where_it
     let mut work = Work::default();
     for (at, (block, content)) in [(1, ("head", built.clone())), (2, ("tree", String::from("x -")))] {
         work.contents.insert((BlockId::from(block), Seq(at)), content.into());
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: BlockId::from(block),
             by: Outsider::Outside,
             matters: true,
@@ -254,7 +254,7 @@ async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and
         for (block, content) in [("tree", of_tree(commit)), ("head", commit.to_string())] {
             at += 1;
             work.contents.insert((BlockId::from(block), Seq(at)), content.into());
-            work.records.written.push(Written {
+            work.records.push_written(Written {
                 block: BlockId::from(block),
                 by: Outsider::Outside,
                 matters: true,
@@ -296,27 +296,27 @@ fn each_datum_of_the_branch_is_compared_by_the_engine_itself() {
 fn asked_for_a_call(entered: bool) -> Work {
     let (run, call) = (RunId(1), HaltId(7));
     let mut records = Records::default();
-    records.started.push(Started {
+    records.push_started(Started {
         run,
         cell: "read".into(),
         at: Seq(1),
         because: Vec::new(),
         basis: Default::default(),
     });
-    records.rounds.push(Round { run, at: Seq(2) });
-    records.returned.push(Returned {
+    records.push_rounds(Round { run, at: Seq(2) });
+    records.push_returned(Returned {
         run,
         at: Seq(3),
         ended: decide::Ending::CameBack,
         calls_line: None,
     });
-    records.halted.push(Halted {
+    records.push_halted(Halted {
         halt: call,
         run,
         on: None,
         at: Seq(4),
     });
-    records.finished.push(Finished {
+    records.push_finished(Finished {
         run,
         at: Seq(5),
         writes: Vec::new(),
@@ -325,22 +325,22 @@ fn asked_for_a_call(entered: bool) -> Work {
     });
     if entered {
         let run = RunId(2);
-        records.done.push(decide::Done { halt: call, at: Seq(6) });
-        records.started.push(Started {
+        records.push_done(decide::Done { halt: call, at: Seq(6) });
+        records.push_started(Started {
             run,
             cell: "read".into(),
             at: Seq(7),
             because: vec![Cause::Results { halts: vec![call] }],
             basis: Default::default(),
         });
-        records.rounds.push(Round { run, at: Seq(8) });
-        records.returned.push(Returned {
+        records.push_rounds(Round { run, at: Seq(8) });
+        records.push_returned(Returned {
             run,
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        records.finished.push(Finished {
+        records.push_finished(Finished {
             run,
             at: Seq(10),
             writes: Vec::new(),
@@ -365,14 +365,14 @@ fn entered(mut work: Work, run: u64, cell: &str, results: &[HaltId]) -> Work {
             halts: results.to_vec(),
         }]
     };
-    work.records.started.push(Started {
+    work.records.push_started(Started {
         run,
         cell: cell.into(),
         at: Seq(20),
         because,
         basis: Default::default(),
     });
-    work.records.rounds.push(Round { run, at: Seq(21) });
+    work.records.push_rounds(Round { run, at: Seq(21) });
     work
 }
 
@@ -380,27 +380,27 @@ fn entered(mut work: Work, run: u64, cell: &str, results: &[HaltId]) -> Work {
 /// result.
 fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
     let (run, call) = (RunId(run), HaltId(call));
-    work.records.started.push(Started {
+    work.records.push_started(Started {
         run,
         cell: cell.into(),
         at: Seq(11),
         because: Vec::new(),
         basis: Default::default(),
     });
-    work.records.rounds.push(Round { run, at: Seq(12) });
-    work.records.returned.push(Returned {
+    work.records.push_rounds(Round { run, at: Seq(12) });
+    work.records.push_returned(Returned {
         run,
         at: Seq(13),
         ended: decide::Ending::CameBack,
         calls_line: None,
     });
-    work.records.halted.push(Halted {
+    work.records.push_halted(Halted {
         halt: call,
         run,
         on: None,
         at: Seq(14),
     });
-    work.records.finished.push(Finished {
+    work.records.push_finished(Finished {
         run,
         at: Seq(15),
         writes: Vec::new(),
@@ -433,7 +433,7 @@ async fn while_a_cell_that_may_change_the_work_waits_for_its_calls_no_read_takes
     // What the branch held is still all there for the run that ends the waiting, and it is told of nothing before.
     let results = [HaltId(7)];
     let mut done = asked_for_a_call(false);
-    done.records.done.push(decide::Done {
+    done.records.push_done(decide::Done {
         halt: HaltId(7),
         at: Seq(6),
     });
@@ -486,14 +486,14 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
     assert_eq!(looking.handed_in(&place).await.unwrap(), Vec::new());
     // The first cell's run finished, and the other's is entered for its results: no cell but its own waits.
     let mut finished = first;
-    finished.records.finished.push(Finished {
+    finished.records.push_finished(Finished {
         run: RunId(6),
         at: Seq(22),
         writes: Vec::new(),
         dealt_with: Some(Vec::new()),
         waits_for: None,
     });
-    finished.records.done.push(decide::Done {
+    finished.records.push_done(decide::Done {
         halt: HaltId(8),
         at: Seq(23),
     });
@@ -585,7 +585,7 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
     let mut work = Work::default();
     for (at, content) in [(1, was), (2, now)] {
         work.contents.insert((BlockId::from("head"), Seq(at)), content.into());
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: BlockId::from("head"),
             by: Outsider::Outside,
             matters: true,

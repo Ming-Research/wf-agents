@@ -4754,6 +4754,33 @@ impl Driver {
         Some(decide::run_versions(flow, &kept.work.records, run, answers))
     }
 
+    /// A page of the versions that hold something of the block of the work of this number, as
+    /// [`Driver::versions_of_blocks`] gives a block's versions ([`decide::version_page`]): the latest `count` numbered
+    /// below `below`, or of all. None for a work the driver does not hold; a page of none where the block has no
+    /// version.
+    pub fn version_page_of(
+        &self,
+        number: WorkNumber,
+        block: &decide::BlockId,
+        below: Option<u64>,
+        count: usize,
+    ) -> Option<Option<decide::VersionPage>> {
+        let kept = self.work(number)?;
+        // A work no flow decides now has ended: its blocks' versions are read from its records alone.
+        let flow = kept.on.end().is_none().then_some(&kept.flow.flow);
+        Some(decide::version_page(flow, &kept.work.records, block, below, count))
+    }
+
+    /// The version the write at this position of the work's list of writes wrote, as [`Driver::versions_of_blocks`]
+    /// gives a block's versions ([`decide::written_version`]). None for a work the driver does not hold, or no such
+    /// write.
+    pub fn written_version_of(&self, number: WorkNumber, i: usize) -> Option<decide::VersionView> {
+        let kept = self.work(number)?;
+        // A work no flow decides now has ended: its blocks' versions are read from its records alone.
+        let flow = kept.on.end().is_none().then_some(&kept.flow.flow);
+        decide::written_version(flow, &kept.work.records, i)
+    }
+
     /// The work as it is now ([`Driver::view`]), in the room what holds every work at once leaves it.
     pub fn view_at(&self, number: WorkNumber, at_once: &AtOnce) -> Option<View> {
         let kept = self.work(number)?;
@@ -6900,7 +6927,7 @@ mod tests {
         }
         held.work.brought.insert(HaltId(903), ());
         held.stored.insert(HaltId(904));
-        held.work.records.started.push(decide::Started {
+        held.work.records.push_started(decide::Started {
             run: decide::RunId(77),
             cell: "write".into(),
             at: Seq(9_000),
@@ -6914,7 +6941,7 @@ mod tests {
         held.drop_given(&not_kept);
         let results = |held: &Held| held.work.results.keys().copied().collect::<BTreeSet<_>>();
         assert_eq!(results(&held), all, "a result a run still open is given was dropped");
-        held.work.records.finished.push(decide::Finished {
+        held.work.records.push_finished(decide::Finished {
             run: decide::RunId(77),
             at: Seq(9_001),
             writes: Vec::new(),

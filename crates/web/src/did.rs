@@ -991,7 +991,7 @@ mod tests {
         /// The engine writes an entry of the block from outside the work, with these words.
         fn entry(&mut self, block: &str, text: &str) -> Seq {
             let at = self.next();
-            self.work.records.written.push(Written {
+            self.work.records.push_written(Written {
                 block: block.into(),
                 by: Outsider::Outside,
                 matters: true,
@@ -1015,7 +1015,7 @@ mod tests {
         /// Run `run` of `keep` starts, woken by the entries of `block` after the one at `was` up to the one at `to`.
         fn start(&mut self, run: u64, block: &str, was: Option<Seq>, to: Seq) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "keep".into(),
                 at,
@@ -1032,7 +1032,7 @@ mod tests {
         /// Run `run` of `keep` starts, saying no cause, as a run started before the engine kept causes does.
         fn start_unwoken(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "keep".into(),
                 at,
@@ -1045,7 +1045,7 @@ mod tests {
         fn calls(&mut self, run: u64, tool: &str, input: &str, answer: Option<&str>) -> HaltId {
             let at = self.next();
             let halt = HaltId(at.0);
-            self.work.records.halted.push(Halted {
+            self.work.records.push_halted(Halted {
                 halt,
                 run: RunId(run),
                 on: None,
@@ -1058,7 +1058,7 @@ mod tests {
             self.work.halts.insert(halt, Halt::Asked(ask));
             if let Some(answer) = answer {
                 let at = self.next();
-                self.work.records.done.push(decide::Done { halt, at });
+                self.work.records.push_done(decide::Done { halt, at });
                 self.work.results.insert(halt, answer.into());
             }
             halt
@@ -1081,7 +1081,7 @@ mod tests {
                     .contents
                     .insert(("notes".into(), at), "Look again at #44.".into());
             }
-            self.work.records.finished.push(Finished {
+            self.work.records.push_finished(Finished {
                 run: RunId(run),
                 at,
                 writes,
@@ -1094,7 +1094,7 @@ mod tests {
         /// The owner follows the item from after `baseline`, or stops following it.
         fn follow(&mut self, followed: bool, baseline: Option<Seq>) {
             let at = self.next();
-            self.work.records.follows.push(Follow {
+            self.work.records.push_follows(Follow {
                 at,
                 followed,
                 cause: FollowCause::Asked { why: None },
@@ -1105,7 +1105,7 @@ mod tests {
         /// The owner leaves the item, clearing what is new in it up to this place.
         fn clear(&mut self, upto: Seq) -> Seq {
             let at = self.next();
-            self.work.records.clears.push(Cleared {
+            self.work.records.push_clears(Cleared {
                 at,
                 upto,
                 reach: Default::default(),

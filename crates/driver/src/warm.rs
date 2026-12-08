@@ -417,26 +417,26 @@ mod tests {
         let mut work = Work::default();
         let run = RunId(1);
         assert!(!line_busy(&flow, &work, "main"), "no round has begun");
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run,
             cell: CellId::from("write"),
             at: Seq(1),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.records.rounds.push(Round { run, at: Seq(2) });
+        work.records.push_rounds(Round { run, at: Seq(2) });
         assert!(line_busy(&flow, &work, "main"), "its round is under way");
         assert!(
             !line_busy(&flow, &work, "second"),
             "another line's session is not in use"
         );
-        work.records.abandoned.push(Abandoned {
+        work.records.push_abandoned(Abandoned {
             run,
             at: Seq(3),
             guarded: false,
         });
         assert!(line_busy(&flow, &work, "main"), "its round is being stopped");
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run,
             at: Seq(4),
             ended: decide::Ending::CameBack,

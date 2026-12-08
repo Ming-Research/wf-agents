@@ -273,11 +273,11 @@ mod tests {
     fn work(rounds: &[(u64, u64)], sessions: &[(u64, Why)]) -> Work {
         let mut work = Work::default();
         for (n, (at, tokens)) in (1..).zip(rounds) {
-            work.records.rounds.push(Round {
+            work.records.push_rounds(Round {
                 at: Seq(*at),
                 run: RunId(1),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 at: Seq(at + 1),
                 run: RunId(1),
                 ended: decide::Ending::CameBack,
@@ -385,10 +385,10 @@ mod tests {
         let (one, two) = (RunId(1), RunId(2));
         let mut w = Work::default();
         for (at, run) in [(1, one), (5, one), (9, two), (15, one)] {
-            w.records.rounds.push(Round { at: Seq(at), run });
+            w.records.push_rounds(Round { at: Seq(at), run });
         }
         for (at, run) in [(3, one), (7, one), (13, two)] {
-            w.records.returned.push(Returned {
+            w.records.push_returned(Returned {
                 at: Seq(at),
                 run,
                 ended: decide::Ending::CameBack,
