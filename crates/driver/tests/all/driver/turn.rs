@@ -155,6 +155,7 @@ fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
 /// once. Gives the driver, the works and what moving main gave.
 fn due(works: usize) -> (H, Vec<WorkNumber>, Vec<Todo>) {
     let mut h = H::with_slots(vec![turning()], 8);
+    h.checking_held = true;
     let numbers: Vec<WorkNumber> = (0..works)
         .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "turning")).1)
         .collect();
@@ -247,6 +248,7 @@ fn the_walk_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wante
 #[test]
 fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_round_as_it_waits_for_a_slot() {
     let mut h = H::with_slots(vec![turning(), plain()], 1);
+    h.checking_held = true;
     let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
@@ -278,6 +280,7 @@ fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_roun
 #[test]
 fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait_as_one_for_the_turn_of_that_work() {
     let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true), plain()], 1);
+    h.checking_held = true;
     let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
@@ -311,7 +314,7 @@ fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait
     let stretches = driver::time::stretches_to(
         &kept,
         driver.retired_spans(),
-        &driver.stop_spans(),
+        driver.stop_spans(),
         &driver.outside_spans(),
         driver::time::lent(&turns),
         now,
@@ -333,6 +336,7 @@ fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait
 #[test]
 fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() {
     let mut h = H::with_slots(vec![turning_with(false, "Check main.", true)], 8);
+    h.checking_held = true;
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
     h.outside("main", "Main is at 1.");
@@ -387,7 +391,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     let stretches = driver::time::stretches_to(
         &kept,
         driver.retired_spans(),
-        &driver.stop_spans(),
+        driver.stop_spans(),
         &driver.outside_spans(),
         driver::time::lent(&turns),
         now,
@@ -510,6 +514,7 @@ fn three_works_take_the_turn_one_after_another_in_the_order_of_their_numbers_whe
 #[test]
 fn a_work_of_another_project_is_not_held_by_the_turn_of_this_one() {
     let mut h = H::with_slots(vec![turning()], 8);
+    h.checking_held = true;
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(driver::NewItem {
         project: "two".to_string(),
@@ -544,6 +549,7 @@ fn pause_all_keeps_the_work_that_holds_the_turn_its_turn() {
 #[test]
 fn a_work_whose_check_passed_keeps_the_turn_through_the_act_that_main_moving_calls_for_before_its_merge() {
     let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true)], 8);
+    h.checking_held = true;
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
     assert_eq!(
@@ -652,6 +658,7 @@ fn a_driver_opened_on_the_store_again_gives_the_same_work_the_turn() {
 #[test]
 fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_version_is_installed() {
     let mut h = H::with_slots(vec![turning_of(true, "Check main.")], 8);
+    h.checking_held = true;
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
     let todos = h.outside("main", "Main is at 1.");
@@ -685,7 +692,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
         let stretches = driver::time::stretches(
             &kept,
             driver.retired_spans(),
-            &driver.stop_spans(),
+            driver.stop_spans(),
             &driver.outside_spans(),
             driver::time::lent(&turns),
             Time(h.clock),
@@ -723,7 +730,7 @@ fn waits_from(h: &H, number: WorkNumber, from: Time, live: bool) -> Vec<(Time, T
         driver::time::stretches_to(
             &kept,
             driver.retired_spans(),
-            &driver.stop_spans(),
+            driver.stop_spans(),
             &driver.outside_spans(),
             driver::time::lent(&turns),
             now,
@@ -734,7 +741,7 @@ fn waits_from(h: &H, number: WorkNumber, from: Time, live: bool) -> Vec<(Time, T
         driver::time::stretches(
             &kept,
             driver.retired_spans(),
-            &driver.stop_spans(),
+            driver.stop_spans(),
             &driver.outside_spans(),
             driver::time::lent(&turns),
             now,
@@ -880,6 +887,7 @@ fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the
     // project's one slot is taken by the writer of a plain work of the project, which takes no turn, so that a bar can
     // be drawn for each.
     let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true), plain()], 1);
+    h.checking_held = true;
     let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
@@ -928,6 +936,7 @@ type TurnsTaken = (
 /// where nothing cuts the store, and otherwise only as a driver is opened anew and at the end.
 fn turns_taken(cut: Option<(Cut, usize)>) -> TurnsTaken {
     let mut h = H::with_slots(vec![turning()], 8);
+    h.checking_held = true;
     h.checking = cut.is_none();
     let works: Vec<WorkNumber> = (0..2)
         .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "turning")).1)

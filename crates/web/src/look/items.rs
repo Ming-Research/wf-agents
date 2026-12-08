@@ -33,7 +33,7 @@ struct Read<'a> {
     listed: BTreeMap<u64, &'a Listed>,
     /// The works of the items, by the items' numbers.
     kept: BTreeMap<u64, Kept<'a>>,
-    every: EveryWork,
+    every: EveryWork<'a>,
     /// How many of each work's rounds and calls went past the engine's lines.
     past: BTreeMap<WorkNumber, usize>,
     /// Each item worked out for a line, as the page works it out.

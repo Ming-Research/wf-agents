@@ -266,7 +266,7 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
-        &d.stop_spans(),
+        d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
@@ -322,7 +322,7 @@ fn a_work_let_on_in_the_run_that_turned_the_standing_pause_of_everything_into_a_
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
-        &d.stop_spans(),
+        d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
@@ -864,7 +864,7 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
-        &d.stop_spans(),
+        d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),
         Time(h.clock),

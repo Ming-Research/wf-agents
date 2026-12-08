@@ -32,6 +32,7 @@ pub(super) fn fails(h: &mut H, work: WorkNumber, failure: Failure, resets: Optio
 /// Two works of the plain flow, let on, each with its writer's first round under way.
 pub(super) fn two() -> (H, WorkNumber, WorkNumber) {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, a) = h.add(new_item("a", &[], "plain"));
     let (_, b) = h.add(new_item("b", &[], "plain"));
     h.let_on(a);
@@ -699,7 +700,7 @@ fn a_check_taken_under_another_account_than_the_one_in_use_is_no_check_of_it() {
 /// Each stretch the driver gives in which the agents' command line could not run, from when and until when: of those
 /// in which a cause every work shares held the rounds of agents, the ones a round that could not run began.
 fn cannot_runs(h: &H) -> Vec<(Time, Option<Time>)> {
-    (h.d().outside_spans().into_iter())
+    (h.d().outside_spans().iter())
         .filter(|span| span.service == driver::Service::Agents)
         .filter(|span| {
             span.failures
@@ -781,11 +782,11 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
         let read = |h: &H| {
             let d = h.d();
             let kept = d.work(a).expect("the work is there");
-            let spans = d.outside_spans();
+            let spans = d.outside_spans().to_vec();
             let stretches = driver::time::stretches(
                 &kept,
                 d.retired_spans(),
-                &d.stop_spans(),
+                d.stop_spans(),
                 &spans,
                 Vec::new(),
                 Time(h.clock),

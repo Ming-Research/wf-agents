@@ -585,6 +585,21 @@ is given are in the data's table above; the page's are in part 2.
   of its flow (`judged::Part::of`) is worked out from its whole records when the judgments of its flow are read after
   it grew, which no step of its own does; the sessions it keeps warm are worked out from its tally and the index kept
   of its records.
+- What holds every work at once, which every work's bar and the time it went to read: the stretches a cause every
+  work shares held a service's rounds, the stretches each work held or wanted the turn of its project, and the stops
+  of the engine. The driver keeps them as the works change, not worked out of every work at each read. The outside
+  stretches take in what each work's rounds took in since they were last read, and are worked out again from the
+  earliest time that reaches (`outage::Outside`); only where a work's rounds are read anew, or a work is no longer
+  held, are they worked out again whole. The stretches of the turn are kept by each project in the order of their
+  ends, a work's taken out and put back from the first that changed (`turn::Turns`), so that a bar reads only the
+  works whose stretches reach the work's first moment, or the start of the span it shows. The stops are kept as each
+  is kept. What changed is taken in at the first read after a work changed, from the works changed alone, and a read
+  borrows what the driver keeps, with no copy (crate `web`, `works::Holding`). A test holds the work of one more step
+  on these to be the same after a year as after a week, and the driver's test harness holds what is kept to be what
+  reading every work whole gives, after each step of every scripted test. Two readings still pass over every work: what
+  the driver works out of every work at once for a read of their state (`Driver::at_once`: the works paused together,
+  the waits through every work's rounds, which works take, and the turns of each project), W2-8's and W2-6's; and
+  the architect's `look`, which works out a summary and a bar of every item, a piece of its own.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
