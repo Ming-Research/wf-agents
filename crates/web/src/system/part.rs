@@ -29,9 +29,11 @@ pub(super) struct Part {
     pub(super) added: u64,
     /// When the work was added.
     pub(super) work_added: u64,
-    /// Each of its calls beside its rounds, with when it ended and what it took ([`crate::works::beside_rounds`]).
+    /// Each of its calls beside its rounds, with when it ended and what it took ([`crate::works::beside_rounds`]). It and
+    /// the lists below that hold a time are each kept in the order of those times, those of one time in the order of
+    /// their places, so that a span finds its first by halving whatever the work's moments do.
     pub(super) beside: Vec<(u64, work::BesideKind, Spent)>,
-    /// Each program run for it that left processes running, the earliest first, with when it ended.
+    /// Each program run for it that left processes running, with when it ended.
     pub(super) left_behind: Vec<(u64, LeftOf, usize)>,
     /// Each call of `run_tests` whose tests the budget kept from their end, with when it was kept, and how many of its
     /// tests were stopped, not started and refused.
@@ -59,7 +61,8 @@ pub(super) struct Part {
     /// What the work waited for at the places of its records, as read from the flow installed, kept for the next time its
     /// part is worked out ([`driver::time::Decided`]); none for a work whose stops are not read from it.
     pub(super) decided: driver::time::Decided,
-    /// Each call and round that waited for a run of the project's CI and ended, from when it was made to when it ended.
+    /// Each call and round that waited for a run of the project's CI and ended, from when it was made to when it ended,
+    /// in the order of those ends.
     pub(super) ci: Vec<(u64, u64)>,
     /// How long each job of a run of the project's CI waited for a runner, with when the run was read.
     pub(super) queued: Vec<(u64, u64)>,
@@ -76,6 +79,14 @@ pub(super) struct Part {
     /// What the runs of the CI it read were read for, those whose call or round has ended and whose stretches `ci`
     /// counts, and those not yet ended, read again until they have ([`Askings`]).
     pub(super) askings: Askings,
+    /// Where its rounds and calls of tools are by time, so that a span reads those it can show alone ([`ByTime`]).
+    pub(super) by_time: ByTime,
+    /// Of `stops`, `taking` and `running`, the latest end up to each, one going on counted as ending never
+    /// ([`reach`]): each list keeps its own order, which a step back of the clock can leave out of the order of times,
+    /// and a span finds the first of it that can reach the span by halving this.
+    pub(super) stops_reach: Vec<u64>,
+    pub(super) taking_reach: Vec<u64>,
+    pub(super) running_reach: Vec<u64>,
 }
 
 /// What the runs of the project's CI a part read were read for ([`driver::time::Asked`]): those whose call or round has
@@ -195,6 +206,158 @@ impl Read {
 fn withdrawn_now(r: &decide::Records) -> bool {
     let cancelled = (r.cancels.iter().max()).is_some_and(|cancel| !r.reopens.iter().any(|reopen| reopen > cancel));
     cancelled || !r.outside_merges.is_empty()
+}
+
+/// Puts each entry in its place among `kept`, which are in the order of their keys (`key`), after every entry of the
+/// same key: found by halving, so that an entry later than all, as the engine adds them, goes at the end, and one an
+/// earlier time puts before others, as a step back of the clock does, goes in its place.
+fn sorted_in<T, K: Ord>(kept: &mut Vec<T>, added: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) {
+    for entry in added {
+        let at = key(&entry);
+        let i = kept.partition_point(|was| key(was) <= at);
+        kept.insert(i, entry);
+    }
+}
+
+/// The position of the first of these entries, in the order of their times (`time`), at or after `from`; the first of
+/// all where a span has no start.
+fn first_from<T>(list: &[T], from: Option<u64>, time: impl Fn(&T) -> u64) -> usize {
+    // default: a span with no start shows every entry.
+    from.map_or(0, |from| list.partition_point(|entry| time(entry) < from))
+}
+
+/// The latest end up to each of these ends, carried on from `reach`, which holds it for the ends before them: what a
+/// span halves to find the first of a list whose end can reach it, whatever order the list's times run in.
+fn reach(mut reach: Vec<u64>, ends: impl Iterator<Item = u64>) -> Vec<u64> {
+    for end in ends {
+        // default: the first end has no end before it to be later than.
+        let latest = reach.last().map_or(end, |last| (*last).max(end));
+        reach.push(latest);
+    }
+    reach
+}
+
+/// When a stop ends, as a span reads it: one going on never.
+fn stop_end(stop: &WaitSpan) -> u64 {
+    if stop.open { u64::MAX } else { stop.until }
+}
+
+/// When a stretch ends, as a span reads it: one under way never.
+fn span_end(span: &(u64, Option<u64>)) -> u64 {
+    // default: a stretch with no end is under way, and reaches every span after its start.
+    span.1.unwrap_or(u64::MAX)
+}
+
+/// The latest end up to each of these stops ([`reach`]), worked out whole.
+pub(super) fn stops_reached(stops: Option<&[WaitSpan]>) -> Vec<u64> {
+    reach(Vec::new(), stops.into_iter().flatten().map(stop_end))
+}
+
+/// The latest end up to each of these stretches ([`reach`]), worked out whole.
+pub(super) fn spans_reached(spans: Option<&[(u64, Option<u64>)]>) -> Vec<u64> {
+    reach(Vec::new(), spans.into_iter().flatten().map(span_end))
+}
+
+/// The entries of a list kept with its reach ([`reach`]) that can reach a span from `at` on: from the first whose latest
+/// end up to it is at or after `at`, so that every entry before it ended before the span; the whole list where `at` is
+/// none.
+fn reaching_from<'l, T>(list: &'l [T], reach: &[u64], at: Option<u64>) -> &'l [T] {
+    // default: a span with no start reaches every entry.
+    let first = at.map_or(0, |at| reach.partition_point(|latest| *latest < at));
+    let reaching = &list[first.min(list.len())..];
+    count_detail_read(reaching.len());
+    reaching
+}
+
+/// A call of a tool or a round of one of a part's runs, by its position among the run's calls or rounds; in the order a
+/// run holds them, its calls before its rounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Of {
+    Call(usize),
+    Round(usize),
+}
+
+/// Where a part's rounds and calls of tools are by time, each by its run's position among the part's runs and its own
+/// among the run's rounds or calls: those that ended, and those that had their result, in the order of those times,
+/// each put in its place by halving as it comes; and those under way, and those with no result yet, apart. A span reads
+/// those that ended at or after its start and those under way, and no other ([`ByTime::reaching`]): what a span shows of
+/// a round is counted by its end, and its being sent back by its begin, and a round that began in the span has ended
+/// since or is under way.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ByTime {
+    ended: Vec<(u64, usize, usize)>,
+    open: BTreeSet<(usize, usize)>,
+    done: Vec<(u64, usize, usize)>,
+    waiting: BTreeSet<(usize, usize)>,
+}
+
+impl ByTime {
+    /// Where the rounds and calls of these runs are by time.
+    fn of(runs: &[PartRun]) -> ByTime {
+        let mut by = ByTime::default();
+        for (at, run) in runs.iter().enumerate() {
+            by.take(at, None, run);
+        }
+        by
+    }
+
+    /// Takes in the run at this position as it is read now, `before` being the run as it was there, where it was: each
+    /// round that ended and each call that had its result since is put in its place by time, and each new one under way
+    /// or with no result kept apart. A round's end and a call's result, once kept, do not change.
+    fn take(&mut self, at: usize, before: Option<&PartRun>, run: &PartRun) {
+        for (k, call) in run.calls.iter().enumerate() {
+            let had = (before.and_then(|before| before.calls.get(k))).is_some_and(|was| was.done.is_some());
+            match call.done {
+                _ if had => {}
+                Some(done) => {
+                    self.waiting.remove(&(at, k));
+                    sorted_in(&mut self.done, [(done, at, k)], |entry| *entry);
+                }
+                None => {
+                    self.waiting.insert((at, k));
+                }
+            }
+        }
+        for (k, round) in run.rounds.iter().enumerate() {
+            let had = (before.and_then(|before| before.rounds.get(k))).is_some_and(|was| was.ended.is_some());
+            match round.ended {
+                _ if had => {}
+                Some(ended) => {
+                    self.open.remove(&(at, k));
+                    sorted_in(&mut self.ended, [(ended, at, k)], |entry| *entry);
+                }
+                None => {
+                    self.open.insert((at, k));
+                }
+            }
+        }
+    }
+
+    /// The calls and rounds a span from `from` on can show, each by its run's position and itself, in the order the runs
+    /// hold them: those that had their result or ended at or after `from`, and those with none yet or under way; every
+    /// one where the span has no start.
+    pub(super) fn reaching(&self, from: Option<u64>) -> Vec<(usize, Of)> {
+        let done = &self.done[first_from(&self.done, from, |entry| entry.0)..];
+        let ended = &self.ended[first_from(&self.ended, from, |entry| entry.0)..];
+        count_detail_read(done.len() + ended.len() + self.waiting.len() + self.open.len());
+        let mut out: Vec<(usize, Of)> = (done.iter().map(|&(_, run, k)| (run, Of::Call(k))))
+            .chain(self.waiting.iter().map(|&(run, k)| (run, Of::Call(k))))
+            .chain(ended.iter().map(|&(_, run, k)| (run, Of::Round(k))))
+            .chain(self.open.iter().map(|&(run, k)| (run, Of::Round(k))))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+}
+
+/// What of a part a span from its start on can show of what is counted where it happened: the calls beside its rounds,
+/// what its programs left running and the calls short of time, from the first at or after the start, and its calls and
+/// rounds as [`ByTime::reaching`] gives them ([`Part::in_span`]).
+pub(super) struct InSpan<'p> {
+    pub(super) beside: &'p [(u64, work::BesideKind, Spent)],
+    pub(super) left_behind: &'p [(u64, LeftOf, usize)],
+    pub(super) short_of_time: &'p [(u64, [usize; 3])],
+    pub(super) runs: Vec<(usize, Of)>,
 }
 
 /// Stretches of time from a time to its end (none while under way), or none where they are not known.
@@ -408,6 +571,56 @@ impl Part {
         }
     }
 
+    /// What of the part a span from `from` on can show of what is counted where it happened ([`InSpan`]), each list read
+    /// from its first entry that can fall in the span, found by halving; every entry where the span has no start.
+    pub(super) fn in_span(&self, from: Option<u64>) -> InSpan<'_> {
+        let beside = &self.beside[first_from(&self.beside, from, |entry| entry.0)..];
+        let left_behind = &self.left_behind[first_from(&self.left_behind, from, |entry| entry.0)..];
+        let short_of_time = &self.short_of_time[first_from(&self.short_of_time, from, |entry| entry.0)..];
+        count_detail_read(beside.len() + left_behind.len() + short_of_time.len());
+        InSpan {
+            beside,
+            left_behind,
+            short_of_time,
+            runs: self.by_time.reaching(from),
+        }
+    }
+
+    /// The stops that can reach a span from `at` on: every stop before them ended before it.
+    pub(super) fn stops_from(&self, at: Option<u64>) -> &[WaitSpan] {
+        // default: a part whose stops are not known has none to read.
+        let stops = self.stops.as_deref().unwrap_or(&[]);
+        reaching_from(stops, &self.stops_reach, at)
+    }
+
+    /// The stretches it held a slot in that can reach a span from `at` on.
+    pub(super) fn taking_from(&self, at: Option<u64>) -> &[(u64, Option<u64>)] {
+        // default: a part whose stretches are not known has none to read.
+        let taking = self.taking.as_deref().unwrap_or(&[]);
+        reaching_from(taking, &self.taking_reach, at)
+    }
+
+    /// The stretches a round or a call of it was under way in that can reach a span from `at` on.
+    pub(super) fn running_from(&self, at: Option<u64>) -> &[(u64, Option<u64>)] {
+        // default: a part whose stretches are not known has none to read.
+        let running = self.running.as_deref().unwrap_or(&[]);
+        reaching_from(running, &self.running_reach, at)
+    }
+
+    /// The stretches that waited for a run of the CI and ended at or after `at`, kept in the order of their ends.
+    pub(super) fn ci_from(&self, at: u64) -> &[(u64, u64)] {
+        let ci = &self.ci[self.ci.partition_point(|(_, until)| *until < at)..];
+        count_detail_read(ci.len());
+        ci
+    }
+
+    /// The jobs of the CI's runs read at or after `at`, kept in the order of those times.
+    pub(super) fn queued_from(&self, at: u64) -> &[(u64, u64)] {
+        let queued = &self.queued[self.queued.partition_point(|(read, _)| *read < at)..];
+        count_detail_read(queued.len());
+        queued
+    }
+
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it, worked out from what changed since the part `before` where that part can be carried on ([`Part::worked_out`]),
     /// which was read with what held every work as `held_before` says, where that is known.
@@ -462,11 +675,10 @@ impl Part {
                 None => withdrawn_now(&work.records),
             },
         );
-        let (runs, placed, taking, running, lists) = match carried {
+        let (of_runs, lists) = match carried {
             Some(mut before) => {
                 let lists = Lists::carried(kept, tally, &mut before, now)?;
-                let (runs, placed, taking, running) = carried_on(kept, tally, before, read.withdrawn)?;
-                (runs, placed, taking, running, lists)
+                (carried_on(kept, tally, before, read.withdrawn)?, lists)
             }
             None => {
                 let runs = runs(kept, tally)?;
@@ -474,10 +686,27 @@ impl Part {
                 let part_runs = (runs.iter())
                     .map(|run| part_run(kept, tally, run, read.withdrawn))
                     .collect::<Vec<PartRun>>();
-                let placed = placed_of(&part_runs);
-                (part_runs, placed, taking, running, Lists::whole(kept, tally, now)?)
+                let of_runs = OfRuns {
+                    placed: placed_of(&part_runs),
+                    by_time: ByTime::of(&part_runs),
+                    runs: part_runs,
+                    taking_reach: spans_reached(taking.as_deref()),
+                    running_reach: spans_reached(running.as_deref()),
+                    taking,
+                    running,
+                };
+                (of_runs, Lists::whole(kept, tally, now)?)
             }
         };
+        let OfRuns {
+            runs,
+            placed,
+            by_time,
+            taking,
+            taking_reach,
+            running,
+            running_reach,
+        } = of_runs;
         let ending = match how {
             Some(Ending::Merged(at)) => {
                 // What it took in all, and when its first round began, as the driver kept them as its records grew.
@@ -501,7 +730,7 @@ impl Part {
             }
             _ => None,
         };
-        let (stops, live, cuts) = stops_of(kept, tally, held, ending.is_none(), now, carry, &mut decided);
+        let (stops, stops_reach, live, cuts) = stops_of(kept, tally, held, ending.is_none(), now, carry, &mut decided);
         let Lists {
             beside,
             left_behind,
@@ -536,6 +765,10 @@ impl Part {
             read,
             placed,
             askings,
+            by_time,
+            stops_reach,
+            taking_reach,
+            running_reach,
         })
     }
 }
@@ -553,33 +786,43 @@ struct Lists {
 }
 
 impl Lists {
-    /// The lists of the work read whole.
+    /// The lists of the work read whole, each in the order of its times, those of one time in the order of their places.
     fn whole(kept: Kept<'_>, tally: &Tally, now: Time) -> Result<Lists, Broken> {
         let work = kept.work;
         let (ci, askings) = ci_of(work, tally, Vec::new(), Askings::default(), &work.timed, now);
-        Ok(Lists {
+        let mut lists = Lists {
             beside: beside_rounds(work, &|_| true)?,
             left_behind: left_behind_of(kept, tally)?,
             short_of_time: short_of_time_of(kept)?,
             queued: queued_in(work, &work.timed),
             ci,
             askings,
-        })
+        };
+        lists.beside.sort_by_key(|entry| entry.0);
+        lists.left_behind.sort_by_key(|entry| entry.0);
+        lists.short_of_time.sort_by_key(|entry| entry.0);
+        lists.queued.sort_by_key(|entry| entry.0);
+        Ok(lists)
     }
 
     /// The lists of the part before, taken from it, each with the entries added since it read them.
     fn carried(kept: Kept<'_>, tally: &Tally, before: &mut Part, now: Time) -> Result<Lists, Broken> {
         let work = kept.work;
         let r = &before.read;
+        // Each entry added is put in its place by its time.
         let mut beside = std::mem::take(&mut before.beside);
-        beside.extend(beside_after(work, r.pinged.len, r.forked.len)?);
+        sorted_in(&mut beside, beside_after(work, r.pinged.len, r.forked.len)?, |entry| {
+            entry.0
+        });
         let mut left_behind = std::mem::take(&mut before.left_behind);
-        left_behind.extend(left_behind_in(kept, tally, &work.left_behind[r.left_behind.len..])?);
+        let added = left_behind_in(kept, tally, &work.left_behind[r.left_behind.len..])?;
+        sorted_in(&mut left_behind, added, |entry| entry.0);
         let mut short_of_time = std::mem::take(&mut before.short_of_time);
-        short_of_time.extend(short_of_time_in(work, &work.short_of_time[r.short_of_time.len..])?);
+        let added = short_of_time_in(work, &work.short_of_time[r.short_of_time.len..])?;
+        sorted_in(&mut short_of_time, added, |entry| entry.0);
         let mut queued = std::mem::take(&mut before.queued);
         let added = &work.timed[r.timed.len..];
-        queued.extend(queued_in(work, added));
+        sorted_in(&mut queued, queued_in(work, added), |entry| entry.0);
         let (ci, askings) = ci_of(
             work,
             tally,
@@ -620,7 +863,7 @@ fn queued_in(work: &work::Work, readings: &[work::Timed]) -> Vec<(u64, u64)> {
 
 /// The stretches that waited for a run of the CI, `ci`, and what the runs were read for, `askings`, with those these
 /// readings of the CI add: each new asking is read until its call or round has ended, and then counted once, each of its
-/// stretches put in `ci` in the order of their times, however many readings name it ([`driver::time::ci_wait`]).
+/// stretches put in `ci` in the order of their ends, however many readings name it ([`driver::time::ci_wait`]).
 fn ci_of(
     work: &work::Work,
     tally: &Tally,
@@ -642,10 +885,9 @@ fn ci_of(
         match driver::time::ci_wait(work, tally, asked, now) {
             Some((stretches, true)) => {
                 askings.counted.insert(asked);
-                for stretch in stretches {
-                    let one = (stretch.from.0, stretch.until.0);
-                    ci.insert(ci.partition_point(|was| *was < one), one);
-                }
+                // In the order of their ends, a span counting a stretch that ended in it or reaches into it.
+                let ended = stretches.into_iter().map(|stretch| (stretch.from.0, stretch.until.0));
+                sorted_in(&mut ci, ended, |(from, until)| (*until, *from));
             }
             Some((_, false)) | None => {
                 askings.pending.insert(asked);
@@ -655,44 +897,89 @@ fn ci_of(
     (ci, askings)
 }
 
-/// The runs, their positions and the stretches the work held a slot and ran in, carried on from the part before: each run
-/// the entries added since touch read again and put in its place, a new run after the others in the order it started;
-/// and the stretches as [`carried_spans`] carries them on. A call with no result is withdrawn where its run was
-/// abandoned or the work is withdrawn (`withdrawn`).
-#[allow(clippy::type_complexity)]
-fn carried_on(
-    kept: Kept<'_>,
-    tally: &Tally,
-    before: Part,
-    withdrawn: bool,
-) -> Result<(Vec<PartRun>, BTreeMap<u64, usize>, Spans, Spans), Broken> {
+/// A part's runs and what is worked out of them: each run's position by its name, where its rounds and calls are by
+/// time, and the stretches it held a slot and ran in, each with its reach ([`reach`]).
+struct OfRuns {
+    runs: Vec<PartRun>,
+    placed: BTreeMap<u64, usize>,
+    by_time: ByTime,
+    taking: Spans,
+    taking_reach: Vec<u64>,
+    running: Spans,
+    running_reach: Vec<u64>,
+}
+
+/// The runs, their positions, where their rounds and calls are by time, and the stretches the work held a slot and ran
+/// in, carried on from the part before: each run the entries added since touch read again, put in its place and taken in
+/// by time, a new run after the others in the order it started; and the stretches as [`carried_spans`] carries them on,
+/// all but the last of each keeping its reach. A call with no result is withdrawn where its run was abandoned or the work
+/// is withdrawn (`withdrawn`).
+fn carried_on(kept: Kept<'_>, tally: &Tally, before: Part, withdrawn: bool) -> Result<OfRuns, Broken> {
     let touched = before.read.touched(tally, kept.work);
     let Part {
         mut runs,
         mut placed,
+        mut by_time,
         taking,
         running,
+        mut taking_reach,
+        mut running_reach,
         read,
         ..
     } = before;
     for run in runs_in(kept, tally, &touched)? {
         let part = part_run(kept, tally, &run, withdrawn);
         match placed.get(&run.run) {
-            Some(&at) => runs[at] = part,
+            Some(&at) => {
+                by_time.take(at, Some(&runs[at]), &part);
+                runs[at] = part;
+            }
             None => {
-                placed.insert(run.run, runs.len());
+                let at = runs.len();
+                placed.insert(run.run, at);
+                by_time.take(at, None, &part);
                 runs.push(part);
             }
         }
     }
-    let (taking, running) = match carried_spans(kept, tally, (taking, running), read.latest)? {
-        Some(spans) => spans,
-        // A work on a version not kept has none: the version does not tell which of its cells takes a slot.
-        None if kept.on.outline().is_none() => (None, None),
-        // Stretches that cannot be carried on are worked out from every run, once for both.
-        None => held_slots(kept, &crate::works::runs(kept, tally)?),
-    };
-    Ok((runs, placed, taking, running))
+    // What [`carried_spans`] keeps of each: all but the last stretch.
+    // default: a part with no stretches keeps none.
+    let kept_of = |spans: &Spans| spans.as_ref().map_or(0, |spans| spans.len().saturating_sub(1));
+    let (keep_taking, keep_running) = (kept_of(&taking), kept_of(&running));
+    let (taking, running, taking_reach, running_reach) =
+        match carried_spans(kept, tally, (taking, running), read.latest)? {
+            Some((taking, running)) => {
+                taking_reach.truncate(keep_taking);
+                running_reach.truncate(keep_running);
+                // The ends of the stretches after those kept.
+                let tail = |spans: &Spans, keep: usize| -> Vec<u64> {
+                    // default: the stretches carried on are known; none would add no end.
+                    let spans = spans.as_deref().unwrap_or(&[]);
+                    spans[keep.min(spans.len())..].iter().map(span_end).collect()
+                };
+                let taking_reach = reach(taking_reach, tail(&taking, keep_taking).into_iter());
+                let running_reach = reach(running_reach, tail(&running, keep_running).into_iter());
+                (taking, running, taking_reach, running_reach)
+            }
+            // A work on a version not kept has none: the version does not tell which of its cells takes a slot.
+            None if kept.on.outline().is_none() => (None, None, Vec::new(), Vec::new()),
+            // Stretches that cannot be carried on are worked out from every run, once for both.
+            None => {
+                let (taking, running) = held_slots(kept, &crate::works::runs(kept, tally)?);
+                let (taking_reach, running_reach) =
+                    (spans_reached(taking.as_deref()), spans_reached(running.as_deref()));
+                (taking, running, taking_reach, running_reach)
+            }
+        };
+    Ok(OfRuns {
+        runs,
+        placed,
+        by_time,
+        taking,
+        taking_reach,
+        running,
+        running_reach,
+    })
 }
 
 /// Each run's position among these runs, by its name.
@@ -822,15 +1109,16 @@ fn stops_of(
     now: Time,
     carry: Option<Carry<'_>>,
     decided: &mut driver::time::Decided,
-) -> (Option<Vec<WaitSpan>>, bool, Vec<Time>) {
+) -> (Option<Vec<WaitSpan>>, Vec<u64>, bool, Vec<Time>) {
     let work = kept.work;
     let kept_time = (work.kept_time.last()).filter(|k| !work.records.reopens.iter().any(|reopen| *reopen > k.at));
     if let Some(kept_time) = kept_time {
         let stops = stops_in(Vec::new(), &kept_time.stretches, kept_time.separated, None);
-        return (Some(stops), false, Vec::new());
+        let reached = stops_reached(Some(&stops));
+        return (Some(stops), reached, false, Vec::new());
     }
     if !kept.on.installed() {
-        return (None, false, Vec::new());
+        return (None, Vec::new(), false, Vec::new());
     }
     // A work going on, read from a time on, has its stops before that time from the part before.
     let carry = carry.filter(|_| going && driver::time::read_from_a_time(work, tally));
@@ -847,24 +1135,29 @@ fn stops_of(
         again,
         decided,
     );
-    let before = match (again, carry) {
+    let (before, reached) = match (again, carry) {
         (Some(at), Some(carry)) => carry.before(at),
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
+    // The stops carried on keep their reach but the last, which the stops after it may join; the rest is worked out.
+    let kept_reach = reached.len();
     let stops = stops_in(before, &stretches, true, going.then_some(now));
+    let reached = reach(reached, stops[kept_reach.min(stops.len())..].iter().map(stop_end));
     // The part after reads the stops again from no earlier than the run its latest moment falls in.
     let latest = work.moments.last().map(|moment| moment.at);
     let first =
         (latest.map(|latest| cuts.partition_point(|cut| *cut <= latest))).and_then(|after| after.checked_sub(1));
     // default: a work with no moment, or no cut at or before its latest, keeps every cut.
     let cuts = cuts.split_off(first.unwrap_or(0));
-    (Some(stops), true, cuts)
+    (Some(stops), reached, true, cuts)
 }
 
 /// The stops of the part before a part of a work going on whose stops are read from the flow installed, what they
 /// were read with, and how far: where the stops after them may be read again from.
 struct Carry<'h> {
     stops: Vec<WaitSpan>,
+    /// The latest end up to each of them ([`reach`]).
+    reached: Vec<u64>,
     cuts: Vec<Time>,
     /// The time of the latest moment of the work the part before read.
     latest: Time,
@@ -881,6 +1174,7 @@ impl<'h> Carry<'h> {
         }
         Some(Carry {
             stops: std::mem::take(&mut before.stops)?,
+            reached: std::mem::take(&mut before.stops_reach),
             cuts: std::mem::take(&mut before.cuts),
             latest: before.read.latest?,
             held,
@@ -896,8 +1190,9 @@ impl<'h> Carry<'h> {
         (self.cuts.iter().rev().copied()).find(|cut| *cut <= self.latest && differs.is_none_or(|at| *cut < at))
     }
 
-    /// The stops before `at`, a stop that goes on past it cut there.
-    fn before(mut self, at: Time) -> Vec<WaitSpan> {
+    /// The stops before `at`, a stop that goes on past it cut there, with the reach of all of them but the last, which
+    /// the cut may change and the stops after it may join.
+    fn before(mut self, at: Time) -> (Vec<WaitSpan>, Vec<u64>) {
         while self.stops.last().is_some_and(|stop| stop.from >= at.0) {
             self.stops.pop();
         }
@@ -905,7 +1200,8 @@ impl<'h> Carry<'h> {
             last.until = last.until.min(at.0);
             last.open = false;
         }
-        self.stops
+        self.reached.truncate(self.stops.len().saturating_sub(1));
+        (self.stops, self.reached)
     }
 }
 
@@ -1142,22 +1438,35 @@ mod tests {
     use crate::works::tests::{Stored, earlier, flow, tally_of};
 
     /// A work of the plain writer ([`flow`]) built entry by entry, each entry at the next place with a moment of its own a
-    /// second after the one before, as the engine records them.
+    /// second after the one before, as the engine records them, but where the clock stepped back by `behind`
+    /// milliseconds.
     #[derive(Default)]
     struct Built {
         work: Work,
         place: u64,
+        behind: u64,
     }
 
     impl Built {
         fn next(&mut self) -> decide::Seq {
             self.place += 1;
+            let at = self.now();
             self.work.moments.push(work::Moment {
                 from: decide::Seq(self.place),
-                at: Time(1_000 * self.place),
+                at: Time(at),
                 launch: None,
             });
             decide::Seq(self.place)
+        }
+
+        /// The time of the latest place's moment.
+        fn now(&self) -> u64 {
+            1_000 * self.place - self.behind
+        }
+
+        /// The clock steps back so many milliseconds: the moments after it come earlier than those before.
+        fn step_back(&mut self, ms: u64) {
+            self.behind += ms;
         }
 
         fn start(&mut self, run: u64, cell: &str) {
@@ -1419,7 +1728,8 @@ mod tests {
 
     /// What of a part the tests hold step by step to the part worked out whole: its runs and their positions, the
     /// stretches it held a slot and ran in, the calls beside its rounds, what was left behind, the calls short of time,
-    /// what waited for the CI and for a runner and what the CI was read for, how it ended, and what it was read by.
+    /// what waited for the CI and for a runner and what the CI was read for, how it ended, what it was read by, and
+    /// where its rounds and calls are by time with the reach of its stretches.
     fn compared(part: &Part) -> String {
         format!(
             "{:?}",
@@ -1427,7 +1737,8 @@ mod tests {
                 (&part.runs, &part.placed, &part.taking, &part.running),
                 (&part.beside, &part.left_behind, &part.short_of_time),
                 (&part.ci, &part.queued, &part.askings),
-                (&part.ending, &part.read)
+                (&part.ending, &part.read),
+                (&part.by_time, &part.taking_reach, &part.running_reach)
             )
         )
     }
@@ -1487,7 +1798,7 @@ mod tests {
         let mut before: Option<Part> = None;
         for (n, step) in build_steps().iter().enumerate() {
             step(&mut built);
-            let now = 1_000 * built.place + 500;
+            let now = built.now() + 500;
             let whole = writer.part_at(&built.work, None, now, None);
             let carried = writer.part_at(&built.work, None, now, before.take());
             assert_eq!(compared(&carried), compared(&whole), "after step {n}");
@@ -1497,7 +1808,7 @@ mod tests {
                 .filter(|(_, ended)| *ended)
                 .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
                 .collect();
-            waited.sort_unstable();
+            waited.sort_unstable_by_key(|(from, until)| (*until, *from));
             assert_eq!(carried.ci, waited, "after step {n}");
             before = Some(carried);
         }
@@ -1529,22 +1840,27 @@ mod tests {
     fn long_work(runs: u64) -> Built {
         let mut built = Built::default();
         for run in 1..=runs {
-            let call = 1_000 + run;
-            built.start(run, "write");
-            built.round(run, "opus");
-            built.call(run, call);
-            built.done(call);
-            built.timed(&format!("call/{call}"), 1_000);
-            built.left(call);
-            built.short(call);
-            built.back(run, false);
-            built.beside(None);
-            if run.is_multiple_of(2) {
-                built.beside(Some(run));
-            }
-            built.finish(run);
+            long_run(&mut built, run);
         }
         built
+    }
+
+    /// One run of [`long_work`].
+    fn long_run(built: &mut Built, run: u64) {
+        let call = 1_000 + run;
+        built.start(run, "write");
+        built.round(run, "opus");
+        built.call(run, call);
+        built.done(call);
+        built.timed(&format!("call/{call}"), 1_000);
+        built.left(call);
+        built.short(call);
+        built.back(run, false);
+        built.beside(None);
+        if run.is_multiple_of(2) {
+            built.beside(Some(run));
+        }
+        built.finish(run);
     }
 
     // One more run of a long work, its part carried on from the part before, reads as many entries with 200 runs before it
@@ -1758,7 +2074,7 @@ mod tests {
                 separated,
             });
             let kept = stored.kept(&installed, &none, &work);
-            let (stops, live, _) = stops_of(
+            let (stops, _, live, _) = stops_of(
                 kept,
                 &tally_of(kept),
                 &held,
@@ -1781,7 +2097,7 @@ mod tests {
         }
         let work = Work::default();
         let kept = stored.kept(&installed, &none, &work);
-        let (stops, live, _) = stops_of(
+        let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
             &held,
@@ -1849,7 +2165,7 @@ mod tests {
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
-        let (stops, live, _) = stops_of(
+        let (stops, _, live, _) = stops_of(
             kept,
             &tally_of(kept),
             &held,
@@ -2134,6 +2450,7 @@ mod tests {
             }
             let carried = live_part(&flow, &work, &held, &held_before, now, before.take());
             assert_eq!(carried.stops, whole.stops, "after step {step}");
+            assert_eq!(carried.stops_reach, whole.stops_reach, "after step {step}");
             // The cuts carried on are those of the whole reading: after the write at 8,000 the run of waits from the
             // failure at 7,000 crosses the latest moment the part before read, and is read again from 7,000, where the
             // whole reading's cuts begin too, not from 8,000.
@@ -2294,5 +2611,161 @@ mod tests {
         );
         let none = driver::On::NotKept { end: End::Merged };
         assert_eq!(held_slots(stored.kept(&installed, &none, &work), &runs), (None, None));
+    }
+
+    /// Of a list a span reads from `read`, its last so many entries, `first` being where they begin: every entry before
+    /// them ends before `from`, and, where the list is kept in the order of those ends (`sorted`), every one of them ends
+    /// at or after it.
+    fn holds_from<T: std::fmt::Debug>(list: &[T], read: usize, from: u64, end: impl Fn(&T) -> u64, sorted: bool) {
+        let first = list.len() - read;
+        assert!(
+            list[..first].iter().all(|entry| end(entry) < from),
+            "an entry not read reaches {from}: {list:?}"
+        );
+        if sorted {
+            assert!(
+                list[first..].iter().all(|entry| end(entry) >= from),
+                "an entry read ends before {from}: {list:?}"
+            );
+        }
+    }
+
+    /// Holds what a span of the part from `from` on reads to what it can show: each list's entries from where the span
+    /// reads them, and its calls and rounds, those that ended or had their result at or after `from` and those that
+    /// have not yet.
+    fn read_from(part: &Part, from: u64) {
+        let in_span = part.in_span(Some(from));
+        holds_from(&part.beside, in_span.beside.len(), from, |e| e.0, true);
+        holds_from(&part.left_behind, in_span.left_behind.len(), from, |e| e.0, true);
+        holds_from(&part.short_of_time, in_span.short_of_time.len(), from, |e| e.0, true);
+        holds_from(&part.ci, part.ci_from(from).len(), from, |e| e.1, true);
+        holds_from(&part.queued, part.queued_from(from).len(), from, |e| e.0, true);
+        let open = |end: &Option<u64>| end.unwrap_or(u64::MAX);
+        let (taking, running) = (
+            part.taking.as_deref().unwrap_or(&[]),
+            part.running.as_deref().unwrap_or(&[]),
+        );
+        holds_from(taking, part.taking_from(Some(from)).len(), from, |e| open(&e.1), false);
+        holds_from(
+            running,
+            part.running_from(Some(from)).len(),
+            from,
+            |e| open(&e.1),
+            false,
+        );
+        let mut shown: Vec<(usize, Of)> = Vec::new();
+        for (at, run) in part.runs.iter().enumerate() {
+            for (k, call) in run.calls.iter().enumerate() {
+                if call.done.is_none_or(|done| done >= from) {
+                    shown.push((at, Of::Call(k)));
+                }
+            }
+            for (k, round) in run.rounds.iter().enumerate() {
+                if round.ended.is_none_or(|ended| ended >= from) {
+                    shown.push((at, Of::Round(k)));
+                }
+            }
+        }
+        assert_eq!(in_span.runs, shown, "the calls and rounds read from {from}");
+    }
+
+    /// Every time of the part's lists, and the times on either side of each, at which a span may begin.
+    fn times_of(part: &Part) -> BTreeSet<u64> {
+        let mut times: BTreeSet<u64> = BTreeSet::from([0, u64::MAX]);
+        let spans = (part.taking.iter().flatten()).chain(part.running.iter().flatten());
+        let ends = (part.beside.iter().map(|e| e.0))
+            .chain(part.left_behind.iter().map(|e| e.0))
+            .chain(part.short_of_time.iter().map(|e| e.0))
+            .chain(part.ci.iter().flat_map(|e| [e.0, e.1]))
+            .chain(part.queued.iter().map(|e| e.0))
+            .chain(spans.flat_map(|e| [Some(e.0), e.1]).flatten())
+            .chain(
+                (part.runs.iter())
+                    .flat_map(|run| run.calls.iter().flat_map(|call| [Some(call.made), call.done]))
+                    .flatten(),
+            )
+            .chain(
+                (part.runs.iter())
+                    .flat_map(|run| run.rounds.iter().flat_map(|round| [Some(round.began), round.ended]))
+                    .flatten(),
+            );
+        for at in ends {
+            times.extend([at.saturating_sub(1), at, at.saturating_add(1)]);
+        }
+        times
+    }
+
+    // A part read for a span from any time on reads every entry the span can show and, of the lists kept in the order
+    // of their times, no other, at every step of a work whose clock steps back 20 s midway, so that the moments after it
+    // come earlier than those before; and the part carried on is the part worked out whole. The lists: the calls beside
+    // its rounds, what was left behind, the calls short of time, the waits for the CI and its jobs, its calls and
+    // rounds, and the stretches it held a slot and ran in. Fails where a list halved by time loses an entry the span can
+    // show, as one kept in the order of its places does once the clock steps back.
+    #[test]
+    fn a_part_read_from_any_time_reads_what_the_span_can_show_though_the_clock_steps_back() {
+        let writer = PlainWriter::new();
+        let mut built = Built::default();
+        let mut before: Option<Part> = None;
+        let steps = build_steps();
+        for (n, step) in steps.iter().enumerate() {
+            if n == steps.len() / 2 {
+                built.step_back(20_000);
+            }
+            step(&mut built);
+            let now = built.now() + 500;
+            let carried = writer.part_at(&built.work, None, now, before.take());
+            assert_eq!(
+                compared(&carried),
+                compared(&writer.part_at(&built.work, None, now, None)),
+                "after step {n}"
+            );
+            for from in times_of(&carried) {
+                read_from(&carried, from);
+            }
+            before = Some(carried);
+        }
+        let part = before.expect("a part was worked out");
+        assert!(
+            (part.beside.windows(2)).all(|pair| pair[0].0 <= pair[1].0),
+            "the calls beside the rounds are in the order of their times, not of their places"
+        );
+    }
+
+    // A part of a long work read for a span from its latest three runs on reads as many entries with 200 runs before
+    // them as with 20, the clock having stepped back 5 s among the earlier runs: of each list, those of the latest runs
+    // alone. Fails where a list is read whole, from its first entry, or from where the clock stepped back.
+    #[test]
+    fn a_part_read_for_a_span_of_its_latest_runs_reads_as_much_of_a_long_work_as_of_a_short_one() {
+        let writer = PlainWriter::new();
+        let read = |runs: u64| -> usize {
+            let mut built = Built::default();
+            for run in 1..=runs {
+                if run == runs / 2 {
+                    built.step_back(5_000);
+                }
+                long_run(&mut built, run);
+            }
+            let from = built.now() + 1;
+            for run in runs + 1..=runs + 3 {
+                long_run(&mut built, run);
+            }
+            let part = writer.part_at(&built.work, None, built.now() + 500, None);
+            let before = crate::works::DETAIL_READ.with(std::cell::Cell::get);
+            let in_span = part.in_span(Some(from));
+            let (ci, queued) = (part.ci_from(from).len(), part.queued_from(from).len());
+            let (taking, running) = (part.taking_from(Some(from)).len(), part.running_from(Some(from)).len());
+            let stops = part.stops_from(Some(from)).len();
+            let read = crate::works::DETAIL_READ.with(std::cell::Cell::get) - before;
+            assert_eq!(in_span.runs.len(), 6, "the latest three runs' rounds and calls");
+            // Three keep-warm pings and the fork of the middle run's round; a wait for the CI and a job of it for each call.
+            assert_eq!((in_span.beside.len(), ci, queued), (4, 3, 3));
+            assert!(taking > 0 && running > 0, "the latest runs held a slot and ran");
+            assert_eq!(
+                stops, 0,
+                "a work on a version no longer installed has no stops read from the flow"
+            );
+            read
+        };
+        assert_eq!(read(20), read(200));
     }
 }

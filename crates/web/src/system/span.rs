@@ -7,7 +7,7 @@ use decide::{HaltId, RunId};
 use driver::Driver;
 use work::Time;
 
-use super::part::{Cause, Ended, Part, Parts, Spans};
+use super::part::{Cause, Ended, Of, Part, Parts};
 use super::{
     Added, Cancelled, CellSpent, CiWaited, FailedRound, LeftBehind, Merged, ModelSpent, NightlyUnknown, Occupancy,
     Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes, UnderWay,
@@ -119,6 +119,8 @@ impl System {
         let mut by_model: BTreeMap<RanOn, Spent> = BTreeMap::new();
         for (number, (_, _, part)) in &parts.kept {
             let (number, work, item) = (*number, part.work, part.item);
+            // What of the part the span can show, each list read from its first entry that can fall in it.
+            let in_span = part.in_span(from);
             if within(part.added) {
                 system.added.push(Added {
                     work,
@@ -130,7 +132,7 @@ impl System {
                 }
             }
             let mut beside = Beside::default();
-            for &(at, kind, one) in part.beside.iter().filter(|(at, ..)| within(*at)) {
+            for &(at, kind, one) in in_span.beside.iter().filter(|(at, ..)| within(*at)) {
                 beside = beside.with(kind, one);
                 if let Some(week) = week_of(&mut counted, at) {
                     if kind == work::BesideKind::Ping {
@@ -141,7 +143,7 @@ impl System {
             }
             system.pinged = system.pinged.with(beside.pinged);
             system.spent = system.spent.with(beside.all().as_no_round());
-            for (at, of, processes) in part.left_behind.iter().filter(|(at, ..)| within(*at)) {
+            for (at, of, processes) in in_span.left_behind.iter().filter(|(at, ..)| within(*at)) {
                 system.left_behind.push(LeftBehind {
                     work,
                     item,
@@ -150,7 +152,7 @@ impl System {
                     processes: *processes,
                 });
             }
-            for &(at, [stopped, not_started, refused]) in part.short_of_time.iter().filter(|(at, _)| within(*at)) {
+            for &(at, [stopped, not_started, refused]) in in_span.short_of_time.iter().filter(|(at, _)| within(*at)) {
                 let day = day_of(weeks, at);
                 let counted = (short_days.entry((day, part.project.clone()))).or_insert_with(|| ShortDay {
                     project: part.project.clone(),
@@ -166,9 +168,12 @@ impl System {
                 counted.refused += refused;
             }
             let mut of_work = beside.all().as_no_round();
-            for run in &part.runs {
+            // The calls and rounds the span can show, in the order the runs hold them.
+            for &(at, of) in &in_span.runs {
+                let run = &part.runs[at];
                 let cell = &run.cell;
-                for call in &run.calls {
+                if let Of::Call(k) = of {
+                    let call = &run.calls[k];
                     let against = judged.calls.get(&(number, HaltId(call.call)));
                     let time = against.and_then(|against| against.time.as_ref()).map(Against::of);
                     let size = against.and_then(|against| against.size.as_ref()).map(Against::of);
@@ -204,7 +209,8 @@ impl System {
                         Some(_) => {}
                     }
                 }
-                for round in &run.rounds {
+                if let Of::Round(k) = of {
+                    let round = &run.rounds[k];
                     let of_round = judged.rounds.get(&(number, RunId(run.run), round.number));
                     // default: a round with no judgment is unjudged.
                     let shown = of_round.map_or_else(Judged::default, Judged::of);
@@ -358,7 +364,10 @@ impl System {
         // the latest to now.
         let held = || parts.kept.values().map(|(_, _, part)| part);
         let slots = driver.slots_history();
-        let crowds = Crowds::of(held(), now.0);
+        // The crowds are read for the span's windows, its weeks' and the days of its load, the earliest of which is the
+        // span's start or a day the samples were kept on before it.
+        let since = from.map(|from| sampled_days.iter().copied().fold(from, u64::min));
+        let crowds = Crowds::of(held(), since, now.0);
         system.waited = WaitedFor::of(held(), from, now.0, &crowds, slots);
         let starts: Vec<u64> = weeks.to_vec();
         for week in &mut system.weeks {
@@ -453,10 +462,11 @@ impl Tally {
 }
 
 /// What every work stopped for, by cause, in the window: where a stop is still going on its end is `now`. The stops
-/// that works which ended before a wait for a slot was told apart kept as anything else are told apart as `Cause`.
+/// that works which ended before a wait for a slot was told apart kept as anything else are told apart as `Cause`. Of
+/// each part only the stops that can reach the window are read ([`Part::stops_from`]).
 fn tallies<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64), now: u64) -> BTreeMap<Cause, Tally> {
     let mut by: BTreeMap<Cause, Tally> = BTreeMap::new();
-    for stop in parts.filter_map(|part| part.stops.as_ref()).flatten() {
+    for stop in parts.flat_map(|part| part.stops_from(Some(window.0))) {
         let until = if stop.open { now.max(stop.until) } else { stop.until };
         by.entry(stop.cause)
             .or_default()
@@ -466,10 +476,11 @@ fn tallies<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64), now: u
 }
 
 /// How long the calls and rounds that waited for a run of the project's CI took in the window, as `tallies` counts a
-/// stop: those that ended in it, and the time they took within it.
+/// stop: those that ended in it, and the time they took within it. Of each part only those that ended at or after the
+/// window's start are read ([`Part::ci_from`]).
 fn ci_tally<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64)) -> Tally {
     let mut tally = Tally::default();
-    for &(from, until) in parts.flat_map(|part| &part.ci) {
+    for &(from, until) in parts.flat_map(|part| part.ci_from(window.0)) {
         tally.add(from, until, false, window);
     }
     tally
@@ -559,6 +570,10 @@ impl Crowd {
     }
 }
 
+/// A reading of the stretches of a part that can reach a span from a time on ([`Part::taking_from`],
+/// [`Part::running_from`]).
+type StretchesFrom = fn(&Part, Option<u64>) -> &[(u64, Option<u64>)];
+
 /// How many works held a slot, and how many ran, at each time: from the stretches of every work that kept them.
 struct Crowds {
     taking: Crowd,
@@ -566,16 +581,19 @@ struct Crowds {
 }
 
 impl Crowds {
-    fn of<'p>(parts: impl Iterator<Item = &'p Part> + Clone, now: u64) -> Crowds {
-        let stretches = |pick: fn(&Part) -> &Spans| {
+    /// The crowds of these parts, read for windows from `since` on: of each part only the stretches that can reach
+    /// `since` ([`Part::taking_from`]). A stretch that ended before it is counted neither up nor down in such a window,
+    /// so leaving it out changes no window from `since` on. Every stretch where `since` is none.
+    fn of<'p>(parts: impl Iterator<Item = &'p Part> + Clone, since: Option<u64>, now: u64) -> Crowds {
+        let stretches = |pick: StretchesFrom| {
             Crowd::of(
-                parts.clone().flat_map(move |part| pick(part).iter().flatten().copied()),
+                parts.clone().flat_map(move |part| pick(part, since).iter().copied()),
                 now,
             )
         };
         Crowds {
-            taking: stretches(|part| &part.taking),
-            running: stretches(|part| &part.running),
+            taking: stretches(Part::taking_from),
+            running: stretches(Part::running_from),
         }
     }
 }
@@ -607,21 +625,23 @@ impl WaitedFor {
         crowds: &Crowds,
         history: &[store::SlotsRecord],
     ) -> WaitedFor {
-        let begins = (parts.clone())
-            .flat_map(|part| part.stops.iter().flatten().map(|stop| stop.from))
-            .chain(
-                parts
-                    .clone()
-                    .flat_map(|part| part.running.iter().flatten().map(|(from, _)| *from)),
-            )
-            .min();
-        // default: where no span is given the window starts at the earliest thing done, and with none it is empty at
-        // now.
-        let window = (from.or(begins).unwrap_or(now), now);
+        // Where no span is given, the window starts at the earliest thing done, read of every part only then.
+        let begins = || {
+            (parts.clone())
+                .flat_map(|part| part.stops.iter().flatten().map(|stop| stop.from))
+                .chain(
+                    parts
+                        .clone()
+                        .flat_map(|part| part.running.iter().flatten().map(|(from, _)| *from)),
+                )
+                .min()
+        };
+        // default: with no span and nothing done, the window is empty at now.
+        let window = (from.or_else(begins).unwrap_or(now), now);
         let mut by = tallies(parts.clone(), window, now);
         let ci_parts = ci_tally(parts.clone(), window).stopped();
         let queued: Vec<u64> = (parts.clone())
-            .flat_map(|part| part.queued.iter())
+            .flat_map(|part| part.queued_from(window.0).iter())
             .filter(|(at, _)| *at >= window.0 && *at < window.1.saturating_add(1))
             .map(|(_, millis)| *millis)
             .collect();
@@ -733,7 +753,7 @@ mod tests {
             longest_ms,
         };
         let none = stopped(0, 0, None, None);
-        let crowds = Crowds::of(parts.iter(), 100_000);
+        let crowds = Crowds::of(parts.iter(), Some(0), 100_000);
         let waited = WaitedFor::of(parts.iter(), Some(0), 100_000, &crowds, &history);
         assert_eq!(
             waited.by,
@@ -806,6 +826,12 @@ mod tests {
                     recorded: true,
                 },
             }
+        );
+        // The crowds read from the week's start alone, the stretches that ended before it left out, give the week alike.
+        let from_the_week = Crowds::of(parts.iter(), Some(week.0), 100_000);
+        assert_eq!(
+            WeekWaited::of(parts.iter(), week, 100_000, &from_the_week, &history),
+            WeekWaited::of(parts.iter(), week, 100_000, &crowds, &history)
         );
         let ended = tallies(parts.iter(), week, 100_000);
         let count = |cause: Cause| ended.get(&cause).map_or(0, |tally| tally.ended.len());

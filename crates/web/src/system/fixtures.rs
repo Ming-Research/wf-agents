@@ -1,10 +1,15 @@
 //! What the tests of the parts of the view and of its span build alike.
 
 use super::WaitReason;
-use super::part::{Cause, Part, Spans, WaitSpan};
+use super::part::{Cause, Part, Spans, WaitSpan, spans_reached, stops_reached};
 
 /// A part holding only what the waits and the slots are counted from.
 pub(super) fn part(stops: Option<Vec<WaitSpan>>, taking: Spans, running: Spans) -> Part {
+    let (stops_reach, taking_reach, running_reach) = (
+        stops_reached(stops.as_deref()),
+        spans_reached(taking.as_deref()),
+        spans_reached(running.as_deref()),
+    );
     Part {
         work: 1,
         item: 1,
@@ -31,6 +36,10 @@ pub(super) fn part(stops: Option<Vec<WaitSpan>>, taking: Spans, running: Spans) 
         read: Default::default(),
         placed: Default::default(),
         askings: Default::default(),
+        by_time: Default::default(),
+        stops_reach,
+        taking_reach,
+        running_reach,
     }
 }
 
