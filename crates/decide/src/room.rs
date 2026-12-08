@@ -70,7 +70,7 @@ pub enum Holder {
 /// act or an agent's cell that says it takes none, does not make it begun, for such a cell runs as soon as it may.
 pub fn begun(flow: &Flow, records: &Records) -> bool {
     records.with_index(|index, _, _| {
-        (RunsRead::new(records, index.runs()).runs())
+        (RunsRead::new(records, index).runs())
             .filter(|run| run.began > 0)
             .any(|run| (flow.place(&run.started.cell)).is_none_or(|i| flow.cells()[i].slot))
     })
@@ -81,7 +81,7 @@ pub fn begun(flow: &Flow, records: &Records) -> bool {
 /// that it does not; so does the round of a run that was abandoned, until it has ended.
 pub fn taking_slot(flow: &Flow, records: &Records) -> bool {
     records.with_index(|index, _, _| {
-        (RunsRead::new(records, index.runs()).unended())
+        (RunsRead::new(records, index).unended())
             .any(|run| (flow.place(&run.started.cell)).is_none_or(|i| flow.cells()[i].slot))
     })
 }

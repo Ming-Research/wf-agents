@@ -430,7 +430,8 @@ is given are in the data's table above; the page's are in part 2.
   nothing of from its first entry (`store` `after`, `placed_after`); the maps kept by place, which do not yet keep the
   entry of their highest key, as the seam reads it (`acted`, `asked_at_finish`); the page's search and plan, which read
   why the item was cancelled and reopened whole; the driver's watching, which looks for a cancel among every cancel;
-  `Records::cancelled`, which reads every cancel and reopen; and the turn, which starts over from the first moment.
+  the pauses after a work's end, found by halving (engine `letting_go_failed`), which a held work is to hold back to;
+  and the turn, which starts over from the first moment.
   `Work::untimed` reads every list too, and only the store's whole load reads it, before a work is held. What still
   reads the whole records on the engine's paths, each to be brought to the kept index (the turn's stretches, the time
   bar and since when a work has waited on the owner read each past moment through the kept index before the moment's
@@ -480,18 +481,19 @@ is given are in the data's table above; the page's are in part 2.
     the command line; by the architect's own `look` at items (crate `web`, `look/items.rs`), which reads every flow's,
     its own whole history among them, at each look after its work grew, about once a round; and by the architect's
     watching as a step of a work it watches ends, which reads the works of that work's flow and never the architect's
-    own, on a flow of its own. Each round and call is to be worked out once, as it ends (W2-8a2);
-  - of a work that has ended, where it ended (`decide::ended_at`), which reads every finish, and, of a merge that
-    landed, every return and abandon; and whether letting go of what it holds failed, read back through every pause
-    (engine `letting_go_failed`): each read as the ended work takes a thing and as the driver works it out (W2-6a).
+    own, on a flow of its own. Each round and call is to be worked out once, as it ends (W2-8a2).
 
   The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
   one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
   call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered, which is
   what a run is told of them, and of another a return names, that one by its name, and a block's latest version, the
   runs under way and the calls with no result, by which what is pending, unwanted, let go or at rest is worked out; and
-  the next name from the last start and halt alone. A run of CI, the cut of a call's tests and a call made again are
-  each looked for among those kept since what they follow, and a clear is held to the last clear, which reaches
+  the next name from the last start and halt alone. Of a work that has ended, where it ended, whether it is stopped and
+  whether letting go of what it holds failed or is done are read from the last cancel, reopen, merge outside the engine,
+  release, finish, return and abandon, the first answer that its merge landed, which the index keeps, and the pauses
+  after its end alone; records not in the order of their places are read whole (crate `decide`, test module
+  `walk::ends`, and crate `engine`, `engine_loop::ending`). A run of CI, the cut of a call's tests and a call made again
+  are each looked for among those kept since what they follow, and a clear is held to the last clear, which reaches
   furthest. What is new in an item is read from the last clear and the clears of everything the index keeps, and the
   follow that stands is the last; the message the owner marks is found by its number in the talk, or as a run's write at
   its place through the index. A test holds what is read to be the same before and after a turn of every kind, for each

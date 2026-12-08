@@ -352,12 +352,18 @@ fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
 /// Whether letting go of what the work holds failed and waits for the owner: the engine paused the work after it
 /// ended (where it ended is its cancel that stands, its end as merged outside the engine, or its merge's finish, the
 /// last of all), and the owner has not let it on since. It is the one case where letting an ended work on changes
-/// anything: the letting go is tried again.
+/// anything: the letting go is tried again. Of records in the order of their places, only the pauses after the end are
+/// read, found by halving; of others, every pause.
 fn letting_go_failed(end: End, r: &decide::Records) -> bool {
-    let end_at = decide::ended_at(end, r);
-    let failed =
-        (r.pauses.iter()).rposition(|p| p.paused && p.by == Pauser::Engine && end_at.is_some_and(|e| p.at > e));
-    failed.is_some_and(|failed| !r.pauses[failed + 1..].iter().any(|p| !p.paused))
+    let Some(end_at) = decide::ended_at(end, r) else {
+        return false;
+    };
+    let pauses = match r.orderly() {
+        true => r.pauses.since(Seq(end_at.0 + 1), |p| p.at),
+        false => r.pauses.as_slice(),
+    };
+    let failed = (pauses.iter()).rposition(|p| p.paused && p.by == Pauser::Engine && p.at > end_at);
+    failed.is_some_and(|failed| !pauses[failed + 1..].iter().any(|p| !p.paused))
 }
 
 /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result, so

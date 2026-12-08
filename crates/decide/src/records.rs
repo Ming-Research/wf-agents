@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::{BlockId, CellId};
-use crate::index::KeptIndex;
+use crate::index::{Indexed, KeptIndex};
 use crate::list::List;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
@@ -469,22 +469,27 @@ impl Records {
         self.baseline().is_none_or(|baseline| place > baseline)
     }
 
-    /// The cancel that stands: the latest cancel, where no reopen came after it.
+    /// The cancel that stands: the latest cancel, where no reopen came after it. Read through the index kept of the
+    /// records, of the last cancel and the last reopen of records in the order of their places, and of every one of
+    /// others.
     pub fn cancelled(&self) -> Option<Seq> {
-        let cancel = self.cancels.iter().max().copied()?;
-        let reopened = self.reopens.iter().any(|at| *at > cancel);
-        (!reopened).then_some(cancel)
+        self.with_index(|index, _, _| Indexed::new(self, index).cancelled())
     }
 
-    /// The merge outside the engine that stands, if the work's item was ended by one.
+    /// The merge outside the engine that stands, if the work's item was ended by one: the latest, read as
+    /// [`Records::cancelled`] reads the cancels.
     pub fn merged_outside(&self) -> Option<&OutsideMerge> {
-        self.outside_merges.iter().max_by_key(|e| e.at)
+        match self.orderly() {
+            true => self.outside_merges.last(),
+            false => merged_outside_of(self),
+        }
     }
 
     /// Where the engine learned for certain that a merge request it sent for the work landed on main: the first such
-    /// answer. A pull request merges once, so no other request lands after it.
+    /// answer, which the index kept of the records keeps. A pull request merges once, so no other request lands after
+    /// it.
     pub fn merge_landed(&self) -> Option<Seq> {
-        self.merge_settled.iter().filter(|s| s.landed).map(|s| s.at).min()
+        self.with_index(|index, _, _| Indexed::new(self, index).merge_landed())
     }
 
     /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
@@ -495,12 +500,37 @@ impl Records {
     }
 
     /// When what the work held outside was let go, where it was since the work's latest reopen: a reopened work holds
-    /// its place again once it is let on, and lets it go again when it ends again.
+    /// its place again once it is let on, and lets it go again when it ends again. Read as [`Records::cancelled`] reads
+    /// the cancels: the last release and the last reopen.
     pub fn released(&self) -> Option<Seq> {
-        let reopened = self.reopens.iter().max().copied();
-        let release = self.releases.iter().max().copied()?;
-        reopened.is_none_or(|reopened| release > reopened).then_some(release)
+        self.with_index(|index, _, _| Indexed::new(self, index).released())
     }
+}
+
+/// The cancel that stands among every cancel and reopen of the records ([`Records::cancelled`]): what records not in
+/// the order of their places are read by.
+pub(crate) fn cancelled_of(records: &Records) -> Option<Seq> {
+    let cancel = records.cancels.iter().max().copied()?;
+    let reopened = records.reopens.iter().any(|at| *at > cancel);
+    (!reopened).then_some(cancel)
+}
+
+/// The merge outside the engine that stands, among every one of the records ([`Records::merged_outside`]).
+pub(crate) fn merged_outside_of(records: &Records) -> Option<&OutsideMerge> {
+    records.outside_merges.iter().max_by_key(|e| e.at)
+}
+
+/// The first answer that a merge request landed, among every answer of the records ([`Records::merge_landed`]).
+pub(crate) fn merge_landed_of(records: &Records) -> Option<Seq> {
+    records.merge_settled.iter().filter(|s| s.landed).map(|s| s.at).min()
+}
+
+/// When what the work held outside was let go, since its latest reopen, among every release and reopen of the records
+/// ([`Records::released`]).
+pub(crate) fn released_of(records: &Records) -> Option<Seq> {
+    let reopened = records.reopens.iter().max().copied();
+    let release = records.releases.iter().max().copied()?;
+    reopened.is_none_or(|reopened| release > reopened).then_some(release)
 }
 
 /// A run began.

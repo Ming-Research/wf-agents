@@ -265,7 +265,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
 /// The same records with every list, and the writes of every finished run, in the other order: the same entries at
 /// the same places, as a store may give them back. Every field is named, so that a list added to the records is
 /// reversed here too.
-fn reversed(r: &Records) -> Records {
+pub(super) fn reversed(r: &Records) -> Records {
     let mut r = r.clone();
     // Every entry is moved in place, through the one way to change an entry once added, which empties the index kept
     // of the records read before: they are read anew.

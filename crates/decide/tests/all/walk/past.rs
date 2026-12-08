@@ -113,7 +113,7 @@ fn alike_at(flow: &Flow, records: &Records, places: impl IntoIterator<Item = u64
 /// A work whose check and merge take the turn: its plan run, its check's round ending at a call the engine made, then
 /// going on, paused and let on, and finishing; the check run again where main moved; the work cancelled and reopened;
 /// and its merge, during which a merge request is answered as not landed and then a second as landed.
-fn turned() -> World {
+pub(super) fn turned() -> World {
     let mut w = super::turn::checking();
     w.run("plan", &[("plan", Matters)]);
     w.start("check");
