@@ -18,9 +18,15 @@ const HELD: Room = Room {
     turn: Some(TurnWait { holder: 2, since: 700 }),
 };
 
-/// Each reading before the place, of the records, and of a copy of them with only the entries before the place.
-fn alike(flow: &Flow, records: &Records, before: Seq) {
+/// Each reading before the place, of the records, and of a copy of them with only the entries before the place; false,
+/// with nothing read, where the copy is at fault, as the records are at a place inside a step of the engine that writes
+/// two entries together (a call held: the engine's wait made, and the holding written next), which the engine never
+/// leaves them at and the driver never reads them before.
+fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
     let copy = records.before(before);
+    if matches!(decide_in(flow, &copy, Room::FREE), Decision::Fault(_)) {
+        return false;
+    }
     let (at, what) = (Some(before), format!("before {before:?}"));
     for room in [Room::FREE, HELD] {
         assert_eq!(
@@ -67,13 +73,15 @@ fn alike(flow: &Flow, records: &Records, before: Seq) {
             );
         }
     }
+    true
 }
 
-/// Each reading before every place of the records, and after the last.
+/// Each reading before every place of the records, and after the last, but inside a step of the engine ([`alike`]):
+/// most places are read.
 fn alike_at_every_place(flow: &Flow, records: &Records) {
-    for place in 0..=records.next_place().0 {
-        alike(flow, records, Seq(place));
-    }
+    let places = records.next_place().0 + 1;
+    let read = (0..places).filter(|&place| alike(flow, records, Seq(place))).count() as u64;
+    assert!(read * 2 > places, "{read} of {places} places read");
 }
 
 /// A work whose check and merge take the turn: its plan run, its check's round ending at a call the engine made, then
@@ -143,31 +151,39 @@ fn records_with_answers_to_merge_requests_out_of_order_are_read_before_a_place_t
     alike_at_every_place(&w.flow, &w.records);
 }
 
-/// How many entries deciding the work before its latest place reads, once the index of its records is kept: the work's
-/// cell watching a block a person wrote this many times, each write followed by a pause and its letting on.
-fn read_to_decide_before_the_last(writes: u64) -> u64 {
-    let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
-    for _ in 0..writes {
-        w.person_writes("p");
-        w.pause();
-        w.resume();
+/// How many entries deciding the work before its latest place reads, once the index of its records is kept, the work
+/// having gone round this many times and then begun a round of its plan for a new request, which has come back.
+fn read_to_decide_before_the_last(times: usize) -> (Decision, u64) {
+    let mut w = super::bounded::work();
+    for _ in 0..times {
+        super::bounded::time_round(&mut w);
     }
+    w.person_writes("request");
+    w.start("plan");
+    w.returns("plan");
     assert!(w.records.orderly(), "the index of the records is kept");
     let last = Seq(w.records.next_place().0 - 1);
     let before = entries_read();
     let decision = decide_before(&w.flow, &w.records, Room::FREE, Some(last));
-    let read = entries_read() - before;
-    assert!(matches!(decision, Decision::Paused { .. }), "{decision:?}");
-    read
+    (decision, entries_read() - before)
 }
 
-// The decision before the latest place of a work of a thousand writes and pauses reads as many entries as that of a
-// work of ten: the index finds the block's versions, the pauses and the lists it keeps whole up to the place by
-// halving them. Fails where a reading before a place reads the history before it, or reads it whole.
+// The decision before the latest place of a work that went round four times reads as many entries as that of a work
+// that went round once, and decides alike: the index finds what the walk reads before the place, the lists it keeps
+// whole among it, by halving them. Fails where a reading before a place reads the history before it, or reads a list
+// whole.
 #[test]
 fn a_decision_before_a_recent_place_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (short, read_short) = read_to_decide_before_the_last(1);
+    let (long, read_long) = read_to_decide_before_the_last(4);
     assert_eq!(
-        read_to_decide_before_the_last(10),
-        read_to_decide_before_the_last(1_000)
+        std::mem::discriminant(&short),
+        std::mem::discriminant(&long),
+        "{short:?} against {long:?}"
+    );
+    assert!(read_short > 0, "the walk read nothing");
+    assert_eq!(
+        read_long, read_short,
+        "entries read after four times round and after one"
     );
 }

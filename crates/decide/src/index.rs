@@ -1155,17 +1155,6 @@ impl<'a> RunsRead<'a> {
         }
     }
 
-    /// The records, for what is read of the lists kept whole: the cancels, the merges and the like. Read only of the
-    /// records as they stand: a reading before a place reads what it needs of them through the readings that find
-    /// their entries before the place ([`RunsRead::cancelled`] and those after it).
-    pub(crate) fn records(&self) -> &'a Records {
-        debug_assert!(
-            self.before.is_none(),
-            "the lists kept whole are read only as the records stand"
-        );
-        self.records
-    }
-
     /// How many entries it has given.
     pub(crate) fn read(&self) -> u64 {
         self.read.get()
