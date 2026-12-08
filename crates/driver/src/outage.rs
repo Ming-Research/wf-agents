@@ -1938,9 +1938,15 @@ mod tests {
     fn upto(work: &Work, place: Seq) -> Work {
         let r = &work.records;
         let mut grown = Work::default();
-        grown.records.started = (r.started.iter()).filter(|e| e.at <= place).cloned().collect();
-        grown.records.rounds = (r.rounds.iter()).filter(|e| e.at <= place).cloned().collect();
-        grown.records.returned = (r.returned.iter()).filter(|e| e.at <= place).cloned().collect();
+        grown
+            .records
+            .extend_started((r.started.iter()).filter(|e| e.at <= place).cloned());
+        grown
+            .records
+            .extend_rounds((r.rounds.iter()).filter(|e| e.at <= place).cloned());
+        grown
+            .records
+            .extend_returned((r.returned.iter()).filter(|e| e.at <= place).cloned());
         grown.ran = (work.ran.iter()).filter(|e| e.at <= place).cloned().collect();
         grown.moments = (work.moments.iter()).filter(|m| m.from <= place).cloned().collect();
         let ends = |run: RunId| (grown.records.returned.iter()).filter(|e| e.run == run).count();
@@ -2047,7 +2053,10 @@ mod tests {
         kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work)
             .expect("the rounds are timed");
         let at = growing.place(1_005);
-        growing.work.records.rounds.last_mut().expect("a round").at = at;
+        growing
+            .work
+            .records
+            .change_in_place(|r| r.rounds.last_mut().expect("a round").at = at);
         kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work)
             .expect("the rounds are timed");
         assert_eq!(kept, whole(&growing.work, &outline()), "a list that no longer goes on");

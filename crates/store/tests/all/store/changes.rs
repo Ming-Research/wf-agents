@@ -192,7 +192,7 @@ fn a_merge_outside_the_engine_keeps_its_pull_request_and_its_reason_and_is_no_ca
     assert_eq!(loaded, d.work);
     // The same merge said to be of another pull request is not what the store holds.
     let mut other = d.work.clone();
-    other.records.outside_merges[0].pull = 560;
+    other.records.change_in_place(|r| r.outside_merges[0].pull = 560);
     assert!(matches!(
         store.save(work, &other),
         Err(Fault::Diverged {

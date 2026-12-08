@@ -3688,9 +3688,11 @@ mod tests {
         // A list read anew, shorter than read, and one whose last entry read is now at another place.
         grown.work.ran.truncate(2);
         check(&grown, "a list shorter than read");
-        if let Some(last) = grown.work.records.rounds.last_mut() {
-            last.at = decide::Seq(last.at.0 + 100);
-        }
+        grown.work.records.change_in_place(|r| {
+            if let Some(last) = r.rounds.last_mut() {
+                last.at = decide::Seq(last.at.0 + 100);
+            }
+        });
         check(&grown, "a list whose last entry read moved");
     }
 
@@ -3717,12 +3719,14 @@ mod tests {
         };
         let writes = |grown: &mut Grown, run: u64, empty: bool| {
             grown.finish(run, false);
-            let last = (grown.work.records.finished.last_mut()).expect("a run finished");
-            last.writes.push(decide::Write {
-                block: "notes".into(),
-                meaning_unchanged: false,
-                value: None,
-                empty,
+            grown.work.records.change_in_place(|r| {
+                let last = (r.finished.last_mut()).expect("a run finished");
+                last.writes.push(decide::Write {
+                    block: "notes".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty,
+                });
             });
         };
         // Run 1 acts and finishes writing nothing; run 2 only reads; run 3 writes an empty version.
