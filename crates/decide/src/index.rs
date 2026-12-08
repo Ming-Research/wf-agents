@@ -2034,6 +2034,13 @@ impl<'a> Indexed<'a> {
     }
 
     /// The first position below `below` of a version of the block written at this place.
+    /// The position of the block's first version at or after the place: how many of its versions are before it, found
+    /// by halving them.
+    pub(crate) fn first_from(&self, versions: Versions<'a>, at: Seq) -> usize {
+        self.note();
+        versions.list.partition_point(|v| v.at < at)
+    }
+
     pub(crate) fn first_at(&self, versions: Versions<'a>, at: Seq, below: usize) -> Option<usize> {
         self.note();
         let list = versions.list.take(below);
