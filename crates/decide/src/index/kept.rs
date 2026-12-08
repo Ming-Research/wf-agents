@@ -48,6 +48,7 @@ const LET_GO: usize = 13;
 const PAUSES: usize = 14;
 const CLEARS: usize = 16;
 const READ_MARKS: usize = 17;
+const MERGE_SETTLED: usize = 19;
 const REOPENS: usize = 21;
 
 /// The index of a work's records kept with them between readings, in [`Records`]: no record of the work. Records
@@ -180,7 +181,7 @@ fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
         tail(&r.clears, from(CLEARS), |e| e.at),
         tail(&r.read_marks, from(READ_MARKS), |e| e.at),
         tail(&r.merge_sent, from(18), |e| e.at),
-        tail(&r.merge_settled, from(19), |e| e.at),
+        tail(&r.merge_settled, from(MERGE_SETTLED), |e| e.at),
         tail(&r.cancels, from(20), |at| *at),
         tail(&r.reopens, from(REOPENS), |at| *at),
         tail(&r.outside_merges, from(22), |e| e.at),
@@ -296,8 +297,8 @@ impl Records {
     }
 
     /// Whether the records can be read in the order of their places list by list: each list the index reads, and the
-    /// cancels, reopens and merges from outside, is in the order of its entries' places, each run finished after it
-    /// started, and none returned after it finished, as the engine writes them ([`Index::orderly`]).
+    /// cancels, reopens, merges from outside and releases, is in the order of its entries' places, each run finished
+    /// after it started, and none returned after it finished, as the engine writes them ([`Index::orderly`]).
     pub fn orderly(&self) -> bool {
         self.with_index(|index, _, _| index.orderly())
     }
@@ -894,6 +895,11 @@ impl Kept {
             if super::own_letting_on(r, index.pauses.all(), k) {
                 index.own_letting_on = Some(index.pauses[k]);
             }
+        }
+        // The first answer that a merge request landed: the new answers come after every one read.
+        if index.landed.is_none() {
+            let new = r.merge_settled.tail_from(from[MERGE_SETTLED]);
+            index.landed = new.iter().find(|s| s.landed).map(|s| s.at);
         }
 
         // The clears of everything and the owner's marks on the messages of the conversation.

@@ -57,7 +57,7 @@ use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestNa
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::records::{
     CallsLine, Cause, Ending, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, Returned, RunId,
-    Seq, Who, Write,
+    Seq, Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
@@ -244,7 +244,7 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 /// a-work-is-ended-only-when-no-round-of-it-is-under-way and a-landed-merge-ends-the-work-as-merged). With no cell that
 /// ends it, a work ends only by its cancel or its merge outside the engine.
 pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
-    records.with_index(|index, _, _| ended_in(ending, &RunsRead::new(records, index.runs())))
+    records.with_index(|index, _, _| ended_in(ending, &RunsRead::new(records, index)))
 }
 
 /// How the work ended ([`ended`]), read through where its runs are, as the records stand or as they stood before a
@@ -269,10 +269,12 @@ pub(crate) fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
 
 /// How a work on these records that a person stopped from outside, and a round of which is still under way, ends once
 /// that round has come back; none where it was not stopped, or no round of it is under way. Until then it has not ended
-/// ([`ended`]), and what would hold back nothing of an ended work holds back nothing of it.
+/// ([`ended`]), and what would hold back nothing of an ended work holds back nothing of it. Whether a round is under
+/// way is read of the runs the index kept of the records finds with one.
 pub fn stopping(records: &Records) -> Option<End> {
     let outside = records.merged_outside().map(|outside| outside.at);
-    stopped_as(records.cancelled(), outside).filter(|_| round_under_way(records))
+    let under_way = || records.with_index(|index, _, _| RunsRead::new(records, index).any_unended());
+    stopped_as(records.cancelled(), outside).filter(|_| under_way())
 }
 
 /// How the work ends where it was stopped from outside, its cancel that stands and its merge outside the engine being
@@ -286,52 +288,22 @@ fn stopped_as(cancelled: Option<Seq>, outside: Option<Seq>) -> Option<End> {
     }
 }
 
-/// Whether a round of any run of the records began and has not ended, in one pass over the rounds.
-fn round_under_way(records: &Records) -> bool {
-    let mut under_way: BTreeMap<RunId, isize> = BTreeMap::new();
-    for round in &records.rounds {
-        *under_way.entry(round.run).or_default() += 1;
-    }
-    for returned in &records.returned {
-        *under_way.entry(returned.run).or_default() -= 1;
-    }
-    under_way.values().any(|rounds| *rounds > 0)
-}
-
 /// Where a work on these records that ended as `end` says ended: at its cancel that stands, at its end as merged by a
 /// pull request outside the engine, or at its merge's finish, the last finish of all; where the merge landed, at the
 /// latest of that, the landing and the ends of the rounds and of the runs after it, so that nothing the failure of the
 /// merge round added, nor what a cell before the merge did on records kept before a landed merge ended a work, is read
 /// as after the end; none where the records hold no such entry. The engine lets go of what the work holds outside from
-/// there, and the page says when the work ended by the time of it.
+/// there, and the page says when the work ended by the time of it. Read as [`ended_at_before`] reads it with no place.
 pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
-    match end {
-        End::Cancelled => records.cancelled(),
-        End::MergedOutside => records.merged_outside().map(|outside| outside.at),
-        End::Merged => {
-            let finish = records.finished.iter().map(|f| f.at).max();
-            match records.merge_landed() {
-                Some(landing) => (records.returned.iter())
-                    .map(|r| r.at)
-                    .chain(records.abandoned.iter().map(|a| a.at))
-                    .chain(finish)
-                    .chain([landing])
-                    .max(),
-                None => finish,
-            }
-        }
-    }
+    ended_at_before(end, records, None)
 }
 
 /// Where a work that ended as `end` says ended ([`ended_at`]), on the records as they stood before the place `before`,
 /// or as they stand where none is given: read through the index kept of them where it can read them so
-/// ([`read_then`]), each list it reads found up to the place by halving, and else on a copy of them with only the
-/// entries before the place.
+/// ([`read_then`]), of each list the last entry read, found up to a place by halving; else on the records whole, or on
+/// a copy of them with only the entries before the place, every entry of each list it reads.
 /// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Option<Seq> {
-    let Some(place) = before else {
-        return ended_at(end, records);
-    };
     let read = read_then(records, before, |ix| match end {
         End::Cancelled => ix.cancelled(),
         End::MergedOutside => ix.merged_outside().map(|outside| outside.at),
@@ -348,8 +320,32 @@ pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Opti
             }
         }
     });
-    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
-    read.unwrap_or_else(|| ended_at(end, &records.before(place)))
+    // default: records the index cannot read so are read whole, or as a copy of them before the place, as the doc says.
+    read.unwrap_or_else(|| match before {
+        Some(place) => ended_at_whole(end, &records.before(place)),
+        None => ended_at_whole(end, records),
+    })
+}
+
+/// Where the work ended ([`ended_at`]), read of every entry of each list it reads: of records the index cannot read in
+/// the order of their places.
+fn ended_at_whole(end: End, records: &Records) -> Option<Seq> {
+    match end {
+        End::Cancelled => cancelled_of(records),
+        End::MergedOutside => merged_outside_of(records).map(|outside| outside.at),
+        End::Merged => {
+            let finish = records.finished.iter().map(|f| f.at).max();
+            match merge_landed_of(records) {
+                Some(landing) => (records.returned.iter())
+                    .map(|r| r.at)
+                    .chain(records.abandoned.iter().map(|a| a.at))
+                    .chain(finish)
+                    .chain([landing])
+                    .max(),
+                None => finish,
+            }
+        }
+    }
 }
 
 /// Reads the records as they stood before the place `before`, or as they stand where none is given, through the index
@@ -1313,7 +1309,7 @@ pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
 /// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last
 /// round returned: none where the history gave none then, and the flow's limit of calls stands.
 pub fn calls_line(records: &Records, cell: &CellId) -> Option<CallsLine> {
-    records.with_index(|index, _, _| calls_line_in(&RunsRead::new(records, index.runs()), cell))
+    records.with_index(|index, _, _| calls_line_in(&RunsRead::new(records, index), cell))
 }
 
 /// The line for the runs of the cell that only ask for calls ([`calls_line`]), on the records as they stood before the
