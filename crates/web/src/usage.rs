@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use store::WorkNumber;
 use work::Time;
 
+use crate::works::{self, Broken, Halt, RanOn, RoundSession, Run, SessionWhy, Spent, WholeLife};
 #[cfg(test)]
-use crate::works::Beside;
-use crate::works::{self, Broken, Given, Halt, RanOn, RoundSession, Run, SessionWhy, Spent, WholeLife};
+use crate::works::{Beside, Given};
 
 /// How many sessions a page of a work's usage holds where no other number is asked for, as the window's other lists do.
 pub const SESSIONS: usize = 10;
@@ -191,7 +191,11 @@ struct RoundOf<'s> {
     context: Option<u64>,
     compactions: u32,
     session: Option<&'s RoundSession>,
+    /// What its last try ran on, and whether it was given what the round before handed in, sent back: what the whole
+    /// reading the tests hold the kept one to reads.
+    #[cfg(test)]
     ran: Option<&'s RanOn>,
+    #[cfg(test)]
     sent_back: bool,
 }
 
@@ -507,7 +511,9 @@ fn rounds_and_calls<'s>(
                 context: round.context,
                 compactions: round.compactions,
                 session: placed.sessions.get(&key),
+                #[cfg(test)]
                 ran,
+                #[cfg(test)]
                 sent_back: matches!(round.given, Given::SentBack { .. }),
             });
         }

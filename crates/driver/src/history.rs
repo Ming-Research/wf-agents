@@ -507,10 +507,9 @@ impl Used {
     /// The position among the sessions of the line's session of this number, found by halving its first round's place
     /// (`first`).
     fn session(&mut self, first: RoundKey) -> Option<&mut UsedSession> {
-        let at = self
-            .sessions
-            .binary_search_by_key(&first, |session| session.first)
-            .ok()?;
+        let found = self.sessions.binary_search_by_key(&first, |session| session.first);
+        // default: no session's first round stands there, and there is none to give, as the doc says.
+        let at = found.ok()?;
         self.sessions.get_mut(at)
     }
 }
@@ -1601,6 +1600,7 @@ impl Tally {
     /// Why the line's session of this number began: the reason of the line's session with an id of its own that the
     /// number counts last; none for the line's first, the nought, and where the records hold no such session.
     fn why_of(&self, work: &Work, line: &str, number: u32) -> Option<Why> {
+        // default: a number past what this machine counts is no session the records hold, and none is given.
         let k = usize::try_from(number).ok()?.checked_sub(1)?;
         let place = *self.own.get(line)?.get(k)?;
         let sessions = self.detail.line_sessions.get(line)?;
@@ -1626,6 +1626,7 @@ impl Tally {
         };
         let key = self.round_key(work, run, number, began);
         self.used.rounds += 1;
+        // default: the first round counted is the earliest so far.
         self.used.first_began = Some(self.used.first_began.map_or(key.0, |first| first.min(key.0)));
         let row = self.used.cells.entry(cell.clone()).or_insert(UsedCell {
             first: key,
@@ -1697,10 +1698,9 @@ impl Tally {
             return;
         };
         // default: a call at a place no moment covers is a fault the work's page names; it took no time meanwhile.
-        let (made, done) = (
-            work.time_of(made).map_or(0, |t| t.0),
-            work.time_of(at).map_or(0, |t| t.0),
-        );
+        let made = work.time_of(made).map_or(0, |t| t.0);
+        // default: as for when the call was made.
+        let done = work.time_of(at).map_or(0, |t| t.0);
         let done = done.max(made);
         row.ms += done - made;
         self.used.calls_ms += done - made;
@@ -1726,10 +1726,9 @@ impl Tally {
         };
         let key = self.round_key(work, run, number, began);
         // default: a round at a place no moment covers is a fault the work's page names; it took no time meanwhile.
-        let (from, to) = (
-            work.time_of(began).map_or(0, |t| t.0),
-            work.time_of(ended).map_or(0, |t| t.0),
-        );
+        let from = work.time_of(began).map_or(0, |t| t.0);
+        // default: as for when the round began.
+        let to = work.time_of(ended).map_or(0, |t| t.0);
         let end = to.max(from);
         self.used.latest_end = self.used.latest_end.max(Some(end));
         let tried = (self.tries.get(&(run, number))).map(|&j| {
@@ -4299,9 +4298,9 @@ mod tests {
         assert_eq!(read_for_one_more(10), read_for_one_more(1_000));
         assert_eq!(
             read_for_one_more(10),
-            7,
+            8,
             "a start, a round, a try and a return as it catches up; the measures, the try and the context before it as \
-             the round is worked out"
+             the round is worked out; and the try again as the work's usage counts the round"
         );
     }
 

@@ -4354,7 +4354,9 @@ fn beside_of(
         .collect()
 }
 
-/// What the work's calls beside its rounds that ended at a time `within` took, the keep-warm pings and the forks apart.
+/// What the work's calls beside its rounds that ended at a time `within` took, the keep-warm pings and the forks apart:
+/// the whole reading the tests hold what the driver keeps of them to.
+#[cfg(test)]
 pub(crate) fn spent_beside_rounds(work: &work::Work, within: &dyn Fn(u64) -> bool) -> Result<Beside, Broken> {
     Ok(beside_rounds(work, within)?
         .into_iter()
