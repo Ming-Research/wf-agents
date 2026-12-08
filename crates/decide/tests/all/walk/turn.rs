@@ -20,7 +20,7 @@ const NOT_OURS: Room = Room {
 
 /// A plan that a request runs, a check of it that takes the turn and runs again where main moved, and the merge that
 /// takes it too, which is the last cell: the work ends where it finishes.
-fn checking() -> World {
+pub(super) fn checking() -> World {
     let mut check = cell("check", &["plan", "main"], &["verdict"]);
     check.turn = true;
     let mut land = cell("land", &["verdict"], &["landed"]);

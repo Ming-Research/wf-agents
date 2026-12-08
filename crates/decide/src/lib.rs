@@ -50,7 +50,9 @@ pub use records::{
     Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq,
     Started, Who, Write, Written, holds_nothing,
 };
-pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
+pub use room::{
+    Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, taking_slot,
+};
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{
     CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
@@ -60,7 +62,8 @@ pub use view::{
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
-    decide_and_count, decide_in, ended, ended_at, engine_hold, guard_abandons, hold, hold_in, judges, keeping,
-    latest_letting_on, latest_pause, lettings_on, new_to, owed, pause, paused, reached, skipped, stopping, streaks,
+    decide_and_count, decide_before, decide_in, ended, ended_at, ended_at_before, engine_hold, engine_hold_before,
+    guard_abandons, hold, hold_in, judges, keeping, keeping_before, latest_letting_on, latest_pause,
+    latest_pause_before, lettings_on, new_to, owed, pause, pause_before, paused, reached, skipped, stopping, streaks,
     streaks_after, stuck_blocks, told, told_and_count, told_before,
 };

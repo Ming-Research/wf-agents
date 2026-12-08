@@ -33,10 +33,11 @@ mod kept;
 pub use kept::KeptIndex;
 
 use crate::flow::{BlockId, CellId};
+use crate::list::List;
 use crate::questions;
 use crate::records::{
-    self, Bearing, Cause, Finished, HaltId, Halted, Heard, Hurried, Outsider, Pause, PutIn, Questioned, Reach,
-    ReadMark, RecordFault, Records, Returned, RunId, Seq, Started,
+    self, Bearing, Cause, Finished, HaltId, Halted, Heard, Hurried, OutsideMerge, Outsider, Pause, PutIn, Questioned,
+    Reach, ReadMark, RecordFault, Records, Returned, Round, RunId, Seq, Started,
 };
 use crate::shared::{Part, SharedMap, SharedVec};
 
@@ -869,7 +870,9 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.pauses.tail_from(0), |e| e.at)
         && in_order(r.cancels.tail_from(0), |at| *at)
         && in_order(r.reopens.tail_from(0), |at| *at)
-        && in_order(r.outside_merges.tail_from(0), |e| e.at);
+        && in_order(r.outside_merges.tail_from(0), |e| e.at)
+        && in_order(r.merge_sent.tail_from(0), |e| e.at)
+        && in_order(r.merge_settled.tail_from(0), |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
@@ -1152,16 +1155,6 @@ impl<'a> RunsRead<'a> {
         }
     }
 
-    /// The records, for what is read of the lists kept whole: the cancels, the merges and the like. Read only of the
-    /// records as they stand: a reading before a place reads none of these lists.
-    pub(crate) fn records(&self) -> &'a Records {
-        debug_assert!(
-            self.before.is_none(),
-            "the lists kept whole are read only as the records stand"
-        );
-        self.records
-    }
-
     /// How many entries it has given.
     pub(crate) fn read(&self) -> u64 {
         self.read.get()
@@ -1283,6 +1276,65 @@ impl<'a> RunsRead<'a> {
     pub(crate) fn any_unended(&self) -> bool {
         self.note();
         !self.unended_list().is_empty()
+    }
+
+    /// The last entry read of a list of the records, in the order of its places, each entry's place as `at` gives it:
+    /// as the records stand, its last; before a place, found by halving it, as a list the index finds orderly is.
+    pub(crate) fn last_read<T>(&self, list: &'a List<T>, at: impl Fn(&T) -> Seq) -> Option<&'a T> {
+        self.note();
+        let read = match self.before {
+            Some(before) => list.partition_point(|e| at(e) < before),
+            None => list.len(),
+        };
+        read.checked_sub(1).map(|last| list.at(last))
+    }
+
+    /// The cancel that stands among the entries read ([`Records::cancelled`]): the latest cancel, where no reopen read
+    /// came after it.
+    pub(crate) fn cancelled(&self) -> Option<Seq> {
+        if self.before.is_none() {
+            return self.records.cancelled();
+        }
+        let cancel = *self.last_read(&self.records.cancels, |at| *at)?;
+        let reopened = (self.last_read(&self.records.reopens, |at| *at)).is_some_and(|at| *at > cancel);
+        (!reopened).then_some(cancel)
+    }
+
+    /// The merge outside the engine that stands among the entries read ([`Records::merged_outside`]).
+    pub(crate) fn merged_outside(&self) -> Option<&'a OutsideMerge> {
+        if self.before.is_none() {
+            return self.records.merged_outside();
+        }
+        self.last_read(&self.records.outside_merges, |e| e.at)
+    }
+
+    /// Where a merge request the engine sent landed, among the entries read ([`Records::merge_landed`]): the first
+    /// answer that it landed. A pull request merges once, so the answer that landed before the place is the first of
+    /// all, read as the records stand read it.
+    pub(crate) fn merge_landed(&self) -> Option<Seq> {
+        let landed = self.records.merge_landed();
+        landed.filter(|&at| self.reads(at))
+    }
+
+    /// Where a person stopped the work from outside, among the entries read ([`Records::stopped`]): the cancel that
+    /// stands, or the merge outside the engine, whichever is the latest.
+    pub(crate) fn stopped(&self) -> Option<Seq> {
+        let outside = self.merged_outside().map(|e| e.at);
+        self.cancelled().max(outside)
+    }
+
+    /// The latest round read that began, as the index finds the rounds in the order of their places.
+    pub(crate) fn latest_round(&self) -> Option<&'a Round> {
+        self.last_read(&self.records.rounds, |round| round.at)
+    }
+
+    /// The place of the run's return of this number among its returns read, counted from none, in the order of their
+    /// places; none where it has no such return read.
+    pub(crate) fn return_place(&self, run: RunId, k: usize) -> Option<Seq> {
+        let returns = self.runs.runs.get(&run)?.returns.all();
+        let read = returns.take(self.read_of(returns, |&i| self.records.returned.at(i).at));
+        self.note();
+        read.get(k).map(|&i| self.records.returned.at(i).at)
     }
 
     /// The cell's runs, where a start names it.
