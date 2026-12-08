@@ -8387,13 +8387,13 @@ pub(crate) mod tests {
     }
 
     /// A work of the flow `asking` of `runs` runs, the run of a cell `side` the flow has not first and still open; each
-    /// run after the owner's request, every fifth after a write of `main` from outside the work and every seventh after
-    /// the owner's words to `write`. By turns a run of `write`, which starts from the latest request and `text` and writes
-    /// `text`, every third handed in as changing nothing and every fourth holding nothing, and starts for the results
-    /// of the call of the run of `write` before it every third time; and a run of `merge`, which starts from the latest
-    /// `text` and `main` and writes `merged`. Each run calls a tool that has its result, as [`Grow::run`] does. The first
-    /// and the third run of `write` each ask a question, which the owner answers after run 100; and a cell `rare` runs
-    /// after runs 5 and 110 alone, its second run two parts after its first.
+    /// run after the owner's request, and every fifth after a write of `main` from outside the work and the owner's words
+    /// to `write`. By turns a run of `write`, which starts from the latest request and `text` and writes `text`, every
+    /// third handed in as changing nothing and every fourth holding nothing, and starts for the results of the call of
+    /// the run of `write` before it every third time, run 75 for those of run 1; and a run of `merge`, which starts from
+    /// the latest `text` and `main` and writes `merged`. Each run calls a tool that has its result, as [`Grow::run`]
+    /// does. The first and the third run of `write` each ask a question, which the owner answers after run 100; and a
+    /// cell `rare` runs after runs 5 and 110 alone, its second run two parts after its first.
     fn named_work(runs: u64) -> Work {
         let mut grow = Grow::default();
         let changed = |block: &str| CauseOf::Changed {
@@ -8412,13 +8412,14 @@ pub(crate) mod tests {
                 grow.wrote("main", Outsider::Outside);
                 main = Some(Seq(grow.place));
             }
-            if n.is_multiple_of(7) {
+            if n.is_multiple_of(5) {
                 grow.wrote("write_words", Outsider::Outside);
             }
             if n % 2 == 1 {
+                // Run 75 starts for the results of the call of run 1, two parts before it in a work of 120 runs.
                 let because = match write {
                     Some(before) if n.is_multiple_of(3) => CauseOf::Results {
-                        halts: vec![HaltId(1_000_000 + before)],
+                        halts: vec![HaltId(1_000_000 + if n == 75 { 1 } else { before })],
                     },
                     _ => changed("request"),
                 };
@@ -8678,8 +8679,9 @@ pub(crate) mod tests {
     }
 
     // The versions a part of a work's history reads are those its steps name and no other: the latest part of a work of
-    // 300 runs reads as many versions, and as many entries of the records' index, as that of a work of 60. Fails where a
-    // part reads the versions of the whole work, which grow with its age.
+    // 420 runs reads as many versions, and as many entries of the records' index, as that of a work of 180, whose
+    // latest parts are alike, each after the questions, the answer and the runs of `rare`. Fails where a part reads the
+    // versions of the whole work, which grow with its age.
     #[test]
     fn a_part_reads_as_many_versions_of_a_long_work_as_of_a_short_one() {
         let flow = asking();
@@ -8715,7 +8717,7 @@ pub(crate) mod tests {
                 decide::entries_read() - before.1,
             )
         };
-        assert_eq!(read(60), read(300));
+        assert_eq!(read(180), read(420));
     }
 
     // A part of a work's history read back from its cut over the lists that hold steps is the part placing every step
