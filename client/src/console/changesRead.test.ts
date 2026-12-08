@@ -1,4 +1,4 @@
-// What the item's window reads of an item's record and what it holds (`changes.ts`), on pages as the engine gives them
+// What the item's window reads of an item's record and what it holds (`changesRead.ts`), on pages as the engine gives them
 // (`works/record.ts`): the latest page as the section opens; nothing where the record did not grow; as it grows, the
 // latest entries again, as many as are held and were made since, so that what is held stays; the page before the
 // oldest held at a press, dropped where what was held was replaced; and entries made at one time never split between two
@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RECORD_MOST, RECORD_PAGE, type Step } from '../works-api';
 import { type Recorded, recordPartOf } from '../works/record';
-import { type ChangesHeld, nextChangesRead, tookChanges } from './changes';
+import { type ChangesHeld, nextChangesRead, tookChanges } from './changesRead';
 
 /// An item added at the time 0 with `count` changes, the n-th at the time 10 n, retitling it.
 const changed = (count: number): Recorded => ({
