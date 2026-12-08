@@ -699,9 +699,10 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
 }
 
 // Beside data, the card names the parts the page shows of every work, each by its mark and a word, in the order it
-// names them; a marked name that is none of those parts is refused with a fault of its own, and a part's word without
-// its mark is read as a datum. Fails where a part is refused, its place in the order is lost, an unknown part compiles
-// or is refused as no datum, or an unmarked word is taken for a part.
+// names them; a marked name that is none of those parts is refused with a fault of its own, as are the parts the page
+// shows no more, and a part's word without its mark is read as a datum. Fails where a part is refused, its place in
+// the order is lost, an unknown or retired part compiles or is refused as no datum, or an unmarked word is taken for a
+// part.
 #[test]
 fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
     let card = |names: &str| {
@@ -709,14 +710,22 @@ fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
         edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", &to)
     };
     assert_eq!(
-        compiled(&card("\"@now\", \"request\", \"@rounds\", \"@talk\"")).card,
+        compiled(&card("\"@did\", \"request\", \"@talk\"")).card,
         [
-            CardEntry::Part(CardPart::Now),
+            CardEntry::Part(CardPart::Did),
             CardEntry::Datum(BlockId::from("request")),
-            CardEntry::Part(CardPart::Rounds),
             CardEntry::Part(CardPart::Talk)
         ]
     );
+    for retired in CardPart::RETIRED {
+        let what = NoSuchCardPart {
+            name: retired.to_string(),
+        };
+        assert_eq!(
+            faults(&card(&format!("\"request\", \"{retired}\""))),
+            [at(FLOW_FILE, "card[1]", what)]
+        );
+    }
     let what = NoSuchCardPart {
         name: "@later".to_string(),
     };

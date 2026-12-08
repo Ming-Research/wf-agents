@@ -445,7 +445,7 @@ async fn added_followed(router: &axum::Router) {
 async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_parts() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, script) = trial_with_words_and_card("[\"@now\", \"plan\", \"@rounds\", \"@talk\"]");
+    let (flow, script) = trial_with_words_and_card("[\"@did\", \"plan\", \"@talk\"]");
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
@@ -459,17 +459,9 @@ async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_part
     let work = first_work(router).await;
     let number = work["number"].as_u64().expect("the work has a number");
     let page = get_json(router, &format!("/api/v1/works/{number}")).await;
-    assert_eq!(
-        page["outline"]["card"],
-        json!(["@now", "plan", "@rounds", "@talk"]),
-        "{page}"
-    );
+    assert_eq!(page["outline"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
     // The flow's own definition writes its card the same way.
-    assert_eq!(
-        page["flow"]["card"],
-        json!(["@now", "plan", "@rounds", "@talk"]),
-        "{page}"
-    );
+    assert_eq!(page["flow"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
     // The plan asks the owner and is spoken to; the build does neither.
     let cell = |id: &str| {
         let cells = page["outline"]["cells"].as_array().expect("the outline's cells");

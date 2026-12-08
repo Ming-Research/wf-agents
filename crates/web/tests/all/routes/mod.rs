@@ -16,6 +16,7 @@ mod children;
 mod copies;
 mod declarations;
 mod definition;
+mod did;
 mod directories;
 mod engine;
 mod failing;

@@ -25,7 +25,7 @@
 //! each time it is asked for ([`store::Talks`]), through connections of its own, beside the engine's loop, as the
 //! observations are read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -70,6 +70,20 @@ impl Talks {
             return Ok(Vec::new());
         };
         match tokio::task::spawn_blocking(move || kept.standing()).await {
+            Ok(read) => read.map_err(|fault| service::store_fault_words(&fault)),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// What each of these messages says, by its item and its number in the item's talk, read off the loop's thread in
+    /// one read; a message the talk does not hold is left out. Why not where they cannot be read, the engine keeping no
+    /// talks among them, which holds no message: asked of none, it reads none.
+    pub async fn messages(&self, asked: Vec<(ItemNumber, u64)>) -> Result<BTreeMap<(ItemNumber, u64), String>, String> {
+        if asked.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let kept = self.file()?.clone();
+        match tokio::task::spawn_blocking(move || kept.messages(&asked)).await {
             Ok(read) => read.map_err(|fault| service::store_fault_words(&fault)),
             Err(e) => Err(e.to_string()),
         }

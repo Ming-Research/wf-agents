@@ -29,6 +29,10 @@ The page reads a section's earlier versions, and the words of a cell the card na
 - replaced: Reading every version of a section, and every version of the words of a cell the card names, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
 - rejected: an agent proposed reading every cell's words a page at a time, those Agents draws too; the owner rejected it, because an ordinary item's words do not grow without end, and its Agents section stays as it is.
 
+### decision what-a-work-did-is-read-a-page-at-a-time
+The page reads the runs of a work that did something a page at a time, the latest first, the first page reaching back to the oldest the owner has not read.
+- replaced: The Rounds section drawing every run from the work's whole page, and reading each batch's answer by a request of its own, was on main; the owner changed it, because the architect's work never ends.
+
 ### decision a-works-usage-is-worked-out-by-the-engine
 The engine works out a work's usage: its totals over the work's life, its time and context over the recent span, and its sessions a page at a time.
 - replaced: The page working the usage out from every round the work's page sent was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs, and its line of time would draw its whole life.
