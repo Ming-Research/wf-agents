@@ -1681,9 +1681,10 @@ mod tests {
     // The words kept of a work as its records grow, caught up after each entry, are what the whole reading of the work
     // gives after it, of a work on the flow installed and of one whose cell with words was taken out by the version it
     // is on now: replies, one before the owner spoke and one whose answer says nothing among the versions that are none;
-    // the owner's words, one that holds nothing; a person's words; the starts of the cell's runs and a version put into
-    // a round. Fails where a reply, a message or what a cell was told is kept otherwise than the whole reading gives it,
-    // or a catch-up loses what it read before.
+    // the owner's words, one that holds nothing; a person's words; the starts of the cell's runs, a version put into a
+    // round, and one put in to a run before it started. Words kept are read again where the version the work is on
+    // changes, and where only the outlines it was on before do. Fails where a reply, a message or what a cell was told
+    // is kept otherwise than the whole reading gives it, or a catch-up loses what it read before.
     #[test]
     fn the_words_kept_as_the_work_grows_are_what_the_whole_reading_gives_after_each_entry() {
         let with_words = asking();
@@ -1727,6 +1728,11 @@ mod tests {
             Box::new(|work: &mut Work| began(work, 11, "write", "write_words", Some(10))),
             Box::new(|work: &mut Work| run(work, "write_words", 12, true)),
             reply(13, says("Again.")),
+            // The owner's words put in to a run before it started, as records at fault may hold, and its start from
+            // earlier words: the run was told the words put in.
+            Box::new(|work: &mut Work| spoken(work, "write_words", 14, false)),
+            Box::new(|work: &mut Work| put_in(work, 16, "write_words", 14, 15)),
+            Box::new(|work: &mut Work| began(work, 16, "write", "write_words", Some(10))),
         ];
         // The work on the flow installed, and on one whose cell with words was taken out, the earlier version passed.
         let cases = [
@@ -1799,6 +1805,25 @@ mod tests {
             "the versions differ in the words"
         );
         assert_eq!(said_kept(&second, &words), said_whole(&second));
+        // The words kept of the work, caught up once an outline it was on before names another words block while the
+        // version it is on stays, are read again: the key's outlines changed, not its version.
+        let mut renamed = flow::Outline::of(&with_words);
+        for words in renamed.cells.iter_mut().filter_map(|cell| cell.words.as_mut()) {
+            words.block = block("later_words");
+        }
+        let renamed = [Arc::new(renamed)];
+        let third = Kept {
+            passed: &renamed,
+            ..first
+        };
+        let by = (cases[0].0.version(), 0);
+        let mut words = Words::whole(&first, by);
+        words.catch_up(&third, by);
+        assert!(
+            words.of(&block("later_words")).is_some(),
+            "the outlines' words are read again"
+        );
+        assert_eq!(said_kept(&third, &words), said_whole(&third));
     }
 
     /// The work kept, of this flow on the version installed, its head and item made up.
