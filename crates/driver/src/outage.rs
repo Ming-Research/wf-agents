@@ -620,13 +620,14 @@ impl Rounds {
         Ok(rounds)
     }
 
-    /// Catches the rounds up with the entries the work of this number added since they were last caught up, each
-    /// served as `outline`, the version the work is on, named `version`, has its cell, with the account its last try
-    /// ran under and whether the work's `item` was pinned to that account as the round began ([`Item::pin_at`]): none
-    /// of a work on no version kept, of whose cells that version does not say which an agent carries out. They are read again from the first entry where the version or the readings the records were read through
-    /// changed, where a list read no longer goes on as it was read, where an entry was added at or before a place read,
-    /// and where a try names a round that already came back. Refused where the records give no time to a round of a
-    /// cell the version has, which leaves nothing read.
+    /// Catches the rounds up with the entries the work of this number added since they were last caught up, each served
+    /// as `outline`, the version the work is on, named `version`, has its cell, with the account its last try ran under
+    /// and whether the work's `item` was pinned to that account as the round began ([`Item::pin_at`]): none of a work
+    /// on no version kept, of whose cells that version does not say which an agent carries out. They are read again
+    /// from the first entry where the version or the readings the records were read through changed, where a list read
+    /// no longer goes on as it was read, where an entry was added at or before a place read, and where a try names a
+    /// round that already came back. Refused where the records give no time to a round of a cell the version has, which
+    /// leaves nothing read.
     pub fn catch_up(
         &mut self,
         number: WorkNumber,
