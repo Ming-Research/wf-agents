@@ -1696,7 +1696,7 @@ impl<'a> Indexed<'a> {
     /// that hold nothing, each position walked counted.
     pub(crate) fn page_of(&self, versions: Versions<'a>, below: Option<u64>, count: usize) -> (Vec<usize>, usize) {
         let all = versions.list.len();
-        // A number past the block's versions asks for its latest, as no number does.
+        // default: a number past what a position can count asks for the latest, as no number does.
         let asked = below.and_then(|below| usize::try_from(below.saturating_sub(1)).ok());
         // default: a page asked for below no number, or one past the versions, is the latest.
         let end = asked.map_or(all, |end| end.min(all));
