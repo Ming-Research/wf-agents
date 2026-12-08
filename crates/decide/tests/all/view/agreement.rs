@@ -143,8 +143,11 @@ fn noted() -> World {
     w.run("check", &[("notes", Nothing)]);
     w.person_writes("notes");
     w.run("check", &[("notes", DoesNotMatter)]);
+    w.person_writes("notes");
+    w.run("check", &[("notes", Nothing)]);
     w.outside_writes("main");
     let shared = w.run("check", &[("notes", Matters)]);
+    // Last, as the walk refuses records with two entries at one place.
     w.records.written.push(decide::Written {
         block: "notes".into(),
         by: decide::Outsider::Outside,
@@ -154,8 +157,6 @@ fn noted() -> World {
         said_to: None,
         at: shared,
     });
-    w.person_writes("notes");
-    w.run("check", &[("notes", Nothing)]);
     w
 }
 
