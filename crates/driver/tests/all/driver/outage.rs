@@ -32,6 +32,7 @@ pub(super) fn fails(h: &mut H, work: WorkNumber, failure: Failure, resets: Optio
 /// Two works of the plain flow, let on, each with its writer's first round under way.
 pub(super) fn two() -> (H, WorkNumber, WorkNumber) {
     let mut h = H::new();
+    h.checking_held = true;
     let (_, a) = h.add(new_item("a", &[], "plain"));
     let (_, b) = h.add(new_item("b", &[], "plain"));
     h.let_on(a);
