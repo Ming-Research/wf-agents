@@ -38,9 +38,10 @@ pub struct DeclarationRow {
 /// Keeps the reading for the launch, where the launch has no reading of the project yet, or where it is not the start's
 /// and its text or its being usable differs from the launch's last reading of the project; in the same transaction of
 /// the caller's, the observation `new`, where the reading is unusable and is not the start's, which is refused, with
-/// nothing kept, where it is given none. So an unusable declaration is said once where it is read again by the same launch (it differs
-/// from the last reading in neither text nor being usable) and where another launch reads it as it starts (the start's
-/// own reading says nothing, the project being held). Gives the number of the observation added, if any.
+/// nothing kept, where it is given none. So an unusable declaration is said once where it is read again by the same
+/// launch (it differs from the last reading in neither text nor being usable) and where another launch reads it as it
+/// starts (the start's own reading says nothing, the project being held). Gives the number of the observation added, if
+/// any.
 pub(crate) fn keep(
     db: &Connection,
     read: &DeclarationReading,

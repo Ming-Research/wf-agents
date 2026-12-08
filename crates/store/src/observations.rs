@@ -837,13 +837,13 @@ impl Observations {
         Ok(Some(number))
     }
 
-    /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same transaction
-    /// of the caller's, that it was said, unless the latest observation kept for this machine, workflow, job and step is not handled
-    /// yet, or is handled and no failure of the step was created after it was handled: `failed_at` is when the newest
-    /// failed job was created, in milliseconds since 1970. The engine says it once while whoever plans the work has not
-    /// taken it in, and again only for a failure after it was: a job that failed while the observation stood, placed
-    /// before it kept the measurement from the machine, is no probe of the fault once it is handled. Gives the
-    /// observation's number, or none where nothing was added.
+    /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same
+    /// transaction of the caller's, that it was said, unless the latest observation kept for this machine, workflow,
+    /// job and step is not handled yet, or is handled and no failure of the step was created after it was handled:
+    /// `failed_at` is when the newest failed job was created, in milliseconds since 1970. The engine says it once while
+    /// whoever plans the work has not taken it in, and again only for a failure after it was: a job that failed while
+    /// the observation stood, placed before it kept the measurement from the machine, is no probe of the fault once it
+    /// is handled. Gives the observation's number, or none where nothing was added.
     pub(crate) fn insert_machine_fault(
         db: &Connection,
         new: &NewObservation,
@@ -881,12 +881,12 @@ impl Observations {
         Ok(Some(number))
     }
 
-    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction of the
-    /// caller's, which lists, unless the latest observation kept for this machine is not handled yet, or is handled and every list in
-    /// `layers` is among those it named: the engine says it once while whoever plans the work has not taken it in, and
-    /// again only for a list that observation did not name, so that a list that is never to be read, which is a choice
-    /// of the installation's, is not said again once it was taken in. A list is told by its kind and name, never by the
-    /// words of the observation. Gives the observation's number, or none where nothing was added.
+    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction of
+    /// the caller's, which lists, unless the latest observation kept for this machine is not handled yet, or is handled
+    /// and every list in `layers` is among those it named: the engine says it once while whoever plans the work has not
+    /// taken it in, and again only for a list that observation did not name, so that a list that is never to be read,
+    /// which is a choice of the installation's, is not said again once it was taken in. A list is told by its kind and
+    /// name, never by the words of the observation. Gives the observation's number, or none where nothing was added.
     pub(crate) fn insert_unread_runners(
         db: &Connection,
         new: &NewObservation,
