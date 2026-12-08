@@ -137,11 +137,12 @@ fn page_cut(all: &[VersionView], below: Option<u64>, count: usize) -> decide::Ve
 /// A check whose notes are written by its runs as nothing, as not mattering and as mattering, by a person, and from
 /// outside at the place a run's finish of the notes stands at, as no engine writes but records may hold.
 fn noted() -> World {
-    let mut w = World::with_gate(vec![cell("check", &["main", "notes"], &["notes"])]);
+    let mut w = World::new(vec![cell("check", &["main", "notes"], &["notes"])]);
     w.outside_writes("main");
     w.run("check", &[("notes", Nothing)]);
     w.person_writes("notes");
     w.run("check", &[("notes", DoesNotMatter)]);
+    w.outside_writes("main");
     let shared = w.run("check", &[("notes", Matters)]);
     w.records.written.push(decide::Written {
         block: "notes".into(),

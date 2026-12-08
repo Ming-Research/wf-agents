@@ -1696,10 +1696,10 @@ impl<'a> Indexed<'a> {
     /// that hold nothing, each position walked counted.
     pub(crate) fn page_of(&self, versions: Versions<'a>, below: Option<u64>, count: usize) -> (Vec<usize>, usize) {
         let all = versions.list.len();
-        // default: a page asked for below no number is the latest.
-        let end = below.map_or(all, |below| {
-            usize::try_from(below.saturating_sub(1)).map_or(all, |end| end.min(all))
-        });
+        // A number past the block's versions asks for its latest, as no number does.
+        let asked = below.and_then(|below| usize::try_from(below.saturating_sub(1)).ok());
+        // default: a page asked for below no number, or one past the versions, is the latest.
+        let end = asked.map_or(all, |end| end.min(all));
         let empty = versions.empty;
         let mut skipped = empty.partition_point(|k| *k < end);
         self.note();

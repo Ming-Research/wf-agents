@@ -4568,7 +4568,7 @@ impl RunPage {
             for version in versions {
                 // Its writer is the run, as the one rule of who wrote a version says.
                 if matches!(writer_of(kept, block, version)?, Writer::Run { run: by, .. } if by == run.0) {
-                    let meaning = version.meaning.map(&number).transpose()?;
+                    let meaning = version.meaning.map(number).transpose()?;
                     of_run.push(version_numbered(
                         kept,
                         &told,
@@ -10354,7 +10354,7 @@ pub(crate) mod tests {
 
     // A part of a work's history reads the version each of its writes wrote through the records' index, by the write:
     // the latest part and the part before it each read as many entries of the index of a work of 5,000 versions of the
-    // owner's words and the answers to them as of one of 50, and give what reading every version gives. Fails where a
+    // owner's words and the answers to them as of one of 120, and give what reading every version gives. Fails where a
     // write's version is found among every version of its block, or another version is taken for it.
     #[test]
     fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
@@ -10389,7 +10389,7 @@ pub(crate) mod tests {
             }
             counts
         };
-        let short = read(25);
+        let short = read(60);
         assert_eq!(short.len(), 2, "a part before the latest");
         assert_eq!(read(2_500), short);
     }
