@@ -266,34 +266,31 @@ impl Records {
     /// Whether every list of the records holds every entry it has, none held from a position on ([`Records::hold_from`]).
     pub fn holds_every_entry(&self) -> bool {
         let l = &self.lists;
-        [
-            l.started.held_from(),
-            l.rounds.held_from(),
-            l.returned.held_from(),
-            l.halted.held_from(),
-            l.done.held_from(),
-            l.held.held_from(),
-            l.finished.held_from(),
-            l.abandoned.held_from(),
-            l.put_in.held_from(),
-            l.hurried.held_from(),
-            l.written.held_from(),
-            l.questions.held_from(),
-            l.answers.held_from(),
-            l.let_go.held_from(),
-            l.pauses.held_from(),
-            l.cancels.held_from(),
-            l.reopens.held_from(),
-            l.outside_merges.held_from(),
-            l.releases.held_from(),
-            l.follows.held_from(),
-            l.clears.held_from(),
-            l.read_marks.held_from(),
-            l.merge_sent.held_from(),
-            l.merge_settled.held_from(),
-        ]
-        .iter()
-        .all(|from| *from == 0)
+        // Each list in turn, with no array gathered first, as an unoptimised build pays for every step of one.
+        l.started.held_from() == 0
+            && l.rounds.held_from() == 0
+            && l.returned.held_from() == 0
+            && l.halted.held_from() == 0
+            && l.done.held_from() == 0
+            && l.held.held_from() == 0
+            && l.finished.held_from() == 0
+            && l.abandoned.held_from() == 0
+            && l.put_in.held_from() == 0
+            && l.hurried.held_from() == 0
+            && l.written.held_from() == 0
+            && l.questions.held_from() == 0
+            && l.answers.held_from() == 0
+            && l.let_go.held_from() == 0
+            && l.pauses.held_from() == 0
+            && l.cancels.held_from() == 0
+            && l.reopens.held_from() == 0
+            && l.outside_merges.held_from() == 0
+            && l.releases.held_from() == 0
+            && l.follows.held_from() == 0
+            && l.clears.held_from() == 0
+            && l.read_marks.held_from() == 0
+            && l.merge_sent.held_from() == 0
+            && l.merge_settled.held_from() == 0
     }
 
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
