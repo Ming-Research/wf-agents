@@ -1034,10 +1034,11 @@ fn a_refused_batch_keeps_no_request_of_the_overseer() {
 }
 
 // A stop as the store keeps the request keeps nothing of the batch: not the item it adds before it, nor the request.
-// Opened again, the call is given again, and the batch made then keeps the request once. Fails where the add or the
-// request outlives the stop, or where the request is kept twice.
+// Opened again, the call is given again, to make the batch whole. Fails where the add or the request outlives the
+// stop, or where the call is not given again. That a call given again makes its batch once is held for every batch by
+// `a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_twice`.
 #[test]
-fn a_stop_as_the_request_is_kept_keeps_nothing_and_the_call_given_again_keeps_it_once() {
+fn a_stop_as_the_request_is_kept_keeps_nothing_of_the_batch_and_the_call_is_given_again() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let call = asks(&mut h, keeper);
@@ -1052,7 +1053,7 @@ fn a_stop_as_the_request_is_kept_keeps_nothing_and_the_call_given_again_keeps_it
         to_the_overseer("Raise the limit of GitHub's API."),
     ];
     let now = h.now();
-    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts.clone(), |b| format!("{b:?}"));
+    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts, |b| format!("{b:?}"));
     assert!(
         matches!(done, Err(Failed::Stopped { kept: false, .. })),
         "the driver did not stop having kept nothing: {done:?}"
@@ -1064,12 +1065,8 @@ fn a_stop_as_the_request_is_kept_keeps_nothing_and_the_call_given_again_keeps_it
         "the add is kept"
     );
     assert_eq!(overseer_messages(&h), Vec::new());
-    h.arm(Plan::Never);
     h.restart();
     assert!(given(&h, keeper, call), "the call is given again");
-    let batched = h.act_batch(keeper, call, "Greet.", acts);
-    assert!(batched.made(), "{batched:?}");
-    assert_eq!(overseer_messages(&h).len(), 1);
 }
 
 /// An observation as the tests read it: its title, the project it is of, the project that reported it, its tags and
