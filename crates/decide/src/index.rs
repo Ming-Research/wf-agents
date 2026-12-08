@@ -615,33 +615,37 @@ impl Index {
         index.halts = halts.into();
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
-        let mut blocks: BTreeMap<BlockId, (Vec<VersionAt>, Vec<Seq>)> = BTreeMap::new();
+        // Each version with whether it holds nothing, as its write recorded it, read with the write.
+        let mut blocks: BTreeMap<BlockId, (Vec<(VersionAt, bool)>, Vec<Seq>)> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
             let (versions, people) = named(&mut blocks, &w.block);
-            versions.push(VersionAt {
+            let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
-            });
+            };
+            versions.push((version, w.empty));
             if w.by == Outsider::Person {
                 people.push(w.at);
             }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
             for (j, w) in f.writes.iter().enumerate() {
-                named(&mut blocks, &w.block).0.push(VersionAt {
+                let version = VersionAt {
                     at: f.at,
                     write: WriteAt::Run(i, j),
-                });
+                };
+                named(&mut blocks, &w.block).0.push((version, w.empty));
             }
         }
         index.blocks = (blocks.into_iter().enumerate())
             .map(|(n, (block, (mut versions, mut people)))| {
-                versions.sort_by_key(|v| v.at);
+                versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
                 let empty: Vec<usize> = (versions.iter().enumerate())
-                    .filter(|(_, v)| holds_nothing_at(records, v.write))
+                    .filter(|(_, (_, empty))| *empty)
                     .map(|(k, _)| k)
                     .collect();
+                let versions: Vec<VersionAt> = versions.into_iter().map(|(v, _)| v).collect();
                 let at = BlockAt {
                     n,
                     versions: versions.into(),
@@ -844,19 +848,6 @@ impl PartialEq for Index {
 impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
         self.versions == other.versions && self.people == other.people && self.empty == other.empty
-    }
-}
-
-/// Whether the version holds nothing, as its write recorded it.
-fn empty_version(records: &Records, version: &VersionAt) -> bool {
-    holds_nothing_at(records, version.write)
-}
-
-/// Whether the version this entry wrote holds nothing, as its write recorded it.
-fn holds_nothing_at(records: &Records, write: WriteAt) -> bool {
-    match write {
-        WriteAt::Written(i) => records.written[i].empty,
-        WriteAt::Run(f, j) => records.finished[f].writes[j].empty,
     }
 }
 

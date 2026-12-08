@@ -503,36 +503,38 @@ impl Kept {
 
         // The versions of each block: those added come after every version read, and are put in the order of their
         // places, a person's or the outside's before a run's at one place.
-        let mut grown: BTreeMap<&BlockId, Vec<VersionAt>> = BTreeMap::new();
+        // Each with whether it holds nothing, as its write recorded it, read with the write.
+        let mut grown: BTreeMap<&BlockId, Vec<(VersionAt, bool)>> = BTreeMap::new();
         for (i, w) in r.written.tail_from(0).iter().enumerate().skip(from[WRITTEN]) {
             let block = block_in(&mut index.blocks, &w.block);
             if w.by == Outsider::Person {
                 block.people.push(w.at);
             }
-            grown.entry(&w.block).or_default().push(VersionAt {
+            let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
-            });
+            };
+            grown.entry(&w.block).or_default().push((version, w.empty));
         }
         for (i, f) in r.finished.tail_from(0).iter().enumerate().skip(from[FINISHED]) {
             for (j, w) in f.writes.iter().enumerate() {
                 block_in(&mut index.blocks, &w.block);
-                grown.entry(&w.block).or_default().push(VersionAt {
+                let version = VersionAt {
                     at: f.at,
                     write: WriteAt::Run(i, j),
-                });
+                };
+                grown.entry(&w.block).or_default().push((version, w.empty));
             }
         }
         for (block, mut versions) in grown {
-            versions.sort_by_key(|v| v.at);
+            versions.sort_by_key(|(v, _)| v.at);
             if let Some(block) = index.blocks.get_mut(block) {
                 let from = block.versions.len();
-                for (k, version) in versions.iter().enumerate() {
-                    if super::empty_version(r, version) {
-                        block.empty.push(from + k);
-                    }
-                }
-                block.versions.extend(versions);
+                let empty = (versions.iter().enumerate())
+                    .filter(|(_, (_, empty))| *empty)
+                    .map(|(k, _)| from + k);
+                block.empty.extend(empty.collect::<Vec<usize>>());
+                block.versions.extend(versions.into_iter().map(|(version, _)| version));
             }
         }
 
