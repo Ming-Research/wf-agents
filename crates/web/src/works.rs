@@ -1357,6 +1357,10 @@ pub struct AnswerPage {
     /// Who answered, where that was kept.
     #[serde(default)]
     pub actor: Option<work::Actor>,
+    /// The place of the version of the cell's questions the engine wrote with the answer, at the place right after it,
+    /// which a step of the work's history names; none where the cell has no questions of its own.
+    #[serde(default)]
+    pub wrote: Option<u64>,
 }
 
 /// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
@@ -1471,6 +1475,8 @@ impl QuestionPage {
                         at: a.at.0,
                         why: a.why.clone(),
                         actor: actor_of(work, a.at),
+                        // The engine writes the answer into the cell's questions in the same act, at the next place.
+                        wrote: (kept.question_version(&q.latest.cell, a.at)).map(|_| a.at.0 + 1),
                     }),
                     remark,
                     skipped,
@@ -4454,10 +4460,11 @@ pub(crate) fn spent_beside_rounds(work: &work::Work, within: &dyn Fn(u64) -> boo
 }
 
 impl WorkPage {
-    /// The work of this number, as the driver holds it now, its rounds at these levels, with its whole history; none
-    /// where the driver has no such work.
+    /// The work of this number, as the driver holds it now, its rounds at these levels, with the latest part of its
+    /// history ([`Cut::Latest`]), the part before each read by its own route ([`StepsPart`]); none where the driver has
+    /// no such work.
     pub fn of(driver: &Driver, levels: &Levels, number: WorkNumber, now: Time) -> Result<Option<WorkPage>, Broken> {
-        WorkPage::cut(driver, levels, number, now, Cut::Whole)
+        WorkPage::cut(driver, levels, number, now, Cut::Latest)
     }
 
     /// [`WorkPage::of`], with the part of its history the cut asks for. Of a part, the blocks hold the versions its steps
@@ -7330,6 +7337,7 @@ pub(crate) mod tests {
                 at: 0,
                 why: None,
                 actor: None,
+                wrote: None,
             }),
             ..question("answered")
         };

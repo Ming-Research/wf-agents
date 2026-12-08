@@ -942,7 +942,9 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
             (block.clone(), standing)
         })
         .collect();
-    let questions = (ix.questions())
+    // The questions that stand unanswered, which a return may leave to be answered: a question a return names is
+    // looked up by its name as it is checked ([`crate::run::Requires::asked`]).
+    let questions = (ix.unanswered_questions().into_iter())
         .map(|(name, q)| {
             let asked = Asked {
                 own: q.latest.cell == r.started.cell && !q.latest.engine,

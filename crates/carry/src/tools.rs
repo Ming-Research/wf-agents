@@ -11,9 +11,9 @@
 //! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
 //! conflict (the module `conflict`). The result is held whole by the work, which keeps it in the records unless the
 //! tool's file says its results are not kept, as those of `query` and `version` (crate `work`, module `made_again`),
-//! and a result too long for a message is kept whole in a file of the temporary directory ([`keep_wholes`], removed by
-//! [`sweep`]); what a message gives of it is cut as the tool's words say ([`given`]), and of `version`, as
-//! [`given_versions`] says.
+//! and a result too long for a message is kept whole in a file of the temporary directory for the round it is given to
+//! ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say ([`given`]), and
+//! of `version`, as [`given_versions`] says.
 
 mod conflict;
 pub(crate) mod lock;
@@ -352,10 +352,17 @@ fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, s
     }
 }
 
-/// The results a message gives cut, each with the file of `dir` that [`given`] says holds its whole.
-pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> Vec<(PathBuf, &'a str)> {
-    (work.halts.iter())
-        .filter_map(|(call, asked)| {
+/// Of the calls named, the results a message gives cut, each with the file of `dir` that [`given`] says holds its whole.
+/// A result whose text the work no longer holds has none.
+pub fn wholes<'a>(
+    work: &'a work::Work,
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
+) -> Vec<(PathBuf, &'a str)> {
+    (calls.into_iter())
+        .filter_map(|call| {
+            let (call, asked) = work.halts.get_key_value(&call)?;
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
@@ -365,10 +372,16 @@ pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Pa
         .collect()
 }
 
-/// Writes each whole result [`wholes`] names, each time a round is made ready, so that the files of a work going on are
-/// as young as its last round.
-pub async fn keep_wholes(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> Result<(), String> {
-    let wholes = wholes(work, tools, dir);
+/// Writes each whole result [`wholes`] names of the calls a round is given, as the round is made ready: a cut result's
+/// file is for the round it is given to, and is written for no other (decision
+/// a-cut-results-file-is-for-the-round-it-is-given-to). The sweep removes it once it is old ([`sweep`]).
+pub async fn keep_wholes(
+    work: &work::Work,
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+    calls: impl IntoIterator<Item = HaltId>,
+) -> Result<(), String> {
+    let wholes = wholes(work, tools, dir, calls);
     if wholes.is_empty() {
         return Ok(());
     }
@@ -821,10 +834,12 @@ pub(crate) mod tests {
             text.len()
         );
         assert!(!text.contains("The result is cut here"), "{text}");
-        let held = wholes(&work, &tools, &dir);
+        let held = wholes(&work, &tools, &dir, work.halts.keys().copied());
         assert_eq!(held.len(), 1, "what a test said is cut, so a file holds the whole");
         assert_eq!(held[0].1, one);
-        keep_wholes(&work, &tools, &dir).await.unwrap();
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             one,
@@ -846,7 +861,7 @@ pub(crate) mod tests {
             given(&work, &tools, &dir, work.halts.keys().copied())[&HaltId(1)],
             small.trim_end()
         );
-        assert!(wholes(&work, &tools, &dir).is_empty());
+        assert!(wholes(&work, &tools, &dir, work.halts.keys().copied()).is_empty());
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
             .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long.trim_end()))
@@ -868,7 +883,7 @@ pub(crate) mod tests {
             "{} bytes",
             text.len()
         );
-        let wholes = wholes(&work, &tools, &dir);
+        let wholes = wholes(&work, &tools, &dir, work.halts.keys().copied());
         assert_eq!(wholes.len(), 1);
         assert_eq!(wholes[0].1, many);
     }
@@ -915,7 +930,9 @@ pub(crate) mod tests {
         let query = format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(8));
         let work = work_with(&whole, &query);
         let tools = bounded();
-        keep_wholes(&work, &tools, &dir).await.unwrap();
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
         let file = dir.join("1.txt");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -936,12 +953,48 @@ pub(crate) mod tests {
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
     }
 
+    // A cut result's file is written for the round it is given to alone: the files of the calls a round is given are
+    // written, and those of the work's other calls are not; and a call whose text the work no longer holds has none.
+    // Fails where every cut result the work had is written again for each round, or a file is written of a text the
+    // work no longer holds.
+    #[tokio::test]
+    async fn the_files_of_the_cut_results_a_round_is_given_are_written_and_no_other() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = files_dir(temp.path(), TAG, WORK);
+        let whole = format!("head\n{}\nthe last line\n", "a line of the result\n".repeat(10));
+        let query = format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(8));
+        let mut work = work_with(&whole, &query);
+        let tools = bounded();
+        assert_eq!(
+            wholes(&work, &tools, &dir, work.halts.keys().copied()).len(),
+            2,
+            "both are cut"
+        );
+        keep_wholes(&work, &tools, &dir, [HaltId(2)]).await.unwrap();
+        assert!(
+            dir.join("2.txt").is_file(),
+            "the file of the call the round is given is written"
+        );
+        assert!(
+            !dir.join("1.txt").exists(),
+            "the file of a call the round is not given is not"
+        );
+        work.results.remove(&HaltId(1));
+        keep_wholes(&work, &tools, &dir, [HaltId(1)]).await.unwrap();
+        assert!(
+            !dir.join("1.txt").exists(),
+            "a result the work no longer holds has no file"
+        );
+    }
+
     #[tokio::test]
     async fn a_result_given_whole_has_no_file() {
         let temp = tempfile::tempdir().unwrap();
         let dir = files_dir(temp.path(), TAG, WORK);
         let work = work_with("short", "{\"rows\": []}");
-        keep_wholes(&work, &bounded(), &dir).await.unwrap();
+        keep_wholes(&work, &bounded(), &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
         assert!(!dir.exists());
         assert_eq!(
             given(&work, &bounded(), &dir, work.halts.keys().copied())[&HaltId(1)],

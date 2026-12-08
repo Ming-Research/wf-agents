@@ -121,6 +121,7 @@ pub fn handle_then(
         let log = log(flow, work, run, &told);
         let stuck =
             |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+        let asked = |name: &str| decide::questions::asked_of_run(&work.records, run, name);
         if let Some(requires) = requires(
             flow,
             &choices,
@@ -128,6 +129,7 @@ pub fn handle_then(
             &answers,
             &told,
             Some(run::Stuck(&stuck)),
+            run::AskedOf(&asked),
             work,
             run,
         ) && let Step::Finish { dealt_with, writes } =
@@ -1248,6 +1250,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         return Err(Refused::RunLacks { run, what: "its start" });
     };
     let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+    let asked = |name: &str| decide::questions::asked_of_run(&work.records, run, name);
     let Some(requires) = requires(
         flow,
         &choices,
@@ -1255,6 +1258,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         &answers,
         &told,
         Some(run::Stuck(&stuck)),
+        run::AskedOf(&asked),
         work,
         run,
     ) else {
@@ -1573,6 +1577,7 @@ pub(crate) fn requires<'a>(
     answered_by: &'a BTreeMap<BlockId, Answer>,
     told: &'a Told,
     stuck: Option<run::Stuck<'a>>,
+    asked: run::AskedOf<'a>,
     work: &Work,
     run: RunId,
 ) -> Option<Requires<'a>> {
@@ -1592,6 +1597,7 @@ pub(crate) fn requires<'a>(
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
         stuck,
+        asked: Some(asked),
     })
 }
 

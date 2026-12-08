@@ -204,6 +204,136 @@ pub fn seen_by(flow: &Flow, records: &Records, cell: &CellId, blocks: &[&BlockId
     })
 }
 
+/// Reads the walk of the records as they stood before the place, or as they stand where none is given: through their
+/// index where it lets them be read so, and else through a copy, as [`seen_by`] reads them ([`read_before`]).
+fn walk_before<T>(flow: &Flow, records: &Records, before: Option<Seq>, read: impl FnOnce(&Walk<'_>) -> T) -> T {
+    records.with_index(|index, checked, _| {
+        let readable = index.orderly() && checked.result().is_ok();
+        let copy = OnceCell::new();
+        let ix = match before {
+            Some(before) => read_before(records, index, readable, before, &copy),
+            None => Indexed::new(records, index),
+        };
+        read(&Walk::new(flow, ix))
+    })
+}
+
+/// What the walk reads of the blocks that run the cell, as [`seen_by`] gives them ([`Seen::runs_on`]), with no version
+/// of any other block read.
+pub fn runs_on(flow: &Flow, records: &Records, cell: &CellId, before: Option<Seq>) -> Vec<InputView> {
+    walk_before(flow, records, before, |walk| {
+        // default: a cell the flow does not have runs on no block, as the view has no entry of it.
+        (flow.place(cell)).map_or_else(Vec::new, |i| {
+            (flow.cells()[i].runs_on.iter())
+                .map(|block| input(walk, cell, block))
+                .collect()
+        })
+    })
+}
+
+/// The versions of these blocks as [`seen_by`] gives them, each from the place given with it on: the first with its
+/// meaning read back to the latest version that gave the block one, and each after it as [`seen_by`] reads it, so that
+/// what is read grows with the versions given, not the block's history; every version of a block given with none. A
+/// block with no version from the place on is given none, and one with no version at all is left out, as there.
+pub fn versions_from(
+    flow: &Flow,
+    records: &Records,
+    blocks: &[(&BlockId, Option<Seq>)],
+    before: Option<Seq>,
+) -> BTreeMap<BlockId, Vec<VersionView>> {
+    walk_before(flow, records, before, |walk| {
+        let ruled = |block: &BlockId, v: &Raw<'_>| walk.ruled(block, v);
+        let meanings = &walk.meanings;
+        (blocks.iter())
+            .filter_map(|&(block, from)| {
+                let b = meanings.ix.block(block)?;
+                // default: a block given with no place is read from its first version.
+                let first = from.map_or(0, |from| meanings.ix.first_from(b, from));
+                // The meaning the version before the first has, read back to the latest that gave one.
+                let mut meaning = first.checked_sub(1).and_then(|k| meanings.meaning(block, b, k));
+                let shown = (first..b.count())
+                    .map(|k| {
+                        let v = meanings.ix.raw(b, k);
+                        if meanings.gives(block, b, k) {
+                            meaning = Some(v.at);
+                        }
+                        VersionView {
+                            at: v.at,
+                            by: writer(&v),
+                            meaning,
+                            value: v.value.map(str::to_string),
+                            empty: v.empty,
+                            ruled: ruled(block, &v),
+                        }
+                    })
+                    .collect();
+                Some((block.clone(), shown))
+            })
+            .collect()
+    })
+}
+
+/// The place of the block's latest version a run of the cell wrote, as the records stood before the place or stand:
+/// read back from the block's latest version through the index kept of the records, each version read counted, so
+/// that what is read grows with the versions written since the cell last wrote it. None where no run of it did.
+pub fn latest_by_cell(
+    flow: &Flow,
+    records: &Records,
+    block: &BlockId,
+    cell: &CellId,
+    before: Option<Seq>,
+) -> Option<Seq> {
+    walk_before(flow, records, before, |walk| {
+        let ix = &walk.meanings.ix;
+        let b = ix.block(block)?;
+        (0..b.count())
+            .rev()
+            .map(|k| ix.raw(b, k))
+            .find(|v| (v.by.and_then(|run| ix.run(run))).is_some_and(|run| &run.started.cell == cell))
+            .map(|v| v.at)
+    })
+}
+
+/// The place of the block's latest version that is a judge's point the owner ruled on, as [`seen_by`] marks them
+/// ([`VersionView::ruled`]), as the records stood before the place or stand: of each judge whose verdict the block is
+/// the dialogue of, its latest version of the block before the owner's latest ruling of the verdict, read back from that
+/// ruling. None of a block that is no judge's dialogue, or where no point was ruled on.
+pub fn latest_ruled(flow: &Flow, records: &Records, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
+    let judges: Vec<(&CellId, &BlockId)> = (flow.cells().iter())
+        .flat_map(|judge| (judge.verdicts.iter()).map(move |(verdict, of)| (&judge.id, verdict, &of.dialogue)))
+        .filter(|(_, _, dialogue)| *dialogue == block)
+        .map(|(judge, verdict, _)| (judge, verdict))
+        .collect();
+    if judges.is_empty() {
+        return None;
+    }
+    walk_before(flow, records, before, |walk| {
+        let ix = &walk.meanings.ix;
+        let b = ix.block(block)?;
+        (judges.iter())
+            .filter_map(|(judge, verdict)| {
+                let ruling = ix.person(verdict)?;
+                (0..ix.first_from(b, ruling))
+                    .rev()
+                    .map(|k| ix.raw(b, k))
+                    .find(|v| (v.by.and_then(|run| ix.run(run))).is_some_and(|run| &run.started.cell == *judge))
+                    .map(|v| v.at)
+            })
+            .max()
+    })
+}
+
+/// The place of the block's version this many from the latest, the latest being the first, as the records stood before
+/// the place or stand, read through the index kept of the records. None where the block has fewer versions.
+pub fn version_from_end(flow: &Flow, records: &Records, block: &BlockId, n: usize, before: Option<Seq>) -> Option<Seq> {
+    walk_before(flow, records, before, |walk| {
+        let ix = &walk.meanings.ix;
+        let b = ix.block(block)?;
+        let k = b.count().checked_sub(n)?;
+        Some(ix.raw(b, k).at)
+    })
+}
+
 /// Every version of every block that has one, in the order they were written, read from the records alone, with no
 /// flow.
 pub fn versions(records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {

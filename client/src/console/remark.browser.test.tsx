@@ -111,7 +111,7 @@ describe("the architect's remark on a question's card", () => {
       const host = draw([
         question('holds', { waits: true }),
         question('ahead'),
-        question('old', { answer: { option: 1, at: 40, why: null } }),
+        question('old', { answer: { option: 1, at: 40, why: null, wrote: null } }),
       ]);
       const frames: string[] = [];
       for (const name of ['holds', 'ahead', 'old']) {

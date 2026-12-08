@@ -20,6 +20,10 @@ The engine looks at what a work changed once for each new record of the work, co
 A work's history, as the engine gives it to the page and the command line, holds no write from outside the work as a step: such a write is a version of its block.
 - replaced: Every write of a block being a step of the work's history, a write from outside the work too, was on main; the owner changed it, because nothing read those steps, and the work of a project's root would have them as most of its history.
 
+### decision the-page-reads-a-works-history-by-part
+The page reads a work's history by part: the latest 50 runs first, and the 50 before the oldest read at each press of the owner's.
+- replaced: Reading the whole work at every change that named it was on main; the owner changed it, because whatever grows for as long as a work runs is read in bounded parts (principle what-grows-is-read-in-bounded-parts).
+
 ### decision the-step-tab-reads-the-run-it-shows-by-itself
 The Step tab reads the run it shows whole from the engine, whatever its age, with the new sessions it began and the versions it wrote.
 - replaced: The Step tab drawing the run from the work's whole page, and the page working out from every step which run began each new session, was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs.

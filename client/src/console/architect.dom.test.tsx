@@ -312,7 +312,7 @@ describe("the window of a project's root, whose card names the parts of every wo
   // draft and the box go with the answer, leaving P1's question nowhere.
   it('keeps the draft, P1\'s words and the box once the owner answered not to follow it', async () => {
     const { item, page } = architectPage(Date.now(), true);
-    const answered = (page.questions ?? []).map((q) => ({ ...q, answer: { option: 2, at: Date.now(), why: null } }));
+    const answered = (page.questions ?? []).map((q) => ({ ...q, answer: { option: 2, at: Date.now(), why: null, wrote: null } }));
     const declined = { ...page, questions: answered, summary: { ...page.summary, waits: [] } };
     const el = await draw({ ...item, work: declined.summary }, declined);
     const frame = section(el, 'Policy').querySelector('.cw-section-frame') as HTMLElement;

@@ -363,8 +363,9 @@ async fn a_request_held_open_is_answered_as_a_question_is_asked_anew() {
 }
 
 // Reference: `wf-agents show` and the page say who added an item, who answered a question and who remarked on it, each
-// as it was kept: the add and an answer of the owner's page are the owner's, an answer a session gave is that session's.
-// Fails where the add, the answer or the remark reads as another maker or none.
+// as it was kept: the add and an answer of the owner's page are the owner's, an answer a session gave is that session's;
+// and each answer names the version of its cell's questions the engine wrote with it. Fails where the add, the answer or
+// the remark reads as another maker or none, or an answer names no write or another place.
 #[tokio::test(start_paused = true)]
 async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
     let running = asking(vec![vec![asked("scope", true), asked("bench", false)]]).await;
@@ -388,4 +389,17 @@ async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
     };
     assert_eq!(actor("scope"), json!({ "Session": "assistant" }));
     assert_eq!(actor("bench"), json!("Owner"));
+    // Each answer names the version of its cell's questions the engine wrote with it, at the place right after it, a
+    // step of the work's history: what a row names the answer's question by in whichever part of the history it is.
+    for name in ["scope", "bench"] {
+        let q = (page["questions"].as_array().unwrap().iter())
+            .find(|q| q["name"] == name)
+            .unwrap();
+        let at = q["answer"]["at"].as_u64().expect("the answer's place");
+        assert_eq!(q["answer"]["wrote"], json!(at + 1), "{name}");
+        let wrote = (page["steps"].as_array().unwrap().iter())
+            .find(|step| step["at"] == json!(at + 1))
+            .unwrap_or_else(|| panic!("no step at {}: {page}", at + 1));
+        assert_eq!(wrote["kind"], "wrote", "{name}");
+    }
 }

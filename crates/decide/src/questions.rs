@@ -10,10 +10,10 @@
 //! entries from `entries` and asks [`Standing`] whether the question holds its cell, and whether it is the one a test of
 //! an answer looks for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::flow::Answer;
-use crate::records::{Answered, Questioned, Records, Seq};
+use crate::records::{Answered, Questioned, Records, RunId, Seq};
 use crate::shared::SharedVec;
 
 /// A question as it stands now.
@@ -94,6 +94,104 @@ pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standi
         });
     }
     standing
+}
+
+/// Each question of the work that stands with no answer to its latest version, by its name, as the records stand or as
+/// they stood before the place given: read through the index kept of the records, of the questions it keeps as not
+/// answered now and, before a place, those asked or answered since it, each question counted as read, not of every
+/// question the work asked. Records the index cannot read before a place so, not in the order of their places or at
+/// fault, are read entry by entry, as [`questions_before`] reads them.
+pub fn unanswered(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Standing<'_>> {
+    records.with_index(|index, checked, _| {
+        let names: BTreeSet<&str> = match before {
+            None => index.unanswered_names().collect(),
+            Some(before) if index.orderly() && checked.result().is_ok() => {
+                let asked = records.questions.since(before, |q| q.at);
+                let answered = records.answers.since(before, |a| a.at);
+                (index.unanswered_names())
+                    .chain(asked.iter().map(|q| q.name.as_str()))
+                    .chain(answered.iter().map(|a| a.question.as_str()))
+                    .collect()
+            }
+            Some(before) => {
+                crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
+                return (entries_of(records, Some(before)).into_iter())
+                    .map(|(name, entries)| (name, entries.standing(records)))
+                    .filter(|(_, standing)| standing.unanswered())
+                    .collect();
+            }
+        };
+        crate::index::count_entries(names.len() as u64);
+        (names.into_iter())
+            .filter_map(|name| {
+                let entries = index.question_of(name)?;
+                match before {
+                    Some(before) => entries.standing_before(records, before),
+                    None => Some(entries.standing(records)),
+                }
+            })
+            .filter(Standing::unanswered)
+            .map(|standing| (standing.latest.name.as_str(), standing))
+            .collect()
+    })
+}
+
+/// The question of this name as the records stand or as they stood before the place given, read through the index
+/// kept of the records and counted as one read; none where it was not asked by then. Records the index cannot read
+/// before a place so are read entry by entry, as [`questions_before`] reads them.
+pub fn question<'a>(records: &'a Records, name: &str, before: Option<Seq>) -> Option<Standing<'a>> {
+    records.with_index(|index, checked, _| match before {
+        Some(before) if !(index.orderly() && checked.result().is_ok()) => {
+            crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
+            let entries = entries_of(records, Some(before)).remove(name)?;
+            Some(entries.standing(records))
+        }
+        _ => {
+            let entries = index.question_of(name)?;
+            crate::index::count_entries(1);
+            match before {
+                Some(before) => entries.standing_before(records, before),
+                None => Some(entries.standing(records)),
+            }
+        }
+    })
+}
+
+/// The questions of the work, as they stood before the place `before`, that stood unanswered then, or whose latest
+/// version had an answer at the place `since` or after it: what a cell given its questions as those open and newly
+/// answered is given of them (`open_and_newly_answered`), `since` being the version of them the cell last worked from.
+/// Read through the index kept of the records: the questions not answered then ([`unanswered`]), and those the answers
+/// from `since` on name, so that what is read grows with the questions open and the answers new to the cell. Where the
+/// cell worked from no version, every answer before the place is read.
+pub fn open_or_answered_since(records: &Records, before: Seq, since: Option<Seq>) -> BTreeMap<&str, Standing<'_>> {
+    let mut standing = unanswered(records, Some(before));
+    // default: a cell that worked from no version of its questions is given every answer as new.
+    let since = since.unwrap_or(Seq(0));
+    let answers = records.answers.since(since, |a| a.at);
+    let named: BTreeSet<&str> = (answers.iter())
+        .filter(|a| a.at < before)
+        .map(|a| a.question.as_str())
+        .collect();
+    for name in named {
+        if let Some(question) = question(records, name, Some(before)) {
+            standing.insert(question.latest.name.as_str(), question);
+        }
+    }
+    standing
+}
+
+/// How the run's cell stands to the question of this name, as the records stand, as a return of the run is checked
+/// ([`crate::run::Asked`]): whether it is the cell's own, which the cell's agent asked, whether it stands, and whether
+/// it stands unanswered; read through the index kept of the records. None where no question has the name, or the run
+/// never started.
+pub fn asked_of_run(records: &Records, run: RunId, name: &str) -> Option<crate::run::Asked> {
+    let cell = &records.started_of(run)?.cell;
+    let standing = records.standing_of(name)?;
+    Some(crate::run::Asked {
+        own: &standing.latest.cell == cell && !standing.latest.engine,
+        stands: standing.stands(),
+        unanswered: standing.unanswered(),
+    })
 }
 
 /// The question a test of an answer looks for an answer to ([`crate::flow::TestKind::Answered`]), as it stands, where

@@ -916,6 +916,16 @@ impl Index {
         self.questions.values()
     }
 
+    /// The names of the questions that stand with no answer to their latest version now, in the order of the names.
+    pub(crate) fn unanswered_names(&self) -> impl Iterator<Item = &str> {
+        self.unanswered.keys().map(String::as_str)
+    }
+
+    /// Where the entries of the question of this name are, where it was asked.
+    pub(crate) fn question_of(&self, name: &str) -> Option<&questions::Entries> {
+        self.questions.get(name)
+    }
+
     /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).
     pub(crate) fn orderly(&self) -> bool {
         self.orderly
@@ -1693,16 +1703,23 @@ impl<'a> Indexed<'a> {
         }
     }
 
-    /// Every question that was asked, as it stands, by its name, in the order of the names.
-    pub(crate) fn questions(&self) -> impl Iterator<Item = (&'a str, questions::Standing<'a>)> + '_ {
-        (self.index.questions.iter()).filter_map(|(name, question)| {
-            let standing = match self.before {
-                Some(before) => question.standing_before(self.records, before)?,
-                None => question.standing(self.records),
-            };
-            self.note();
-            Some((name.as_str(), standing))
-        })
+    /// Every question that stands with no answer to its latest version, as it stands, by its name, in the order of the
+    /// names: those the index keeps as not answered now, and, read before a place, those asked or answered since it,
+    /// each as it stood then ([`Indexed::questions_since`]). So what is read grows with the questions not answered and
+    /// the entries since the place, not with every question the work asked.
+    pub(crate) fn unanswered_questions(&self) -> Vec<(&'a str, questions::Standing<'a>)> {
+        let mut names: BTreeSet<String> = self.index.unanswered.keys().cloned().collect();
+        if let Some(before) = self.before {
+            names.extend(self.questions_since(before).named.iter().cloned());
+        }
+        (names.iter())
+            .filter_map(|name| {
+                let standing = self.question(name)?;
+                standing
+                    .unanswered()
+                    .then_some((standing.latest.name.as_str(), standing))
+            })
+            .collect()
     }
 
     /// Whether the halt has a result.
@@ -2031,6 +2048,13 @@ impl<'a> Indexed<'a> {
             out.push((q.at, next));
         }
         out
+    }
+
+    /// The position of the block's first version at or after the place: how many of its versions are before it, found
+    /// by halving them.
+    pub(crate) fn first_from(&self, versions: Versions<'a>, at: Seq) -> usize {
+        self.note();
+        versions.list.partition_point(|v| v.at < at)
     }
 
     /// The first position below `below` of a version of the block written at this place.

@@ -734,6 +734,17 @@ export const VERSION_WORDS = {
   rewritten: (age: string): string => `rewritten ${age} ago`,
 } as const;
 
+/// The words of the history chart's row of the runs before those it draws: what the row says, how many runs they are;
+/// what a press does, read on pointing at it, the part before being as many runs as a part holds or fewer; while the
+/// part is read; why it could not be; and why the row reads nothing, where the source reads no parts.
+export const EARLIER_RUNS_WORDS = {
+  row: (n: number): string => (n === 1 ? '1 earlier run' : `${n} earlier runs`),
+  press: (n: number): string => (n === 1 ? 'Reads the run before these' : `Reads the ${n} runs before these`),
+  reading: 'Reading the earlier runs',
+  unreadable: (why: string): string => `The page could not read the earlier runs: ${why}`,
+  none: 'This page reads no earlier runs',
+} as const;
+
 /// Fills the places of words a block's file gives the owner's page (`[page]`): `{age}` how long ago its version was
 /// written, `{n}` how many earlier versions it has. A place the words do not hold is not filled; the compiler refuses a
 /// place their key does not fill.
