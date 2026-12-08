@@ -1183,10 +1183,9 @@ describe("a work's history read a part at a time", () => {
     expect(before).toHaveLength(1);
   });
 
-  // As the work goes on a run, its latest part moves on: the part right before it is read, and fills the gap the latest
-  // leaves above the parts read; as the work goes on past a part's runs, that part reaches none of those read, and they
-  // are dropped. Fails where a run goes missing between the parts read and the latest, or where a gap is drawn shut.
-  it('fills the gap the latest part leaves above the parts read as the work goes on, and drops them past a part', async () => {
+  /// A work of 55 runs drawn as the view reads it, its part before the latest read at a press: the source, the places
+  /// the parts before were read before, the page drawn, how many runs it has, and when it began.
+  async function readBack() {
     const now = Date.now();
     const whole = { page: manyRuns(55, now) };
     const all = runsOf(whole.page).length;
@@ -1195,14 +1194,25 @@ describe("a work's history read a part at a time", () => {
     await settle();
     await click(earlierRow(page));
     expect(runRows(page)).toHaveLength(all);
-    // A run on: no run goes missing between the part read and the latest.
+    return { whole, source, before, page, all, now };
+  }
+
+  // As the work goes on a run, its latest part moves on: the part right before it is read, and fills the gap the latest
+  // leaves above the part read. Fails where a run goes missing between the part read and the latest.
+  it('fills the gap the latest part leaves above the parts read as the work goes on', async () => {
+    const { whole, source, before, page, all, now } = await readBack();
     whole.page = manyRuns(56, now + 30 * 60_000);
     act(() => source.changed(quiet));
     await settle();
     await settle();
     expect(runRows(page)).toHaveLength(all + 1);
     expect(before, 'the part right before the latest').toHaveLength(2);
-    // Past a part's runs: the parts read are dropped, and the latest 50 drawn.
+  });
+
+  // As the work goes on past a part's runs, the part right before the latest reaches none of those read, and they are
+  // dropped, the latest 50 drawn with the row of earlier runs. Fails where a gap is drawn shut.
+  it('drops the parts read where the work went on past a part', async () => {
+    const { whole, source, page, now } = await readBack();
     whole.page = manyRuns(110, now + 55 * 30 * 60_000);
     act(() => source.changed(quiet));
     await settle();
