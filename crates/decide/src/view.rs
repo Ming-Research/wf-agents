@@ -693,12 +693,38 @@ pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -
     {
         crate::index::uncounted(|| {
             assert!(
-                latest == copied_places(records, block, before).last().copied(),
+                latest == latest_copied(records, block, before),
                 "the latest version of {block}"
             );
         });
     }
     latest
+}
+
+/// The place of the block's latest version on a copy of the records with only the entries before the place, or on the
+/// records as they stand: what [`latest_version`] is held to, in a build with debug assertions. Of records that hold
+/// every entry, at a place at or before their next place, the copy is the one kept with the records' index for that
+/// place, made once while the index lives, as the check of what a run was told reads it (`Checked::copy_before`):
+/// entries added later take later places, so the copy stays the records before the place, and an entry added out of
+/// order builds the index anew and drops its copies. Its versions are read through its index built anew, as
+/// [`versions_of_blocks`] reads a copy's. Of records held from a place on, and at a place further on, a copy is made at
+/// each call ([`copied_places`]).
+#[cfg(debug_assertions)]
+fn latest_copied(records: &Records, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
+    // The records' latest place is read only of records that hold every entry, which it reads where no index is kept.
+    let at_or_before_next = |at: &Seq| records.latest_place().is_some_and(|latest| at.0 <= latest.0 + 1);
+    let kept = before.filter(|at| records.holds_every_entry() && at_or_before_next(at));
+    let Some(at) = kept else {
+        return copied_places(records, block, before).last().copied();
+    };
+    records.with_index(|_, checked, _| {
+        let copy = checked.copy_before(at);
+        let (copy, index) = &*copy;
+        let meanings = Meanings::new(Indexed::new(copy, index), None);
+        let versions = shown_of_blocks(&meanings, std::slice::from_ref(block), &|_, _| false);
+        // default: a block with no version has no latest.
+        versions.get(block).and_then(|all| all.last()).map(|v| v.at)
+    })
 }
 
 /// The place of the block's latest version a person or the outside wrote, where one did, as the index kept of the records

@@ -1,0 +1,56 @@
+check_view_latest_version: calls 18012, incl 1.513 s, own 0.350 s, incl ins/call 169326, own ins/call 29626, allocs/call 0.00
+    latest_version_copy        calls   18012 incl  0.142 s own  0.142 s  incl ins per check call     22113  own net     21040  allocs/check call  23.07
+    latest_version_versions    calls   18012 incl  1.021 s own  1.021 s  incl ins per check call    117587  own net    116514  allocs/check call  45.28
+check_walk_stalled: calls 3598, incl 1.227 s, own 0.224 s, incl ins/call 659148, own ins/call 70059, allocs/call 0.00
+    stalled_copy               calls    3598 incl  0.065 s own  0.065 s  incl ins per check call     56555  own net     55482  allocs/check call  58.56
+    stalled_decide             calls    3598 incl  0.938 s own  0.938 s  incl ins per check call    532534  own net    531461  allocs/check call 144.08
+check_walk_told: calls 28920, incl 2.554 s, own 0.663 s, incl ins/call 139527, own ins/call 14835, allocs/call 0.00
+    told_copy_now              calls   28920 incl  0.148 s own  0.148 s  incl ins per check call     10585  own net      9512  allocs/check call   4.95
+    plumb_copy_before          calls   28920 incl  1.223 s own  1.223 s  incl ins per check call     80937  own net     79864  allocs/check call  39.49
+    told_reading               calls   28920 incl  0.521 s own  0.521 s  incl ins per check call     33170  own net     32097  allocs/check call   6.46
+check_work_tick: calls 229003, incl 2.417 s, own 1.720 s, incl ins/call 10492, own ins/call 5344, allocs/call 0.00
+    sub_tick_latest_place      calls  229002 incl  0.447 s own  0.447 s  incl ins per check call      2876  own net      1803  allocs/check call   0.00
+    sub_tick_own_walk          calls  229002 incl  0.250 s own  0.250 s  incl ins per check call      2273  own net      1200  allocs/check call   0.00
+check_catch_up: calls 56307, incl 16.881 s, own 1.375 s, incl ins/call 492185, own ins/call 29939, allocs/call 0.00
+    sub_catch_up_build         calls   56307 incl  7.897 s own  2.122 s  incl ins per check call    203269  own net     16817  allocs/check call   0.00
+    sub_catch_up_compare       calls   56307 incl  1.095 s own  1.095 s  incl ins per check call     72581  own net     71508  allocs/check call   0.00
+    sub_catch_up_check         calls   56038 incl  3.016 s own  1.295 s  incl ins per check call     90913  own net     15608  allocs/check call   0.00
+tests 5514, failed 0; catch-up checks 56307
+building anew (Index::of):
+  sub_catch_up_build           incl ins/catch-up    203269, own (with the probe's phases)     17890, allocs 0.00
+  of_latest                    calls   56307 own  0.223 s  net own ins/catch-up      8274  allocs/catch-up   0.00  MB     0.0
+  of_runs                      calls   56307 own  1.337 s  net own ins/catch-up     42191  allocs/catch-up  22.77  MB   227.9
+  of_did_halts                 calls   56307 own  0.690 s  net own ins/catch-up     13555  allocs/catch-up   4.36  MB    58.3
+  of_blocks                    calls   56307 own  0.963 s  net own ins/catch-up     30700  allocs/catch-up  14.06  MB   222.3
+  of_cells                     calls   56307 own  1.353 s  net own ins/catch-up     56783  allocs/catch-up  21.98  MB   210.9
+  of_let_go                    calls   56307 own  0.061 s  net own ins/catch-up       764  allocs/catch-up   0.18  MB     1.6
+  of_questions                 calls   56307 own  0.507 s  net own ins/catch-up      7884  allocs/catch-up   2.08  MB    21.9
+  of_pauses_clears_marks       calls   56307 own  0.201 s  net own ins/catch-up      4202  allocs/catch-up   1.50  MB     2.9
+  of_orderly                   calls   56307 own  0.440 s  net own ins/catch-up     11370  allocs/catch-up   0.00  MB     0.0
+  sum                          net own ins/catch-up    175722  allocs/catch-up  66.93
+the whole check:
+  check_runs_named             calls   56038 own  0.205 s  net own ins/catch-up      8789  allocs/catch-up   0.76  MB     4.6
+  check_finished_rounds        calls   56038 own  0.183 s  net own ins/catch-up      7135  allocs/catch-up   1.84  MB    10.9
+  check_done_held              calls   56038 own  0.057 s  net own ins/catch-up      1308  allocs/catch-up   0.17  MB     1.0
+  check_places                 calls   56038 own  0.993 s  net own ins/catch-up     39628  allocs/catch-up   2.41  MB    18.0
+  check_put_in                 calls   56038 own  0.022 s  net own ins/catch-up       470  allocs/catch-up   0.06  MB     0.1
+  check_answers                calls   56038 own  0.028 s  net own ins/catch-up       479  allocs/catch-up   0.00  MB     0.0
+  check_reopens_halts_dealt    calls   56038 own  0.233 s  net own ins/catch-up      8952  allocs/catch-up   1.47  MB     8.5
+  sum                          net own ins/catch-up     66761  allocs/catch-up   6.72
+comparison by field:
+  eq_by_field                  incl ins/catch-up     95483, own (with the probe's phases)     15356, allocs 0.00
+  eq_scalars                   calls   56307 own  0.010 s  net own ins/catch-up       105  allocs/catch-up   0.00  MB     0.0
+  eq_runs                      calls   56307 own  0.515 s  net own ins/catch-up     18929  allocs/catch-up   0.00  MB     0.0
+  eq_did                       calls   56307 own  0.092 s  net own ins/catch-up      3412  allocs/catch-up   0.00  MB     0.0
+  eq_cells                     calls   56307 own  0.691 s  net own ins/catch-up     25209  allocs/catch-up   0.00  MB     0.0
+  eq_blocks                    calls   56307 own  0.388 s  net own ins/catch-up     15928  allocs/catch-up   0.00  MB     0.0
+  eq_halts                     calls   56307 own  0.072 s  net own ins/catch-up      1979  allocs/catch-up   0.00  MB     0.0
+  eq_questions                 calls   56307 own  0.101 s  net own ins/catch-up      2066  allocs/catch-up   0.00  MB     0.0
+  eq_pauses_clears_marks       calls   56307 own  0.152 s  net own ins/catch-up      3915  allocs/catch-up   0.00  MB     0.0
+  eq_by_field                  calls   56307 own  1.476 s  net own ins/catch-up     14283  allocs/catch-up   0.00  MB     0.0
+  sum                          net own ins/catch-up     85826  allocs/catch-up   0.00
+sub_catch_up_build       incl ins/call    203269 own     17890 allocs/call 0.00
+sub_catch_up_compare     incl ins/call     72581 own     72581 allocs/call 0.00
+sub_catch_up_check       incl ins/call     91349 own     16756 allocs/call 0.00
+check_catch_up           incl ins/call    492185 own     29939 allocs/call 0.00
+distinct by (kept index's number, lengths, check kept): 0 of 56307, repeats 56307 (100.0%); with the entries added: 0, repeats 56307; by content: 0, repeats 56307
