@@ -45,12 +45,21 @@ thread_local! {
     /// those readings gave through it. What a test of what one more step of a work reads counts, beside the count of one
     /// reading ([`RunsRead::read`]).
     static ENTRIES_READ: Cell<u64> = const { Cell::new(0) };
+    /// How many times this thread built an index of whole records ([`Index::of`]), within [`uncounted`] too, unlike the
+    /// entries read: what a test of what a reading builds counts, the debug check's builds among them.
+    static INDEXES_BUILT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many entries of records this thread read through their index so far ([`ENTRIES_READ`]).
 #[doc(hidden)]
 pub fn entries_read() -> u64 {
     ENTRIES_READ.with(Cell::get)
+}
+
+/// How many times this thread built an index of whole records so far ([`INDEXES_BUILT`]).
+#[doc(hidden)]
+pub fn indexes_built() -> u64 {
+    INDEXES_BUILT.with(Cell::get)
 }
 
 /// Counts entries read through an index on this thread ([`ENTRIES_READ`]), but within [`uncounted`].
@@ -585,6 +594,7 @@ impl Index {
     /// The index of these records: where the runs are ([`Runs::of`]), then one pass over each other list, and one over
     /// what the passes found.
     pub(crate) fn of(records: &Records) -> Index {
+        INDEXES_BUILT.with(|built| built.set(built.get() + 1));
         let mut index = Index {
             latest: records.entry_places().max(),
             runs: Runs::of(records),
