@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use decide::{BlockId, Cause, RunId};
+use decide::{BlockId, Cause, RunId, Seq};
 use flow::Compiled;
 use service::Teller;
 use work::{Handed, Work};
@@ -391,14 +391,17 @@ pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
 }
 
 /// What changed in the branch's data as the round of this number of the run began, as the context manager is given it
-/// (`context::Changes`): of each block of them, from each earlier version to the latest, what its datum says changed.
-/// What the work's head changed is worked out through the merges on the branch, which runs the merge drivers the
-/// repository's configuration names: the configuration of `project` is refused before the first such look, and once.
+/// (`context::Changes`): of each block of them and version named in `since`, from that version to the latest, what its
+/// datum says changed. The versions named are those the round may be told what changed since (`context::needs`), so
+/// that git is asked of no other. What the work's head changed is worked out through the merges on the branch, which
+/// runs the merge drivers the repository's configuration names: the configuration of `project` is refused before the
+/// first such look, and once.
 pub(crate) async fn changes(
     (flow, work): (&Compiled, &Work),
     (run, number): (RunId, usize),
     (project, place): (&Project, &Place),
     reading: &Reading,
+    since: &BTreeSet<(BlockId, Seq)>,
 ) -> Result<context::Changes, String> {
     let dir = &place.dir;
     let mut refused = false;
@@ -407,30 +410,28 @@ pub(crate) async fn changes(
     // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
     // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    for (block, declared) in &flow.blocks {
-        let Some(datum) = declared.writers.outside.as_deref().and_then(Datum::of) else {
+    for (block, version) in since {
+        let declared = flow.blocks.get(block);
+        let Some(datum) = declared.and_then(|declared| declared.writers.outside.as_deref().and_then(Datum::of)) else {
             continue;
         };
-        // The versions written before the round began, read through the index kept of the records.
-        let versions = decide::version_places(&work.records, block, Some(began));
-        let Some((latest, earlier)) = versions.split_last() else {
+        // The latest version written before the round began, read through the index kept of the records.
+        let Some(latest) = decide::latest_version(&work.records, block, Some(began)) else {
             continue;
         };
         let content = |at| work.contents.get(&(block.clone(), at));
-        let Some(now) = content(*latest) else {
+        let (Some(now), Some(was)) = (content(latest), content(*version)) else {
             continue;
         };
-        for version in earlier {
-            let Some(was) = content(*version) else {
-                continue;
-            };
-            if datum == Datum::Head && !refused {
-                git::configuration(project, place).await?;
-                refused = true;
-            }
-            let changed = datum.changed(dir, reading, was, now).await?;
-            changes.insert((block.clone(), *version), changed);
+        if *version >= latest {
+            continue;
         }
+        if datum == Datum::Head && !refused {
+            git::configuration(project, place).await?;
+            refused = true;
+        }
+        let changed = datum.changed(dir, reading, was, now).await?;
+        changes.insert((block.clone(), *version), changed);
     }
     Ok(changes)
 }
