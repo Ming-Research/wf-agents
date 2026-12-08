@@ -18,8 +18,8 @@ Kept: until the index or the structures it is kept in change, git keeping it.
 ## How it was read
 
 The code that read the numbers is in `index-shared-with-copies-measured/`: `timing-before.patch` applies to
-6f6ee0740 (before the change), `timing.patch` to 205fd23b9 (after it) and `timing-split.patch` to 4352b7b09 (after it,
-with the reading split for question 3). Each was run on a branch of its own, deleted after; none of it is in the code
+6f6ee0740 (before the change), `timing.patch` to 205fd23b9 (after it), `timing-split.patch` to 4352b7b09 (after it,
+with the reading split for question 3) and `built-in-turn.patch` to b694b949f (both builds in one process). Each was run on a branch of its own, deleted after; none of it is in the code
 that is kept.
 
 - **The work measured** is built round by round as `research/work-copies-measured.md` builds it, in the proportions of
@@ -74,15 +74,35 @@ The phases of a build at 65,097 entries, in milliseconds, of the last two runs o
 | lettings go, questions and pauses | under 0.01 | under 0.01 |
 
 The 2.3 times first read at 65,097 entries (10.9 against 24.8 milliseconds) was the fastest reading before against an
-ordinary one after: the same code before read 23.8 and 17.4 milliseconds in two later runs. By the medians of three, the
-build takes 1.14, 1.47 and 0.68 times as long after. Where the time after is spent above before's median is in what
-each cell keeps of its runs that finished, read run by run through the shared map of runs, and in the runs themselves.
+ordinary one after: the same code before read 23.8 and 17.4 milliseconds in two later runs. Readings from different runs
+cannot tell a factor of 1.5, so the two builds were then read in turn in one process (below).
 
 Building the shared lists by moving their entries, with a vector of no more than one chunk kept as the last chunk
 (run 47949190380 on ae13fb4dd), read 1.207, 26.770 and 96.444 milliseconds: no change beyond the spread.
 
 The test `the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work`, which builds the index anew at every
 place of a work with debug assertions and no optimisation, took 2.6 to 2.9 seconds before and 4.98 seconds after.
+
+### Question 2 again: the two builds in turn, in one process
+
+`built-in-turn.patch`, which applies to b694b949f, copies the build of the index as it was at 6f6ee0740 into the crate
+`decide` beside the build kept in shared structures, and a test builds the index of the same records with each in turn,
+9 times each, at each size, with each phase of each build, and, as the phase of the cells does, looks up the run and
+what it did of each run that finished, in each index. Run 47955503305 of `ci.yml`. Milliseconds, the median and the
+least of 9.
+
+| entries | before | after | after over before, medians | after over before, least |
+|---|---|---|---|---|
+| 6,501 | 0.962 (0.827) | 1.409 (1.111) | 1.46 | 1.34 |
+| 65,001 | 18.983 (6.697) | 23.382 (8.370) | 1.23 | 1.25 |
+| 650,001 | 86.472 (85.070) | 110.054 (107.144) | 1.27 | 1.26 |
+
+So the build after takes 1.23 to 1.46 times as long as before, within the 1.5 the plan expected. The phases at 650,001
+entries, the median of 9 (before, after): the runs and the latest place 32.5, 39.6; the halts and what each run did
+9.9, 13.8; the blocks 7.8, 8.7; what each cell keeps of its runs that finished 27.3, 32.0; whether the records are in
+order 3.3, 3.0. Each phase takes a little longer; none takes most of the difference. The lookups of the cell phase are
+not its cause: looking up the run and what it did of every run that finished takes 8.0 milliseconds before and 6.4 after
+at 650,001 entries, and 0.95 and 0.85 at 65,001.
 
 ### Question 3: the split
 
