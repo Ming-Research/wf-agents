@@ -167,6 +167,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "two_views",
             "not_taken",
             "from_without_part",
+            "before_not_course",
             "no_part",
             "not_a_value",
             "no_block",

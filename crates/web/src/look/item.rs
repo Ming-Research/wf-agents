@@ -38,13 +38,24 @@ pub(super) const PARTS: [&str; 10] = [
 ];
 
 /// A part of the view: what heads it, and its entries in order, the earliest first, each ending its last line. The
-/// whole view gives only the latest `shown` of them, each cut at `each` bytes where that is given.
+/// whole view gives only the latest `shown` of them, each cut at `each` bytes where that is given. A part read before a
+/// time (`before`), as the course is, is asked again with that time for the rest of it.
 struct Part {
     name: &'static str,
     head: String,
     entries: Vec<String>,
     shown: usize,
     each: Option<usize>,
+    before: Option<u64>,
+}
+
+/// One part of an item asked on its own: its name, the byte of it it is given from, and of the course, the time it is
+/// read before, where one is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) name: String,
+    pub(super) from: usize,
+    pub(super) before: Option<u64>,
 }
 
 impl Part {
@@ -56,6 +67,7 @@ impl Part {
             entries,
             shown: usize::MAX,
             each: None,
+            before: None,
         }
     }
 
@@ -70,23 +82,26 @@ impl Part {
     }
 }
 
-/// What the view of an item gives, in at most `room` bytes: the whole item, or one part of it from a byte on.
+/// What the view of an item gives, in at most `room` bytes: the whole item, or one part of it from a byte on, the
+/// course read before a time where one is asked.
 pub(super) fn view(
     driver: &Driver,
     levels: &Levels,
     said: &Said<'_>,
-    (item, part): (u64, Option<(String, usize)>),
+    (item, part): (u64, Option<Asked>),
     room: usize,
 ) -> String {
     let Some(kept) = driver.works().find(|kept| kept.item.number.0 == item) else {
         let why = said.text("no_item", &[("item", &store::ItemNumber(item).to_string())]);
         return said.text("refused", &[("why", &why)]);
     };
-    let parts = parts(driver, levels, said, kept);
+    // Only the course is read before a time: the whole view reads it from its latest entry.
+    let before = part.as_ref().and_then(|asked| asked.before);
+    let parts = parts(driver, levels, said, kept, before);
     match part {
         None => whole(said, item, &parts, room),
         // A part the work's page could not be worked out for is given as the part of what it does now, which says why.
-        Some((name, from)) => match parts.iter().find(|p| p.name == name) {
+        Some(Asked { name, from, .. }) => match parts.iter().find(|p| p.name == name) {
             Some(part) => one(said, item, part, from, room),
             // default: the part of what it does now is always made.
             None => match parts.iter().find(|p| p.name == "now") {
@@ -97,15 +112,19 @@ pub(super) fn view(
     }
 }
 
-/// The view that gives the part of the item from this byte on.
-fn ask(item: u64, part: &str, from: usize) -> Value {
-    json!({ "item": item, "part": part, "from": from })
+/// The view that gives the part of the item from this byte on, read before the time the part was read before, where it
+/// was.
+fn ask(item: u64, part: &Part, from: usize) -> Value {
+    match part.before {
+        Some(before) => json!({ "item": item, "part": part.name, "before": before, "from": from }),
+        None => json!({ "item": item, "part": part.name, "from": from }),
+    }
 }
 
 /// The longest note that says the part is cut: as long as any note of it can be.
 fn longest_note(said: &Said<'_>, item: u64, part: &Part) -> usize {
     let size = part.body().len();
-    said.cut(size, &ask(item, part.name, size)).len()
+    said.cut(size, &ask(item, part, size)).len()
 }
 
 /// One part asked on its own: its head and its entries whole, from the byte asked on, cut at the room.
@@ -123,7 +142,7 @@ fn one(said: &Said<'_>, item: u64, part: &Part, from: usize, room: usize) -> Str
     // The note, a line of its own, and the end of the line it follows.
     let note = longest_note(said, item, part) + 2;
     let taken = cut_at(rest, room.saturating_sub(part.head.len() + note));
-    let cut = said.cut(rest.len() - taken, &ask(item, part.name, from + taken));
+    let cut = said.cut(rest.len() - taken, &ask(item, part, from + taken));
     format!("{}{}\n{cut}\n", part.head, &rest[..taken])
 }
 
@@ -141,7 +160,7 @@ fn whole(said: &Said<'_>, item: u64, parts: &[Part], room: usize) -> String {
             Err(text) => {
                 out.push_str(&text);
                 for later in &parts[at + 1..] {
-                    out.push_str(&said.cut(later.body().len(), &ask(item, later.name, 0)));
+                    out.push_str(&said.cut(later.body().len(), &ask(item, later, 0)));
                     out.push('\n');
                 }
                 break;
@@ -161,7 +180,7 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
     let earlier = match first {
         0 => String::new(),
         _ => {
-            let ask = ask(item, part.name, 0).to_string();
+            let ask = ask(item, part, 0).to_string();
             format!(
                 "{}\n",
                 said.text("earlier", &[("count", &first.to_string()), ("ask", &ask)])
@@ -170,7 +189,7 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
     };
     // Where not even its head fits beside the note, only the note is given.
     if part.head.len() + earlier.len() + note > room {
-        return Err(format!("{}\n", said.cut(size, &ask(item, part.name, 0))));
+        return Err(format!("{}\n", said.cut(size, &ask(item, part, 0))));
     }
     let mut text = format!("{}{earlier}", part.head);
     for (at, entry) in part.entries.iter().enumerate().skip(first) {
@@ -178,7 +197,7 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
         let shortened = match part.each {
             Some(each) if entry.len() > each => {
                 let taken = cut_at(entry, each);
-                let cut = said.cut(entry.len() - taken, &ask(item, part.name, offset + taken));
+                let cut = said.cut(entry.len() - taken, &ask(item, part, offset + taken));
                 Some(format!("{}\n{cut}\n", entry[..taken].trim_end()))
             }
             _ => None,
@@ -199,7 +218,7 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
         if taken > 0 && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&said.cut(size - (offset + taken), &ask(item, part.name, offset + taken)));
+        text.push_str(&said.cut(size - (offset + taken), &ask(item, part, offset + taken)));
         text.push('\n');
         return Err(text);
     }
@@ -208,7 +227,7 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 
 /// Each part of the item's view, in order. Where the work's page cannot be worked out, the head and what the work does
 /// now, which says why.
-fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> Vec<Part> {
+fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
     let broken = |head: Part, Broken(words): Broken| {
         let now = said.text("now_broken", &[("words", &words)]);
@@ -221,7 +240,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
         Err(fault) => return broken(head, fault),
     };
     // The latest of the item's record, the one the page and `wf-agents show` read a page at a time.
-    let course = match course(driver, said, kept, &page) {
+    let course = match course(driver, said, kept, &page, before) {
         Ok(course) => course,
         Err(fault) => return broken(head, fault),
     };
@@ -331,6 +350,7 @@ fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
         entries: or_none(said, entries),
         shown: usize::MAX,
         each: Some(said.bounds.datum),
+        before: None,
     }
 }
 
@@ -493,15 +513,24 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
         entries,
         shown: said.bounds.talk,
         each: Some(said.bounds.message),
+        before: None,
     }
 }
 
 /// The item's course: its record ([`crate::record`]), added, changed, and what a person did to its work (paused, let
 /// on, written, cancelled, ended outside the engine, reopened, let go on), and besides, what the engine did of its own
 /// that the architect judges an item by, which is no person's and so no entry of the record: each pause it made, and
-/// its merge; each with when, who and why, in the order they happened. It holds the latest of them, as many as the view
-/// gives, found by walking back over the record and the engine's pauses together from the latest, and counts them all.
-fn course(driver: &Driver, said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Result<Part, Broken> {
+/// its merge; each with when, who and why, in the order they happened. It holds a page of them: of those made before
+/// the time asked, or of all, the latest, as many as the view gives, and every other made at the time of the oldest of
+/// them, found by walking back over the record and the engine's pauses together, as a page of the record is read. It
+/// counts them all, and says how many come before the page and the view that gives them.
+fn course(
+    driver: &Driver,
+    said: &Said<'_>,
+    kept: Kept<'_>,
+    page: &WorkPage,
+    before: Option<u64>,
+) -> Result<Part, Broken> {
     let number = kept.head.number;
     let tally =
         (driver.tally(number)).ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
@@ -517,7 +546,9 @@ fn course(driver: &Driver, said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> 
         found,
         engines,
         merged: merge_shown,
-    } = latest(record.back(None), pauses, merged, said.bounds.course);
+        oldest,
+        earlier,
+    } = latest(record.back(before), (pauses, merged), before, said.bounds.course);
     let part = record.worked_out(driver, &found, None)?;
     let person = |actor: &Option<work::Actor>| said.actor(actor.as_ref());
     let line = |at: u64, what: &str, by: &str, why: Option<&str>| {
@@ -579,49 +610,73 @@ fn course(driver: &Driver, said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> 
     let entries: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
     let count = record.count() + pauses.len() + usize::from(merged.is_some());
     let mut head = format!("{}\n", said.text("course", &[("count", &count.to_string())]));
-    if count > entries.len() {
-        let left_out = (count - entries.len()).to_string();
-        head.push_str(&said.text("left", &[("count", &left_out)]));
+    // What comes before the page, and the view that gives the page before it, read before the time of its oldest line.
+    if let (Some(oldest), true) = (oldest, earlier > 0) {
+        let ask = json!({ "item": kept.item.number.0, "part": "course", "before": oldest }).to_string();
+        head.push_str(&said.text("earlier", &[("count", &earlier.to_string()), ("ask", &ask)]));
         head.push('\n');
     }
+    // Every line the page holds is given: the page is bounded by the view's count and the lines of its oldest time.
     Ok(Part {
         name: "course",
         head,
         entries,
-        shown: said.bounds.course,
+        shown: usize::MAX,
         each: None,
+        before,
     })
 }
 
-/// The latest lines of an item's course, as many as asked or as there are, the latest first: the record's entries a walk
-/// back over it found, the positions of the engine's pauses among those kept, and the merge by the engine, where they
-/// are among them.
+/// A page of an item's course, the latest first: the record's entries a walk back over it found, the positions of the
+/// engine's pauses among those given, and the merge by the engine, where they are among them; the time of the oldest
+/// line, and how many lines come before the page.
 struct Latest {
     found: Vec<(u64, Found)>,
     engines: Vec<usize>,
     merged: Option<u64>,
+    oldest: Option<u64>,
+    earlier: usize,
 }
 
-/// The latest `count` lines of the course, found by walking back over the record (`back`), the engine's pauses kept in
-/// the order of their times (`pauses`) and the time of the merge by the engine, where the work stands so (`merged`),
-/// together, the latest first: of one time, the merge, then the engine's pauses, then the record's entries, the reverse
-/// of the order they are given in. Each is read once, and none before the latest `count`.
-fn latest(mut back: Walk<'_>, pauses: &[(u64, Seq, usize)], mut merged: Option<u64>, count: usize) -> Latest {
-    let mut left = pauses.len();
+/// A page of the course, of the lines made before the time `before`, or of all: the latest `count` and every other line
+/// made at the time of the oldest of them, so that no line falls between two pages. They are found by walking back over
+/// the record from that time (`back`), the engine's pauses kept in the order of their times and the time of the merge
+/// by the engine, where the work stands so (`merged`), together, the latest first: of one time, the merge, then the
+/// engine's pauses, then the record's entries, the reverse of the order they are given in. Where the walk over the
+/// pauses begins is found by halving; each line is read once, and none before the page.
+fn latest(
+    mut back: Walk<'_>,
+    (pauses, merged): (&[(u64, Seq, usize)], Option<u64>),
+    before: Option<u64>,
+    count: usize,
+) -> Latest {
+    let (mut left, mut merged) = match before {
+        Some(before) => (
+            pauses.partition_point(|(time, ..)| *time < before),
+            merged.filter(|time| *time < before),
+        ),
+        None => (pauses.len(), merged),
+    };
     let mut latest = Latest {
         found: Vec::new(),
         engines: Vec::new(),
         merged: None,
+        oldest: None,
+        earlier: 0,
     };
-    for _ in 0..count {
+    let mut taken = 0;
+    loop {
         let heads = [
             back.peek().map(|time| (time, 0)),
             (left.checked_sub(1)).map(|i| (pauses[i].0, 1)),
             merged.map(|time| (time, 2)),
         ];
-        let Some((_, which)) = heads.into_iter().flatten().max() else {
+        let Some((time, which)) = heads.into_iter().flatten().max() else {
             break;
         };
+        if taken >= count && latest.oldest != Some(time) {
+            break;
+        }
         match which {
             0 => latest.found.extend(back.next()),
             1 => {
@@ -630,7 +685,10 @@ fn latest(mut back: Walk<'_>, pauses: &[(u64, Seq, usize)], mut merged: Option<u
             }
             _ => latest.merged = merged.take(),
         }
+        latest.oldest = Some(time);
+        taken += 1;
     }
+    latest.earlier = back.before() + left + usize::from(merged.is_some());
     latest
 }
 
@@ -686,6 +744,7 @@ fn runs(said: &Said<'_>, page: &WorkPage) -> Part {
         entries,
         shown: said.bounds.runs,
         each: None,
+        before: None,
     }
 }
 
@@ -753,14 +812,16 @@ mod tests {
     /// How many lines of the course the tests' view gives.
     const SHOWN: usize = 20;
 
-    // The latest lines of an item's course, found by walking back over its record, the engine's pauses and the merge by
-    // the engine together, are the latest of the whole course in the order it is given, the engine's pauses among a
-    // person's entries and at their times; and the walk visits as many entries of the record on a long record as on a
-    // short one. Fails where the walk takes the latest of each apart, orders lines of one time otherwise than the
-    // course gives them, or reads the record whole.
+    // Every page of an item's course, found by walking back from a time over its record, the engine's pauses and the
+    // merge by the engine together, is the page cut from the whole course in the order it is given: of the lines before
+    // that time, the latest, as many as the view gives, and every other line of the oldest one's time, the engine's
+    // pauses among a person's entries and at their times; and the lines before it are counted. Each page visits its own
+    // entries of the record and the two halvings that find where it begins, the latest page as many on a long record as
+    // on a short one. Fails where the walk takes the latest of each apart, orders lines of one time otherwise than the
+    // course gives them, leaves out or repeats a line at a page's edge, or reads the record whole.
     #[test]
-    fn the_latest_lines_of_a_course_are_the_latest_of_its_whole_and_read_alone() {
-        let visits = |n: u64| -> usize {
+    fn every_page_of_a_course_is_the_page_cut_from_its_whole_and_read_alone() {
+        let pages = |n: u64| -> Vec<usize> {
             let first = First {
                 title: "first".to_string(),
                 level: None,
@@ -796,28 +857,62 @@ mod tests {
             whole.extend((pauses.iter().enumerate()).map(|(i, (time, ..))| (*time, 1, i)));
             whole.extend(merged.map(|time| (time, 2, 0)));
             whole.sort_by_key(|(time, ..)| *time);
-            let shown = &whole[whole.len() - SHOWN..];
-            let read = RECORD_READ.with(std::cell::Cell::get);
-            let Latest {
-                found,
-                engines,
-                merged: merge,
-            } = latest(Walk::new(&item, &steps, None), &pauses, merged, SHOWN);
-            let visited = RECORD_READ.with(std::cell::Cell::get) - read;
-            let of = |kind: u8| {
-                shown
-                    .iter()
-                    .rev()
-                    .filter(move |(_, k, _)| *k == kind)
-                    .map(|(_, _, i)| *i)
-            };
-            let want: Vec<(u64, Found)> = of(0).map(|i| record[i]).collect();
-            assert_eq!(found, want, "the record's entries of the latest {SHOWN} lines of {n}");
-            assert_eq!(engines, of(1).collect::<Vec<usize>>(), "the engine's pauses of them");
-            assert_eq!(merge.is_some(), of(2).next().is_some(), "the merge among them");
-            assert_eq!(found.len() + engines.len() + usize::from(merge.is_some()), SHOWN);
-            visited
+            let mut visits = Vec::new();
+            let mut before = None;
+            loop {
+                // The page cut from the whole: of the lines before the time, the latest and those of the oldest's time.
+                let below = match before {
+                    Some(before) => whole.partition_point(|(time, ..)| *time < before),
+                    None => whole.len(),
+                };
+                let mut from = below.saturating_sub(SHOWN);
+                if from < below {
+                    let oldest = whole[from].0;
+                    from = whole[..from].partition_point(|(time, ..)| *time < oldest);
+                }
+                let shown = &whole[from..below];
+                let read = RECORD_READ.with(std::cell::Cell::get);
+                let page = latest(Walk::new(&item, &steps, before), (&pauses, merged), before, SHOWN);
+                let visited = RECORD_READ.with(std::cell::Cell::get) - read;
+                let of = |kind: u8| -> Vec<usize> {
+                    (shown.iter().rev())
+                        .filter(|(_, k, _)| *k == kind)
+                        .map(|(_, _, i)| *i)
+                        .collect()
+                };
+                let want: Vec<(u64, Found)> = of(0).into_iter().map(|i| record[i]).collect();
+                assert_eq!(
+                    page.found, want,
+                    "the record's entries of the page before {before:?} of {n}"
+                );
+                assert_eq!(
+                    page.engines,
+                    of(1),
+                    "the engine's pauses of the page before {before:?} of {n}"
+                );
+                assert_eq!(
+                    page.merged.is_some(),
+                    !of(2).is_empty(),
+                    "the merge on the page before {before:?}"
+                );
+                assert_eq!(page.earlier, from, "the lines before the page before {before:?} of {n}");
+                assert_eq!(page.oldest, shown.first().map(|(time, ..)| *time));
+                let halvings = if before.is_some() { 2 } else { 0 };
+                assert_eq!(
+                    visited,
+                    page.found.len() + halvings,
+                    "the page before {before:?} reads its own"
+                );
+                visits.push(visited);
+                match (page.earlier, page.oldest) {
+                    (0, _) | (_, None) => break,
+                    (_, Some(oldest)) => before = Some(oldest),
+                }
+            }
+            visits
         };
-        assert_eq!(visits(50), visits(2_000));
+        let (short, long) = (pages(50), pages(2_000));
+        assert_eq!(short[0], long[0], "the latest page");
+        assert!(long.len() > 250, "{} pages", long.len());
     }
 }

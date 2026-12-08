@@ -8,7 +8,7 @@ The engine keeps each item's summary and gives the page, on a cursor, only the i
 - replaced: The page taking the whole list of items, 716 KB at 354 items, at each notice of a change was on main; the owner changed it, because the page then read and drew what had not changed (data: `research/items-read-measured.md`).
 
 ### decision an-items-record-is-read-a-page-at-a-time
-The page and `wf-agents show` read an item's record a page at a time, the latest first, and look its latest entries; each reads its own entries, kept by their times as they come.
+The page, `wf-agents show` and look's course read an item's record a page at a time before a time, the latest first; each page reads its own entries, kept by their times as they come.
 - replaced: The work's page giving the item's every change, the page drawing the record from them and from the work's whole history, and `show` listing it from the first, was on main; the owner changed it, because the record of a work that never ends grows for as long as it runs.
 
 ### decision a-works-changes-are-looked-at-once-for-each-record-and-count-only-what-it-committed
