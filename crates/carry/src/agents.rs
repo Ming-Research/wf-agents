@@ -119,7 +119,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CellId, Pauser, RunId, Seq};
+use decide::{BlockId, CellId, HaltId, Pauser, RunId, Seq};
 use driver::prices::{Priced, Prices};
 use driver::{Going, Instead, Policy};
 use engine::Came;
@@ -247,6 +247,23 @@ async fn entries_given(
         given.insert((block.clone(), at), text);
     }
     Ok(given)
+}
+
+/// What a round is given of the results of the calls its run's rounds are given (`context::needs`), as a message gives
+/// each, the whole of each it is given cut written to its file in `files` for this round alone
+/// (decision a-cut-results-file-is-for-the-round-it-is-given-to): the file of no other call is written.
+async fn calls_given(
+    flow: &flow::Compiled,
+    beside: &Beside,
+    work: &Work,
+    needs: &context::Needs,
+    files: &Path,
+) -> Result<BTreeMap<HaltId, String>, String> {
+    let given_calls = || needs.calls.iter().copied();
+    tools::keep_wholes(work, &beside.tools, files, given_calls()).await?;
+    let mut results = tools::given(work, &beside.tools, files, given_calls());
+    results.extend(tools::given_versions(flow, beside, work, files, given_calls()).await?);
+    Ok(results)
 }
 
 /// What the round of this cell is given in place of each of these versions of each block it is given whose text is
@@ -910,14 +927,13 @@ impl Inner {
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
-                // the agent; and the version each call of `version` gave, as a message gives a version.
+                // the agent of this round alone; and the version each call of `version` gave, as a message gives a
+                // version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
-                tools::keep_wholes(work, &of.beside.tools, &files).await?;
-                let mut results = tools::given(work, &of.beside.tools, &files, needs.calls.iter().copied());
-                results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
+                let results = calls_given(flow, &of.beside, work, &needs, &files).await?;
                 let told = main.as_ref().and_then(CaughtUp::told);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
@@ -2237,6 +2253,13 @@ impl Inner {
             )
             .into());
         }
+        // The round's message named the files that hold its cut results whole, which the fork may read again: each is
+        // written again, from what the work holds, as a cut result's file is kept for the round it is given to alone.
+        // A result whose text the work no longer holds has no file, and the fork lacks it; so does a result of
+        // `version`, whose file the compiled flow of the version the work is on makes, which a fork is not given.
+        let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), fork.work);
+        let given_calls = context::given_results(work, fork.run, fork.round);
+        tools::keep_wholes(work, &of.beside.tools, &files, given_calls).await?;
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
         if !texts.contains(&fork.into) {
@@ -4965,6 +4988,84 @@ mod tests {
         r#""properties":{"value":{"type":"string","enum":["yes","no"]},"why":{"type":"string"}}},"#,
         r#""questions":{"type":"array","items":{"type":"string"}}}}}}}}"#
     );
+
+    /// A result of `query` too long for a message, which a message gives cut, its whole in a file.
+    fn long_query_result() -> String {
+        format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(2_000))
+    }
+
+    /// A request of the tool `query`.
+    fn query_asked() -> work::Halt {
+        work::Halt::Asked(work::Ask::Tool {
+            name: tools::QUERY.to_string(),
+            input: "{\"sql\": \"SELECT 1\"}".to_string(),
+        })
+    }
+
+    // A round is given the results of the calls its run's rounds are given, and the file of each it is given cut is
+    // written for it alone: of a work each of whose runs was given a result cut, making the latest run's round ready
+    // writes that round's one file, as many after twenty runs as after ten. Fails where the files of every cut result
+    // the work had are written again for each round, or none is written.
+    #[tokio::test]
+    async fn a_round_made_ready_writes_the_files_of_its_own_cut_results_alone() {
+        let (flow, beside) = engineer();
+        for runs in [10, 20] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let files = dir.path().join("files");
+            let mut work = Work::default();
+            for r in 1..=runs {
+                let call = HaltId(r);
+                work.halts.insert(call, query_asked());
+                work.results.insert(call, long_query_result().into());
+                work.given.insert((RunId(r), 1), work::Given::Results(vec![call]));
+            }
+            let needs = context::needs(&flow, &work, RunId(runs), 1, &BTreeSet::new());
+            let given = calls_given(&flow, &beside, &work, &needs, &files)
+                .await
+                .expect("the results are given");
+            assert_eq!(
+                given.keys().copied().collect::<Vec<_>>(),
+                [HaltId(runs)],
+                "after {runs} runs"
+            );
+            let written: Vec<String> = (std::fs::read_dir(&files).expect("the files"))
+                .map(|entry| entry.expect("an entry").file_name().to_string_lossy().to_string())
+                .collect();
+            assert_eq!(written, [format!("{runs}.txt")], "the files written after {runs} runs");
+        }
+    }
+
+    // A fork of an old round is given that round's results again, so the file of each the round was given cut is
+    // written for the fork, from what the work holds, and the file of a call the round was not given is not. Fails
+    // where a fork names a file the sweep took away, or writes the files of the work's other calls.
+    #[tokio::test]
+    async fn a_fork_writes_the_files_of_its_rounds_cut_results() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, mut fork) = forking(&data);
+        let (given, other) = (HaltId(70_701), HaltId(70_702));
+        let mut kept = (*fork.kept).clone();
+        for call in [given, other] {
+            kept.halts.insert(call, query_asked());
+            kept.results.insert(call, long_query_result().into());
+        }
+        kept.given
+            .insert((fork.run, fork.round), work::Given::Results(vec![given]));
+        fork.kept = Arc::new(kept);
+        let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&Uuid::nil()), fork.work);
+        let file = |call: HaltId| files.join(format!("{}.txt", call.0));
+        for call in [given, other] {
+            if file(call).exists() {
+                std::fs::remove_file(file(call)).expect("an earlier test's file is taken away");
+            }
+        }
+        agents.inner.fork(&fork).await.expect("the fork is asked");
+        assert_eq!(
+            std::fs::read_to_string(file(given)).expect("the file of the round's cut result"),
+            long_query_result()
+        );
+        assert!(!file(other).exists(), "the file of a call the round was not given");
+    }
 
     // A fork writes its answer in a block of the form its session had that holds a text: one that is a choice, a list, or
     // no block of the form at all is refused before any program runs, naming the blocks that hold a text; a form that
