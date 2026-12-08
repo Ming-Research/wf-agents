@@ -399,7 +399,8 @@ is given are in the data's table above; the page's are in part 2.
   by the entries added since and checks for those alone (decision
   the-deciding-code-reads-the-records-through-a-kept-index). The records' lists are only added to: an entry is changed
   in place only through one method, which empties the kept index, so a reading with nothing added takes the index as it
-  is kept, and a debug build holds an index caught up to one built anew (decision
+  is kept, and a debug build holds an index caught up to one built anew at its first catch-up and every third after
+  (decision
   records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index). The copy of the records each round, ping, call or fork is
   handed out with shares the index, which keeps what grows with the work in structures a copy shares whole and a
   change copies only in part (crate `decide`, module `shared`): the next change of the held work's index copies the
