@@ -251,3 +251,75 @@ fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_shor
         }
     });
 }
+
+/// A work of one cell, `plan`, run by the owner's `request`, whose runs have each asked a question of a name of its
+/// own, which the owner answered, as many times as given.
+fn asked_each_time(times: usize) -> World {
+    let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
+    for n in 0..times {
+        w.person_writes("request");
+        w.start("plan");
+        let name = format!("question {n}");
+        let asked = w.questions("plan", &name, false);
+        w.answers(&name, asked, 1);
+        w.finish("plan", &[("plan", Matters)]);
+    }
+    w
+}
+
+/// How many entries reading the questions not answered, the question of a name, and those open or answered since the
+/// given place reads of the records, each read once before, so that what the index kept is brought up by is not
+/// counted.
+fn questions_read(w: &World, since: Seq) -> [u64; 3] {
+    let read = |reading: &dyn Fn()| {
+        reading();
+        let before = decide::entries_read();
+        reading();
+        decide::entries_read() - before
+    };
+    let next = w.records.next_place();
+    [
+        read(&|| {
+            decide::questions::unanswered(&w.records, None);
+        }),
+        read(&|| {
+            decide::questions::question(&w.records, "question 0", Some(next));
+        }),
+        read(&|| {
+            decide::questions::open_or_answered_since(&w.records, next, Some(since));
+        }),
+    ]
+}
+
+// What a run was told of the questions holds those that stand unanswered alone, so that it is read of as many entries
+// after eight runs that each asked a question of a name of its own, answered, as after two; and so are the questions
+// not answered, a question looked up by its name, and those open or answered since a place. Fails where every question
+// the work asked is read, as what a run was told of them was.
+#[test]
+fn the_questions_not_answered_are_read_of_as_many_entries_after_many_questions_answered_as_after_few() {
+    let (short, long) = (asked_each_time(2), asked_each_time(TIMES));
+    told_alike(&short, &long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.questions("plan", "open", true);
+    });
+    let asked = |w: &World| {
+        let mut w = w.clone();
+        w.person_writes("request");
+        w.start("plan");
+        let since = w.questions("plan", "open", true);
+        let unanswered = decide::questions::unanswered(&w.records, None);
+        assert_eq!(unanswered.keys().copied().collect::<Vec<_>>(), ["open"]);
+        let answered = decide::questions::question(&w.records, "question 0", None).expect("asked");
+        assert!(
+            answered.stands() && !answered.unanswered(),
+            "the first question is answered"
+        );
+        questions_read(&w, since)
+    };
+    assert_eq!(
+        asked(&long),
+        asked(&short),
+        "entries read after {TIMES} questions answered and after two"
+    );
+}

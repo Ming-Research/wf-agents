@@ -761,7 +761,9 @@ fn open_and_newly_answered<'v>(
 ) -> Vec<&'v VersionView> {
     let written = |entry: Seq| all.iter().find(|v| v.at == Seq(entry.0 + 1));
     let mut given: Vec<&VersionView> = Vec::new();
-    for standing in decide::questions::questions_before(records, began).values() {
+    // Of the questions as they stood before the round began, those open then and those answered since the version the
+    // cell last worked from: no other gives a version ([`decide::questions::open_or_answered_since`]).
+    for standing in decide::questions::open_or_answered_since(records, began, last).values() {
         let asked = written(standing.latest.at).filter(|_| standing.stands());
         let answered = standing.answer.map(|answer| written(answer.at));
         match (asked, answered) {
@@ -883,10 +885,11 @@ fn seen_at(flow: &Compiled, records: &Records, cell: &CellSpec, over: &[(BlockId
 }
 
 /// The place from which an entry of the round reads the versions of a datum the cell is given, by the kind it is given
-/// in: every version of `all`, and of `open_and_newly_answered`, whose open questions may be of any age; of
-/// `latest_entries`, the latest so many and every one since the version the cell last worked from; of `new_entries`,
-/// those since the version the cell last worked from, or every one where it worked from none; of the others, those
-/// since the version the cell last worked from, or the latest where it worked from none. None reads every version.
+/// in: every version of `all`; of `open_and_newly_answered`, those from the earliest version a question open or newly
+/// answered was written in; of `latest_entries`, the latest so many and every one since the version the cell last
+/// worked from; of `new_entries`, those since the version the cell last worked from, or every one where it worked from
+/// none; of the others, those since the version the cell last worked from, or the latest where it worked from none.
+/// None reads every version.
 fn from_of(
     flow: &Compiled,
     records: &Records,
@@ -898,7 +901,16 @@ fn from_of(
     let block = &given.block;
     let last = last_worked_from(flow, records, cell, block, runs_on, began);
     match given.kind {
-        InputKind::All | InputKind::OpenAndNewlyAnswered => None,
+        InputKind::All => None,
+        InputKind::OpenAndNewlyAnswered => {
+            // The versions the questions open then, or answered since the version the cell last worked from, were
+            // written in, each at the place after its entry, read from the earliest of them, or from the version the
+            // cell last worked from where that is earlier: what [`open_and_newly_answered`] picks among.
+            let questions = decide::questions::open_or_answered_since(records, began, last);
+            let entries = (questions.values()).flat_map(|q| [Some(q.latest.at), q.answer.map(|a| a.at)]);
+            let written = entries.flatten().map(|at| Seq(at.0 + 1));
+            (written.chain(last).min()).or_else(|| decide::latest_version(records, block, Some(began)))
+        }
         InputKind::LatestEntries(count) => {
             // default: a count past what this machine counts asks for every version, as no place does.
             let count = usize::try_from(count.get()).ok()?;
