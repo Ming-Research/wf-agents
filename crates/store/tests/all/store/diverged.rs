@@ -414,97 +414,71 @@ fn refused_against(
     assert_eq!(&dump(&db.path), before, "a refused save changed the database ({table})");
 }
 
-/// The tables of a work's records, among those the store holds a work in: the rest are the work's own.
-const RECORDS: [&str; 19] = [
-    "started",
-    "rounds",
-    "returned",
-    "halted",
-    "done",
-    "finished",
-    "abandoned",
-    "written",
-    "questions",
-    "answers",
-    "let_go",
-    "follows",
-    "clears",
-    "pauses",
-    "cancelled",
-    "reopened",
-    "released",
-    "merge_sent",
-    "merge_settled",
-];
-
-/// Saves the work, changed as each of `changes` changes it whose table is of the records or not as `of_records` says,
-/// each refused as diverged at the entry `how` says, with the database as it was and the work loaded as it was kept
-/// after them all: the tables the changes made it differ at. With `new`, what is new beside each change is not saved
-/// either.
-fn refused_for_each(changes: Vec<Change>, of_records: bool, how: Divergence, new: bool) -> BTreeSet<&'static str> {
+// A work changed at the entry a table of the store ends with is refused for that table, and nothing of it is saved, what
+// is new beside the change neither: every table but `released` (see [`changes`]). Fails where a table's change is saved,
+// or refused naming another table or entry. It runs in the nightly group `store-every-table` (`.config/nightly.toml`),
+// and before every merge that changes what it is built from.
+#[test]
+fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved() {
     let (db, mut store, work, kept) = held();
+    let changes = changes();
+    let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
+    // Every table of the records and of the work, but `released` (see [`changes`]).
+    assert_eq!(tables.len(), 29, "a table has no change: {tables:?}");
     // Each save is refused and leaves the database as it was, so it is the same before every save.
     let before = dump(&db.path);
-    let mut tables = BTreeSet::new();
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);
-        if RECORDS.contains(&table) != of_records {
-            continue;
-        }
-        tables.insert(table);
-        if new {
-            given
-                .contents
-                .insert((BlockId::from("text"), Seq(1_000_000)), "new".into());
-            given.moments.push(Moment {
-                from: Seq(1_000_000),
-                at: Time(START * 2),
-                launch: None,
-            });
-        }
-        refused_against(&before, &db, &mut store, (work, &given), (table, entry, how));
-    }
-    if of_records && how == Divergence::Missing {
-        // Records with no entry at all lack the latest start.
-        let latest = Entry::At(kept.records.started.last().expect("a run").at);
-        let nothing = Work::default();
-        refused_against(&before, &db, &mut store, (work, &nothing), ("started", latest, how));
+        // What is new beside the change is not saved either.
+        given
+            .contents
+            .insert((BlockId::from("text"), Seq(1_000_000)), "new".into());
+        given.moments.push(Moment {
+            from: Seq(1_000_000),
+            at: Time(START * 2),
+            launch: None,
+        });
+        refused_against(
+            &before,
+            &db,
+            &mut store,
+            (work, &given),
+            (table, entry, Divergence::Changed),
+        );
     }
     assert_eq!(store.load(work), Ok(kept));
-    tables
 }
 
-// A work changed at the entry a table of its records ends with is refused for that table, and nothing of it is saved,
-// what is new beside the change neither: every table of the records but `released` (see [`changes`]). Fails where a
-// table's change is saved, or refused naming another table or entry.
+// A work lacking the entry a table of the store ends with is refused for that table, and records with no entry at all
+// for the latest start: every table. Fails where a table's loss is saved, or refused naming another table or entry. It
+// runs in the nightly group `store-every-table`, as the test above.
 #[test]
-fn a_work_changed_at_the_entry_a_table_of_its_records_ends_with_is_refused_and_nothing_is_saved() {
-    let tables = refused_for_each(changes(), true, Divergence::Changed, true);
-    assert_eq!(tables.len(), RECORDS.len() - 1, "a table has no change: {tables:?}");
-}
-
-// As above, for every table of the work's own.
-#[test]
-fn a_work_changed_at_the_entry_a_table_of_its_own_ends_with_is_refused_and_nothing_is_saved() {
-    let tables = refused_for_each(changes(), false, Divergence::Changed, true);
-    assert_eq!(tables.len(), 11, "a table has no change: {tables:?}");
-}
-
-// A work lacking the entry a table of its records ends with is refused for that table, and records with no entry at
-// all for the latest start: every table of the records. Fails where a table's loss is saved, or refused naming another
-// table or entry.
-#[test]
-fn a_work_lacking_the_entry_a_table_of_its_records_ends_with_is_refused() {
-    let tables = refused_for_each(removals(), true, Divergence::Missing, false);
-    assert_eq!(tables.len(), RECORDS.len(), "a table has no removal: {tables:?}");
-}
-
-// As above, for every table of the work's own.
-#[test]
-fn a_work_lacking_the_entry_a_table_of_its_own_ends_with_is_refused() {
-    let tables = refused_for_each(removals(), false, Divergence::Missing, false);
-    assert_eq!(tables.len(), 11, "a table has no removal: {tables:?}");
+fn a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table() {
+    let (db, mut store, work, kept) = held();
+    // Each save is refused and leaves the database as it was, so it is the same before every save.
+    let before = dump(&db.path);
+    for removal in removals() {
+        let mut given = kept.clone();
+        let (table, entry) = removal(&mut given);
+        refused_against(
+            &before,
+            &db,
+            &mut store,
+            (work, &given),
+            (table, entry, Divergence::Missing),
+        );
+    }
+    let latest = Entry::At(kept.records.started.last().expect("a run").at);
+    let nothing = Work::default();
+    refused_against(
+        &before,
+        &db,
+        &mut store,
+        (work, &nothing),
+        ("started", latest, Divergence::Missing),
+    );
+    assert_eq!(store.load(work), Ok(kept));
 }
 
 // Reference: decision a-save-writes-what-comes-after-where-the-store-ends: a save reads of the store only where each

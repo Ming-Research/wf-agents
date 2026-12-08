@@ -185,3 +185,25 @@ paths = [
   "rust-toolchain.toml",
 ]
 rust = ["binary_id(=decide::all) & test(=walk::kept::the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work_that_went_round_twice)"]
+
+[group.store-every-table]
+why = "The store's two tests that save a work refused once for each of the store's tables, changed at the entry the table ends with or lacking it, and hold each refusal to name that table and entry and to leave the database as it was. They catch a table whose refusal is wired to another table's name or list: the tests run before every merge refuse saves at some tables, but no other test goes through every table. Most of each test's time is its setup, the same for both: a database made with the whole schema, a history of every kind of entry driven through the engine, and the work saved once. After the database was dumped once for each test rather than once for each save, they took 0.223 s and 0.213 s in a full run of 8 December 2026; split into four, by the records' tables and the work's, each part still took 0.14 to 0.21 s across three runs, as each made the setup again, and the parts summed more time than the two. `paths` holds what the tests' program is built from: the crates of its tree of path dependencies (by `cargo metadata`), the schema and migrations the store builds in, the flows' files the engine builds in, the workspace's manifest and lock, the configuration of cargo and the toolchain. A merge that changes none of them cannot change what the tests find."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/agents/",
+  "rust-toolchain.toml",
+]
+rust = [
+  "binary_id(=store::all) & test(=store::diverged::a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved)",
+  "binary_id(=store::all) & test(=store::diverged::a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table)",
+]
