@@ -263,7 +263,7 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
         call,
     };
     let root_item = item(&h, root);
-    let added_under = (root_item.changes.iter())
+    let added_under = (root_item.changes().iter())
         .find(|change| change.what == ItemChange::DependsOn(deliver))
         .expect("the root came to depend on the deliver item");
     assert_eq!(added_under.by.as_ref(), Some(&architect));
@@ -621,6 +621,35 @@ fn a_dependency_that_would_draw_another_projects_item_under_the_projects_is_refu
     };
     assert_eq!(refusals(&batched), [(None, BatchRefused::OutOfReach(drawn))]);
     assert!(!item(&h, own).depends_on.contains(&other), "the dependency was made");
+}
+
+// A cancelled item of another project stays under the cancelled item of its own project that depends on it, its home
+// here, though an open item of this project comes to depend on it: the dependency is made, and draws nothing under the
+// project's item. Fails where the store moves the cancelled item under the open one, which the batch then refuses as
+// drawing another project's item under the project's.
+#[test]
+fn a_dependency_on_another_projects_cancelled_item_under_a_cancelled_item_of_its_own_is_made() {
+    let mut h = harness();
+    // The calls that make the items are checked by other tests: the batch checks all the store holds, once.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let home = h.homes[&other];
+    let cancels = vec![(other, driver::Asked::Cancel), (home, driver::Asked::Cancel)];
+    h.changes(cancels)
+        .expect("the item of the other project and its home are cancelled");
+    let call = asks(&mut h, keeper);
+    h.checking = true;
+    assert_eq!(h.d().main_dependent(other), Some(home));
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting waits for the goodbye.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, own).depends_on.contains(&other));
+    assert_eq!(h.d().main_dependent(other), Some(home));
 }
 
 // An item ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into

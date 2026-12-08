@@ -631,6 +631,20 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     assert_eq!(judge(&items, &[gone, again, main_on_1(2)]), Ok(vec![true, true, true]));
     let cancelled = (ItemNumber(2), Asked::Cancel);
     assert_eq!(judge(&items, &[cancelled, main_on_1(4)]), Ok(vec![true, true]));
+    // So is making it so again after any change that can move the main one: a dependency on the item made, a cancel or
+    // a reopen of the item, and a cancel of another item that depends on it.
+    let depends = (ItemNumber(5), Asked::Item(ItemChange::DependsOn(ItemNumber(1))));
+    assert_eq!(judge(&items, &[depends, main_on_1(2)]), Ok(vec![true, true]));
+    let cancels_it = (ItemNumber(1), Asked::Cancel);
+    assert_eq!(judge(&items, &[cancels_it, main_on_1(2)]), Ok(vec![true, true]));
+    let reopened = with(with_mains(), 1, Gone::Ended(End::Cancelled));
+    let reopens_it = (ItemNumber(1), Asked::Reopen);
+    assert_eq!(judge(&reopened, &[reopens_it, main_on_1(2)]), Ok(vec![true, true]));
+    let cancels_another = (ItemNumber(4), Asked::Cancel);
+    assert_eq!(judge(&items, &[cancels_another, main_on_1(2)]), Ok(vec![true, true]));
+    // A change that cannot move it leaves it known: making it so again is still no change.
+    let titled = (ItemNumber(4), Asked::Item(ItemChange::Title("again".into())));
+    assert_eq!(judge(&items, &[titled, main_on_1(2)]), Ok(vec![true, false]));
 }
 
 #[test]

@@ -206,7 +206,7 @@ impl ItemsCache {
                 number,
                 kept.item.number,
                 moments,
-                kept.item.changes.len(),
+                kept.item.changes().len(),
                 &at_once,
             );
             let stale = match inner.entries.get(&item) {

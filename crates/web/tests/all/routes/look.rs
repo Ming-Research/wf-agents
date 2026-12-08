@@ -848,3 +848,75 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
         "{course}"
     );
 }
+
+// The course gives a page of its lines, found back from the latest over the record and the engine's pauses together,
+// and counts every line, saying how many come before the page and the view that gives the page before it: here the
+// latest two of five, the owner's letting on and the engine's pause, then, before the time of the letting on, the add's
+// three lines, which share one time, so the page holds every line of that time past its bound and nothing comes before
+// it. A time to read before is taken with the course alone. Fails where the course takes the latest of the record and
+// of the engine's pauses apart, counts only what it gives, leaves lines out without saying how to get them, or leaves
+// out or repeats a line at a page's edge.
+#[test]
+fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_before() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (item, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    happened(&mut driver, START + S, work, engine::Event::Resumed);
+    let paused = engine::Event::Paused {
+        by: decide::Pauser::Engine,
+        why: Some("It spent more than it may.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    happened(&mut driver, START + 2 * S, work, paused);
+    let two = looking(|bounds| bounds.course = 2);
+    let lines = |course: &str, skip: usize| -> Vec<String> {
+        (course.lines().skip(skip))
+            .map(|line| line.split_once(": ").map_or(line, |(_, rest)| rest).to_string())
+            .collect()
+    };
+    let begins = |got: &[String], want: &[&str], course: &str| {
+        assert_eq!(got.len(), want.len(), "{course}");
+        for (line, start) in got.iter().zip(want) {
+            assert!(line.starts_with(start), "{line:?} is not {start:?}: {course}");
+        }
+    };
+    let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
+    let result = look(&driver, &two, START + 100 * S, "trial", &input);
+    let latest = first_view(&result);
+    let mut head = latest.lines();
+    assert_eq!(head.next(), Some("Course, 5 entries:"), "{latest}");
+    let note = head.next().expect("the note of what comes before the page");
+    assert!(note.starts_with("(3 earlier not given: ask `"), "{latest}");
+    begins(&lines(latest, 2), &["let on, by ", "paused, by the engine"], latest);
+    // The note asks for the course before the time of the page's oldest line, the letting on.
+    let asked = asked_in(note).expect("the note names a view");
+    let view: Value = serde_json::from_str(&asked).expect("the view is a request");
+    assert_eq!(view[0]["item"], item.0, "{asked}");
+    assert_eq!(view[0]["part"], "course", "{asked}");
+    assert_eq!(view[0]["before"], START + S, "{asked}");
+    let result = look(&driver, &two, START + 100 * S, "trial", &asked);
+    let earliest = first_view(&result);
+    assert!(earliest.starts_with("Course, 5 entries:\n- "), "{earliest}");
+    begins(
+        &lines(earliest, 1),
+        &["added, by ", "paused, by ", "request written, by "],
+        earliest,
+    );
+    // A time to read before is taken with the course alone.
+    for view in [
+        format!(r#"[{{"item": {}, "before": 1}}]"#, item.0),
+        format!(r#"[{{"item": {}, "part": "talk", "before": 1}}]"#, item.0),
+    ] {
+        let result = look(&driver, &two, START + 100 * S, "trial", &view);
+        assert!(
+            result.contains("`item` takes no `before` without the part `course`"),
+            "{view}: {result}"
+        );
+    }
+}

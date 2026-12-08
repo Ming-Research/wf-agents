@@ -79,13 +79,14 @@ line_chars = 160
 # `worked_out` first; `view` before each view, `{view}` the view as asked; `past_count` and `past_total` last, `{views}`
 # the views not run, `{most}` the most views of a request, `{bytes}` the most bytes of it. Of a view that is not given:
 # `refused`, `{why}` one of `no_view` (`{views}` the views there are), `two_views` (`{views}` the views it names),
-# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part`), `not_a_value` (`{key}`
-# and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view takes only with another
-# value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts), `no_block`, `no_item`,
-# `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound, `{count}` how many. Of a part or a text cut: `cut`, `{left}` the bytes left of it and `{ask}` the view that gives the rest;
-# `past_end`, where `from` is past its end, `{from}` the byte asked from and `{size}` its bytes. Of what is not known,
-# or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another project
-# than the asking work's, `{project}` its project, or `no_project`.
+# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part` or `before_not_course`),
+# `not_a_value` (`{key}` and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view
+# takes only with another value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts),
+# `no_block`, `no_item`, `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound,
+# `{count}` how many. Of a part or a text cut: `cut`, `{left}` the bytes left of it and `{ask}` the view that gives the
+# rest; `past_end`, where `from` is past its end, `{from}` the byte asked from and `{size}` its bytes. Of what is not
+# known, or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another
+# project than the asking work's, `{project}` its project, or `no_project`.
 [texts]
 unreadable = "No view was given: the request is not a list of views, each an object such as `{\"item\": 721}`: {error}."
 worked_out = "Worked out at {at}."
@@ -97,6 +98,7 @@ no_view = "it names no view: the views are {views}"
 two_views = "it names more than one view: {views}"
 not_taken = "`{view}` takes no {keys}"
 from_without_part = "`from` without `part`"
+before_not_course = "`before` without the part `course`"
 no_part = "an item has no part `{part}`; its parts are {parts}"
 not_a_value = "`{key}` holds {value}, which it does not take"
 no_block = "`text` names no `block`"
@@ -200,14 +202,18 @@ option = "  {number}. {does}: {follows}"
 recommends = "  Recommended: {number}."
 remark = "  Remark of {at}: {text}"
 # The talk: `{count}` its messages; each `{n}`, by `{by}` (`owner`, or `architect_side`), `{after}` the message it had
-# read to, and `{text}`. `earlier` where earlier entries of a part are left out, `{count}` how many.
+# read to, and `{text}`. `earlier` where earlier entries of a part are left out, `{count}` how many and `{ask}` the view
+# that gives them.
 talk = "Talk, {count} messages:"
 architect_side = "the architect"
 message = "- {n}. {by} at {at}, having read to {after}: {text}"
 earlier = "({count} earlier not given: ask `{ask}`.)"
-# The course: each entry `{what}` at `{at}`, by `{by}`, with `why` where a reason was given. `{what}` is one of the
-# `course_` texts: `{block}` a block written, `{cell}` the cell let go on, `{title}`, `{level}`, `{tag}` and `{item}`
-# what a change of the item set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`.
+# The course: `{count}` its entries, of which a view gives a page: of those before the time a view asks with `before`,
+# or of all, the latest, as many as `course` of the bounds says, and every other of the oldest one's time; with
+# `earlier` where any come before the page, its `{ask}` asking with `before` the time of the page's oldest. Each entry
+# `{what}` at `{at}`, by `{by}`, with `why` where a reason was given. `{what}` is one of the `course_` texts: `{block}`
+# a block written, `{cell}` the cell let go on, `{title}`, `{level}`, `{tag}` and `{item}` what a change of the item
+# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`.
 course = "Course, {count} entries:"
 entry = "- {at}: {what}, by {by}{why}"
 course_added = "added"
@@ -445,4 +451,4 @@ nightly_unread = "- {workflow}: not read yet"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

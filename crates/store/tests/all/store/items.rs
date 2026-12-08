@@ -406,7 +406,7 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
     // Each came to depend on it at the time it was added and for the reason given, and the item added has no change of
     // its own.
     for number in [1, 2] {
-        let changes: Vec<(Time, ItemChange, Option<String>)> = (items[number - 1].changes.iter())
+        let changes: Vec<(Time, ItemChange, Option<String>)> = (items[number - 1].changes().iter())
             .map(|c| (c.at, c.what.clone(), c.why.clone()))
             .collect();
         assert_eq!(
@@ -418,7 +418,7 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
             )]
         );
     }
-    assert_eq!(items[2].changes, vec![]);
+    assert!(items[2].changes().is_empty());
     // The main dependency of the new item is the first item that depends on it, as for any dependency made.
     let mains = store.mains().expect("the mains are read");
     assert_eq!(mains.get(&ItemNumber(3)), Some(&ItemNumber(1)));

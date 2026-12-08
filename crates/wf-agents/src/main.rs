@@ -258,9 +258,11 @@ enum Command {
     /// Makes an item's dependency on another that other's main one, in place of the one before, until the item's work
     /// ends: the owner's page draws the other whole under the item, and a shadow of it under each other item that
     /// depends on it. Every item some item depends on has exactly one main dependency. The store keeps it: the first
-    /// dependency on an item is its main one, and where the main one is taken away, or its item is cancelled, the
-    /// earliest made of those left, of an item not cancelled and of the same project first, takes its place.
-    /// `wf-agents show` and `graph` say which dependency is the main one.
+    /// dependency on an item is its main one. Where the main one is taken away, or, of an item not cancelled, is of a
+    /// cancelled item while an item not cancelled depends on it, or, of a cancelled item, is of another project while
+    /// an item of its own depends on it, the earliest made of those left takes its place: of an item not cancelled, of
+    /// an item not cancelled and then of its own project first; of a cancelled item, of its own project and then of an
+    /// item not cancelled first. `wf-agents show` and `graph` say which dependency is the main one.
     SetMain {
         item: u64,
         /// The item it depends on whose main dependency its own becomes.
