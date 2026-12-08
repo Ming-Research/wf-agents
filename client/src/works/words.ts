@@ -633,6 +633,10 @@ export const DID_WORDS = {
   cutTitle: 'Cut here: the Step tab shows the whole',
   wrote: 'Wrote',
   notKept: 'its number was not kept',
+  /// Another project, as an act told its architect something.
+  architectOf: (project: string): string => `${project}'s architect`,
+  /// What stands before what a pause waits for, after the item.
+  until: 'until',
   /// What an act set beside its item, by the key it set it by; a key the page does not know is said by its name.
   sets: new Map([
     ['under', 'under'],

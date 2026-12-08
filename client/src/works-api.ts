@@ -857,8 +857,15 @@ export interface DidAct {
   act: Cut;
   names: Cut;
   item: number | null;
-  own: Cut | null;
+  own: DidOwn | null;
   sets: DidSet[];
+}
+
+/// An act's own words, by the key that holds them: what its pause waits for (`until`), the words said on a pull request
+/// as it is closed (`comment`), or what it says (`text`).
+export interface DidOwn {
+  key: string;
+  text: Cut;
 }
 
 /// What an act set beside its item, by its key (`under`, `depends_on`, `no_longer_depends_on`, `waits_for`, `title`):

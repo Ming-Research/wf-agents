@@ -206,7 +206,7 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
       <ul className="cw-did">
         {batch.acts.map((a, i) => (
           <li key={i}>
-            <Act act={a} made={batch.made} answered={batch.answer !== null} titles={titles} />
+            <Act act={a} made={batch.made} titles={titles} />
           </li>
         ))}
         {batch.actsMore > 0 && <li className="muted small">{DID_WORDS.more(batch.actsMore)}</li>}
@@ -232,20 +232,18 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
 }
 
 /// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, with its
-/// title as the page holds it, an add's with the title the add gave it; what it names as written where it reaches none,
-/// and of an add whose item's number was not kept, of a batch made or answered before the engine kept whether it was,
-/// that it was not; what it set beside the item; and its own words.
-function Act({ act, made, answered, titles }: {
-  act: DidAct;
-  made: boolean | null;
-  answered: boolean;
-  titles: ReadonlyMap<number, string>;
-}) {
+/// title as the page holds it, an add's with the title the add gave it, but where the act set the title, which follows;
+/// what it names as written where it reaches none, another project as its architect, and of an add of a batch made
+/// whose item's number was not kept, that it was not; what it set beside the item; and its own words, what a pause waits
+/// for after `until`, any other after a colon.
+function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
   const name = act.act.text;
   const verb = ACT_WORDS.get(name);
   const add = name === 'add';
+  const titled = act.sets.some((set) => set.key === 'title');
   // default: an item whose title the page does not hold is said by the title an add gave it, or by its number alone.
-  const title = act.item === null ? undefined : (titles.get(act.item) ?? (add ? act.names.text : undefined));
+  const held = act.item === null ? undefined : (titles.get(act.item) ?? (add ? act.names.text : undefined));
+  const title = titled ? undefined : held;
   return (
     <>
       {verb === undefined ? (
@@ -267,13 +265,16 @@ function Act({ act, made, answered, titles }: {
             </>
           )}
         </>
+      ) : name === 'tell' ? (
+        <>
+          {DID_WORDS.architectOf(act.names.text)}
+          <CutMark cut={act.names} />
+        </>
       ) : (
         <>
           <span className={add ? undefined : 'mono'}>{act.names.text}</span>
           <CutMark cut={act.names} />
-          {add && (made === true || (made === null && answered)) && (
-            <span className="muted"> · {DID_WORDS.notKept}</span>
-          )}
+          {add && made === true && <span className="muted"> · {DID_WORDS.notKept}</span>}
         </>
       )}
       {act.sets.map((set) => (
@@ -281,12 +282,16 @@ function Act({ act, made, answered, titles }: {
           , <ActSet set={set} titles={titles} />
         </Fragment>
       ))}
-      {act.own !== null && (
-        <>
-          {' · '}
-          <CutText cut={act.own} titles={titles} />
-        </>
-      )}
+      {act.own !== null &&
+        (act.own.key === 'until' ? (
+          <>
+            , <span className="muted">{DID_WORDS.until}</span> <CutText cut={act.own.text} titles={titles} />
+          </>
+        ) : (
+          <>
+            : <CutText cut={act.own.text} titles={titles} />
+          </>
+        ))}
     </>
   );
 }

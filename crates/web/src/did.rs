@@ -17,12 +17,12 @@
 //! Each text the page is given is cut, so that a page stays bounded whatever an agent wrote: what woke a run, the first
 //! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; of a run's batches the latest [`BATCHES_SHOWN`], the latest
 //! first, its reason at [`WHY_CHARS`] and the engine's answer at [`ANSWER_CHARS`], those of an earlier batch at
-//! [`TEXT_CHARS`]; and of their acts the first [`ACTS_SHOWN`] across the run, those of its latest batch first, each act's
-//! name at [`KEY_CHARS`], what it names, its own words and the title it sets at [`TEXT_CHARS`], and the first
-//! [`SET_ITEMS`] of each list of items it sets. What was left out is counted beside it; the whole is on the run's page.
-//! A block at every bound takes about 80 KB, so a first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every
-//! bound about 8 MB, which only a hundred runs new to the owner, each at every bound, come near; a page is a few KB as a
-//! rule.
+//! [`TEXT_CHARS`]; and of their acts the first [`ACTS_SHOWN`] across the run, those of the batches that may have been
+//! made first, the latest first, each act's name at [`KEY_CHARS`], what it names, its own words and the title it sets
+//! at [`TEXT_CHARS`], and the first [`SET_ITEMS`] of each list of items it sets. What was left out is counted beside
+//! it; the whole is on the run's page. A block at every bound takes about 80 KB, so a first page of [`MOST`] new runs
+//! and [`READ_FIRST`] read ones at every bound about 8 MB, which only a hundred runs new to the owner, each at every
+//! bound, come near; a page is a few KB as a rule.
 
 use std::collections::BTreeMap;
 
@@ -52,7 +52,8 @@ pub const WHY_CHARS: usize = 1_000;
 /// How many of a run's batches are given, the latest: a run asks for one batch in a round, and a run of the architect
 /// acts in a few rounds.
 pub const BATCHES_SHOWN: usize = 10;
-/// How many acts of a run's batches are given, those of its latest batch first: above any batch seen.
+/// How many acts of a run's batches are given, those of the batches that may have been made first, the latest first:
+/// above any batch seen.
 pub const ACTS_SHOWN: usize = 30;
 /// How many characters of the name of an act are given: above the longest the engine takes, so that only a name the
 /// engine does not take is cut.
@@ -181,8 +182,17 @@ pub struct DidAct {
     pub act: Cut,
     pub names: Cut,
     pub item: Option<u64>,
-    pub own: Option<Cut>,
+    pub own: Option<DidOwn>,
     pub sets: Vec<DidSet>,
+}
+
+/// An act's own words, by the key that holds them ([`OWN_KEYS`]): what its pause waits for, the words said on a pull
+/// request as it is closed, or what it says; cut.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidOwn {
+    pub key: String,
+    pub text: Cut,
 }
 
 /// What an act set beside its item, by its key: the items it names, the first [`SET_ITEMS`], each by its number, where
@@ -270,15 +280,11 @@ impl DidPart {
         let mut blocks = Vec::with_capacity(page.len());
         for (i, (doing, (batches, batches_more))) in page.iter().zip(asking).enumerate().rev() {
             let new = from + i >= new_from;
-            // The run's batches, the latest first, giving acts while the block has room for them.
-            let mut room = ACTS_SHOWN;
-            let batches = (batches.into_iter().rev().enumerate())
-                .map(|(k, (halt, input))| {
-                    let batch = batch_of(kept.work, (halt, input), outcomes.get(&halt), (room, k == 0));
-                    room -= batch.acts.len();
-                    batch
-                })
+            // The run's batches, the latest first, their acts then bounded across them.
+            let mut batches: Vec<DidBatch> = (batches.into_iter().rev().enumerate())
+                .map(|(k, (halt, input))| batch_of(kept.work, (halt, input), outcomes.get(&halt), (usize::MAX, k == 0)))
                 .collect();
+            fit_acts(&mut batches);
             blocks.push(block_of(kept, detail, *doing, new, (batches, batches_more))?);
         }
         Ok(DidPart {
@@ -514,6 +520,24 @@ fn said_of(kept: &driver::Kept<'_>, block: &BlockId, content: &str) -> Said {
     })
 }
 
+/// Bounds the acts a run's batches give, the latest batch first, to [`ACTS_SHOWN`] across them: first those of the
+/// batches that may have been made, then those of the batches refused, so that a refused copy of a batch does not crowd
+/// out the batch made; each batch counts the acts it leaves out.
+fn fit_acts(batches: &mut [DidBatch]) {
+    let mut room = ACTS_SHOWN;
+    for refused in [false, true] {
+        for batch in batches
+            .iter_mut()
+            .filter(|batch| (batch.made == Some(false)) == refused)
+        {
+            let kept = batch.acts.len().min(room);
+            batch.acts_more += (batch.acts.len() - kept) as u64;
+            batch.acts.truncate(kept);
+            room -= kept;
+        }
+    }
+}
+
 /// A batch of the tool `act` as its call asked for it, read from what the call was given, with the engine's answer and
 /// what the store kept of what came of it, none where it kept nothing; none of what it names is checked, so that a
 /// batch made under other settings still reads (principle the-past-as-it-ran). It gives as many acts as `room` says, and
@@ -585,8 +609,11 @@ fn read_batch(
                 reaches(&names)
             };
             let own = (OWN_KEYS.iter())
-                .find_map(|key| fields.get(*key).and_then(Value::as_str))
-                .map(|own| Cut::of(own, TEXT_CHARS));
+                .find_map(|key| Some((*key, fields.get(*key)?.as_str()?)))
+                .map(|(key, own)| DidOwn {
+                    key: key.to_string(),
+                    text: Cut::of(own, TEXT_CHARS),
+                });
             let sets = (SET_KEYS.iter())
                 .filter_map(|key| Some((*key, fields.get(*key)?)))
                 .map(|(key, value)| set_of(key, value, &reaches))
@@ -767,10 +794,19 @@ mod tests {
         assert_eq!(batch.acts[0].names.text, "Greet the user");
         assert!(batch.acts[0].own.is_none(), "the add's background is given");
         assert_eq!(
-            batch.acts[2].own.as_ref().map(|own| own.text.as_str()),
-            Some("Waits for #43.")
+            batch.acts[2]
+                .own
+                .as_ref()
+                .map(|own| (own.key.as_str(), own.text.text.as_str())),
+            Some(("until", "Waits for #43."))
         );
-        assert_eq!(batch.acts[3].own.as_ref().map(|own| own.text.as_str()), Some("Done."));
+        assert_eq!(
+            batch.acts[3]
+                .own
+                .as_ref()
+                .map(|own| (own.key.as_str(), own.text.text.as_str())),
+            Some(("text", "Done."))
+        );
         let answer = Some("Every act was made.");
         let refused = read_batch(HaltId(9), BATCH, answer, Some(&refused()), (ACTS_SHOWN, true));
         assert_eq!(
@@ -1437,6 +1473,34 @@ mod tests {
             })
             .collect();
         assert_eq!(given, [(20, 0, Some(200)), (10, 10, Some(100))]);
+    }
+
+    // A refused copy of a batch does not crowd out the batch made: the acts of the batches that may have been made are
+    // given first within the bound, then those of the batches refused, each still drawn latest first. A made batch of
+    // twenty acts and a refused copy of it after give the made one's twenty and the copy's ten. Fails where the copy's
+    // acts, refused, take the room of the acts made.
+    #[test]
+    fn a_blocks_acts_go_first_to_the_batches_that_may_have_been_made() {
+        let flow = keeping();
+        let mut grown = Grown::default();
+        let entry = grown.entry("happened", "#41 merged.");
+        grown.start(1, "happened", None, entry);
+        let acts: Vec<String> = (100..120).map(|n| format!("{{\"resume\": \"#{n}\"}}")).collect();
+        let twenty = format!("{{\"why\": \"Let them on.\", \"acts\": [{}]}}", acts.join(", "));
+        let made_call = grown.calls(1, driver::batch::ACT, &twenty, Some("Every act was made."));
+        let copy = grown.calls(
+            1,
+            driver::batch::ACT,
+            &twenty,
+            Some("Nothing was done: a second batch."),
+        );
+        grown.finish(1, false);
+        let outcomes = BTreeMap::from([(made_call, made(&[])), (copy, refused())]);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &outcomes);
+        let given: Vec<(u64, usize, u64)> = (part.blocks[0].batches.iter())
+            .map(|batch| (batch.halt, batch.acts.len(), batch.acts_more))
+            .collect();
+        assert_eq!(given, [(copy.0, 10, 10), (made_call.0, 20, 0)]);
     }
 
     // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,

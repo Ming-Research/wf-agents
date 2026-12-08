@@ -368,7 +368,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(kept.querySelector('.cw-did-woke'))).toBe('#41 merged.');
     expect([...kept.querySelectorAll('.cw-did li')].map(words)).toEqual([
       `Let on #${LET_ON}`,
-      `Paused #${PAUSED}, waiting for #${LET_ON} · Waits for #${LET_ON}.`,
+      `Paused #${PAUSED}, waiting for #${LET_ON}, until #${LET_ON} merges.`,
       `Added #45 Show the policy on the page, under #${UNDER}`,
     ]);
     expect([...kept.querySelectorAll('.cw-did li .cw-did-big')].map(words)).toEqual(['Paused', 'Added']);
@@ -459,7 +459,7 @@ describe("the window of a project's root, whose card names the parts of every wo
               act: { text: 'talk', cut: false },
               names: { text: `#${LET_ON}`, cut: false },
               item: LET_ON,
-              own: { text: 'It waits for #43.', cut: false },
+              own: { key: 'text', text: { text: 'It waits for #43.', cut: false } },
               sets: [],
             },
           ],
@@ -476,7 +476,7 @@ describe("the window of a project's root, whose card names the parts of every wo
       `wf-carry's architect: the API changed.${DID_WORDS.cut}`,
     ]);
     expect(run.textContent).toContain(DID_WORDS.more(2));
-    expect(words(run.querySelector('.cw-did li'))).toBe(`Said in #${LET_ON} · It waits for #43.`);
+    expect(words(run.querySelector('.cw-did li'))).toBe(`Said in #${LET_ON}: It waits for #43.`);
     expect(words(run.querySelector('.failed'))).toBe('Nothing was done, as the batch was refused:The talk of #43 has no message 9.');
   });
 
@@ -495,7 +495,7 @@ describe("the window of a project's root, whose card names the parts of every wo
         {
           halt: 13,
           why: cut('Answer the owner.'),
-          acts: [{ act: cut('talk'), names: cut('#1'), item: 1, own: cut('Done.'), sets: [] }],
+          acts: [{ act: cut('talk'), names: cut('#1'), item: 1, own: { key: 'text', text: cut('Done.') }, sets: [] }],
           actsMore: 0,
           answer: cut('Nothing was done, as the batch was refused:\nThe talk of #1 has no message 9.'),
           made: false,
@@ -517,7 +517,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), run]) }, undefined, titles);
     const block = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
     expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
-      'Said in #1 · Done.',
+      'Said in #1: Done.',
       'Added #9 Give beta a counting entry',
       'Paused #8 Colour the output',
     ]);
@@ -525,6 +525,50 @@ describe("the window of a project's root, whose card names the parts of every wo
       'Nothing was done, as the batch was refused:The talk of #1 has no message 9.',
     ]);
     expect(block.textContent).not.toContain('Every act was made.');
+  });
+
+  // An act reads as the owner's design writes it: a change that gave a title says the title it gave, not today's title
+  // beside it; a pause says what it waits for after "until"; words told another project's architect follow its name in
+  // the page's font; and an add of a batch whose being made is not known says nothing of its number. Fails where a
+  // title is said twice, or an add the engine may have refused is said to have made an item.
+  it('reads each act as the design writes it: a title given once, until, the architect told, and no number of an add not known', async () => {
+    const { item, page } = architectPage(Date.now());
+    const cut = (text: string) => ({ text, cut: false });
+    const run: DidBlock = {
+      ...manyRuns(1, Date.now())[0],
+      at: 96,
+      run: 8,
+      batches: [
+        {
+          halt: 13,
+          why: cut('Narrow #3.'),
+          acts: [
+            {
+              act: cut('change'),
+              names: cut('#3'),
+              item: 3,
+              own: null,
+              sets: [{ key: 'title', items: [], more: 0, text: cut('Count the sentences') }],
+            },
+            { act: cut('tell'), names: cut('beta'), item: null, own: { key: 'text', text: cut('Yes, it does.') }, sets: [] },
+            { act: cut('add'), names: cut('Give beta an entry'), item: null, own: null, sets: [] },
+          ],
+          actsMore: 0,
+          answer: cut('Nothing was done, as the batch was refused:'),
+          made: null,
+        },
+      ],
+    };
+    const titles = { items: [{ ...item, number: 3, title: 'Count the sentences' }] } as Items;
+    const source = { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), run]) };
+    const el = await draw(item, page, () => undefined, source, undefined, titles);
+    const block = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
+    expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
+      'Changed #3, titled Count the sentences',
+      "Told beta's architect: Yes, it does.",
+      'Added Give beta an entry',
+    ]);
+    expect(block.querySelector('.cw-did li:nth-child(2) .mono')).toBeNull();
   });
 
   // The owner's clear while the window is open leaves nothing of what it holds new: what the work did is read from its
