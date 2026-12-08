@@ -1113,7 +1113,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
-    out.records.merge_sent = rows(
+    out.records.extend_merge_sent(rows(
         db,
         &part.of(
             "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
@@ -1127,9 +1127,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 checked: row.get(2)?,
             })
         },
-    )?
-    .into();
-    out.records.merge_settled = rows(
+    )?);
+    out.records.extend_merge_settled(rows(
         db,
         &part.of(
             "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
@@ -1143,8 +1142,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 landed: row.get(2)?,
             })
         },
-    )?
-    .into();
+    )?);
     out.pulls = rows(
         db,
         &part.of(
