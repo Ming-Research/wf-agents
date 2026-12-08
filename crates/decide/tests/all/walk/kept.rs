@@ -35,10 +35,10 @@ fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
         r.read_marks.iter().map(|e| e.at).collect(),
         r.merge_sent.iter().map(|e| e.at).collect(),
         r.merge_settled.iter().map(|e| e.at).collect(),
-        r.cancels.clone(),
-        r.reopens.clone(),
+        r.cancels.to_vec(),
+        r.reopens.to_vec(),
         r.outside_merges.iter().map(|e| e.at).collect(),
-        r.releases.clone(),
+        r.releases.to_vec(),
     ];
     let mut all: Vec<(usize, usize, Seq)> = Vec::new();
     for (list, places) in lists.iter().enumerate() {

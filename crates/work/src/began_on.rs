@@ -127,7 +127,7 @@ mod tests {
                 at: Seq(*at),
             })
             .collect();
-        work.began_on = began_on;
+        work.began_on = began_on.into();
         work
     }
 

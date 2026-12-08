@@ -8,7 +8,7 @@
 #[macro_use]
 extern crate test_support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use decide::run::{Failure, Limit, Unmet};

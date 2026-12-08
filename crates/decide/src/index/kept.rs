@@ -635,7 +635,7 @@ impl Kept {
             }
         }
         for (k, reopen) in r.reopens.tail_from(0).iter().enumerate().skip(from[REOPENS]) {
-            let before = k.checked_sub(1).map(|j| (*r.reopens.at(j)));
+            let before = k.checked_sub(1).map(|j| *r.reopens.at(j));
             let cancel = (r.cancels.partition_point(|at| at < reopen).checked_sub(1)).map(|j| r.cancels.at(j));
             if !cancel.is_some_and(|cancel| before.is_none_or(|before| *cancel > before)) {
                 return None;
