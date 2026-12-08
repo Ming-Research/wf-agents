@@ -212,6 +212,90 @@ impl Records {
         changed
     }
 
+    /// Holds each list of the records from its first entry at or after the place on, but its last entry, which a list
+    /// holds whatever it drops ([`List::hold_from`]): what lies before is not held. Whether the records were held: only
+    /// records in order and found at no fault by their check are, as only those are read through their index alone;
+    /// others are read through their whole lists, and stay whole. The index kept of the records and its check are
+    /// brought up to them first, so that they have read every entry dropped; a position stays counted from each list's
+    /// first entry, so the index stays as it is, and reads only the entries added after, which are checked alone. A
+    /// reading that would reach before what is held is refused: one that builds the index anew, as a change in place or
+    /// new entries out of order or at fault ask, and one that reads back to an entry dropped, such as the start of a
+    /// run that finishes after, so the place is to lie before every entry still to be read back to.
+    #[must_use]
+    pub fn hold_from(&mut self, place: Seq) -> bool {
+        // The index kept of the records and its check are brought up to every entry first, so that none they have not
+        // read is dropped.
+        if !self.with_index(|index, checked, _| index.orderly() && checked.result().is_ok()) {
+            return false;
+        }
+        /// Holds the list from its first entry at or after the place, each entry's place as `at` gives it, read without
+        /// counting.
+        fn hold<T>(list: &mut List<T>, place: Seq, at: impl Fn(&T) -> Seq) {
+            let from = list.held_from();
+            let before = list.tail_from(from).partition_point(|entry| at(entry) < place);
+            list.hold_from(from + before);
+        }
+        let l = &mut self.lists;
+        hold(&mut l.started, place, |e| e.at);
+        hold(&mut l.rounds, place, |e| e.at);
+        hold(&mut l.returned, place, |e| e.at);
+        hold(&mut l.halted, place, |e| e.at);
+        hold(&mut l.done, place, |e| e.at);
+        hold(&mut l.held, place, |e| e.at);
+        hold(&mut l.finished, place, |e| e.at);
+        hold(&mut l.abandoned, place, |e| e.at);
+        hold(&mut l.put_in, place, |e| e.at);
+        hold(&mut l.hurried, place, |e| e.at);
+        hold(&mut l.written, place, |e| e.at);
+        hold(&mut l.questions, place, |e| e.at);
+        hold(&mut l.answers, place, |e| e.at);
+        hold(&mut l.let_go, place, |e| e.at);
+        hold(&mut l.pauses, place, |e| e.at);
+        hold(&mut l.cancels, place, |at| *at);
+        hold(&mut l.reopens, place, |at| *at);
+        hold(&mut l.outside_merges, place, |e| e.at);
+        hold(&mut l.releases, place, |at| *at);
+        hold(&mut l.follows, place, |e| e.at);
+        hold(&mut l.clears, place, |e| e.at);
+        hold(&mut l.read_marks, place, |e| e.at);
+        hold(&mut l.merge_sent, place, |e| e.at);
+        hold(&mut l.merge_settled, place, |e| e.at);
+        true
+    }
+
+    /// Whether every list of the records holds every entry it has, none held from a position on ([`Records::hold_from`]).
+    pub fn holds_every_entry(&self) -> bool {
+        let l = &self.lists;
+        [
+            l.started.held_from(),
+            l.rounds.held_from(),
+            l.returned.held_from(),
+            l.halted.held_from(),
+            l.done.held_from(),
+            l.held.held_from(),
+            l.finished.held_from(),
+            l.abandoned.held_from(),
+            l.put_in.held_from(),
+            l.hurried.held_from(),
+            l.written.held_from(),
+            l.questions.held_from(),
+            l.answers.held_from(),
+            l.let_go.held_from(),
+            l.pauses.held_from(),
+            l.cancels.held_from(),
+            l.reopens.held_from(),
+            l.outside_merges.held_from(),
+            l.releases.held_from(),
+            l.follows.held_from(),
+            l.clears.held_from(),
+            l.read_marks.held_from(),
+            l.merge_sent.held_from(),
+            l.merge_settled.held_from(),
+        ]
+        .iter()
+        .all(|from| *from == 0)
+    }
+
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
     pub(crate) fn kept_index(&self) -> &KeptIndex {
         &self.index

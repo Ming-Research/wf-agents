@@ -1011,8 +1011,9 @@ fn on_copy(
         }
         None => {
             let (number, item, on, tally) = (held.head.number, &held.item, &held.on, &mut held.tally);
+            let passed = &held.passed;
             let mut then = |flow: &Compiled, work: &Work| {
-                crate::follows(flow, work, (&mut *tally, on), number, item, policy, None)
+                crate::follows(flow, work, (&mut *tally, on, passed), number, item, policy, None)
             };
             engine::handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then)?
         }

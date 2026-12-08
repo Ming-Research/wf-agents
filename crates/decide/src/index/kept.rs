@@ -19,6 +19,7 @@ use super::{
     BlockAt, Copies, FinishAt, Index, Placed, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of,
 };
 use crate::flow::{BlockId, CellId};
+use crate::list::List;
 use crate::questions::{Entries, Standing};
 use crate::records::{
     Bearing, HaltId, Halted, Heard, Held, Outsider, PutIn, Questioned, Reach, RecordFault, Records, Returned, RunId,
@@ -137,14 +138,13 @@ struct Tail {
     places: Vec<Seq>,
 }
 
-/// The list as it stands against `from` entries read of it, each entry's place as `at` gives it.
-fn tail<T>(list: &[T], from: usize, at: impl Fn(&T) -> Seq) -> Tail {
-    let before = from.checked_sub(1).and_then(|i| list.get(i)).map(&at);
-    let places = match list.get(from..) {
-        Some(new) => new.iter().map(&at).collect(),
-        // default: a list shorter than was read has no entry after it; its length says it is shorter.
-        None => Vec::new(),
-    };
+/// The list as it stands against `from` entries read of it, each entry's place as `at` gives it, read without counting:
+/// of a list that holds its entries from a position on, the entry before `from` is read where the list holds it.
+fn tail<T>(list: &List<T>, from: usize, at: impl Fn(&T) -> Seq) -> Tail {
+    let before = (from.checked_sub(1))
+        .filter(|&i| i >= list.held_from() && i < list.len())
+        .map(|i| at(list.at(i)));
+    let places = list.tail_from(from).iter().map(&at).collect();
     Tail {
         len: list.len(),
         before,
@@ -152,34 +152,39 @@ fn tail<T>(list: &[T], from: usize, at: impl Fn(&T) -> Seq) -> Tail {
     }
 }
 
+/// The entries of the list after the first `from`, each with its position in the list, read without counting.
+fn positioned<T>(list: &List<T>, from: usize) -> impl Iterator<Item = (usize, &T)> {
+    (list.tail_from(from).iter().enumerate()).map(move |(k, entry)| (from + k, entry))
+}
+
 /// Each list of the records as it stands against how far it was read, in the order `Records::entry_places` reads them.
 fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
     let from = |list: usize| read[list].len;
     [
-        tail(r.started.tail_from(0), from(STARTED), |e| e.at),
-        tail(r.rounds.tail_from(0), from(ROUNDS), |e| e.at),
-        tail(r.returned.tail_from(0), from(RETURNED), |e| e.at),
-        tail(r.halted.tail_from(0), from(HALTED), |e| e.at),
-        tail(r.done.tail_from(0), from(DONE), |e| e.at),
-        tail(r.held.tail_from(0), from(HELD), |e| e.at),
-        tail(r.finished.tail_from(0), from(FINISHED), |e| e.at),
-        tail(r.abandoned.tail_from(0), from(ABANDONED), |e| e.at),
-        tail(r.put_in.tail_from(0), from(PUT_IN), |e| e.at),
-        tail(r.hurried.tail_from(0), from(HURRIED), |e| e.at),
-        tail(r.written.tail_from(0), from(WRITTEN), |e| e.at),
-        tail(r.questions.tail_from(0), from(QUESTIONS), |e| e.at),
-        tail(r.answers.tail_from(0), from(ANSWERS), |e| e.at),
-        tail(r.let_go.tail_from(0), from(LET_GO), |e| e.at),
-        tail(r.pauses.tail_from(0), from(PAUSES), |e| e.at),
-        tail(r.follows.tail_from(0), from(15), |e| e.at),
-        tail(r.clears.tail_from(0), from(CLEARS), |e| e.at),
-        tail(r.read_marks.tail_from(0), from(READ_MARKS), |e| e.at),
-        tail(r.merge_sent.tail_from(0), from(18), |e| e.at),
-        tail(r.merge_settled.tail_from(0), from(19), |e| e.at),
-        tail(r.cancels.tail_from(0), from(20), |at| *at),
-        tail(r.reopens.tail_from(0), from(REOPENS), |at| *at),
-        tail(r.outside_merges.tail_from(0), from(22), |e| e.at),
-        tail(r.releases.tail_from(0), from(23), |at| *at),
+        tail(&r.started, from(STARTED), |e| e.at),
+        tail(&r.rounds, from(ROUNDS), |e| e.at),
+        tail(&r.returned, from(RETURNED), |e| e.at),
+        tail(&r.halted, from(HALTED), |e| e.at),
+        tail(&r.done, from(DONE), |e| e.at),
+        tail(&r.held, from(HELD), |e| e.at),
+        tail(&r.finished, from(FINISHED), |e| e.at),
+        tail(&r.abandoned, from(ABANDONED), |e| e.at),
+        tail(&r.put_in, from(PUT_IN), |e| e.at),
+        tail(&r.hurried, from(HURRIED), |e| e.at),
+        tail(&r.written, from(WRITTEN), |e| e.at),
+        tail(&r.questions, from(QUESTIONS), |e| e.at),
+        tail(&r.answers, from(ANSWERS), |e| e.at),
+        tail(&r.let_go, from(LET_GO), |e| e.at),
+        tail(&r.pauses, from(PAUSES), |e| e.at),
+        tail(&r.follows, from(15), |e| e.at),
+        tail(&r.clears, from(CLEARS), |e| e.at),
+        tail(&r.read_marks, from(READ_MARKS), |e| e.at),
+        tail(&r.merge_sent, from(18), |e| e.at),
+        tail(&r.merge_settled, from(19), |e| e.at),
+        tail(&r.cancels, from(20), |at| *at),
+        tail(&r.reopens, from(REOPENS), |at| *at),
+        tail(&r.outside_merges, from(22), |e| e.at),
+        tail(&r.releases, from(23), |at| *at),
     ]
 }
 
@@ -532,10 +537,16 @@ impl Records {
 /// up is held to the one built anew, and its check, where it has one, to the whole check. An index taken again with
 /// nothing added is not: no code changes an entry of the records without emptying the index kept
 /// ([`Records::change_in_place`]), so it is the index of the records as they stand. One built anew in this reading is
-/// that index already, and is not built a second time to be held to itself.
+/// that index already, and is not built a second time to be held to itself. Building it anew is refused of records
+/// held from a place on ([`Records::hold_from`]), which no longer hold every entry.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
-    // The index built anew, with how many entries it read and that it was not caught up.
+    // The index built anew, with how many entries it read and that it was not caught up: of every entry, so refused of
+    // records that hold their lists from a place on.
     let built_anew = || {
+        assert!(
+            records.holds_every_entry(),
+            "the index of records held from a place on is to be built anew, which reads every entry"
+        );
         let (kept, read) = anew(records);
         (kept, read, false)
     };
@@ -556,8 +567,9 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
         }
         None => built_anew(),
     };
-    // Without debug assertions the block is empty, and `caught_up` is still read, so that no build leaves it unused.
-    if caught_up {
+    // Without debug assertions the block is empty, and `caught_up` is still read, so that no build leaves it unused. Of
+    // records that hold their lists from a position on, no index can be built anew to hold it to.
+    if caught_up && records.holds_every_entry() {
         #[cfg(debug_assertions)]
         crate::index::uncounted(|| {
             let whole = Index::of(records);
@@ -646,7 +658,7 @@ impl Kept {
 
         // Where the runs are, and what became of each: their starts, rounds, returns, finishes and abandonings.
         let mut touched: BTreeSet<RunId> = BTreeSet::new();
-        for (i, s) in r.started.tail_from(0).iter().enumerate().skip(from[STARTED]) {
+        for (i, s) in positioned(&r.started, from[STARTED]) {
             let at = index.runs.runs.get_or_default(s.run);
             if *at != RunAt::default() {
                 return None;
@@ -656,14 +668,14 @@ impl Kept {
             named(&mut index.runs.cells, &s.cell).runs.push((s.at, s.run));
             named(&mut index.cells, &s.cell);
         }
-        for round in r.rounds.tail_from(0).iter().skip(from[ROUNDS]) {
+        for round in r.rounds.tail_from(from[ROUNDS]).iter() {
             index.runs.runs.get_or_default(round.run).rounds.push(round.at);
             touched.insert(round.run);
         }
         // A run that finished before these entries is given no return after: one would change what it asked for as its
         // returns were taken.
         let finished_before = |at: &RunAt| at.finish.is_some_and(|finish| finish < from[FINISHED]);
-        for (i, returned) in r.returned.tail_from(0).iter().enumerate().skip(from[RETURNED]) {
+        for (i, returned) in positioned(&r.returned, from[RETURNED]) {
             let at = index.runs.runs.get_or_default(returned.run);
             if finished_before(&*at) {
                 return None;
@@ -672,7 +684,7 @@ impl Kept {
             touched.insert(returned.run);
         }
         let mut finishing: Vec<RunId> = Vec::new();
-        for (i, f) in r.finished.tail_from(0).iter().enumerate().skip(from[FINISHED]) {
+        for (i, f) in positioned(&r.finished, from[FINISHED]) {
             let at = index.runs.runs.get_or_default(f.run);
             if at.finish.is_some() || at.abandoned.is_some() {
                 return None;
@@ -686,7 +698,7 @@ impl Kept {
         if index.orderly {
             index.orderly = (finishing.iter()).all(|run| super::run_in_order(r, &index.runs.runs[run]));
         }
-        for a in r.abandoned.tail_from(0).iter().skip(from[ABANDONED]) {
+        for a in r.abandoned.tail_from(from[ABANDONED]).iter() {
             let at = index.runs.runs.get_or_default(a.run);
             if at.finish.is_some() {
                 return None;
@@ -720,14 +732,14 @@ impl Kept {
         }
 
         // What each run asked and was given, and what became of each halt.
-        for (i, c) in r.halted.tail_from(0).iter().enumerate().skip(from[HALTED]) {
+        for (i, c) in positioned(&r.halted, from[HALTED]) {
             index.did.get_or_default(c.run).halts.push(i);
             let halt = index.halts.get_or_default(c.halt);
             halt.made.get_or_insert(i);
             let open = halt.done.is_none();
             member(&mut index.open_halts, c.halt, open);
         }
-        for (i, d) in r.done.tail_from(0).iter().enumerate().skip(from[DONE]) {
+        for (i, d) in positioned(&r.done, from[DONE]) {
             let halt = index.halts.get_or_default(d.halt);
             if halt.made.is_none() || halt.done.is_some() {
                 return None;
@@ -735,7 +747,7 @@ impl Kept {
             halt.done = Some(i);
             member(&mut index.open_halts, d.halt, false);
         }
-        for (i, h) in r.held.tail_from(0).iter().enumerate().skip(from[HELD]) {
+        for (i, h) in positioned(&r.held, from[HELD]) {
             if !(index.halts.get(&h.halt)).is_some_and(|halt| halt.made.is_some())
                 || !(index.halts.get(&h.wait)).is_some_and(|halt| halt.made.is_some())
             {
@@ -744,13 +756,13 @@ impl Kept {
             index.halts.get_or_default(h.wait).held_until.push(i);
             index.halts.get_or_default(h.halt).holdings.push(i);
         }
-        for (i, p) in r.put_in.tail_from(0).iter().enumerate().skip(from[PUT_IN]) {
+        for (i, p) in positioned(&r.put_in, from[PUT_IN]) {
             if (index.runs.runs.get(&p.run)).is_some_and(finished_before) {
                 return None;
             }
             index.did.get_or_default(p.run).put_in.push(i);
         }
-        for (i, h) in r.hurried.tail_from(0).iter().enumerate().skip(from[HURRIED]) {
+        for (i, h) in positioned(&r.hurried, from[HURRIED]) {
             index.did.get_or_default(h.run).hurried.push(i);
         }
 
@@ -758,7 +770,7 @@ impl Kept {
         // places, a person's or the outside's before a run's at one place.
         // Each with whether it holds nothing, as its write recorded it, read with the write.
         let mut grown: BTreeMap<&BlockId, Vec<Placed>> = BTreeMap::new();
-        for (i, w) in r.written.tail_from(0).iter().enumerate().skip(from[WRITTEN]) {
+        for (i, w) in positioned(&r.written, from[WRITTEN]) {
             let block = block_in(&mut index.blocks, &w.block);
             if w.by == Outsider::Person {
                 block.people.push(w.at);
@@ -772,7 +784,7 @@ impl Kept {
             };
             grown.entry(&w.block).or_default().push((version, w.empty));
         }
-        for (i, f) in r.finished.tail_from(0).iter().enumerate().skip(from[FINISHED]) {
+        for (i, f) in positioned(&r.finished, from[FINISHED]) {
             for (j, w) in f.writes.iter().enumerate() {
                 block_in(&mut index.blocks, &w.block);
                 let version = VersionAt {
@@ -807,13 +819,13 @@ impl Kept {
             let did = index.did.get(&run).unwrap_or(&no_did);
             named(&mut index.cells, &s.cell).took(r, s, r.finished.at(finish), at, did);
         }
-        for l in r.let_go.tail_from(0).iter().skip(from[LET_GO]) {
+        for l in r.let_go.tail_from(from[LET_GO]).iter() {
             named(&mut index.cells, &l.cell).let_go.push(l.at);
         }
 
         // The questions asked or answered now, and the cells they hold the work at.
         let mut asked: BTreeSet<&str> = BTreeSet::new();
-        for (i, q) in r.questions.tail_from(0).iter().enumerate().skip(from[QUESTIONS]) {
+        for (i, q) in positioned(&r.questions, from[QUESTIONS]) {
             index.did.get_or_default(q.run).questions.push(i);
             match index.questions.get_mut(q.name.as_str()) {
                 Some(question) => question.version(i, r),
@@ -823,7 +835,7 @@ impl Kept {
             }
             asked.insert(q.name.as_str());
         }
-        for (i, a) in r.answers.tail_from(0).iter().enumerate().skip(from[ANSWERS]) {
+        for (i, a) in positioned(&r.answers, from[ANSWERS]) {
             if let Some(question) = index.questions.get_mut(a.question.as_str()) {
                 question.answered(i, r);
                 asked.insert(a.question.as_str());
@@ -861,26 +873,26 @@ impl Kept {
         }
 
         // The clears of everything and the owner's marks on the messages of the conversation.
-        for (i, c) in r.clears.tail_from(0).iter().enumerate().skip(from[CLEARS]) {
+        for (i, c) in positioned(&r.clears, from[CLEARS]) {
             if c.reach == Reach::Everything {
                 index.everything.push(i);
             }
         }
-        for (i, mark) in r.read_marks.tail_from(0).iter().enumerate().skip(from[READ_MARKS]) {
+        for (i, mark) in positioned(&r.read_marks, from[READ_MARKS]) {
             index.mark(r, i, mark);
         }
 
         // The new entries checked as the whole check checks them, against the index brought up: any fault sends the
         // index to be built anew, whose check names the first fault of the records.
         let started = |run: &RunId| (index.runs.runs.get(run)).is_some_and(|at| at.start.is_some());
-        let named = (r.rounds.tail_from(0).iter().skip(from[ROUNDS]).map(|e| &e.run))
-            .chain(r.returned.tail_from(0).iter().skip(from[RETURNED]).map(|e| &e.run))
-            .chain(r.halted.tail_from(0).iter().skip(from[HALTED]).map(|e| &e.run))
-            .chain(r.finished.tail_from(0).iter().skip(from[FINISHED]).map(|e| &e.run))
-            .chain(r.abandoned.tail_from(0).iter().skip(from[ABANDONED]).map(|e| &e.run))
-            .chain(r.put_in.tail_from(0).iter().skip(from[PUT_IN]).map(|e| &e.run))
-            .chain(r.hurried.tail_from(0).iter().skip(from[HURRIED]).map(|e| &e.run))
-            .chain(r.questions.tail_from(0).iter().skip(from[QUESTIONS]).map(|e| &e.run));
+        let named = (r.rounds.tail_from(from[ROUNDS]).iter().map(|e| &e.run))
+            .chain(r.returned.tail_from(from[RETURNED]).iter().map(|e| &e.run))
+            .chain(r.halted.tail_from(from[HALTED]).iter().map(|e| &e.run))
+            .chain(r.finished.tail_from(from[FINISHED]).iter().map(|e| &e.run))
+            .chain(r.abandoned.tail_from(from[ABANDONED]).iter().map(|e| &e.run))
+            .chain(r.put_in.tail_from(from[PUT_IN]).iter().map(|e| &e.run))
+            .chain(r.hurried.tail_from(from[HURRIED]).iter().map(|e| &e.run))
+            .chain(r.questions.tail_from(from[QUESTIONS]).iter().map(|e| &e.run));
         for run in named {
             if !started(run) {
                 return None;
@@ -892,7 +904,7 @@ impl Kept {
                 return None;
             }
         }
-        for f in r.finished.tail_from(0).iter().skip(from[FINISHED]) {
+        for f in r.finished.tail_from(from[FINISHED]).iter() {
             let mut blocks = BTreeSet::new();
             if !f.writes.iter().all(|w| blocks.insert(&w.block)) {
                 return None;
@@ -913,12 +925,12 @@ impl Kept {
                 }
             }
         }
-        for p in r.put_in.tail_from(0).iter().skip(from[PUT_IN]) {
+        for p in r.put_in.tail_from(from[PUT_IN]).iter() {
             if put_in_fault(r, index, p).is_err() {
                 return None;
             }
         }
-        for a in r.answers.tail_from(0).iter().skip(from[ANSWERS]) {
+        for a in r.answers.tail_from(from[ANSWERS]).iter() {
             // A question's versions are in the order of their places, as the records went on in order.
             let asked = (index.questions.get(a.question.as_str())).is_some_and(|question| {
                 let k = (question.versions).partition_point(|&i| r.questions.at(i).at < a.version);
@@ -931,14 +943,14 @@ impl Kept {
                 return None;
             }
         }
-        for (k, reopen) in r.reopens.tail_from(0).iter().enumerate().skip(from[REOPENS]) {
+        for (k, reopen) in positioned(&r.reopens, from[REOPENS]) {
             let before = k.checked_sub(1).map(|j| *r.reopens.at(j));
             let cancel = (r.cancels.partition_point(|at| at < reopen).checked_sub(1)).map(|j| r.cancels.at(j));
             if !cancel.is_some_and(|cancel| before.is_none_or(|before| *cancel > before)) {
                 return None;
             }
         }
-        for c in r.halted.tail_from(0).iter().skip(from[HALTED]) {
+        for c in r.halted.tail_from(from[HALTED]).iter() {
             let waits = (index.halts.get(&c.halt)).is_some_and(|halt| !halt.held_until.is_empty());
             let at = &index.runs.runs[&c.run];
             let finish = at.finish.map(|i| r.finished.at(i).at);
