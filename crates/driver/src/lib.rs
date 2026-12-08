@@ -620,6 +620,9 @@ pub struct Driver {
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
+    /// The history of each flow kept in order, by the flow's name, with how far it read the tally of each work on the
+    /// flow ([`Driver::in_order`]): caught up with what the tallies added as a line of the flow is read.
+    in_order: RefCell<BTreeMap<String, FlowInOrder>>,
     /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
     /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
     stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
@@ -654,6 +657,44 @@ pub struct UnreadableMain {
     pub project: String,
     pub since: Time,
     pub why: String,
+}
+
+/// A flow's history kept in order ([`history::InOrder`]), with how far it read the tally of each work on the flow.
+#[derive(Default)]
+struct FlowInOrder {
+    read: BTreeMap<WorkNumber, TallyRead>,
+    values: history::InOrder,
+}
+
+/// How far a flow's history kept in order read a work's tally: which tally it was ([`history::TallyId`]), and how many
+/// of its samples, act rounds and rows of runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TallyRead {
+    tally: history::TallyId,
+    samples: usize,
+    act_rounds: usize,
+    streaks: usize,
+}
+
+impl TallyRead {
+    /// All of the tally, as it stands.
+    fn of(tally: &history::Tally) -> TallyRead {
+        TallyRead {
+            tally: tally.id(),
+            samples: tally.samples().len(),
+            act_rounds: tally.act_rounds().len(),
+            streaks: tally.streaks().len(),
+        }
+    }
+
+    /// Whether the tally goes on from what was read of it: the same tally, which only adds to what it read.
+    fn goes_on(&self, tally: &history::Tally) -> bool {
+        let now = TallyRead::of(tally);
+        now.tally == self.tally
+            && now.samples >= self.samples
+            && now.act_rounds >= self.act_rounds
+            && now.streaks >= self.streaks
+    }
 }
 
 /// The merged checks of a project as they were last worked out ([`timed::history`]), with what they say once it was
@@ -1369,6 +1410,7 @@ impl Driver {
             loads,
             usage: Usages::default(),
             checks: RefCell::default(),
+            in_order: RefCell::default(),
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
@@ -3197,7 +3239,9 @@ impl Driver {
         Some(held.tally.lately(now, held.head.added, least))
     }
 
-    /// The history of the rounds of every work on the flow of this name ([`history`]).
+    /// The history of the rounds of every work on the flow of this name ([`history`]), each round copied: for whoever
+    /// reads it whole, as the tests do. The lines a round is judged by read the history kept in order
+    /// ([`Driver::in_order`]).
     pub fn history(&self, flow: &str) -> Vec<history::Sample> {
         (self.works.values())
             .filter(|held| held.head.flow == flow)
@@ -3258,11 +3302,36 @@ impl Driver {
     /// few rows are history, and the flow's own limit of calls stands.
     pub fn calls_line(&self, work: WorkNumber, cell: &CellId) -> Option<decide::CallsLine> {
         let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
-        let rows: Vec<&history::Streaked> = (self.works.values())
-            .filter(|other| other.head.flow == held.head.flow)
-            .flat_map(|other| other.tally.streaks().iter())
-            .collect();
-        history::calls_line(&rows, cell, policy.samples)
+        self.in_order(&held.head.flow).calls_line(cell, policy.samples)
+    }
+
+    /// The history of the flow of this name kept in order ([`history::InOrder`]), caught up with the tallies of the
+    /// works on it: what each tally added since it was last read is put in its place. It is read anew from every
+    /// work's tally only where a work it read left the flow, or its tally started over ([`history::TallyId`]), which
+    /// takes back what that tally gave; a work new to the flow adds all it has. So a read after one more round reads
+    /// that round's values alone, and each work on the flow is only asked how far its tally stands.
+    fn in_order(&self, flow: &str) -> RefMut<'_, history::InOrder> {
+        RefMut::map(self.in_order.borrow_mut(), |kept| {
+            let kept = kept.entry(flow.to_string()).or_default();
+            let goes_on = (kept.read.iter()).all(|(number, read)| {
+                (self.works.get(number)).is_some_and(|held| held.head.flow == flow && read.goes_on(&held.tally))
+            });
+            if !goes_on {
+                *kept = FlowInOrder::default();
+            }
+            let FlowInOrder { read, values } = kept;
+            for (number, held) in self.works.iter().filter(|(_, held)| held.head.flow == flow) {
+                let tally = &held.tally;
+                let was = read.get(number).copied();
+                // default: a work new to the flow's history has had nothing of its tally read.
+                let (samples, act_rounds, streaks) = was.map_or((0, 0, 0), |r| (r.samples, r.act_rounds, r.streaks));
+                values.add_samples(&tally.samples()[samples..]);
+                values.add_act_rounds(&tally.act_rounds()[act_rounds..]);
+                values.add_streaks(&tally.streaks()[streaks..]);
+                read.insert(*number, TallyRead::of(tally));
+            }
+            values
+        })
     }
 
     /// The event with the line of calls of the cell its run is of, if it is the end of a round that came back: the
@@ -3293,7 +3362,7 @@ impl Driver {
         else {
             return history::Lines::default();
         };
-        let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
+        let mut lines = self.in_order(&held.head.flow).lines(&cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
             .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
@@ -3321,11 +3390,7 @@ impl Driver {
     /// of the cell's rounds than the policy asks for are history.
     pub fn act_time(&self, work: WorkNumber, cell: &CellId) -> Option<f64> {
         let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
-        let rounds: Vec<&history::ActRound> = (self.works.values())
-            .filter(|other| other.head.flow == held.head.flow)
-            .flat_map(|other| other.tally.act_rounds().iter())
-            .collect();
-        history::act_line(&rounds, cell, policy.samples)
+        self.in_order(&held.head.flow).act_line(cell, policy.samples)
     }
 
     /// How long one test of the work's project may run in the project's CI before it is stopped, in milliseconds, as
@@ -6992,6 +7057,155 @@ mod tests {
             misses_of_the_latest_run(&driver, work),
             (page_short, 1),
             "entries read for the misses of the latest run after four requests and after three"
+        );
+    }
+
+    /// One more request of the owner's to the work of [`endless`], each thing it brings taken in a step a second after
+    /// the last: the writer's round, measured, hands in its text, a round of the flow's history; then the merge's round.
+    /// The work is let on where the end of a round paused it.
+    fn one_measured(driver: &mut Driver, now: &mut Time, work: WorkNumber) {
+        let mut step = |driver: &mut Driver, event: Event| {
+            now.0 += 1_000;
+            (driver.happened(*now, work, event)).expect("the step is taken");
+        };
+        let request = Event::Wrote {
+            block: BlockId::from("request"),
+            by: decide::Outsider::Person,
+            content: "Write it.".to_string(),
+            matters: true,
+            value: None,
+        };
+        step(driver, request);
+        let run = given_round(driver, work);
+        let on = engine::RanOn {
+            program: "claude".to_string(),
+            level: "1".to_string(),
+            model: "opus".to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        };
+        step(driver, Event::Ran { run, attempt: 1, on });
+        let measures = work::Measures {
+            model_calls: 3,
+            first_read: Some(45_000),
+            first_context: Some(50_000),
+            added: 2_000,
+            given: 1_000,
+            received: true,
+            ..work::Measures::default()
+        };
+        step(
+            driver,
+            Event::Measured {
+                run,
+                attempt: 1,
+                measures,
+            },
+        );
+        let handed = |block: &str| engine::Handed {
+            block: BlockId::from(block),
+            content: format!("The {block}."),
+            matters: true,
+            value: None,
+        };
+        let returned = Event::Returned {
+            run,
+            came: engine::Came::hands_in(vec![handed("text")]),
+            spent: writers_spend(),
+        };
+        step(driver, returned);
+        if decide::uncounted(|| decide::paused(&driver.works[&work].work.records)) {
+            step(driver, Event::Resumed);
+        }
+        let merge = given_round(driver, work);
+        let returned = Event::Returned {
+            run: merge,
+            came: engine::Came::hands_in(vec![handed("merged")]),
+            spent: engine::Spent::NOTHING,
+        };
+        step(driver, returned);
+    }
+
+    /// Holds the lines of each cell of the work's flow, its act lines and its limits of calls, as the driver reads them
+    /// from the flow's history kept in order, to those drawn from the flow's whole history, sorted; and gives how many
+    /// samples, act rounds and rows of runs of the tallies the reading read.
+    fn read_in_order(driver: &Driver, work: WorkNumber) -> usize {
+        let held = &driver.works[&work];
+        let flow = held.head.flow.clone();
+        let on_flow = || (driver.works.values()).filter(|other| other.head.flow == flow);
+        let samples = driver.history(&flow);
+        let acts: Vec<&history::ActRound> = on_flow().flat_map(|other| other.tally.act_rounds()).collect();
+        let rows: Vec<&history::Streaked> = on_flow().flat_map(|other| other.tally.streaks()).collect();
+        let before = history::IN_ORDER_READ.with(|read| read.replace(0));
+        let mut read = 0;
+        for cell in &held.flow.cells {
+            let lines = driver.lines(work, cell);
+            read += history::IN_ORDER_READ.with(|read| read.replace(0));
+            let whole = history::Lines {
+                work_spent: lines.work_spent,
+                work_time: lines.work_time,
+                test_time: lines.test_time,
+                act_time: lines.act_time,
+                suites: lines.suites.clone(),
+                on_main: lines.on_main.clone(),
+                built_on: lines.built_on.clone(),
+                ..history::Lines::of(&samples, &cell.id, "opus", 1)
+            };
+            assert_eq!(lines, whole, "the lines of {}", cell.id);
+            assert_eq!(
+                driver.act_time(work, &cell.id),
+                history::act_line(&acts, &cell.id, 1),
+                "the act line of {}",
+                cell.id
+            );
+            assert_eq!(
+                driver.calls_line(work, &cell.id),
+                history::calls_line(&rows, &cell.id, 1),
+                "the limit of calls of {}",
+                cell.id
+            );
+            read += history::IN_ORDER_READ.with(|read| read.replace(0));
+        }
+        history::IN_ORDER_READ.with(|read| read.set(before));
+        read
+    }
+
+    // The lines a round of a cell is judged by, the line of its act and its limit of calls are read from the flow's
+    // history kept in order, and are those its whole history gives sorted, after every request; a read after one more
+    // request reads that request's rounds alone, as many after six as after three; and a tally that starts over, as
+    // where the work is read again from the store, has the history read anew from every tally, the same still. Fails
+    // where a line read from the kept order differs from the line of the values sorted, or where a read after one more
+    // round reads every round of the flow, as each round handed out did.
+    #[test]
+    fn the_lines_of_a_flows_history_read_from_its_kept_order_are_those_of_its_values_sorted() {
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, work) = endless_work(&mut now);
+        let mut reads = Vec::new();
+        for _ in 0..6 {
+            one_measured(&mut driver, &mut now, work);
+            reads.push(read_in_order(&driver, work));
+        }
+        let tally = &driver.works[&work].tally;
+        assert!(tally.samples().len() >= 6, "each request's writer's round is history");
+        assert!(reads[2] > 0, "a read after one more request reads its rounds");
+        assert_eq!(
+            reads[5], reads[2],
+            "what a read after one more request reads, after six and after three"
+        );
+        let whole = tally.samples().len() + tally.act_rounds().len() + tally.streaks().len();
+        let Driver {
+            store, works, policy, ..
+        } = &mut driver;
+        let held = works.get_mut(&work).expect("the work is held");
+        assert!(
+            reload(store.as_mut(), held, policy.as_ref()).is_ok(),
+            "the work is read again"
+        );
+        assert_eq!(
+            read_in_order(&driver, work),
+            whole,
+            "a tally started over has every tally read anew"
         );
     }
 
