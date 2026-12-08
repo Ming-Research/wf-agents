@@ -3992,7 +3992,7 @@ mod tests {
         }
         // The round the questions are about, under way.
         work.records.rounds.push(Began { run, at: Seq(1000) });
-        work.records.pauses = pauses;
+        work.records.pauses = pauses.into();
         work
     }
 

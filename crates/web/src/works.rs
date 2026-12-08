@@ -7494,7 +7494,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 
@@ -8208,7 +8208,7 @@ pub(crate) mod tests {
         for write in &written {
             work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 
@@ -10247,7 +10247,7 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
-        work.records.written = written;
+        work.records.written = written.into();
         work
     }
 
