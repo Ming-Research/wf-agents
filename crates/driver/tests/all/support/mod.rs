@@ -551,6 +551,8 @@ pub enum Op {
     EndRetiredPause,
     /// The keeping of a batch of the tool `act` that closes pull requests.
     PullClosing,
+    /// The keeping of a request a batch of the tool `act` makes of the overseer.
+    OverseerRequest,
 }
 
 /// Where the store of the tests fails.
@@ -935,6 +937,11 @@ impl Storage for Failing {
         calls: &[decide::HaltId],
     ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, store::Fault> {
         self.store.batch_outcomes(work, calls)
+    }
+
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
+        self.call(Op::OverseerRequest)?;
+        self.store.keep_overseer_request(by, words, at)
     }
 }
 

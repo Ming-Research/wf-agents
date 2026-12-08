@@ -46,15 +46,16 @@
 //! cell's file names it (`split_question`); no other is answered here.
 //!
 //! Beside the items, an act may tell another project's architect something, as an entry of what other projects'
-//! architects said to it written into that project's root ([`ARCHITECTS`]); add an observation, of the project or, of a
-//! fault of the flow or the engine, of the engine's project; take an observation of the project that no item has taken
-//! in into an item, or delete one; and close a pull request of the project's repository. The entries, the observations
-//! added and changed, and the pull requests to close are kept in the batch's scope with the rest, so that a batch keeps
-//! all of them or none. A pull request is closed outside the store, by the project's host, once the batch is kept: the
-//! batch is kept with what its call's result says of it in place of the result ([`PullClosing`]), and the call is
-//! answered once the host has said what came of each close, so that its result says only what is known. Until then the
-//! batch is one whose call has no result, and the call given again makes nothing again; its closes are carried out
-//! again after a stop, which the host finds closed where they were.
+//! architects said to it written into that project's root ([`ARCHITECTS`]); ask the overseer for something, a request
+//! the store keeps among the overseer's messages, which stands until the overseer answers it; add an observation, of
+//! the project or, of a fault of the flow or the engine, of the engine's project; take an observation of the project
+//! that no item has taken in into an item, or delete one; and close a pull request of the project's repository. The
+//! entries, the requests, the observations added and changed, and the pull requests to close are kept in the batch's
+//! scope with the rest, so that a batch keeps all of them or none. A pull request is closed outside the store, by the
+//! project's host, once the batch is kept: the batch is kept with what its call's result says of it in place of the
+//! result ([`PullClosing`]), and the call is answered once the host has said what came of each close, so that its
+//! result says only what is known. Until then the batch is one whose call has no result, and the call given again makes
+//! nothing again; its closes are carried out again after a stop, which the host finds closed where they were.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -176,10 +177,10 @@ pub enum BatchAct {
         after: u64,
         text: String,
     },
-    /// Tells the architect of the project of this name these words: an entry of what other projects' architects said
-    /// to it, in each work of that project that keeps that record, its root's.
+    /// Tells these words to the architect of a project, as an entry of what other projects' architects said to it, in
+    /// each work of that project that keeps that record, its root's; or to the overseer, as a request the store keeps.
     Tell {
-        project: String,
+        to: Hearer,
         words: String,
     },
     /// Adds an observation, reported by the architect's project.
@@ -199,6 +200,23 @@ pub enum BatchAct {
         pull: u64,
         said: String,
     },
+}
+
+/// Whom an act `tell` tells: the architect of the project of this name, or the overseer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hearer {
+    Architect(String),
+    Overseer,
+}
+
+impl Hearer {
+    /// Whom the act names: the overseer by its name ([`work::OVERSEER`]), any other name a project's architect.
+    pub fn named(name: String) -> Hearer {
+        match name == work::OVERSEER {
+            true => Hearer::Overseer,
+            false => Hearer::Architect(name),
+        }
+    }
 }
 
 /// An observation an act of a batch adds, reported by the architect's project.
@@ -357,6 +375,8 @@ struct Copies {
     observations: Vec<(u64, ObservationChange)>,
     /// The place in the batch of the act of each change of an observation, in the same order.
     observation_acts: Vec<usize>,
+    /// The words of each request the acts make of the overseer, in the order of the acts.
+    requests: Vec<String>,
     /// Each pull request the acts close, in the order of the acts.
     closes: Vec<PullClose>,
     /// The place in the batch of the act of each close, in the same order.
@@ -752,6 +772,7 @@ impl Driver {
             resumed,
             observed,
             observations,
+            requests,
             closing,
             ..
         } = copies;
@@ -764,6 +785,7 @@ impl Driver {
             works: &works,
             observed: &observed,
             observations: &observations,
+            requests: &requests,
             closing: closing.as_ref(),
         };
         match write_batch(self.store.as_mut(), now, (why, by), &made) {
@@ -858,8 +880,8 @@ fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
 /// What a batch made that the store keeps: the work that asked for it and its call (`asking`); the items its adds make,
 /// in the order of the adds; the changes of items, in the order made; the works its acts reached, the work that asked
 /// among them, with the entries it tells other projects' architects; the observations it adds and the changes of
-/// observations it makes, each in the order of the acts; and, where it closes pull requests, the batch as it is kept to
-/// wait for the host.
+/// observations it makes, and the words of each request it makes of the overseer, each in the order of the acts; and,
+/// where it closes pull requests, the batch as it is kept to wait for the host.
 struct Made<'a> {
     asking: (WorkNumber, HaltId),
     added: &'a [New],
@@ -867,16 +889,17 @@ struct Made<'a> {
     works: &'a BTreeMap<WorkNumber, Held>,
     observed: &'a [NewObservation],
     observations: &'a [(u64, ObservationChange)],
+    requests: &'a [String],
     closing: Option<&'a PullClosing>,
 }
 
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
 /// the order of the adds, and, under the call that asked for the batch, that it was made and the number each add got;
 /// then the changes of items, in the order made, with the works the acts reached and the work that asked; then the
-/// observations added and changed, the changes for the batch's reason; and last the batch as it waits for the host to
-/// close pull requests. All of it is kept; or none of it, where the store refuses a change of an observation, which is
-/// given with why, or where a write fails or the store numbers an item otherwise than the driver did, which is the
-/// fault given.
+/// observations added and changed, the changes for the batch's reason; then the requests of the overseer, each made by
+/// the architect that asks; and last the batch as it waits for the host to close pull requests. All of it is kept; or
+/// none of it, where the store refuses a change of an observation, which is given with why, or where a write fails or
+/// the store numbers an item otherwise than the driver did, which is the fault given.
 fn write_batch(
     store: &mut dyn Storage,
     now: Time,
@@ -922,6 +945,9 @@ fn write_batch(
             if let Err(refused) = changed {
                 return Ok(Err(refused));
             }
+        }
+        for words in made.requests {
+            store.keep_overseer_request(by, words, now).map_err(Fault::Store)?;
         }
         if let Some(closing) = made.closing {
             store.keep_pull_closing(closing).map_err(Fault::Store)?;
@@ -1150,7 +1176,18 @@ impl OnCopies<'_> {
                 };
                 self.happened(item, talked, &acted, copies)
             }
-            BatchAct::Tell { project, words } => self.tell(&project, &words, &acted, copies),
+            BatchAct::Tell {
+                to: Hearer::Architect(project),
+                words,
+            } => self.tell(&project, &words, &acted, copies),
+            BatchAct::Tell {
+                to: Hearer::Overseer,
+                words,
+            } => {
+                // Kept whether or not an overseer reads it: it stands among the overseer's messages until answered.
+                copies.requests.push(words);
+                Ok(())
+            }
             BatchAct::Observe(observing) => self.observe(observing, copies),
             // Whether the item is cancelled is judged by what the whole batch leaves, as the store judges it
             // ([`OnCopies::refused_by_what_it_leaves`]).

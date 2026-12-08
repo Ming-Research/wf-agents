@@ -52,6 +52,7 @@ pub mod load;
 pub mod look;
 pub mod observations;
 pub mod outside;
+pub mod overseer_messages;
 pub mod page;
 pub mod plan;
 pub mod pulls;
@@ -208,16 +209,17 @@ impl Flows {
 }
 
 /// The interface, over these definitions, with the items and the works of the engine's loop, whose items
-/// are added at these levels, to these projects, and what needs whoever plans the work, by these times and these talks.
+/// are added at these levels, to these projects, and what needs whoever plans the work, by these times, these talks and
+/// these messages of the overseer's.
 pub fn with_works(
     flows: Flows,
     handle: service::Handle,
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    (talks, overseer): (talks::Talks, overseer_messages::OverseerMessages),
 ) -> Router {
-    router(flows).merge(interface::router(handle, levels, projects, times, talks))
+    router(flows).merge(interface::router(handle, levels, projects, times, (talks, overseer)))
 }
 
 /// [`with_works`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -228,9 +230,16 @@ pub fn with_works_over(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    (talks, overseer): (talks::Talks, overseer_messages::OverseerMessages),
 ) -> Router {
-    router(flows).merge(interface::router_over(cache, handle, levels, projects, times, talks))
+    router(flows).merge(interface::router_over(
+        cache,
+        handle,
+        levels,
+        projects,
+        times,
+        (talks, overseer),
+    ))
 }
 
 /// The same, with the route of how the copies of the database stand: of those the engine keeps, or of none.
@@ -240,10 +249,10 @@ pub fn with_works_and_copies(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
-    talks: talks::Talks,
+    read: (talks::Talks, overseer_messages::OverseerMessages),
     copies: Option<Copies>,
 ) -> Router {
-    with_works(flows, handle.clone(), levels, projects, times, talks).merge(copies::router(handle, copies))
+    with_works(flows, handle.clone(), levels, projects, times, read).merge(copies::router(handle, copies))
 }
 
 /// The interface, over these definitions.

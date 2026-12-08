@@ -20,6 +20,9 @@
 //! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
 //! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
 //! that came to wait for items none of which is going on.
+//! Beside them, what a project's architect asked the overseer and the overseer has not answered, from the overseer's
+//! messages ([`OverseerMessages`]): a line for each such project, which stands until the overseer answers or the
+//! architect's work ends.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
 //! mark was given at, and everything that stands is given whole, most pressing first, at the first request and again
@@ -60,6 +63,7 @@ use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
+use crate::overseer_messages::OverseerMessages;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
 use crate::works::{Broken, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
@@ -243,6 +247,15 @@ pub enum Line {
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
+    /// The architect of the project, the work and item `of`, asked the overseer so many things it has not answered,
+    /// since this time, when the oldest was asked: the requests among the overseer's messages
+    /// ([`crate::overseer_messages`]).
+    Requests {
+        of: Of,
+        since: u64,
+        project: String,
+        requests: u64,
+    },
     /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their
     /// latest version, since the oldest of those versions was asked.
     Unremarked {
@@ -470,6 +483,7 @@ impl Line {
             Line::Unremarked { of, .. } => (18, of.work, ""),
             // An observation is told from the work's others by its number, which the hash takes as the work's.
             Line::Observed { observation, .. } => (19, *observation, ""),
+            Line::Requests { of, project, .. } => (21, of.work, project.as_str()),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -500,6 +514,7 @@ impl Line {
             | Line::Roots { since, .. }
             | Line::ItemsNotGoingOn { since, .. }
             | Line::Talk { since, .. }
+            | Line::Requests { since, .. }
             | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
         }
@@ -596,13 +611,14 @@ pub(crate) enum Failed {
 }
 
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
-/// from the driver's own lines and records, and from how the items' talks stand, at this time, going by these times.
+/// from the driver's own lines and records, and from how the items' talks and the overseer's messages stand, at this
+/// time, going by these times.
 pub(crate) fn gather(
     cache: &Arc<ItemsCache>,
     driver: &Driver,
     now: Time,
     times: &Times,
-    talks: &[store::TalkStanding],
+    (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
 ) -> Result<Gathered, Failed> {
     let heeds = driver.attention().map_err(Failed::Stopped)?;
     cache.check(driver, now).map_err(Failed::Broken)?;
@@ -953,6 +969,11 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 2, owner.last, item.work.number));
     }
+    things.extend(requests(overseer, |work| {
+        let item = item_of(&by_work, work)?;
+        let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+        Ok((of_item(item), ended))
+    })?);
     for (holder, waiting) in turns {
         let held = item_of(&by_work, holder)?;
         let Some(under_way) = under_way(&held.work.now) else {
@@ -1009,6 +1030,40 @@ fn item_of<'a>(by_work: &BTreeMap<u64, &'a Item>, work: u64) -> Result<&'a Item,
         let work = WorkNumber(work);
         Failed::Broken(Broken(format!("there is no item of work {work}")))
     })
+}
+
+/// The lines of the requests the overseer has not answered, one for each project whose architect made one, as the
+/// overseer's messages stand: each of the work that made the newest of them, as `asking` gives it with whether it has
+/// ended, standing in the rank of what the owner said in a talk, since the oldest was made, and new to a mark as the
+/// newest was made, so that a request made while others stand unanswered is new to a mark that has seen them. A
+/// project whose asking work has ended has none: no architect is there to be answered.
+pub(crate) fn requests(
+    overseer: &[store::OverseerStanding],
+    asking: impl Fn(u64) -> Result<(Of, bool), Failed>,
+) -> Result<Vec<Thing>, Failed> {
+    let mut things = Vec::new();
+    for standing in overseer {
+        let (Some(requests), Some(work)) = (standing.requests, standing.asking) else {
+            continue;
+        };
+        let (of, ended) = asking(work.0)?;
+        if ended {
+            continue;
+        }
+        things.push(Thing {
+            line: Line::Requests {
+                of,
+                since: requests.first.0,
+                project: standing.project.clone(),
+                requests: requests.count,
+            },
+            rank: 2,
+            came: requests.last,
+            once: false,
+            work: work.0,
+        });
+    }
+    Ok(things)
 }
 
 /// The work of an item, as a line names it.
@@ -1200,7 +1255,7 @@ pub(crate) async fn attention(
     State(handle): State<Handle>,
     cache: Arc<ItemsCache>,
     times: Times,
-    talks: Talks,
+    (talks, overseer): (Talks, OverseerMessages),
     asked: Result<Query<Wanted>, QueryRejection>,
 ) -> Response {
     let asked = match asked {
@@ -1229,8 +1284,9 @@ pub(crate) async fn attention(
             );
         }
     };
-    // Listened to before the works and the talks are read, so that nothing that happens between is missed: a message said
-    // in a talk is an entry of its item's work, so its notice is the work's.
+    // Listened to before the works, the talks and the overseer's messages are read, so that nothing that happens
+    // between is missed: a message said in a talk is an entry of its item's work, so its notice is the work's, and a
+    // request of the overseer is kept with the batch of the work that asks, whose notice it is.
     let mut changes = handle.changes();
     loop {
         let standing = match talks.standing().await {
@@ -1242,6 +1298,15 @@ pub(crate) async fn attention(
                 );
             }
         };
+        let messages = match overseer.standing().await {
+            Ok(standing) => standing,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The overseer's messages cannot be read: {words}."),
+                );
+            }
+        };
         let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
@@ -1249,7 +1314,7 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, &times, &standing)?;
+            let gathered = gather(&cache, driver, now, &times, (&standing, &messages))?;
             Ok((
                 answer(gathered.things, since.as_ref(), now, times.again),
                 gathered.next,
@@ -1399,6 +1464,62 @@ mod tests {
     }
 
     const AGAIN: u64 = 300_000;
+
+    /// How a project's messages with the overseer stand: so many requests unanswered, made by this work, the oldest and
+    /// the newest at these times; none unanswered where the count is nought.
+    fn asked(project: &str, work: u64, count: u64, (first, last): (u64, u64)) -> store::OverseerStanding {
+        store::OverseerStanding {
+            project: project.to_string(),
+            messages: count + 1,
+            requests: (count > 0).then_some(store::Unanswered {
+                count,
+                first: Time(first),
+                last: Time(last),
+            }),
+            asking: (count > 0).then_some(WorkNumber(work)),
+        }
+    }
+
+    // A line of requests stands for each project whose architect asked the overseer things it has not answered: of the
+    // work that asked, in the rank of the owner's words in a talk, since the oldest request and new to a mark as the
+    // newest was made. A project with none unanswered has none, and so has one whose asking work has ended. Fails where
+    // a project with requests has no line, one with none or with its work ended has one, or a line says the wrong
+    // work, count, project or times.
+    #[test]
+    fn a_line_stands_for_each_project_whose_requests_the_overseer_has_not_answered() {
+        let standing = [
+            asked("alpha", 3, 2, (100, 200)),
+            asked("beta", 5, 0, (0, 0)),
+            asked("gamma", 7, 1, (50, 50)),
+        ];
+        let of = |work: u64| Of {
+            work,
+            item: work + 1,
+            title: format!("root {work}"),
+        };
+        let Ok(things) = requests(&standing, |work| Ok((of(work), work == 7))) else {
+            panic!("the lines are not made");
+        };
+        assert_eq!(
+            things.len(),
+            1,
+            "a line for beta, with none unanswered, or for gamma, whose work ended"
+        );
+        let thing = &things[0];
+        assert_eq!(
+            thing.line,
+            Line::Requests {
+                of: of(3),
+                since: 100,
+                project: "alpha".to_string(),
+                requests: 2,
+            }
+        );
+        assert_eq!(
+            (thing.rank, thing.came, thing.once, thing.work),
+            (2, Time(200), false, 3)
+        );
+    }
 
     // What stands is given whole with no mark, the works that ended being taken as read; from that answer's mark, it is
     // given again only once the time set for it has passed, and not a millisecond before; what came to stand since the

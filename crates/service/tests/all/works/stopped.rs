@@ -305,6 +305,10 @@ impl Storage for Failing {
         self.store.batch_outcomes(work, calls)
     }
 
+    fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), store::Fault> {
+        self.store.keep_overseer_request(by, words, at)
+    }
+
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
         let refused = self.refuse.lock().expect("the contents refused");
         if given

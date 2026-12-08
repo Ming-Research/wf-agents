@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use decide::BlockId;
-use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Named, Observing, OutOfReach, Twice};
+use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Twice};
 use driver::{Crowded, Failed, FirstWrite};
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
@@ -420,11 +420,13 @@ impl Reader<'_> {
                 }
             }
             "tell" => {
-                let project = self.required_words(name, name, faults);
+                // Whom it tells: a project's architect by the project's name, or the overseer by its own.
+                let to = self.required_words(name, name, faults);
                 let words = self.required_words(name, "text", faults);
                 // What one architect says to another is given to the other's rounds, as many entries at once as its
-                // bound lets: words past the tool's bound are refused. The files beside the flows are refused where the
-                // file of `act` gives none (`flow::agents::read`).
+                // bound lets, and a request of the overseer is read by a session whose look brings back little: words
+                // past the tool's bound are refused. The files beside the flows are refused where the file of `act`
+                // gives none (`flow::agents::read`).
                 let most = self.acting.tool.tell_bytes;
                 if let (Some(words), Some(most)) = (&words, most)
                     && words.len() > most
@@ -432,8 +434,11 @@ impl Reader<'_> {
                     let (bytes, most) = (words.len().to_string(), most.to_string());
                     faults.push(self.said("long_tell", &[("bytes", &bytes), ("most", &most)]));
                 }
-                if let (Some(project), Some(words)) = (project, words) {
-                    acts.push(BatchAct::Tell { project, words });
+                if let (Some(to), Some(words)) = (to, words) {
+                    acts.push(BatchAct::Tell {
+                        to: Hearer::named(to),
+                        words,
+                    });
                 }
             }
             "observe" => {

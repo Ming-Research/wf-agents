@@ -468,14 +468,20 @@ pub fn running_compiled(
         levels.clone(),
         bound,
     ));
-    // The talks are read from the store's file too, where the store has one.
+    // The talks and the overseer's messages are read from the store's file too, where the store has one.
     let file = dir.path().join("store.sqlite");
-    let talks = match file.exists() {
-        true => web::talks::Talks::open(&file).expect("the talks open"),
-        false => web::talks::Talks::none(),
+    let read = match file.exists() {
+        true => (
+            web::talks::Talks::open(&file).expect("the talks open"),
+            web::overseer_messages::OverseerMessages::open(&file).expect("the overseer's messages open"),
+        ),
+        false => (
+            web::talks::Talks::none(),
+            web::overseer_messages::OverseerMessages::none(),
+        ),
     };
     let running = Running {
-        router: web::with_works_over(flows, cache.clone(), handle.clone(), levels, projects(), times(), talks)
+        router: web::with_works_over(flows, cache.clone(), handle.clone(), levels, projects(), times(), read)
             .merge(observations),
         _dir: dir,
     };

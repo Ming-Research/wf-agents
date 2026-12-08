@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 
 use decide::{BlockId, CellId};
 use driver::NewItem;
-use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Named, Observing, OutOfReach, Refusal, Twice};
+use driver::batch::{
+    Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Refusal, Twice,
+};
 use driver::entries::ARCHITECTS;
 use engine::{Ask, Question, Way};
 use flow::{Compiled, Source, compile};
@@ -910,7 +912,7 @@ fn tell_adds_one_entry_to_the_other_projects_root_and_none_to_its_own() {
     let theirs = root_of_two(&mut h);
     let call = asks(&mut h, ours);
     let acts = vec![BatchAct::Tell {
-        project: "two".to_string(),
+        to: Hearer::Architect("two".to_string()),
         words: "Our greeting needs your goodbye first.".to_string(),
     }];
     let batched = h.act_batch(ours, call, "The greeting waits for the goodbye.", acts);
@@ -935,7 +937,7 @@ fn tell_to_its_own_project_or_to_one_with_no_architect_is_refused_and_the_batch_
     let call = asks(&mut h, ours);
     let first = next_item(&h);
     let hello = |project: &str| BatchAct::Tell {
-        project: project.to_string(),
+        to: Hearer::Architect(project.to_string()),
         words: "Hello.".to_string(),
     };
     let acts = vec![
@@ -955,6 +957,119 @@ fn tell_to_its_own_project_or_to_one_with_no_architect_is_refused_and_the_batch_
     assert!(h.d().works().all(|kept| kept.head.item < first), "the add was made");
     assert_eq!(entries(&h, theirs, ARCHITECTS), Vec::<String>::new());
     assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+}
+
+/// The messages between the overseer and the project's architect, the latest first, as the store keeps them.
+fn overseer_messages(h: &H) -> Vec<store::OverseerMessage> {
+    let messages = store::OverseerMessages::open(&h.db.path).expect("the overseer's messages open");
+    let page = messages.page(PROJECT, u64::MAX, 10);
+    page.expect("the overseer's messages are read").messages
+}
+
+/// Tells the overseer these words.
+fn to_the_overseer(words: &str) -> BatchAct {
+    BatchAct::Tell {
+        to: Hearer::Overseer,
+        words: words.to_string(),
+    }
+}
+
+// A batch that tells the overseer something keeps one request among the overseer's messages, made by the project's
+// architect with its call, and writes it as no entry of what architects said, while a tell to another project's
+// architect in the same batch writes its entry there. Fails where the request is not kept, is kept twice, names another
+// maker or other words, or where it is written as an entry.
+#[test]
+fn tell_to_the_overseer_keeps_one_request_and_writes_no_entry() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (_, ours) = root(&mut h);
+    let theirs = root_of_two(&mut h);
+    let call = asks(&mut h, ours);
+    let acts = vec![
+        to_the_overseer("Install the linker on the CI machine."),
+        BatchAct::Tell {
+            to: Hearer::Architect("two".to_string()),
+            words: "Hello.".to_string(),
+        },
+    ];
+    let batched = h.act_batch(ours, call, "The build needs the linker.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let kept = overseer_messages(&h);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let request = &kept[0];
+    assert_eq!(
+        (request.n, request.side, request.after, request.answered),
+        (1, store::OverseerSide::Architect, None, false)
+    );
+    assert_eq!(request.text, "Install the linker on the CI machine.");
+    assert!(
+        matches!(&request.by, Actor::Architect { project, work, call: asked, .. }
+            if project == PROJECT && *work == ours.0 && *asked == call),
+        "{:?}",
+        request.by
+    );
+    assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
+    assert_eq!(
+        entries(&h, theirs, ARCHITECTS),
+        [format!("The architect of {PROJECT}:\n\nHello.")]
+    );
+}
+
+// A batch refused for any of its acts keeps no request of the overseer it makes: a batch keeps all of it or none.
+// Fails where the request is kept.
+#[test]
+fn a_refused_batch_keeps_no_request_of_the_overseer() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (_, ours) = root(&mut h);
+    let call = asks(&mut h, ours);
+    let acts = vec![
+        to_the_overseer("Start the engine again."),
+        BatchAct::Tell {
+            to: Hearer::Architect(PROJECT.to_string()),
+            words: "Hello.".to_string(),
+        },
+    ];
+    let batched = h.act_batch(ours, call, "Say hello.", acts);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::OwnProject)]);
+    assert_eq!(overseer_messages(&h), Vec::new());
+}
+
+// A stop as the store keeps the request keeps nothing of the batch: not the item it adds before it, nor the request.
+// Opened again, the call is given again, and the batch made then keeps the request once. Fails where the add or the
+// request outlives the stop, or where the request is kept twice.
+#[test]
+fn a_stop_as_the_request_is_kept_keeps_nothing_and_the_call_given_again_keeps_it_once() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let works = h.reader.works().expect("the works are read").len();
+    h.arm(Plan::Fail {
+        op: Some(Op::OverseerRequest),
+        n: 1,
+        on: false,
+    });
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        to_the_overseer("Raise the limit of GitHub's API."),
+    ];
+    let now = h.now();
+    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts.clone(), |b| format!("{b:?}"));
+    assert!(
+        matches!(done, Err(Failed::Stopped { kept: false, .. })),
+        "the driver did not stop having kept nothing: {done:?}"
+    );
+    assert_eq!(h.ops(), [Op::Add, Op::Change, Op::OverseerRequest]);
+    assert_eq!(
+        h.reader.works().expect("the works are read").len(),
+        works,
+        "the add is kept"
+    );
+    assert_eq!(overseer_messages(&h), Vec::new());
+    h.arm(Plan::Never);
+    h.restart();
+    assert!(given(&h, keeper, call), "the call is given again");
+    let batched = h.act_batch(keeper, call, "Greet.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(overseer_messages(&h).len(), 1);
 }
 
 /// An observation as the tests read it: its title, the project it is of, the project that reported it, its tags and
