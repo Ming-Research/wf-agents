@@ -1,18 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Occupancy, Waited } from './api';
-import {
-  crowdWords,
-  endedWords,
-  slotsWords,
-  takingTitle,
-  takingWords,
-  WAIT_REASONS,
-  WAIT_WORDS,
-  waitedBy,
-  weekCells,
-  works,
-} from './waited';
+import { crowdWords, slotsWords, WAIT_WORDS, worksAverage } from '../works/words';
+import { endedWords, takingTitle, takingWords, WAIT_REASONS, waitedBy, weekCells } from './waited';
 
 describe("what the system's Waited part says", () => {
   it('names each cause once, in the order the engine counts them, with what it counts said on pointing at it', () => {
@@ -43,8 +33,8 @@ describe("what the system's Waited part says", () => {
   });
 
   it('says how many works held a slot to a tenth of a work, and the slots there were where the engine kept them', () => {
-    expect(works(2450)).toBe('2.5');
-    expect(works(0)).toBe('0.0');
+    expect(worksAverage(2450)).toBe('2.5');
+    expect(worksAverage(0)).toBe('0.0');
     expect(crowdWords(2400, 3, 16)).toBe('2.4 avg, 3 at most, of 16');
     expect(crowdWords(2400, 3, null)).toBe('2.4 avg, 3 at most, of not kept');
     expect(crowdWords(2900, 4)).toBe('2.9 avg, 4 at most');

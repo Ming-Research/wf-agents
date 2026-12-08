@@ -14,7 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
+use driver::requests::FastUsual;
 use driver::timed::Suites;
 use service::{Along, Hosting, Saying};
 use tokio::sync::watch;
@@ -64,6 +66,12 @@ pub(crate) struct Stop {
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
+    /// What the earlier fast requests of the work's project usually take, which the result of a request that took longer
+    /// says; nothing where none was given.
+    fast_usual: Arc<FastUsual>,
+    /// For each machine, how long a run may wait for a runner before it is past the line of the machine's worst waits;
+    /// empty where none was given.
+    queue_lines: Arc<BTreeMap<String, u64>>,
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
     /// a merge that is not among them is new to the project. Empty where none was given.
     known_tests: Arc<BTreeSet<(String, String)>>,
@@ -78,9 +86,12 @@ pub(crate) struct Stop {
     /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
     /// before finds it however long ago, and the engine started again since; none where nothing says.
     began: Option<work::Time>,
-    /// The machine the work's latest run of the project's CI ran on, where the work's build is kept; none where the work
-    /// has had no run, or where none was given.
+    /// The machine the work's latest run of the project's CI ran on, where the work's build is kept unless it is
+    /// GitHub's own, which keep none; none where the work has had no run, or where none was given.
     built_on: Option<String>,
+    /// The measurements that are refused a machine, by the step that failed there for several works: what a request
+    /// naming a measurement is placed by.
+    machine_faults: Vec<NotPlaced>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -112,12 +123,15 @@ impl Stop {
             test_time: None,
             suites: Suites::default(),
             fast_medians: Arc::default(),
+            fast_usual: Arc::default(),
+            queue_lines: Arc::default(),
             known_tests: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
             began: None,
             built_on: None,
+            machine_faults: Vec::new(),
         }
     }
 
@@ -156,6 +170,25 @@ impl Stop {
         self
     }
 
+    /// The stop, which gives the host what the project's earlier fast requests usually take and how long a wait for a
+    /// runner of each machine may be before it is past its line.
+    pub(crate) fn fast_usual(mut self, usual: Arc<FastUsual>, queue_lines: Arc<BTreeMap<String, u64>>) -> Stop {
+        self.fast_usual = usual;
+        self.queue_lines = queue_lines;
+        self
+    }
+
+    /// What the project's earlier fast requests usually take.
+    pub(crate) fn usual(&self) -> &FastUsual {
+        &self.fast_usual
+    }
+
+    /// How long a wait for a runner of the machine may be, in milliseconds, before it is past the line of the machine's
+    /// worst waits of earlier hours; none where the machine has none.
+    pub(crate) fn queue_line(&self, machine: &str) -> Option<u64> {
+        self.queue_lines.get(machine).copied()
+    }
+
     /// The stop, which gives the host the tests the project's merged checks have.
     pub(crate) fn known_tests(mut self, known_tests: Arc<BTreeSet<(String, String)>>) -> Stop {
         self.known_tests = known_tests;
@@ -185,15 +218,28 @@ impl Stop {
         self.began
     }
 
-    /// The stop, which gives the host the machine where the work's build is kept.
+    /// The stop, which gives the host the machine of the work's latest run of the project's CI, which the host places
+    /// the next run by.
     pub(crate) fn built_on_machine(mut self, built_on: Option<String>) -> Stop {
         self.built_on = built_on;
         self
     }
 
-    /// The machine where the work's build is kept, as the work's latest run of the project's CI says it.
+    /// The machine of the work's latest run of the project's CI, where the work's build is kept unless it is GitHub's
+    /// own.
     pub(crate) fn built_on(&self) -> Option<&str> {
         self.built_on.as_deref()
+    }
+
+    /// The stop, which gives the host the measurements that are refused a machine.
+    pub(crate) fn machine_faults(mut self, machine_faults: Vec<NotPlaced>) -> Stop {
+        self.machine_faults = machine_faults;
+        self
+    }
+
+    /// The measurements that are refused a machine, by the step that failed there for several works.
+    pub(crate) fn refused_machines(&self) -> &[NotPlaced] {
+        &self.machine_faults
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.

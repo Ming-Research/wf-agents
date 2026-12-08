@@ -81,9 +81,9 @@ pub use act_tool::Acting;
 pub use carriers::{
     Account, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork,
     ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark,
-    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullsSaid, Release,
-    ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
-    Tools, Try, Views, YEAR_MS,
+    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
+    PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling,
+    Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -239,8 +239,11 @@ pub enum Message {
         project: String,
         read: Result<Option<driver::main_line::Read>, String>,
     },
-    /// The nightly workflows a project's declaration names, as the engine starts.
+    /// The nightly workflows a project's declaration names, as the engine starts and as a declaration it reads again
+    /// changes them.
     NightlyDeclared { project: String, workflows: Vec<String> },
+    /// The engine read a project's declaration, as it started or after main moved.
+    DeclarationRead { read: store::DeclarationReading },
     /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
     Together {
         pause: bool,
@@ -543,9 +546,50 @@ pub enum Refusal {
     /// The words told a project's architect are this many bytes, more than the most one `tell` takes, the bound of
     /// what its architect is given of each entry of what it is told: nothing was told.
     TooLong { bytes: usize, most: usize },
+    /// Changes were asked, `asked` of them together, and each of these ends an item as merged outside the engine by a
+    /// pull request that the host of the item's project does not say is merged into its main: none of the changes was
+    /// made.
+    PullNotMerged { asked: usize, refused: Vec<PullNotMerged> },
     /// The loop has ended.
     Gone,
 }
+
+/// A change that ends an item as merged outside the engine, refused for its pull request: the place it was given at
+/// among the changes asked together, the first being 0, the item, the pull request, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullNotMerged {
+    pub at: usize,
+    pub item: ItemNumber,
+    pub pull: u64,
+    pub why: PullNot,
+}
+
+/// Why a pull request is not taken as merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PullNot {
+    /// The item belongs to no project, so there is no host to ask.
+    NoProject,
+    /// The host says it is not merged into the project's main, in its words.
+    NotMerged(String),
+    /// The host could not say, for this reason. Where it only could not answer for now, `after` is in how many seconds it
+    /// may be asked again; where no wait mends it, none.
+    Unasked { why: String, after: Option<u64> },
+}
+
+/// How long to wait before asking a host again, in seconds, where it could only not answer for now: as it said, which is
+/// in this many seconds or at a time of the clock, and a minute where it did not say; at least a second. None where no
+/// wait mends the failure.
+fn ask_again_in(hindrance: Option<decide::Hindrance>, now: Time) -> Option<u64> {
+    let hindrance = hindrance?;
+    Some(match hindrance.retry {
+        Some(decide::Retry::In(seconds)) => seconds.max(1),
+        Some(decide::Retry::At(at)) => at.saturating_sub(now.0 / 1000).max(1),
+        None => ASK_AGAIN,
+    })
+}
+
+/// How many seconds to wait before asking a host again that could not answer for now and did not say when to.
+const ASK_AGAIN: u64 = 60;
 
 /// The loop's channel, from which it takes what happens.
 pub struct Inbox(mpsc::UnboundedReceiver<Message>);
@@ -554,6 +598,37 @@ impl Inbox {
     /// The next thing to take, once it has come.
     pub async fn recv(&mut self) -> Option<Message> {
         self.0.recv().await
+    }
+}
+
+/// What whoever watches a project's main and reads its declaration tells the loop: [`Handle`] does, and a test of what is
+/// told is given what records it.
+pub trait ToTheLoop: Send + Sync + 'static {
+    /// The engine read the project's declaration, for the loop to keep.
+    fn declaration_read(&self, read: store::DeclarationReading);
+    /// The nightly workflows the project's declaration names now.
+    fn nightly_declared(&self, project: &str, workflows: Vec<String>);
+    /// What the project's main says now, as the source [`driver::MAIN`].
+    fn main_said(&self, project: &str, content: &str);
+    /// The watch could not read the head of the project's main.
+    fn main_unreadable(&self, project: &str, why: &str);
+}
+
+impl ToTheLoop for Handle {
+    fn declaration_read(&self, read: store::DeclarationReading) {
+        Handle::declaration_read(self, read);
+    }
+
+    fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
+        Handle::nightly_declared(self, project, workflows);
+    }
+
+    fn main_said(&self, project: &str, content: &str) {
+        self.outside(project, driver::MAIN, content);
+    }
+
+    fn main_unreadable(&self, project: &str, why: &str) {
+        Handle::main_unreadable(self, project, why);
     }
 }
 
@@ -797,13 +872,31 @@ impl Service {
                 };
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
-                    if reading.source == work::Source::Fast && !reading.steps.is_empty());
+                    if reading.source.of_fast_workflow() && !reading.steps.is_empty());
+                // A fast request that gave the times of its jobs may be slow for its project, or may make the project's
+                // fast jobs take more of the machine in an hour than they usually do.
+                let jobs = matches!(&event, Event::Timed { reading }
+                    if driver::requests::is_request(reading) && !reading.jobs.is_empty());
+                // A slice of a measurement that failed may make a step fail for a second work.
+                let measured = matches!(&event, Event::Timed { reading } if reading.source == work::Source::Measure);
                 let mut todos = self.give_event(now, work, event)?;
+                if measured {
+                    let said = (self.driver)
+                        .note_machine_faults(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
+                    self.observed |= said > 0;
+                }
                 if steps {
                     let said = (self.driver)
                         .note_slow_steps(now, &self.carriers.engine_project, work)
                         .map_err(Fault::Driver)?;
                     // The observations changed, which whoever listens is told as with any the engine adds.
+                    self.observed |= said > 0;
+                }
+                if jobs {
+                    let said = (self.driver)
+                        .note_fast_load(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
                     self.observed |= said > 0;
                 }
                 // What was held back for the work's pings goes on once nothing holds it back.
@@ -895,6 +988,14 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said > 0;
+            }
+            Message::DeclarationRead { read } => {
+                let now = self.now()?;
+                let said = (self.driver)
+                    .keep_declaration(now, &self.carriers.engine_project, &read)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said;
             }
             Message::NightlyDeclared { project, workflows } => {
                 self.driver.declare_nightly(&project, &workflows);
@@ -1694,7 +1795,12 @@ impl Service {
                 }
                 _ => {}
             }
-            let given = match self.give(now, &todo) {
+            // What a request of `run_tests` is refused to place measurements on, which the store's observations say.
+            let machine_faults = match asks_for_tests(&todo.effect) {
+                true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
+                false => Vec::new(),
+            };
+            let given = match self.give(now, &todo, machine_faults) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -1851,7 +1957,12 @@ impl Service {
 
     /// Gives one todo to what carries it out, with what it needs read from the driver now; or gives what the loop
     /// answers to it itself, as it stands at `now`.
-    fn give(&self, now: Time, todo: &Todo) -> Result<Option<Event>, Missing> {
+    fn give(
+        &self,
+        now: Time,
+        todo: &Todo,
+        machine_faults: Vec<driver::machine_fault::NotPlaced>,
+    ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
         let flow = (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| Missing::Flow(kept.head.flow.clone()))?;
@@ -1954,6 +2065,14 @@ impl Service {
                         true => self.driver.fast_medians(work),
                         false => BTreeMap::new(),
                     }),
+                    fast_usual: match name == driver::timed::RUN_TESTS {
+                        true => self.driver.fast_usual(work),
+                        false => Arc::default(),
+                    },
+                    queue_lines: match name == driver::timed::RUN_TESTS {
+                        true => self.driver.queue_thresholds(),
+                        false => Arc::default(),
+                    },
                     red_on_main: if name == driver::timed::RUN_TESTS {
                         self.driver.red_tests(work)
                     } else {
@@ -1965,6 +2084,7 @@ impl Service {
                         Vec::new()
                     },
                     built_on: self.driver.built_on_for_call(work, name),
+                    machine_faults,
                 };
                 self.carriers
                     .tools
@@ -2041,9 +2161,12 @@ impl Service {
                         kept: Arc::new(kept.work.clone()),
                         test_time: None,
                         fast_medians: Arc::default(),
+                        fast_usual: Arc::default(),
+                        queue_lines: Arc::default(),
                         red_on_main: Vec::new(),
                         red_checks_on_main: Vec::new(),
                         built_on: None,
+                        machine_faults: Vec::new(),
                     };
                     self.carriers
                         .tools
@@ -2549,7 +2672,14 @@ impl Handle {
         let _ = self.to.send(Message::Ending { how, why });
     }
 
-    /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.
+    /// Says that the engine read a project's declaration, for the loop to keep; nothing where the loop has ended.
+    pub fn declaration_read(&self, read: store::DeclarationReading) {
+        // default: the send fails only where the loop has ended, as the doc says.
+        let _ = self.to.send(Message::DeclarationRead { read });
+    }
+
+    /// Says the nightly workflows a project's declaration names, as the engine starts and as a declaration it reads again
+    /// changes them; nothing where the loop has ended.
     pub fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
         let message = Message::NightlyDeclared {
             project: project.to_string(),
@@ -2651,12 +2781,12 @@ impl Handle {
 
     /// Adds an account under this name with this token, and says whether the token was at its usage limit as it was
     /// checked, and when that resets. The name is refused where it is no account's name or is one's added and not
-    /// removed, the token where it is no token's shape, and the account where what keeps the tokens says none can be
-    /// kept. Then the token is checked, by the check of the outside under it, off the loop, which may take as long as
-    /// its short request: one the service refuses is not kept, saying the service's words; one at its usage limit is
-    /// kept, saying its reset; and one that could not be checked, the network or the service not reached, is not kept,
-    /// saying why. The token is kept before the account is added, and nothing of it is said in any words; what the
-    /// service said of its usage is the account's once it is added.
+    /// removed (whichever agents' program it was added for), the token where it is no token's shape, and the account
+    /// where what keeps the tokens says none can be kept. Then the token is checked, by the check of the outside under
+    /// it, off the loop, which may take as long as its short request: one the service refuses is not kept, saying the
+    /// service's words; one at its usage limit is kept, saying its reset; and one that could not be checked, the
+    /// network or the service not reached, is not kept, saying why. The token is kept before the account is added, and
+    /// nothing of it is said in any words; what the service said of its usage is the account's once it is added.
     pub async fn add_account(&self, name: String, token: Token) -> Result<AccountAdded, Refusal> {
         if let Some(why) = driver::accounts::name_fault(&name) {
             return Err(Refusal::Failed(Failed::AccountName(why)));
@@ -2666,9 +2796,11 @@ impl Handle {
         }
         let _one = self.adding.lock().await;
         let asked = name.clone();
-        let named = self.read(move |driver| driver.accounts().is_live(&asked)).await?;
-        if named {
-            return Err(Refusal::Failed(Failed::NameInUse(name)));
+        let held = self
+            .read(move |driver| driver.accounts().holder(&asked).map(str::to_string))
+            .await?;
+        if let Some(program) = held {
+            return Err(Refusal::Failed(Failed::NameInUse { name, program }));
         }
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
@@ -2728,9 +2860,11 @@ impl Handle {
         }
         let _one = self.adding.lock().await;
         let asked = name.clone();
-        let named = self.read(move |driver| driver.accounts().is_live(&asked)).await?;
-        if named {
-            return Err(Refusal::Failed(Failed::NameInUse(name)));
+        let held = self
+            .read(move |driver| driver.accounts().holder(&asked).map(str::to_string))
+            .await?;
+        if let Some(program) = held {
+            return Err(Refusal::Failed(Failed::NameInUse { name, program }));
         }
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
@@ -2833,6 +2967,7 @@ impl Handle {
         changes: Vec<(ItemNumber, Asked)>,
         by: Actor,
     ) -> Result<ItemsChanged, Refusal> {
+        self.pulls_are_merged(&changes).await?;
         let (reply, answer) = oneshot::channel();
         (self.to.send(Message::Change {
             why,
@@ -2857,6 +2992,81 @@ impl Handle {
         }))
         .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// Asks the host of each item's project, off the loop and all at once, whether the pull request that a change names
+    /// to end the item as merged outside the engine is merged into the project's main, and refuses all the changes, each
+    /// refused named by its place, where one is not. A change for an item that is not there, or with no pull request
+    /// number, is not asked about: the loop refuses it, and says why, as it does without this. No change that ends no
+    /// item so asks the host.
+    async fn pulls_are_merged(&self, changes: &[(ItemNumber, Asked)]) -> Result<(), Refusal> {
+        let named: Vec<(usize, ItemNumber, u64)> = (changes.iter().enumerate())
+            .filter_map(|(at, (item, asked))| match asked {
+                Asked::MergedOutside(pull) if *pull != 0 => Some((at, *item, *pull)),
+                _ => None,
+            })
+            .collect();
+        if named.is_empty() {
+            return Ok(());
+        }
+        let items: Vec<ItemNumber> = named.iter().map(|(_, item, _)| *item).collect();
+        let (projects, now) = self
+            .read_at(move |driver, now| {
+                (
+                    items
+                        .iter()
+                        .map(|item| driver.project_of_item(*item))
+                        .collect::<Vec<_>>(),
+                    now,
+                )
+            })
+            .await?;
+        let mut asked = Vec::new();
+        let mut refused = Vec::new();
+        for ((at, item, pull), project) in named.into_iter().zip(projects) {
+            match project {
+                // default: an item that is not there is refused by the loop, in its own words.
+                None => {}
+                Some(None) => refused.push(PullNotMerged {
+                    at,
+                    item,
+                    pull,
+                    why: PullNot::NoProject,
+                }),
+                Some(Some(project)) => {
+                    let carriers = self.carriers.clone();
+                    asked.push((
+                        (at, item, pull),
+                        tokio::spawn(async move { carriers.pull_merged(&project, pull).await }),
+                    ));
+                }
+            }
+        }
+        for ((at, item, pull), said) in asked {
+            let said = said.await.unwrap_or_else(|e| {
+                Err(PullUnasked {
+                    why: format!("it could not be asked: {e}"),
+                    hindrance: None,
+                })
+            });
+            let why = match said {
+                Ok(PullMerged::Merged) => continue,
+                Ok(PullMerged::NotMerged(why)) => PullNot::NotMerged(why),
+                Err(PullUnasked { why, hindrance }) => PullNot::Unasked {
+                    why,
+                    after: ask_again_in(hindrance, now),
+                },
+            };
+            refused.push(PullNotMerged { at, item, pull, why });
+        }
+        if refused.is_empty() {
+            return Ok(());
+        }
+        refused.sort_by_key(|refused| refused.at);
+        Err(Refusal::PullNotMerged {
+            asked: changes.len(),
+            refused,
+        })
     }
 
     /// Does what the owner does to a work, and says what came of it.
@@ -3089,6 +3299,11 @@ fn let_go_of(tokens: &dyn Tokens, accounts: &[(String, AccountKind)]) -> Option<
         .filter_map(|(name, kind)| tokens.let_go(name, *kind).err().map(|why| format!("{name}: {why}")))
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// Whether a todo is a call of the tool that runs the project's tests.
+fn asks_for_tests(effect: &Effect) -> bool {
+    matches!(effect, Effect::Halt { what: Halt::Asked(Ask::Tool { name, .. }), .. } if name == driver::timed::RUN_TESTS)
 }
 
 /// The specification of the cell in the flow.
@@ -3650,7 +3865,7 @@ mod tests {
                 vec![trial, deliver],
                 carriers,
                 clock,
-                Launch::new("test"),
+                Launch::new("test", "claude"),
             )
             .expect("it opens");
             let home = NewItem {
@@ -3820,13 +4035,13 @@ mod tests {
         assert!(o.text.contains("the work has no run 9"), "{}", o.text);
     }
 
-    /// The run of this number of the fast workflow, which stood on the commit `c<n>` of main, made at `n` and merged by
-    /// the work `merged`, whose compiling of a crate took `millis` on the machine `m`.
-    fn stepped(run: u64, n: u64, merged: Option<u64>, millis: u64) -> Event {
+    /// The run of this number of the fast workflow, read as `source`, which stood on the commit `c<n>` of main, made at
+    /// `n` and merged by the work `merged`, whose compiling of a crate took `millis` on the machine `m`.
+    fn stepped(source: work::Source, run: u64, n: u64, merged: Option<u64>, millis: u64) -> Event {
         Event::Timed {
             reading: work::Reading {
                 asking: format!("call/{run}"),
-                source: work::Source::Fast,
+                source,
                 commit: "c0ffee".to_string(),
                 workflow: "fast.yml".to_string(),
                 again: 0,
@@ -3846,6 +4061,7 @@ mod tests {
                 }],
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                run: None,
                 picked: None,
             },
         }
@@ -3857,15 +4073,30 @@ mod tests {
     // slow, adds none.
     #[tokio::test(start_paused = true)]
     async fn a_fast_run_that_shows_a_step_slower_adds_an_observation_of_the_engine_and_tells_those_who_listen() {
+        slower_step_is_said(work::Source::Fast);
+    }
+
+    // A run of the checks a project runs first is a run of the fast workflow: where it is the one that shows a step
+    // slower, after a history of fast requests, the loop says it as it takes it, as for a fast request. Fails where
+    // the loop looks at the steps of fast requests alone.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_of_the_first_checks_that_shows_a_step_slower_is_said_as_the_loop_takes_it() {
+        slower_step_is_said(work::Source::First);
+    }
+
+    /// Gives the loop runs of the fast workflow on 24 commits of main whose step took as long, then runs read as
+    /// `source` on the commits from the one that made the step slower, and checks what is said and when.
+    fn slower_step_is_said(source: work::Source) {
         let mut going = Going::new();
         let work = going.work;
         let mut changes = going.service.handle().changes();
         let mut told = false;
         let mut give = |going: &mut Going, n: u64, merged: Option<u64>, millis: u64| -> bool {
+            let source = if n < 24 { work::Source::Fast } else { source };
             for run in 0..2 {
                 let message = Message::Happened {
                     work,
-                    event: stepped(n * 2 + run, n, merged, millis),
+                    event: stepped(source, n * 2 + run, n, merged, millis),
                 };
                 going.service.take(message).expect("the loop takes it");
             }
@@ -3902,5 +4133,30 @@ mod tests {
         // The step stays slow: it is not said again.
         assert!(!give(&mut going, 26, None, 4_000));
         assert_eq!(observations(&going).len(), 1);
+    }
+
+    // How long a host that could not answer for now is told to be asked again comes from one place: in so many seconds as
+    // it said, at the time it said less the time now (a second at least, where the time has come), a minute where it
+    // said nothing, and no wait where none mends the failure. Fails where any of them is worked out another way.
+    #[test]
+    fn a_host_that_could_not_answer_for_now_is_asked_again_when_it_said_or_after_a_minute() {
+        use decide::{Hindrance, Obstacle, Retry};
+        let hindered = |retry| {
+            Some(Hindrance {
+                obstacle: Obstacle::Limit,
+                retry,
+            })
+        };
+        let now = Time(1_800_000_000_000);
+        // Each case is worked out and all are compared at once, so that a wrong one shows beside the others.
+        let asked = [
+            ask_again_in(hindered(Some(Retry::In(120))), now),
+            ask_again_in(hindered(Some(Retry::In(0))), now),
+            ask_again_in(hindered(Some(Retry::At(1_800_000_090))), now),
+            ask_again_in(hindered(Some(Retry::At(1_799_999_000))), now),
+            ask_again_in(hindered(None), now),
+            ask_again_in(None, now),
+        ];
+        assert_eq!(asked, [Some(120), Some(1), Some(90), Some(1), Some(60), None]);
     }
 }

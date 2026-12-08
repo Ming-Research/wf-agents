@@ -19,7 +19,7 @@ doctest = false
 # every build of tests has this crate in it and asks for all of these features. A build of the binary alone, with no
 # tests, does not have it, and keeps only the features the program itself asks for: nothing here that only the tests
 # use reaches the binary. The versions are in the root's `[workspace.dependencies]`. The guard `third_party` of the
-# crate wf-agents fails where a crate of the workspace names a third-party crate or a feature that is not here, where a
+# crate repo_rules fails where a crate of the workspace names a third-party crate or a feature that is not here, where a
 # crate of the workspace does not have this one in `[dev-dependencies]` or has it in `[dependencies]`, and where this
 # one names what no crate asks for.
 [dependencies]
@@ -32,7 +32,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 roxmltree.workspace = true
-rusqlite = { workspace = true, features = ["hooks", "limits"] }
+rusqlite = { workspace = true, features = ["functions", "hooks", "limits"] }
 rustix = { workspace = true, features = ["process", "time"] }
 serde.workspace = true
 serde_ignored.workspace = true

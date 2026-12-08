@@ -1,14 +1,14 @@
 # What the engine's act `check` writes: into its choice, `first`, then `passed`, `failed`, or `held` where what fails
 # also fails on main; into each other block it writes, where it wrote `failed`, `first`, then `why`. After any of them,
-# `took_in` where the engine took main in for the check, `set_aside` where it moved files out of the worktree to do so,
-# and `notes` where the host said more. The parts are joined by a blank line. The act `merge` reads back the commit it
-# is to merge from the first line of the choice, after what `first` writes before `{commit}`.
+# `landing` where the commit checked is the one the engine made for the merge to land, and `notes` where the host said
+# more. The parts are joined by a blank line. The act `merge` reads back the commit it is to merge from the first line
+# of the choice, after what `first` writes before `{commit}`.
 #
-# Filled in a run: `{commit}` the commit checked; `{main}` the main branch's name; `{head}` the head of main it was
-# checked against; `{checked}` what `checked` says, `{by}` in it what `by` says where the host says what judged it and
-# nothing where it does not; `{files}` in `set_aside` where each file the engine moved out of the worktree now stands,
-# a line to a file, each ending with the path the file had in the worktree; `{why}` what failed, as `found` says where
-# it was found before the host was asked, or as the host said it; `{notes}` each thing the host said, as `note` says.
+# Filled in a run: `{commit}` the commit checked: the one the engine made for the merge to land, or, where what failed
+# was found before it was made, the head of the work's branch; `{main}` the main branch's name; `{head}` the head of main
+# it was checked against; `{checked}` what `checked` says, `{by}` in it what `by` says where the host says what judged it
+# and nothing where it does not; `{why}` what failed, as `found` says where it was found before the host was asked, or as
+# the host said it; `{notes}` each thing the host said, as `note` says.
 first = "Checked commit {commit}"
 checked = "The work's branch was checked against {main} at {head}{by}"
 by = " by {by}"
@@ -16,8 +16,7 @@ passed = "{checked}: it passed."
 failed = "{checked}: it did not pass."
 why = "{checked}. {why}"
 held = "{checked}: it did not pass, and what fails here also fails on {main}. The work waits for {main} to pass, and is checked again each time {main} moves.\n\n{why}"
-took_in = "For the check, the engine merged {main} at {head} into the work's branch in the commit {commit}, which is now in the worktree."
-set_aside = "Files of the worktree that no commit holds stood where the merge of {main} writes a file, and the engine moved them out of the worktree as they were. Each now stands at the path below, which ends with the path it had in the worktree:\n{files}"
+landing = "The commit {commit} is the one the merge would land: {main} at {head} with the work's branch merged into it. It is not on the work's branch."
 notes = "Also:{notes}"
 note = "\n- {note}"
 
@@ -36,11 +35,36 @@ again_on_commit = "The fast workflow ran what failed again on the commit, togeth
 again_on_main = "What failed again was run on the head of {main}, {head}:\n\n{run}"
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+# Where a job of a full workflow did not pass with no failed test of its own to explain it, the check runs that workflow
+# again on the commit, once. A job that passed there is said as `flaky_job` among the check's notes, and kept as an
+# observation in the same words: `{job}` its name, `{workflow}` the workflow's, `{commit}` the commit checked, `{failed}`
+# the link of the run it did not pass in, `{again}` the link of the run again, `{step}` the step GitHub lists as the
+# first that failed, as `step_named` says it with `{step}` its name, and nothing where GitHub lists none. A workflow
+# that has such a job again in the run again fails the commit, and `again_whole` says it after what the full workflows
+# found, with `{jobs}` the jobs of the first run that did not pass so, each as `check_named` says it, joined by
+# `tests_between`, and the other words as above.
+flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran `{workflow}` again on that commit ({again}): it may be flaky."
+step_named = " at the step `{step}`"
+again_whole = "`{workflow}` was run again on the commit {commit}, once, as {jobs} did not pass with no failed test of its own ({failed}); it did not pass again ({again})."
 only_here = "These failed again on the commit, but not on the head of {main}: {tests}."
 on_main_too = "These failed on the commit, failed again when they were run again, and also failed on the head of {main}, {head}: {tests}."
 test_named = "`{test}`"
 check_named = "`{check}`"
 tests_between = ", "
+
+# What the check before a merge says of the checks the project runs first (`first_checks` of `[ci.full]`), which the
+# fast workflow runs by name on the commit beside the full workflows. Filled in a run: `{checks}` the first checks it
+# says, each as `check_named` says it, joined by `tests_between`; `{commit}` the commit checked; `{run}` what their run
+# found, as a result says it, and `{url}` its link; `{check}`, `{failed}` and `{again}` as in `flaky_check`, `{failed}`
+# the link of the run of the first checks; `{why}` why the fast workflow could not run them. Where one failed, the full
+# workflows still running are cancelled and what failed is run again, as `again_on_commit` says: `first_checks_red`
+# opens what the check says of it, and a check that passed when run again is said as `first_checks_flaky`, among the
+# notes and as an observation, and the full workflows judge the commit, each run cancelled asked for anew. Where the
+# first checks came to no verdict, or could not be run, the full workflows alone judged the commit, and a note says so.
+first_checks_red = "The checks the project runs first, {checks}, did not pass on the commit {commit}, and the full workflows still running beside them were cancelled:\n\n{run}"
+first_checks_flaky = "The check `{check}` failed on the commit {commit} when the checks the project runs first were run ({failed}), and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+first_checks_not_judged = "The checks the project runs first, {checks}, came to no verdict on the commit {commit} ({url}), so the full workflows ran to their end and judged it alone."
+first_checks_not_run = "The checks the project runs first were not run beside the full workflows, which alone judged the commit: {why}"
 
 # A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of `[ci]`)
 # in the full workflows is run again by the fast workflow on the commit, and once more where it took longer again. Where
@@ -80,13 +104,13 @@ failed = "no"
 # into its own block. Filled in a run: `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in
 # `protected`, the files the work's own change touches under the paths the project protects and the owner has not let
 # merge, one to a line, and `{question}` the name of the question the engine asks the owner of them; `{why}` why that
-# change could not be looked at; in `empty`, `{main}` and `{head}` as above, where the commit checked holds nothing that
-# main does not; in `tree_form`, `{faults}` each fault in the forms of the design tree's files of the commit that would
-# merge, main taken in, one to a line, as `agents/tree.toml` words it, and `{main}` as above, where the work's change
-# against main changes the tree.
+# change could not be looked at; in `empty`, `{main}` and `{head}` as above, where the work's branch merged into main
+# leaves main's tree as it is; in `tree_form`, `{faults}` each fault in the forms of the design tree's files of the tree
+# the work's branch makes merged into main, one to a line, as `agents/tree.toml` words it, and `{main}` as above, where
+# the work's own change, from where it and main last met, changes the tree.
 [found]
 conflict = "The branch does not merge into {main} at {head} without a conflict:\n{files}\n{kinds}"
-tree_form = "The commit that would merge, with {main} taken in, has files of the design tree that are not in the forms the tree's rules give. Each is a file, a line and what is wrong:\n{faults}"
+tree_form = "The work's branch merged into {main} has files of the design tree that are not in the forms the tree's rules give. Each is a file, a line and what is wrong:\n{faults}"
 protected = "The work changes files the project protects, and the owner has not let this change merge. It merges only once the owner lets it, or once the work no longer changes those files. The engine asks the owner in the question `{question}`, and the work receives the answer as the owner's.\n{files}"
 protected_unreadable = "The engine could not look at the change to the files the project protects, and the work does not merge until it can: {why}"
 empty = "The work's branch changes nothing against {main} at {head}: there is nothing to merge."
@@ -94,12 +118,3 @@ empty = "The work's branch changes nothing against {main} at {head}: there is no
 # Where the work's head is not the one the review dealt with: the check fails in passing, and the review runs first.
 # Filled in a run: `{head}` the work's head.
 unreviewed = "The work's head is {head}, which the review has not seen yet. The check runs again once the review has seen it."
-
-# What the check says where a merge begun in the worktree is not committed: the check merges main into the branch, which
-# a merge under way would have taken back, and the engine takes back no merge it did not begin. It is shown to the owner,
-# whom the work waits for, and written into no block. Filled in a run: `{main}` the main branch's name; `{changes}` what
-# git says the worktree holds uncommitted. `not_on_branch` is said where the worktree is not on the work's branch: `{dir}`
-# the worktree, `{at}` where it is (`no branch` where it is on none), `{branch}` the work's branch.
-[refused]
-merging = "A merge begun in the worktree is not committed. The check merges {main} into the branch, which that merge stands in the way of, and the engine takes back no merge it did not begin: finish the merge and commit it, or take it back, then let the work go on.\n{changes}"
-not_on_branch = "The worktree {dir} is on {at}, not on the work's branch {branch}, and the check commits on that branch, so it was not run. Put the worktree back on the branch, then let the work go on."

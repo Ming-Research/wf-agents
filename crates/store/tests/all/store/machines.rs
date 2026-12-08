@@ -1,7 +1,7 @@
 //! The machine each test of a run is kept with: read back as written, named once however many tests ran on it, and none
 //! for a test a file of the version before kept.
 
-use work::timed::{Reading, Source, Test};
+use work::timed::{Job, Reading, Source, Test};
 
 use super::opening::{all_migrations, done, done_before, kept_in, shape};
 use super::*;
@@ -29,6 +29,7 @@ fn run() -> Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![
@@ -311,4 +312,223 @@ fn a_file_before_the_slices_were_kept_is_migrated_and_then_keeps_two_slices_of_o
         count(&old.path, "SELECT count(*) FROM timed WHERE measure = 'rust-build'"),
         2
     );
+}
+
+// Reference: the migration's own words (db/migrations/202612061400-keep-the-number-github-gives-each-run.sql): a file
+// made before it holds readings of runs with no number; opened, they read as they were, with none, and the file has the
+// column a new file has, so that a reading with the number GitHub gave its run is kept and read back, beside the one
+// with none. Fails where the migration loses a reading or makes the column otherwise, or where the number is not kept.
+#[test]
+fn a_file_before_the_numbers_of_runs_were_kept_is_migrated_and_then_keeps_the_number_of_a_run() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612061400", &d.work);
+    assert_eq!(done(&old.path), done_before("202612061400"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    d.on(Event::Timed {
+        reading: Reading {
+            asking: "run/1/round/2".to_string(),
+            run: Some(47_698_709_896),
+            ..run()
+        },
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let kept = old.open().load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    let numbers: Vec<Option<u64>> = kept.timed.iter().map(|t| t.reading.run).collect();
+    assert_eq!(numbers, [None, Some(47_698_709_896)]);
+}
+
+// Reference: the migration's own words (db/migrations/202612070900-keep-the-step-a-job-failed-at-and-the-machine-faults-said.sql):
+// a file made before it holds jobs that name no failed step; opened, each job reads as it was with no failed step, and
+// the file has the column and the table a new file has, so that a job's failed step is kept and read back, and an
+// observation of a machine's fault is kept with its machine, workflow, job and step. Fails where the migration loses a
+// job, gives an old job a step, or leaves the file otherwise than a new one.
+#[test]
+fn a_file_before_the_failed_step_of_a_job_was_kept_is_migrated_and_then_keeps_a_failed_step_and_a_machine_fault() {
+    let job = |name: &str, failed_step: Option<&str>| Job {
+        name: name.to_string(),
+        millis: Some(12_000),
+        queued_millis: None,
+        passed: Some(failed_step.is_none()),
+        named_check: false,
+        machine: Some("nuc".to_string()),
+        runner: Some("nuc-2".to_string()),
+        created_at: Some(1_700_000_000_000),
+        failed_step: failed_step.map(str::to_string),
+    };
+    let measured = |asking: &str, jobs: Vec<Job>| Reading {
+        asking: asking.to_string(),
+        source: Source::Measure,
+        workflow: "measure.yml".to_string(),
+        measure: "rust-build".to_string(),
+        tests: Vec::new(),
+        jobs,
+        ..run()
+    };
+    let mut d = Driver::new();
+    d.on(Event::Timed {
+        reading: measured("call/1", vec![job("measure", None)]),
+    });
+    let (old, new) = kept_in("202612070900", &d.work);
+    assert_eq!(done(&old.path), done_before("202612070900"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(
+        store.load(WorkNumber(1)),
+        Ok(d.work.clone()),
+        "an old job names no failed step"
+    );
+    // A job that failed at a step is kept and read back as it was.
+    d.on(Event::Timed {
+        reading: measured("call/2", vec![job("measure", Some("Prepare the compiler"))]),
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let kept = old.open().load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    assert_eq!(
+        kept.timed[1].reading.jobs[0].failed_step.as_deref(),
+        Some("Prepare the compiler")
+    );
+    // A fault said is kept by its machine, workflow, job and step.
+    let said = store::NewObservation {
+        text: "A step failed.".to_string(),
+        title: None,
+        tags: Vec::new(),
+        project: "one".to_string(),
+        reported_by: "one".to_string(),
+        engine_work: None,
+    };
+    let key = store::MachineFaultKey {
+        machine: "nuc".to_string(),
+        workflow: "measure.yml".to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+    };
+    let number = store
+        .add_machine_fault_observation(&said, Time(2_000_000_000_000), &key, 1_700_000_000_000)
+        .expect("the store answers")
+        .expect("said");
+    assert_eq!(
+        count(
+            &old.path,
+            &format!(
+                "SELECT count(*) FROM reported_machine_faults WHERE observation = {number} AND machine = 'nuc' \
+                 AND workflow = 'measure.yml' AND job = 'measure' AND step = 'Prepare the compiler'"
+            )
+        ),
+        1
+    );
+}
+
+// Reference: the migration's own words (db/migrations/202612071200-keep-an-observation-of-a-projects-slow-fast-requests-among-a-machines-loads.sql):
+// a file made before it holds the observations of a machine's load of the kinds `queue`, `hold` and `beside`; opened,
+// each reads as it was, and the file has the table a new file has, so that a load of the kind `requests` is kept, and a
+// kind that is none is still refused. Fails where the migration loses a row, refuses the new kind, allows another kind
+// or leaves the table otherwise than a new file's.
+#[test]
+fn a_file_before_the_kind_requests_of_a_machines_load_is_migrated_and_then_keeps_that_kind() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612071200", &d.work);
+    assert_eq!(done(&old.path), done_before("202612071200"));
+    // An observation is added, and the load it said is kept with its kind: the kind is what the table checks.
+    let load = |file: &rusqlite::Connection, number: u32, kind: &str| {
+        file.execute(
+            &format!(
+                "INSERT OR IGNORE INTO observations (number, text, project, reported_by, added_at, title) \
+                 VALUES ({number}, 'text', 'one', 'one', 1, 'title')"
+            ),
+            [],
+        )
+        .expect("an observation");
+        file.execute(
+            &format!("INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', '{kind}', {number})"),
+            [],
+        )
+    };
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        for (number, kind) in [(1, "queue"), (2, "hold"), (3, "beside")] {
+            load(&file, number, kind).expect("a load of a kind kept before");
+        }
+        assert!(
+            load(&file, 4, "requests").is_err(),
+            "the file before the migration does not know the kind"
+        );
+    }
+    drop(old.open());
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    let loads = "SELECT group_concat(machine || ' ' || kind || ' ' || observation, ', ') \
+                 FROM (SELECT * FROM reported_loads ORDER BY observation)";
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    let said: String = file.query_row(loads, [], |row| row.get(0)).expect("the loads are read");
+    assert_eq!(said, "14900k queue 1, 14900k hold 2, 14900k beside 3");
+    load(&file, 4, "requests").expect("the kind `requests` is a kind of load");
+    assert!(load(&file, 5, "other").is_err(), "a kind that is none is refused");
+}
+
+// Reference: the migration's own words (db/migrations/202612080300-keep-the-lists-of-a-machines-runners-an-observation-said-could-not-be-read.sql):
+// a file made before it holds the observations of a machine's load as they were and has no table of the lists of runners
+// an observation said could not be read; opened, each load reads as it was, and the file has the table a new file has,
+// which keeps the kind and the name of a list and refuses a kind that is none. Fails where the migration loses a row of
+// the loads, leaves the file otherwise than a new file's, or lets a list of a kind that is none be kept.
+#[test]
+fn a_file_before_the_lists_of_runners_not_read_is_migrated_and_then_keeps_them() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612080300", &d.work);
+    assert_eq!(done(&old.path), done_before("202612080300"));
+    let observation = |file: &rusqlite::Connection, number: u32| {
+        file.execute(
+            &format!(
+                "INSERT OR IGNORE INTO observations (number, text, project, reported_by, added_at, title) \
+                 VALUES ({number}, 'text', 'one', 'one', 1, 'title')"
+            ),
+            [],
+        )
+        .expect("an observation");
+    };
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        observation(&file, 1);
+        file.execute(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', 'queue', 1)",
+            [],
+        )
+        .expect("a load kept before");
+        assert!(
+            file.execute("SELECT 1 FROM reported_runner_layers", []).is_err(),
+            "the file before the migration has no such table"
+        );
+    }
+    drop(old.open());
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    let loads: String = file
+        .query_row(
+            "SELECT group_concat(machine || ' ' || kind || ' ' || observation, ', ') FROM reported_loads",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the loads are read");
+    assert_eq!(loads, "14900k queue 1");
+    observation(&file, 2);
+    let layer = |kind: &str| {
+        file.execute(
+            &format!(
+                "INSERT INTO reported_runner_layers (machine, layer, name, observation) \
+                 VALUES ('14900k', '{kind}', 'acme', 2)"
+            ),
+            [],
+        )
+    };
+    layer("organisation").expect("a list of the organisation's runners is kept");
+    assert!(layer("other").is_err(), "a kind of list that is none is refused");
 }

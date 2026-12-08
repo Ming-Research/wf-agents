@@ -73,6 +73,26 @@ fn a_maker_that_answers_changes_what_the_other_side_watches_or_asks_what_the_wor
     assert_eq!(step(vec![asking], &s), finish(vec![]));
 }
 
+// Where the other side watches nothing the maker's round can change, the maker's commit and its other writes answer
+// nothing: only an answer in the dialogue or a question the work waits for does, and the word owed is sent back in the
+// words made for it.
+#[test]
+fn a_maker_whose_judge_watches_nothing_it_can_change_owes_its_answer_in_the_dialogue_and_is_sent_back_for_it_alone() {
+    let mut s = maker();
+    s.dialogues = BTreeMap::from([("opinions".into(), vec![])]);
+    let owed = vec![Unmet::WordOwedAlone {
+        name: "opinions".into(),
+    }];
+    // A commit, read as the round ended, and a write of another block answer nothing.
+    assert_eq!(step(vec![committed(&["head"])], &s), send_back(owed.clone()));
+    assert_eq!(step(vec![handed_in(vec![prose("plan")])], &s), send_back(owed));
+    // An answer in the dialogue, and a question the work waits for, meet it.
+    let answer = vec![prose("opinions")];
+    assert_eq!(step(vec![handed_in(answer.clone())], &s), finish(answer));
+    let asking = came(&["request", "opinions"], vec![], vec![], true);
+    assert_eq!(step(vec![asking], &s), finish(vec![]));
+}
+
 #[test]
 fn a_maker_that_leaves_its_dialogue_out_of_what_it_dealt_with_or_was_run_by_no_point_in_it_owes_nothing_by_it() {
     let s = maker();

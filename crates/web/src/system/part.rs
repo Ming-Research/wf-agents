@@ -66,6 +66,9 @@ pub(super) struct Part {
     pub(super) ci: Vec<(u64, u64)>,
     /// How long each job of a run of the project's CI waited for a runner, with when the run was read.
     pub(super) queued: Vec<(u64, u64)>,
+    /// The numbers GitHub gives the runs whose jobs `queued` holds: a run read again under a later round of the check
+    /// waited once, and is not counted again ([`queued_in`]).
+    pub(super) queued_runs: BTreeSet<u64>,
     /// Each stretch it held a slot, as the version its work is on says which cells take one, and each stretch a round or
     /// a call of a tool of it was under way, merged; the end none while it is under way. None where that version is
     /// not known.
@@ -786,6 +789,7 @@ impl Part {
             left_behind,
             short_of_time,
             queued,
+            queued_runs,
             ci,
             askings,
         } = lists;
@@ -810,6 +814,7 @@ impl Part {
             decided: if live { decided } else { Default::default() },
             ci,
             queued,
+            queued_runs,
             taking,
             running,
             read,
@@ -834,6 +839,7 @@ struct Lists {
     left_behind: Vec<(u64, LeftOf, usize)>,
     short_of_time: Vec<(u64, [usize; 3])>,
     queued: Vec<(u64, u64)>,
+    queued_runs: BTreeSet<u64>,
     ci: Vec<(u64, u64)>,
     askings: Askings,
 }
@@ -843,11 +849,13 @@ impl Lists {
     fn whole(kept: Kept<'_>, tally: &Tally, now: Time) -> Result<Lists, Broken> {
         let work = kept.work;
         let (ci, askings) = ci_of(work, tally, Vec::new(), Askings::default(), &work.timed, now);
+        let mut queued_runs = BTreeSet::new();
         let mut lists = Lists {
             beside: beside_rounds(work, &|_| true)?,
             left_behind: left_behind_of(kept, tally)?,
             short_of_time: short_of_time_of(kept)?,
-            queued: queued_in(work, &work.timed),
+            queued: queued_in(work, &work.timed, &mut queued_runs),
+            queued_runs,
             ci,
             askings,
         };
@@ -874,8 +882,9 @@ impl Lists {
         let added = short_of_time_in(work, &work.short_of_time[r.short_of_time.len..])?;
         sorted_in(&mut short_of_time, added, |entry| entry.0);
         let mut queued = std::mem::take(&mut before.queued);
+        let mut queued_runs = std::mem::take(&mut before.queued_runs);
         let added = &work.timed[r.timed.len..];
-        sorted_in(&mut queued, queued_in(work, added), |entry| entry.0);
+        sorted_in(&mut queued, queued_in(work, added, &mut queued_runs), |entry| entry.0);
         let (ci, askings) = ci_of(
             work,
             tally,
@@ -889,6 +898,7 @@ impl Lists {
             left_behind,
             short_of_time,
             queued,
+            queued_runs,
             ci,
             askings,
         })
@@ -896,9 +906,12 @@ impl Lists {
 }
 
 /// How long each job of these runs of the CI waited for a runner, with when its run was read: a run read at no time, or a
-/// job with no time of its wait, gives none.
-fn queued_in(work: &work::Work, readings: &[work::Timed]) -> Vec<(u64, u64)> {
+/// job with no time of its wait, gives none. A run among `counted`, the runs whose jobs were counted before, waited once
+/// and gives none again, as a run read under two rounds of the check is (`work::timed::each_run_once_by`); each run
+/// counted here is added to them.
+fn queued_in(work: &work::Work, readings: &[work::Timed], counted: &mut BTreeSet<u64>) -> Vec<(u64, u64)> {
     (readings.iter())
+        .filter(|timed| timed.reading.run.is_none_or(|run| counted.insert(run)))
         .filter_map(|timed| {
             count_detail_read(1);
             let at = work.time_of(timed.at)?.0;
@@ -1725,6 +1738,7 @@ mod tests {
                 machine: None,
                 runner: None,
                 created_at: None,
+                failed_step: None,
             };
             self.work.timed.push(work::Timed {
                 at,
@@ -1738,6 +1752,7 @@ mod tests {
                     measure: String::new(),
                     base: None,
                     steps: Vec::new(),
+                    run: None,
                     picked: None,
                     jobs: vec![job],
                     tests: Vec::new(),
@@ -2017,6 +2032,65 @@ mod tests {
             read
         };
         assert_eq!(visited(20), visited(200));
+    }
+
+    // The waits of a work's runs for a runner are each job's once: a run the check read under two rounds counts once, a
+    // run made afresh counts again, and each is placed at the time it was read at. Fails where each reading counts its
+    // jobs.
+    #[test]
+    fn a_run_read_under_two_rounds_of_the_check_waited_once() {
+        use work::timed::{Job, Reading, Source, Timed};
+        let mut work = Work::default();
+        for (from, at) in [(1, 1_000), (5, 2_000), (9, 3_000)] {
+            work.moments.push(work::Moment {
+                from: decide::Seq(from),
+                at: Time(at),
+                launch: None,
+            });
+        }
+        let read = |place: u64, asking: &str, number: u64, queued: u64| Timed {
+            at: decide::Seq(place),
+            reading: Reading {
+                asking: asking.to_string(),
+                source: Source::Full,
+                commit: "c".to_string(),
+                workflow: "gate.yml".to_string(),
+                again: 0,
+                slice: 0,
+                measure: String::new(),
+                base: None,
+                steps: Vec::new(),
+                run: Some(number),
+                picked: None,
+                jobs: vec![Job {
+                    name: "gate".to_string(),
+                    millis: Some(5),
+                    queued_millis: Some(queued),
+                    passed: Some(true),
+                    named_check: false,
+                    machine: None,
+                    runner: None,
+                    created_at: Some(number),
+                    failed_step: None,
+                }],
+                tests: Vec::new(),
+            },
+        };
+        work.timed = vec![
+            read(2, "run/1/round/1", 10, 4_000),
+            read(6, "run/1/round/2", 10, 4_000),
+            read(10, "run/1/round/3", 50, 7_000),
+        ]
+        .into();
+        assert_eq!(
+            queued_in(&work, &work.timed, &mut BTreeSet::new()),
+            [(1_000, 4_000), (3_000, 7_000)]
+        );
+        // Read again from the part before, the readings added after the first are counted against the runs it counted.
+        let mut counted = BTreeSet::new();
+        let first = queued_in(&work, &work.timed[..1], &mut counted);
+        let rest = queued_in(&work, &work.timed[1..], &mut counted);
+        assert_eq!((first, rest), (vec![(1_000, 4_000)], vec![(3_000, 7_000)]));
     }
 
     /// The work, with a process left behind by this, kept at the place 2 which a moment covers, and one that covers none

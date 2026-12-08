@@ -292,6 +292,7 @@ fn every_list() -> Work {
                 machine: Some("m1".to_string()),
                 runner: Some("r1".to_string()),
                 created_at: Some(1_800_000_000_000),
+                failed_step: None,
             }],
             tests: vec![work::timed::Test {
                 unit: "store".to_string(),
@@ -313,6 +314,7 @@ fn every_list() -> Work {
                 machine: Some("m1".to_string()),
                 millis: 30_000,
             }],
+            run: None,
             picked: Some(work::timed::Picked {
                 machine: "m1".to_string(),
                 why: "first".to_string(),

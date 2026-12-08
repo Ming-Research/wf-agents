@@ -10,6 +10,7 @@ mod answered;
 mod before;
 mod bounded;
 mod changed_flow;
+mod differential;
 mod ending;
 mod ends;
 mod failing;

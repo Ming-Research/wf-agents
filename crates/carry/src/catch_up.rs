@@ -1,11 +1,10 @@
 //! The work's branch takes the latest main in as each run of a cell that changes the code starts, so that no agent
 //! works on an old picture of main and a conflict with what other works merged is met while the work is being done,
-//! not first at the check before its merge. Main is merged as the check before the merge merges it, as a commit of
-//! the engine's; a conflict, found without changing anything, leaves the branch as it is and is given as the files in
-//! conflict, for the agent to merge itself; a worktree with changes to its files not committed, or a merge under way,
-//! is left as it is, since a merge could lose them. The run's merge is made with words that name the run, so that the
-//! check before the merge does not take it for its own, and a head that is this run's merge of this main, made before
-//! the engine stopped, is what the run took in. What came of it is kept beside the run's rounds, once for the run, so
+//! not first at the check before its merge. Main is merged as a commit of the engine's; a conflict, found without
+//! changing anything, leaves the branch as it is and is given as the files in conflict, for the agent to merge itself;
+//! a worktree with changes to its files not committed, or a merge under way, is left as it is, since a merge could lose
+//! them. The run's merge is made with words that name the run, so that a head that is this run's merge of this main,
+//! made before the engine stopped, is what the run took in. What came of it is kept beside the run's rounds, once for the run, so
 //! that it is done once and every round of the run that is given its task is told the same.
 
 use std::path::{Path, PathBuf};
@@ -384,9 +383,12 @@ mod tests {
         assert_eq!(later.outcome, Outcome::Holds { main });
     }
 
+    // After a run took main in, the check judges the commit that lands the branch as the run left it: main's head its
+    // first parent, the run's merge its second, its tree the run's merge's, which brings only main's code over the commit
+    // the review saw; the branch is left as it was.
     #[tokio::test]
-    async fn the_check_before_the_merge_takes_nothing_in_after_a_run_took_main_in() {
-        let (repo, place, _) = moved("other.txt").await;
+    async fn the_check_before_the_merge_lands_the_branch_a_run_took_main_into_as_it_is() {
+        let (repo, place, main) = moved("other.txt").await;
         let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
         let Outcome::TookIn { merge, .. } = caught.outcome else {
             panic!("{caught:?}");
@@ -404,9 +406,14 @@ mod tests {
         let mut stop = crate::held::Stop::never();
         // The review saw the work's own commit, under the run's merge.
         let built = run(&place.dir, &["rev-parse", &format!("{merge}^1")]);
-        let (protecting, work) = (crate::acts::Protecting::default(), work::Work::default());
+        // The project's declaration gives the acts its design tree, `design/`, and protects nothing.
+        let protecting = crate::acts::Protecting {
+            tree: "design/".to_string(),
+            ..crate::acts::Protecting::default()
+        };
+        let work = work::Work::default();
         let reading = crate::branch::Reading {
-            tree: repo.project.tree.clone(),
+            tree: "design/".to_string(),
             main: "refs/heads/main".to_string(),
         };
         let mut looking = crate::branch::Looking::head_only(reading, Some(&built));
@@ -425,19 +432,31 @@ mod tests {
             &host,
             &branch,
             &lock,
-            (crate::host::Asking::Round(RunId(1), 1), &mut stop, &|_| {}),
+            (
+                crate::host::Asking::Round(RunId(1), 1),
+                work::Time(1_765_000_000_000),
+                &mut stop,
+                &|_| {},
+            ),
             &crate::acts::words().check,
             &mut gate,
         )
         .await
         .expect("the work is checked")
         .expect("nothing stopped it");
-        assert_eq!(checked.commit, merge, "the run's merge is what is judged");
         assert_eq!(
             checked.failed, None,
             "the run's merge brings only main's code, over the commit the review saw"
         );
-        assert!(!checked.took_in, "the check merged nothing of its own");
+        let parents = run(&place.dir, &["rev-list", "--parents", "-n", "1", &checked.commit]);
+        assert_eq!(parents, format!("{} {main} {merge}", checked.commit));
+        let tree = |commit: &str| run(&place.dir, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        assert_eq!(tree(&checked.commit), tree(&merge));
+        assert_eq!(
+            run(&place.dir, &["rev-parse", &place.reference()]),
+            merge,
+            "the branch is as it was"
+        );
     }
 
     #[tokio::test]

@@ -175,7 +175,7 @@ fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()

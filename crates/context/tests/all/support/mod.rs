@@ -309,6 +309,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "start",
             "check",
             "mergeable",
+            "landable",
             "merge",
             "deliver",
             "conclude",

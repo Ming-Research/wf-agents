@@ -16,8 +16,8 @@
 //!   every form of each part. With an engine beside the page, the flow and the files beside the flows are those it
 //!   started with ([`Offered::installed`]), not those on the disk now.
 //! - With the engine running, the items and the works ([`interface`], whose types are in [`works`], the items kept
-//!   between reads in [`items_cache`]), and what needs whoever plans the work, what came since a mark and what stands,
-//!   again from time to time ([`attention`]).
+//!   between reads in [`items_cache`]), and what needs whoever plans the work: what a mark has not seen of it, and
+//!   with no mark everything that stands ([`attention`]).
 //! - `GET /api/v1/engine/build`: the commit the program the engine runs as was built from ([`build`]), which installing a
 //!   new build reads.
 //! - `GET /api/v1/backup`: how the copies of the database stand ([`copies`]).

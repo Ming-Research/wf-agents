@@ -1,7 +1,9 @@
 // The Settings view: the installation's settings as their file writes them, key by key. First what the page changes
-// (the language the owner reads, the agents' program the rounds run with, each program's model for each level and the
-// context at which it compacts a session of the level, the prices of each model of a program that reports no cost of
-// its rounds, and the highest level an item may be at and the highest one round may run at), each as a box, and the
+// (the language the owner reads, the agents' program the rounds run with, each program's command, its model for each level
+// and the context at which it compacts a session of the level, the prices of each model of a program that reports no
+// cost of its rounds, and the highest level an item may be at and the highest one round may run at), each as a box; the
+// program may be any the engine knows, and choosing one the file gives no table of opens the keys of its table to be
+// written with it, with a note of when the choice takes effect and what the accounts do then; and the
 // accounts the agents run under, which are the engine's own state and change at once; then what only the file changes,
 // table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
 // starts again, since it reads the file as it starts, is the value it runs with; but a project's slots, which a save
@@ -27,10 +29,10 @@ import {
   tones,
   useAccent,
 } from '../accent';
-import { Button, Coded, PanelPart, Switch } from '../parts';
+import { Button, Coded, PanelPart, ReadFailed, Switch } from '../parts';
 import { useChanges, useReading } from '../works/source';
 import { useNow } from '../works/marks';
-import { clock, duration, fullTime } from '../works/words';
+import { clock, duration, fullTime, readAgainWords, SETTINGS_PROGRAM_WORDS } from '../works/words';
 import {
   type AccountAsked,
   type AccountDone,
@@ -38,6 +40,7 @@ import {
   type AccountsPage,
   type AccountUsage,
   type Change,
+  type ProgramFacts,
   type ProjectSettings,
   type Saved,
   type SettingsPage,
@@ -57,11 +60,14 @@ interface Changeable {
   /// Whether the file leaves it out.
   leftOut: boolean;
   /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
-  /// that the file gives no price of ([`opened`]).
+  /// that the file gives no price of ([`opened`]), or a key of a table the file gives none of ([`fresh`]).
   opened?: boolean;
   /// The project whose table holds it, by the project's name: it is shown in the project's section, beside the project;
   /// none for a key of the installation's own tables.
   project?: string;
+  /// The agents' program whose table the file gives none of, where this is a key of that table: it is shown and written
+  /// only while that program is the one chosen.
+  program?: string;
 }
 
 /// A value as TOML writes it, as the box shows it: a string without its quotes.
@@ -112,6 +118,28 @@ function keyText(key: string): string {
 /// The three prices of a model, as the file writes them under its program's table.
 const PRICES = ['input', 'cached', 'output'] as const;
 
+/// The keys of the table of each agents' program the engine knows and the file gives none of, after those of the file: its
+/// command, which starts as the program's name, and the model and the context of each level, to be written with the
+/// program once it is chosen. The prices of the models are opened beside the models ([`opened`]).
+export function fresh(keys: Changeable[], levels: string[], programs: ProgramFacts[]): Changeable[] {
+  const out = [...keys];
+  for (const p of programs.filter((p) => !p.tabled)) {
+    const own = (key: string, change: Change, value: string): Changeable => ({
+      key: `agents.programs.${p.name}.${key}`,
+      change,
+      value,
+      running: null,
+      leftOut: true,
+      opened: true,
+      program: p.name,
+    });
+    out.push(own('command', { kind: 'name' }, p.name));
+    for (const level of levels) out.push(own(`models.${level}`, { kind: 'name' }, ''));
+    for (const level of levels) out.push(own(`compact_at.${level}`, { kind: 'count' }, ''));
+  }
+  return out;
+}
+
 /// The keys the page opens as a level of a program that reports no cost of its rounds is given a model the file gives
 /// no prices of: the model's three prices, each to be written with the model, right after its level's key; none for a
 /// model whose prices the file gives, or that another level opened already.
@@ -126,14 +154,22 @@ export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, p
     const named = (price: string) => [...keys, ...out].some((k) => k.key === `${table}.${price}`);
     if (PRICES.some(named)) continue;
     for (const price of PRICES) {
-      out.push({ key: `${table}.${price}`, change: { kind: 'price' }, value: '', running: null, leftOut: true, opened: true });
+      out.push({
+        key: `${table}.${price}`,
+        change: { kind: 'price' },
+        value: '',
+        running: null,
+        leftOut: true,
+        opened: true,
+        program: c.program,
+      });
     }
   }
   return out;
 }
 
-/// What the file names that a key may be one of: its levels and its agents' programs.
-type Named = Pick<SettingsPage, 'levels' | 'programs'>;
+/// What a key may be one of: the levels the file names and the agents' programs the engine knows.
+type Named = { levels: string[]; programs: string[] };
 
 /// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
 export function choicesOf(c: Changeable, named: Named): string[] | null {
@@ -160,7 +196,7 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
     case 'program':
       return named.programs.includes(value)
         ? null
-        : `${c.key} is one of the agents' programs the file gives a table of: ${named.programs.join(', ')}`;
+        : `${c.key} is one of the agents' programs the engine knows: ${named.programs.join(', ')}`;
     case 'price':
       return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars a million tokens, none below nothing`;
   }
@@ -255,11 +291,19 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
 }) {
   const source = useSystemSource();
   const written = useMemo(() => changeables(page), [page]);
+  // The keys of the tables of the programs the file gives none of come after the file's. What was typed in them is kept
+  // whichever program is chosen, but they are shown and written only while their program is.
+  const candidates = useMemo(() => fresh(written, page.levels, page.programs), [written, page.levels, page.programs]);
+  const priced = useMemo(() => page.programs.filter((p) => p.priced).map((p) => p.name), [page.programs]);
+  const named = useMemo(
+    () => ({ levels: page.levels, programs: page.programs.map((p) => p.name) }),
+    [page.levels, page.programs],
+  );
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
   // default: a key not typed has the value the file gives it.
-  const keys = useMemo(() => opened(written, (c) => typed[c.key] ?? c.value, page.priced), [written, typed, page.priced]);
+  const keys = useMemo(() => opened(candidates, (c) => typed[c.key] ?? c.value, priced), [candidates, typed, priced]);
   const values = useMemo(() => stillChanged(typed, keys), [typed, keys]);
   const [sending, setSending] = useState(false);
   useEffect(() => keepDraft(values), [values]);
@@ -268,12 +312,18 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const set = (key: string, value: string) => {
     const draft = { ...values, [key]: value };
     // default: a key not typed has the value the file gives it.
-    const next = stillChanged(draft, opened(written, (c) => draft[c.key] ?? c.value, page.priced));
+    const next = stillChanged(draft, opened(candidates, (c) => draft[c.key] ?? c.value, priced));
     setTyped(next);
     keepDraft(next);
   };
-  const changed = keys.filter((c) => c.opened === true || valueOf(c) !== c.value);
-  const problems = changed.map((c) => problem(c, valueOf(c), page)).filter((p): p is string => p !== null);
+  const program = keys.find((c) => c.key === PROGRAM);
+  const chosen = program === undefined ? null : valueOf(program);
+  // default: where nothing says another, the engine runs the program the file names.
+  const running = program === undefined ? null : unquoted(program.running ?? program.value);
+  const shown = keys.filter((c) => c.program === undefined || c.program === chosen);
+  const changed = shown.filter((c) => c.opened === true || valueOf(c) !== c.value);
+  const problems = changed.map((c) => problem(c, valueOf(c), named)).filter((p): p is string => p !== null);
+  const chosenFacts = page.programs.find((p) => p.name === chosen);
   const notCommitted = page.git !== null && !page.git.committed;
   const why =
     changed.length === 0
@@ -292,7 +342,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     source
       .saveSettings({
         base: page.base,
-        set: changed.map((c) => ({ key: c.key, value: numeric(c) ? Number(valueOf(c)) : valueOf(c) })),
+        set: changed.map((c) => ({ key: c.key, value: numeric(c) ? Number(valueOf(c)) : valueOf(c).trim() })),
       })
       // default: a refused save is said by `onSaid({ ok: false, .. })`.
       .then(
@@ -335,9 +385,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         </span>
       </div>
       {failed !== null && (
-        <p className="read-failed" role="alert">
-          The settings could not be read again: {failed}. What is shown is from before.
-        </p>
+        <ReadFailed>{readAgainWords('settings', failed)}</ReadFailed>
       )}
       <main className="view-page">
         {page.unreadable !== null && (
@@ -347,10 +395,17 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         )}
         <PanelPart label="Changed here">
           <ViewTable heads={['Key', 'Value', 'The engine runs with']} label="The settings the page changes">
-            {keys
+            {shown
               .filter((c) => c.project === undefined)
               .map((c) => (
-                <KeyRow key={c.key} c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
+                <KeyRow
+                  key={c.key}
+                  c={c}
+                  value={valueOf(c)}
+                  choices={choicesOf(c, named)}
+                  title={rangeOf(c, page.programs)}
+                  onChange={(v) => set(c.key, v)}
+                />
               ))}
           </ViewTable>
           {problems.length > 0 && (
@@ -371,6 +426,11 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
                 Refused: {said.why}
               </p>
             ))}
+          {chosen !== null && running !== null && chosen !== running && (
+            <p className="small program-note">
+              <Coded text={SETTINGS_PROGRAM_WORDS.takesEffect(chosen, running, chosenFacts?.logins === true)} />
+            </p>
+          )}
           <h4 className="view-sub label">The accounts the agents run under</h4>
           <Accounts />
         </PanelPart>
@@ -388,7 +448,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
             changed={keys
               .filter((c) => c.project === p.name)
               .map((c) => (
-                <KeyRow key={c.key} c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
+                <KeyRow key={c.key} c={c} value={valueOf(c)} choices={choicesOf(c, named)} onChange={(v) => set(c.key, v)} />
               ))}
           />
         ))}
@@ -400,17 +460,18 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
 
 /// A row of a key the page changes: the key, the box its value is typed or picked in, and what the engine runs with,
 /// beside which the page says whether a save gives it to the engine at once.
-function KeyRow({ c, value, choices, onChange }: {
+function KeyRow({ c, value, choices, title, onChange }: {
   c: Changeable;
   value: string;
   choices: string[] | null;
+  title?: string;
   onChange: (value: string) => void;
 }) {
   return (
     <tr>
       <td className="mono">{c.key}</td>
       <td>
-        <ValueBox c={c} value={value} choices={choices} onChange={onChange} />
+        <ValueBox c={c} value={value} choices={choices} title={title} onChange={onChange} />
       </td>
       <td
         className="mono muted"
@@ -422,17 +483,33 @@ function KeyRow({ c, value, choices, onChange }: {
       >
         {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
         {c.running ?? ''}
-        {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
+        {c.opened === true
+          ? c.program === undefined
+            ? 'written with the model'
+            : SETTINGS_PROGRAM_WORDS.writtenWithChoice
+          : c.leftOut && ' · left out of the file'}
       </td>
     </tr>
   );
 }
 
+/// The key of the agents' program the rounds run with.
+const PROGRAM = 'agents.program';
+
+/// What a box of the context at which a session is compacted says of what its program takes, on pointing at it; none for
+/// any other key.
+function rangeOf(c: Changeable, programs: ProgramFacts[]): string | undefined {
+  const at = /^agents\.programs\.([^.]+)\.compact_at\.[^.]+$/.exec(c.key);
+  const facts = at === null ? undefined : programs.find((p) => p.name === at[1]);
+  return facts === undefined ? undefined : SETTINGS_PROGRAM_WORDS.contextRange(facts.name, ...facts.compactRange);
+}
+
 /// The box a key's value is typed in, or the select it is picked in among `choices`.
-function ValueBox({ c, value, choices, onChange }: {
+function ValueBox({ c, value, choices, title, onChange }: {
   c: Changeable;
   value: string;
   choices: string[] | null;
+  title?: string;
   onChange: (value: string) => void;
 }) {
   if (choices !== null) {
@@ -451,6 +528,7 @@ function ValueBox({ c, value, choices, onChange }: {
     <input
       className="field mono"
       aria-label={c.key}
+      title={title}
       inputMode={c.change.kind === 'count' ? 'numeric' : c.change.kind === 'price' ? 'decimal' : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -493,9 +571,10 @@ function FileTable({ table }: { table: SettingsTable }) {
 
 /// A project's section, named by the project: the rows of what the page changes of it, its slots, beside the project;
 /// what the installation's file holds of it, the rest of its tables, table by table as the file's other tables are shown;
-/// then, under the name of the file it declares itself in, its declaration as the engine read it from the project's main
-/// as it started, table by table, each key with its value as written; or why the engine holds the project, in the
-/// engine's words; or that the engine read none, the file not naming the project as it started.
+/// then, under the name of the file it declares itself in, its declaration as the engine goes on with it, read from the
+/// project's main as it started or as main last moved, table by table, each key with its value as written; or why the
+/// engine holds the project, in the engine's words; or that the engine read none, the file not naming the project as it
+/// started.
 function ProjectPart({ project: p, file, declarationFile, changed }: {
   project: ProjectSettings;
   /// The name of the installation's file.
@@ -536,8 +615,8 @@ function ProjectPart({ project: p, file, declarationFile, changed }: {
         className="view-sub label"
         title={
           d.kind === 'read'
-            ? `The engine read it from ${d.at} as it started, and runs with it until it starts again`
-            : "The engine reads it from the project's main as it starts, and runs with what it read until it starts again"
+            ? `The engine read it from ${d.at} as it started or as main last moved, and runs with it until main gains one it can use`
+            : "The engine reads it from the project's main as it starts and again as main moves, and runs with the last it could use"
         }
       >
         Changed in {declarationFile} only

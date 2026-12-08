@@ -33,7 +33,7 @@ use std::sync::Arc;
 use flow::Texts;
 use flow::agents::{ObservedWords, Tool, fill};
 use store::WorkNumber;
-use work::timed::{Reading, Source};
+use work::timed::{Reading, Source, each_run_once};
 use work::{Ask, Halt, Time, Work};
 
 use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
@@ -115,15 +115,24 @@ pub fn job_name(workflow: &str, job: &str) -> String {
 
 impl Merge {
     /// The check of a merged work: the runs of the full workflows that its latest check asked for, all of them, since
-    /// the check runs every full workflow of the project under one asking on one commit; none where it has none. A
-    /// check that failed, or was run again, was before the one that merged the work, which is the latest.
+    /// the check runs every full workflow of the project under one asking on one commit; none where it has none. Of a
+    /// workflow the check ran again on the commit, once its run had a job red that no failed test explained, only the
+    /// latest run stands, the one the check judged: the first run's times are not the merged check's. A check that
+    /// failed, or was run again, was before the one that merged the work, which is the latest.
     pub fn of(number: WorkNumber, work: &Work) -> Option<Merge> {
         let latest = (work.timed.iter().rev()).find(|t| t.reading.source == Source::Full)?;
         let check = &latest.reading;
-        let runs = (work.timed.iter())
+        let runs: Vec<&Reading> = (work.timed.iter())
             .map(|t| &t.reading)
-            .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit);
-        Some(Merge::of_runs(number, work.time_of(latest.at), runs))
+            .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit)
+            .collect();
+        let judged = (runs.iter().enumerate())
+            .filter(|(at, run)| {
+                !(runs.iter().enumerate())
+                    .any(|(later, other)| other.workflow == run.workflow && (other.again, later) > (run.again, *at))
+            })
+            .map(|(_, run)| *run);
+        Some(Merge::of_runs(number, work.time_of(latest.at), judged))
     }
 
     /// The check that these runs of the full workflows make, at this time: each job by its name under its workflow,
@@ -583,10 +592,7 @@ pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<Strin
                     .map(move |test| (asking.clone(), test.name.as_str()))
             })
             .collect();
-        for reading in (work.timed.iter())
-            .map(|t| &t.reading)
-            .filter(|r| r.source == Source::Fast)
-        {
+        for reading in each_run_once(work.timed.iter().map(|t| &t.reading)).filter(|r| r.source == Source::Fast) {
             let mut took: BTreeMap<&str, u64> = BTreeMap::new();
             for test in &reading.tests {
                 // A test the run gave no time for has no reading.
@@ -640,6 +646,18 @@ pub struct StepSlower {
     pub line: f64,
 }
 
+/// Every run whose steps are judged, each with the project it is of: the runs of the works, each run once however many
+/// rounds of the check read it ([`each_run_once`]), and the readings of main.
+pub fn step_readings<'a>(
+    works: impl Iterator<Item = (Option<&'a str>, &'a Work)> + 'a,
+    mains: impl Iterator<Item = (Option<&'a str>, &'a Reading)> + 'a,
+) -> impl Iterator<Item = (Option<&'a str>, &'a Reading)> + 'a {
+    let works = works.flat_map(|(project, work)| {
+        each_run_once(work.timed.iter().map(|t| &t.reading)).map(move |reading| (project, reading))
+    });
+    works.chain(mains)
+}
+
 /// The steps of the fast runs, and of the readings of main a nightly workflow made, that became slower. The runs are
 /// grouped by the commit of main they stood on, and the commits ordered by when they were made; a step's value in a
 /// group is the median of what it took in the group's runs, and a run that took no such step on that machine has no
@@ -683,7 +701,9 @@ pub fn steps_slower<'a>(
             .collect()
     });
     let readings: Vec<(Option<&str>, &Reading)> = readings
-        .filter(|(_, reading)| matches!(reading.source, Source::Fast | Source::Nightly) && reading.base.is_some())
+        .filter(|(_, reading)| {
+            (reading.source.of_fast_workflow() || reading.source == Source::Nightly) && reading.base.is_some()
+        })
         .collect();
     // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
     let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();
@@ -939,10 +959,10 @@ pub enum Facts {
 
 /// The facts of the datum for a work's records, against the history of the project's merged checks.
 pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
-    let reading = |source: Source| work.timed.iter().filter(move |t| t.reading.source == source);
     let mut readings: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
-    for timed in reading(Source::Fast).chain(reading(Source::Full)) {
-        for test in timed.reading.tests.iter().filter(|t| t.passed) {
+    let runs = each_run_once(work.timed.iter().map(|t| &t.reading));
+    for reading in runs.filter(|r| matches!(r.source, Source::Fast | Source::Full)) {
+        for test in reading.tests.iter().filter(|t| t.passed) {
             // A test the run gave no time for has no reading.
             if let Some(millis) = test.millis {
                 readings
@@ -1262,6 +1282,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            run: None,
             picked: None,
             jobs: Vec::new(),
             tests: (tests.iter())
@@ -1563,6 +1584,7 @@ mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                run: None,
                 picked: None,
                 jobs: vec![Job {
                     name: "test".to_string(),
@@ -1573,6 +1595,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
@@ -1611,6 +1634,7 @@ mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                run: None,
                 picked: None,
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
@@ -1622,6 +1646,7 @@ mod tests {
                         machine: None,
                         runner: None,
                         created_at: None,
+                        failed_step: None,
                     })
                     .collect(),
                 tests: (tests.iter())
@@ -1777,6 +1802,56 @@ mod tests {
         fast.timed
             .push(ran(1, "call/1", "a", Source::Fast, "fast.yml", &[], &[("t1", true, 1)]));
         assert_eq!(Merge::of(WorkNumber(7), &fast), None, "a fast run is no check");
+    }
+
+    // A workflow the latest check ran again on the commit, once its run had a job red that no failed test explained, is in
+    // the merged check by the run again alone: the first run's job times and test times are not what the check merged,
+    // though the two readings are of one asking, one commit and one workflow, told apart by `again`. A workflow the check
+    // did not run again is as it was. Fails where the first run's slower test or its job time reaches the check.
+    #[test]
+    fn a_merged_works_check_holds_only_the_run_again_of_a_workflow_the_check_ran_again() {
+        let key = |name: &str| ("unit".to_string(), name.to_string());
+        let mut work = Work::default();
+        work.timed.push(ran(
+            1,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "ci.yml",
+            &[("test", 900), ("docs", 40)],
+            &[("t1", true, 800), ("t2", true, 5)],
+        ));
+        let mut again = ran(
+            2,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "ci.yml",
+            &[("test", 100)],
+            &[("t1", true, 10), ("t3", true, 7)],
+        );
+        again.reading.again = 1;
+        work.timed.push(again);
+        work.timed.push(ran(
+            3,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "slow.yml",
+            &[("proof", 70)],
+            &[("t9", true, 50)],
+        ));
+        let check = Merge::of(WorkNumber(5), &work).expect("the work has a full check");
+        assert_eq!(
+            check.jobs.iter().map(|(n, m)| (n.as_str(), *m)).collect::<Vec<_>>(),
+            [("ci.yml:test", 100), ("slow.yml:proof", 70)],
+            "the run again's jobs, and the workflow that was not run again as it was"
+        );
+        assert_eq!(
+            check.tests,
+            BTreeMap::from([(key("t1"), 10), (key("t3"), 7), (key("t9"), 50)]),
+            "t1 at the run again's time, and no test only the first run had"
+        );
     }
 
     fn words() -> Texts {
@@ -1980,6 +2055,89 @@ mod tests {
         );
     }
 
+    /// The run this entry is of, read under this asking at this place of the work's records, the run GitHub numbered
+    /// `run`: a run read under two rounds of the check is two entries of one number.
+    fn read_as(mut timed: Timed, asking: &str, at: u64, run: u64) -> Timed {
+        timed.at = Seq(at);
+        timed.reading.asking = asking.to_string();
+        timed.reading.run = Some(run);
+        timed
+    }
+
+    // A run that a round of the check tried again read under the next round is one run to the median of a test: the
+    // fast run again of round 1, read again by round 2, is one reading of 10 and the run made afresh in round 3 is
+    // another of 30, a median of 20. Fails where each entry counts: then three readings, a median of 10.
+    #[test]
+    fn a_fast_run_read_under_two_rounds_is_one_reading_of_a_tests_median() {
+        let work = Work {
+            timed: vec![
+                read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/1", 1, 100),
+                read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/2", 2, 100),
+                read_as(reading(Source::Fast, &[("a", 30)]), "run/1/round/3", 3, 500),
+            ]
+            .into(),
+            ..Work::default()
+        };
+        assert_eq!(
+            fast_medians(std::iter::once(&work)),
+            BTreeMap::from([("a".to_string(), 20.0)])
+        );
+    }
+
+    // The facts of the datum count a run read under two rounds once: a test of 500 in a run read under two rounds and of
+    // 700 in a run made afresh has two readings and a median of 600, not three and 500.
+    #[test]
+    fn a_run_read_under_two_rounds_is_one_reading_of_a_test_in_the_facts_of_the_datum() {
+        let history: Vec<Merge> = (1..=3).map(|w| merge(w, &[("old", 100)], &[])).collect();
+        let work = Work {
+            timed: vec![
+                read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/1", 1, 100),
+                read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/2", 2, 100),
+                read_as(reading(Source::Full, &[("fresh", 700)]), "run/1/round/3", 3, 500),
+            ]
+            .into(),
+            ..Work::default()
+        };
+        let Facts::Read { new, .. } = facts(&work, &history, 3) else {
+            panic!("the work's runs reported tests");
+        };
+        assert_eq!(
+            (new[0].name.as_str(), new[0].millis, new[0].readings),
+            ("fresh", 600, 2)
+        );
+    }
+
+    // The runs whose steps are judged hold a run of a work once however many rounds read it, and every reading of main as
+    // it is: the same run read under two rounds, and a run made afresh, are two runs of the work, and two readings of
+    // main are two. Fails where each entry of the work counts: then three of its runs.
+    #[test]
+    fn the_steps_of_a_run_read_under_two_rounds_are_judged_once() {
+        let stepped_as = |asking: &str, created: u64| {
+            let mut timed = read_as(reading(Source::Fast, &[]), asking, 1, created);
+            timed.reading.steps = stepped(("c000", 1, None), &[("compiling", "carry", 1_000)]).steps;
+            timed.reading.base = stepped(("c000", 1, None), &[]).base;
+            timed
+        };
+        let work = Work {
+            timed: vec![
+                stepped_as("run/1/round/1", 100),
+                stepped_as("run/1/round/2", 100),
+                stepped_as("run/1/round/3", 500),
+            ]
+            .into(),
+            ..Work::default()
+        };
+        let on_main = stepped(("c000", 1, None), &[("compiling", "carry", 1_000)]);
+        let mains = [on_main.clone(), on_main];
+        let readings: Vec<(Option<&str>, &Reading)> = step_readings(
+            std::iter::once((Some("p"), &work)),
+            mains.iter().map(|reading| (Some("m"), reading)),
+        )
+        .collect();
+        let of = |project: &str| readings.iter().filter(|(p, _)| *p == Some(project)).count();
+        assert_eq!((of("p"), of("m")), (2, 2));
+    }
+
     /// A fast run that stood on the commit `base` (made at `time`, merged by `work`), whose steps took these milliseconds
     /// on the machine `m`.
     fn stepped(base: (&str, u64, Option<u64>), steps: &[(&str, &str, u64)]) -> Reading {
@@ -2007,6 +2165,7 @@ mod tests {
                 .collect(),
             jobs: Vec::new(),
             tests: Vec::new(),
+            run: None,
             picked: None,
         }
     }
@@ -2212,6 +2371,7 @@ mod tests {
         let others: Vec<Reading> = (readings.iter())
             .map(|r| Reading {
                 steps: Vec::new(),
+                run: None,
                 picked: None,
                 ..r.clone()
             })

@@ -127,8 +127,13 @@ impl W {
 
     /// The round under way, of this agent cell, hands in these blocks, its carrier having read these versions of the
     /// work's branch as it ended, each a block and what it says: what the round committed. Its return names as dealt
-    /// with everything its round was told ran it.
-    pub(super) fn commits(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], read: &[(&str, &str)]) {
+    /// with everything its round was told ran it. Gives what the engine gave to be done of it.
+    pub(super) fn commits(
+        &mut self,
+        cell: &str,
+        blocks: &[(&str, Option<&str>)],
+        read: &[(&str, &str)],
+    ) -> Vec<Effect> {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let names = self.told(run, cell);
@@ -142,7 +147,7 @@ impl W {
                 value: None,
             })
             .collect();
-        self.on(Event::Returned {
+        let effects = self.on(Event::Returned {
             run,
             came,
             spent: Spent::NOTHING,
@@ -150,6 +155,7 @@ impl W {
         if cell == "I1" {
             self.looks();
         }
+        effects
     }
 
     /// The round under way, of this agent cell, hands in these blocks, naming these as dealt with, its carrier having
@@ -630,7 +636,7 @@ type Hands<'a> = &'a [(&'a str, Option<&'a str>)];
 /// review asking for no testing, as [`W::planned`] and [`W::reviewed`] do. Gives each round's cell, with the blocks it was
 /// told ran it.
 fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
-    let steps: [(&str, Hands<'_>); 10] = [
+    let steps: [(&str, Hands<'_>); 11] = [
         ("R2", &[]),
         ("P1", &[("plan_ok", Some("yes"))]),
         ("P2", &[("tree_ok", Some("yes"))]),
@@ -640,7 +646,8 @@ fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
         ("T3", &[("design_ok", Some("yes"))]),
         ("M1", &[("checked", Some("yes"))]),
-        ("M2", &[("merged", None)]),
+        ("M2", &[]),
+        ("M3", &[("merged", None)]),
     ];
     let mut rounds = Vec::new();
     for (cell, blocks) in steps {

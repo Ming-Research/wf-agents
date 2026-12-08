@@ -208,8 +208,9 @@ got in the way and what would have helped.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is paused and never let on: the owner and the owner's assistant build it, one at a time, as the
   owner tunes it. Once its pull request has merged, the item is ended as merged outside the engine by that pull request,
-  never cancelled. Where a design document, the owner's word or the item itself already says where it goes and what it
-  shows, it runs in the engine as any other item.
+  never cancelled; the engine does not check that the item's result happened, so check it first. Where a design
+  document, the owner's word or the item itself already says where it goes and what it shows, it runs in the engine as
+  any other item.
 
 ## 10. The notes
 

@@ -136,6 +136,7 @@ async fn a_stretch_whose_processor_cannot_be_read_is_covered_by_the_next_with_wh
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
         &Scripted::halts(),
+        "claude",
     );
     let cpu = Readings(VecDeque::from([
         Ok(1_000),
@@ -180,6 +181,7 @@ async fn sampling_does_not_begin_where_the_processor_cannot_be_read_at_the_start
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
         &Scripted::halts(),
+        "claude",
     );
     let cpu = Readings(VecDeque::from([Err("no reading".to_string())]));
     sampling::run(service.handle(), Box::new(cpu), Box::new(Vec::new), sampling::EVERY).await;

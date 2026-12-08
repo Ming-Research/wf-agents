@@ -27,6 +27,7 @@
 pub mod flow;
 mod index;
 mod list;
+mod meaning;
 pub mod questions;
 pub mod reading;
 pub mod records;
@@ -51,7 +52,8 @@ pub use records::{
     Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
-    Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, taking_slot,
+    Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, keeps_wanting,
+    keeps_wanting_before, taking_slot,
 };
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{

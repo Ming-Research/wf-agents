@@ -42,7 +42,7 @@ fn has() -> Has {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     }
@@ -375,6 +375,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "cells/I2.toml: requires (0 lines name it)",
     "cells/M1.toml: requires (0 lines name it)",
     "cells/M2.toml: requires (0 lines name it)",
+    "cells/M3.toml: requires (0 lines name it)",
     "cells/P1.toml: do (0 lines name it)",
     "cells/P1.toml: kinds (0 lines name it)",
     "cells/P2.toml: do (0 lines name it)",
@@ -405,6 +406,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "cells/T4.toml: do (0 lines name it)",
     "cells/T4.toml: kinds (0 lines name it)",
     "cells/T4.toml: when (0 lines name it)",
+    "flow.toml: earlier_ids.0.ids (0 lines name it)",
     "flow.toml: every_agent.kinds (0 lines name it)",
     "flow.toml: groups (0 lines name it)",
 ];

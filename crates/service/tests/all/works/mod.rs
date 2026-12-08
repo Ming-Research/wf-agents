@@ -14,6 +14,7 @@ mod asking_forks;
 mod cancelling;
 mod continuing;
 mod contract;
+mod declarations;
 mod dependencies;
 mod failing;
 mod figures;
@@ -255,6 +256,8 @@ pub struct Trial {
     outside: Option<Arc<dyn service::Outside>>,
     /// The result a halt the engine ends itself has, in the carriers' words.
     halts: flow::agents::Halts,
+    /// The agents' program the engine runs, by the name the settings give it.
+    program: String,
 }
 
 /// The keep-warm pings handed out and not yet answered, each with its reply.
@@ -414,7 +417,7 @@ impl Trial {
         let clock = Arc::new(TokioClock::new(START));
         let handed = Arc::new(Mutex::new(BTreeSet::new()));
         let carried = (pings.as_ref(), outside.as_ref(), &forks);
-        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &halts);
+        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &halts, "claude");
         let trial = Trial {
             _dir: dir,
             path,
@@ -429,6 +432,7 @@ impl Trial {
             forks,
             outside,
             halts,
+            program: "claude".to_string(),
         };
         trial.check();
         trial
@@ -478,10 +482,18 @@ impl Trial {
             &self.handed,
             carried,
             &self.halts,
+            &self.program,
         );
         self.service = service;
         self.inbox = inbox;
         self.check();
+    }
+
+    /// Stops the process and starts it again on the same store, the settings now naming this agents' program: the
+    /// accounts added for another program are kept, and none of them is used.
+    pub fn restart_as(&mut self, program: &str) {
+        self.program = program.to_string();
+        self.restart();
     }
 
     /// Stops the process and starts it again, and the owner, having looked, presses Start all at once where the engine
@@ -816,6 +828,7 @@ fn open(
     handed: &Arc<Mutex<BTreeSet<Unit>>>,
     (pings, outside, forks): (Option<&Pings>, Option<&Arc<dyn service::Outside>>, &Forks),
     halts: &flow::agents::Halts,
+    program: &str,
 ) -> (Service, Inbox) {
     let store = (Store::open(path).expect("the store opens")).not_keeping_results_of(forks.not_kept.clone());
     let recording = Arc::new(Recording {
@@ -861,7 +874,14 @@ fn open(
     if forks.acting.is_some() {
         flows.push(keeper_flow());
     }
-    Service::open(Box::new(store), flows, carriers, clock, driver::Launch::new("test")).expect("the loop opens")
+    Service::open(
+        Box::new(store),
+        flows,
+        carriers,
+        clock,
+        driver::Launch::new("test", program),
+    )
+    .expect("the loop opens")
 }
 
 /// The model every round of the agents runs on where their sessions are kept warm.

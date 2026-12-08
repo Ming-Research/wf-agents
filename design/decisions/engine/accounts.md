@@ -8,6 +8,10 @@ An account is a name the owner gives and a token kept in the macOS login keychai
 - rejected: an agent proposed the engine running the program's device-code login and showing its address and code; the owner rejected it, because it needs a process of the engine's for a long login where a command in the terminal needs none.
 - rejected: an agent proposed keeping a login in the macOS keychain by the program's own setting; the owner rejected it, because the file is simplest and needs no keychain authorisation, and a keychain token is no better kept from an agent, no flow rule refusing its `security` command.
 
+### decision an-account-belongs-to-the-program-it-was-added-for
+An account is added for the agents' program the engine runs, and the engine uses only that program's accounts; a name is one account's, whichever program it was added for.
+- rejected: an agent proposed that accounts stay unnamed by program, the Settings page only saying that the account in use carries over; the owner rejected it, because the gap is then not ended at its root, and switching back finds the old accounts when they are told apart.
+
 ### decision no-default-credential
 The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.
 - replaced: Running on the sign-in of the program's own directory when no account was added was on main; the owner changed it, because he wanted no default.
@@ -16,3 +20,17 @@ The agents' program runs under no credential except the owner's accounts: with n
 An account's usage is shown only where the program's stream says it; for a program that says none, the account's row says so, and the engine moves at a usage limit by the words of the failure.
 - rejected: an agent proposed reading a Codex account's usage windows through the program's app-server, in a short start of its own; the owner rejected it, because it is a new way to start the program, and the simplest way needs no new mechanism.
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, which decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends rejected.
+
+### decision an-account-the-owner-took-is-checked-before-its-limit-is-read
+An account the owner takes is checked at once by a short request, whatever its record of a usage limit says, and the engine moves off it only after that check.
+- replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
+
+### decision the-engine-moves-to-the-account-whose-usage-resets-first
+Where the engine moves at a usage limit, it checks every other account and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
+- replaced: Taking the first account added that a check found able to run was on main; the owner changed it, because an account's unused quota lapses at its reset, so the account that resets first is the one to use first.
+- rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.
+
+### decision an-account-found-able-to-run-ends-its-usage-limit-for-every-work
+A check that finds an account able to run ends, at once, the usage limit that account met before the check, so every work's round begins and none waits for one to go first.
+- replaced: Letting one round go first after such a check, every other round waiting for it to come back, was on main; the owner changed it, because a round takes ten to twenty minutes and one of sixteen slots was used while over a hundred works could begin.
+- rejected: an agent proposed ending the limit only at the check as the owner takes the account; the owner rejected it, because one rule has no special case, and after the engine moved accounts only one round would go and the same wait would stay.

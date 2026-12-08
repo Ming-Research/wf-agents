@@ -169,7 +169,7 @@ export interface Outage {
   /// moved to in this wait.
   mayMove: boolean;
   /// Whether what holds the rounds is the usage limit of the account left, the account now in use not having been checked:
-  /// the check is due at once, and one round goes first once it finds the account well.
+  /// the check is due at once, and every work goes on once it finds the account well.
   unchecked: boolean;
 }
 

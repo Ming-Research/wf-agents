@@ -5,6 +5,7 @@
 mod asking;
 mod dialogue_marks;
 mod groups;
+mod landing;
 mod merging;
 mod sent_back;
 mod single;
@@ -52,7 +53,7 @@ fn compiled(source: &Source) -> Compiled {
             "test_runs",
             "tree",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge"]),
+        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
         tools: names(&["fork", "query", "run_tests", "version"]),

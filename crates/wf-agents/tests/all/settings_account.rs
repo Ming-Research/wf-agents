@@ -22,10 +22,12 @@ fn said(data: &Path, settings: &Path, account: Option<&str>) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-// The account the check is asked under is the store's: with `--account` the one named, which must have been added and not
-// removed; without it the one in use; and with none in use, none, said so. Each is in the words of the check. Fails where
-// an account that was never added is asked under, the account in use is not the one asked under, or an account added but
-// never taken is run under. The command is run four times: about 80 ms in the CI's own times.
+// The account the check is asked under is the store's: with `--account` the one named, which must have been added and
+// not removed; without it the one in use; and with none in use, none, said so. Each is in the words of the check. Fails
+// where an account that was never added is asked under, the account in use is not the one asked under, an account added
+// but never taken is run under, or one added for another program than the settings name is the one in use or can be
+// named. The command is run six times, two for the accounts of the other program: its two ways of asking each read the
+// accounts of the program in use, and neither is run by any other test.
 #[test]
 fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_none() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -39,6 +41,7 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
         at: work::Time(1_795_000_000_000 + at),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -62,4 +65,18 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
     assert!(!never.contains("under the account never"), "{never}");
     let named = said(&data, &settings, Some("work"));
     assert!(named.contains("under the account work"), "{named}");
+    // An account added and taken later for another program than the sample's is neither the one in use nor one the
+    // check may be asked under: the two ways of asking each read the accounts of the program the settings name.
+    let mut store = Store::open(data.join(store::FILE)).expect("the store opens");
+    let elsewhere = |what: AccountAct, at: u64| AccountRecord {
+        program: (what == AccountAct::Added).then(|| "codex".to_string()),
+        ..record("other", what, at)
+    };
+    store.keep_account(&elsewhere(AccountAct::Added, 2000)).expect("kept");
+    store.keep_account(&elsewhere(AccountAct::Taken, 3000)).expect("kept");
+    drop(store);
+    let still = said(&data, &settings, None);
+    assert!(still.contains("under the account work"), "{still}");
+    let asked = said(&data, &settings, Some("other"));
+    assert!(asked.contains("no account named other is added"), "{asked}");
 }

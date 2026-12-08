@@ -55,7 +55,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         vec![flow, home_flow()],
         carriers,
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let handle = service.handle();
@@ -66,9 +66,9 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         file,
         read: Box::new(read),
         running: read(FILE).unwrap(),
-        declarations: Default::default(),
+        declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
-        priced: Vec::new(),
+        programs: Vec::new(),
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let router = web::with_works(

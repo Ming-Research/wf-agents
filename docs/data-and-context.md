@@ -178,6 +178,15 @@ new session lacks it.
     is given the same way, with the file that holds the whole result. The records hold every version whole, and each
     test's output whole.
 
+    The results of tools a round is given are bounded together too (`agents/message/results.toml`): counted from the
+    latest, each is given whole as long as the whole given so far is within `bytes`, and the latest always is; the
+    first that would pass it and every older one is given under its own heading as one sentence. A result whose tool
+    keeps its results, as a run of the tests or a fork, or whose call read the project's host, is written whole to a
+    file for the round, and its sentence says how many bytes its whole is and which file holds it. A result of a tool
+    that keeps none (`look`, `query`, `version`), which is worked out again when asked again, is written to no file
+    unless it is cut, and its sentence says to ask for it again. A result left out counts as given: the session holds
+    it, and a later round of it is not given it again.
+
     An entry may name an item, as each entry of the owner's words in the talks of a project's items does. Where the
     datum's file says so (`names_item`), a round given an entry new to its cell is given the item whole after the
     entry, in the entry's fence, as the view `item` of the tool `look` gives it at the moment the engine's loop hands
@@ -343,7 +352,9 @@ new session lacks it.
     one-dialogue-for-each-party), which the two write and both watch, the maker being, where two cells may make it, the
     one in charge (27, 28): the one judging or doubting writes its points, and the maker writes its answer as the
     dialogue's next version. So an answer is new only to the one it answers,
-    and a point only to the maker (5, 9).
+    and a point only to the maker (5, 9). Of the two sides, where one hands in a verdict and the other none, the one
+    that hands in none is the maker and the other judges, whatever either watches; where both hand in one or neither
+    does, the maker is the one whose other side watches something else it writes.
 
 37. Each that judges hands in its verdict, a choice of its own (passed or not), at every round, and the check before
     the merge reads the verdicts. A doubt has no verdict.
@@ -351,7 +362,8 @@ new session lacks it.
 38. Each judge watches what should make it judge again, besides its dialogue. The reviews of the plan watch the plan,
     and the reviews of the change watch the change. The adversarial testing watches only what asks for it, the test
     review's word that the change needs testing and the conditions the work is accepted by: run on each version of the
-    code, it found nothing in half its runs.
+    code, it found nothing in half its runs. It watches nothing the implementation writes but their dialogue, so the
+    implementation owes its answer there (41, 42) and the answer runs the testing again on the new head.
 
 39. Where the two sides do not agree, the owner may rule. On a judge's dialogue the owner writes the verdict in the
     judge's place: the dialogue's points written before it are new to no cell from then on (9), and the verdict stands
@@ -364,15 +376,19 @@ new session lacks it.
     check finds, `check`, is a datum the maker watches, and the maker answers it only by what runs the check again: a
     new head, or a question the work waits for. The look at whether the work merges, which runs as the work's head or
     main moves, is such an act: what it finds, `mergeable_found`, is a datum the maker watches, written only where the
-    look found something, and the maker answers it by what runs the look again, a new head.
+    look found something, and the maker answers it by what runs the look again, a new head. The look at whether the
+    commit the check passed lands is such an act too, between the check and the merge: what it finds, `not_landed`, is
+    a datum the check watches, and the check answers it by running again. The merge, the last cell, cannot send the
+    work back itself, since a work ends when its last cell has a run that finished.
 
 ## The next word
 
 41. A judge's dialogue is open while its verdict is that the work does not pass, and a doubt while its last version is
     a point. In an open dialogue the one woken owes the next word (principle the-one-woken-owes-the-next-word):
 
-    - the maker, woken by a point, answers each point, done or why not; or changes what its judge watches; or puts the
-      dispute to the owner as a question the work waits for;
+    - the maker, woken by a point, answers each point, done or why not; or changes what its judge watches, where it
+      watches anything the maker's round can change; or puts the dispute to the owner as a question the work waits
+      for;
     - the judge, woken by an answer or a change, hands in its verdict: a pass, which closes the dialogue and writes no
       point, or a fail, with the points that still stand.
 
@@ -381,7 +397,8 @@ new session lacks it.
 
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
-    judge's fail that brings no point. So too a maker's, woken by `check`, that leaves nothing that runs the check
+    judge's fail that brings no point; where its judge watches nothing the maker's round can change, the words sent
+    back ask only for an answer or a question. So too a maker's, woken by `check`, that leaves nothing that runs the check
     again (40). Likewise one that names what it writes in a dialogue, or a block with no version before it, as handed in
     changing nothing in meaning (9): it is sent back for that mark alone, and the version it marks is read as one that
     matters. A return with a question the work waits for is not sent back for a block it leaves out.
@@ -420,8 +437,9 @@ new session lacks it.
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
-    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked` | `code` | `checked`, `check` |
-    | M2 Merge | `checked` is yes | `checked` | `title` | `merged` |
+    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed` | `code` | `checked`, `check` |
+    | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where the commit the check passed does not have main's head as its parent and main does not hold it; the check watches it and runs again |
+    | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
     The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have merged or
     were cancelled, watches `dependencies` and writes `delivered`.

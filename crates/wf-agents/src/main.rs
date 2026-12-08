@@ -7,11 +7,9 @@
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
-//! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
-//! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
-//! - `test_programs`, a test: each crate has one test program, built from its `tests/` directory.
-//! - `third_party`, a test: every crate has the crate `third-party` as a dev-dependency, which names each third-party
-//!   crate with every feature the crates ask for.
+//! - `names`, a test: no source names a cell, a line, a group or a block of a flow. It gives the crate `repo_rules`,
+//!   which holds that check and the other three guards of the repository's sources, manifests and test programs, what
+//!   the engine itself declares.
 
 #![cfg_attr(
     test,
@@ -25,19 +23,14 @@ mod carried;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod installing;
 #[cfg(test)]
+#[path = "tests/names.rs"]
 mod names;
 mod processor;
 mod reference;
 mod running;
-#[cfg(test)]
-mod silent;
 mod situations;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod talk;
-#[cfg(test)]
-mod test_programs;
-#[cfg(test)]
-mod third_party;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -204,10 +197,11 @@ enum Command {
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
     /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
-    /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
-    /// among them. The changes together are judged by what they leave: they are refused where an item is left with no
-    /// item depending on it, or, where it has not ended, none that has not ended (give it another parent in the same
-    /// call).
+    /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
+    /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
+    /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by
+    /// what they leave: they are refused where an item is left with no item depending on it, or, where it has not
+    /// ended, none that has not ended (give it another parent in the same call).
     Change {
         #[command(flatten)]
         why: Why,
@@ -797,12 +791,13 @@ enum Command {
     /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
-    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
-    /// since the mark, and gives everything that stands, whole and most pressing first, at the first call and again
-    /// each time `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is
-    /// gone; it says the mark to give next time, and nothing that happens between two calls is lost.
+    /// items none of which is going on, are said once, as they come. With no mark, it gives everything that stands, most
+    /// pressing first, at once where something stands. With the mark of the last call, it answers as soon as there is
+    /// something that mark has not seen, a thing that came to stand or that changed in what is to be done about it, and
+    /// never again for a thing that stands as it did; it says the mark to give next time, and nothing that happens
+    /// between two calls is lost. `--for 0` with no mark says everything that stands and does not wait.
     Wait {
-        /// The mark the last call gave.
+        /// The mark the last call gave, which starts with the letter m; with none, everything that stands is given.
         #[arg(long)]
         since: Option<String>,
         /// The longest time to wait, in seconds; it then says that nothing came. With none, it waits as long as it
@@ -1447,14 +1442,15 @@ const SOURCES: [&str; 17] = [
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
-/// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
-/// delivered, `conclude` says that a study is concluded, `adopt` writes a version the owner answered that the work is
-/// to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's head on no
-/// branch.
-const ACTS: [&str; 8] = [
+/// work merges, `landable` looks at whether the commit the check passed lands as it is, `merge` merges it, `deliver`
+/// says that a deliverable item, made of the items it depends on, is delivered, `conclude` says that a study is
+/// concluded, `adopt` writes a version the owner answered that the work is to follow as the cell's output, and `place`
+/// makes the directory of a work that follows main, at main's head on no branch.
+const ACTS: [&str; 9] = [
     "start",
     "check",
     "mergeable",
+    "landable",
     "merge",
     "deliver",
     "conclude",
@@ -2017,7 +2013,7 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
 
 // The build script's own code, which the tests of the program hold to what it should do: it is not part of the program.
 #[cfg(test)]
-#[path = "../build_support/commit.rs"]
+#[path = "tests/commit.rs"]
 mod commit;
 
 #[cfg(test)]

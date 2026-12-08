@@ -78,6 +78,9 @@ pub struct Check {
     pub runner: Option<String>,
     /// When GitHub created it, in milliseconds since 1970, to the second; none where GitHub gives no usable time.
     pub created: Option<u64>,
+    /// The name of the first step of the job whose conclusion is a failure, as GitHub lists the job's steps; none for a
+    /// job that did not fail, and where GitHub lists no step that failed.
+    pub failed_step: Option<String>,
     /// How long the job has been listed as not ended after the run it is of was listed as completed, where the host
     /// waited the time the run may take for it and gave the jobs as they stood with this one still pending or queued;
     /// none for every other job.
@@ -232,6 +235,9 @@ pub type Layer = Result<Vec<Runner>, String>;
 /// The runners a repository's workflows may run on, as each layer they are registered at lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runners {
+    /// The full name of the repository, `owner/name`, which the repository's layer is of and whose owner is the
+    /// organisation's name.
+    pub named: String,
     /// The runners registered for the repository itself.
     pub repository: Layer,
     /// The runners registered for the organisation that owns the repository; none where its owner is no organisation.

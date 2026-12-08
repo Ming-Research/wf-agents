@@ -3,8 +3,8 @@
 //! kept nowhere beside them (principle `state-from-records`): a machine is the runner label the projects declare, one
 //! name for one machine however many projects share it.
 //!
-//! - A run that waits for a runner of the machine, longer than the jobs of the machine's earlier runs waited
-//!   ([`queue_waits`], [`over_line`]).
+//! - A run that waits for a runner of the machine, longer than the machine's worst waits of earlier hours
+//!   ([`queue_worst_waits`], [`queue_past`]).
 //! - A stretch in which measurements held the machine, or waited for the turn on it, longer than the machine's earlier
 //!   stretches, which are worked out from the turns each measurement asked for ([`Loads::hold_history`]). A measurement
 //!   takes a machine alone, so a run of another workflow that a measurement has kept waiting is in the machine's gate,
@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow::agents::{ObservedWords, fill};
-use store::{MachineHold, WorkNumber};
+use store::{MachineHold, RunnerLayer, WorkNumber};
 use work::Time;
 use work::timed::Reading;
 
@@ -30,12 +30,25 @@ use crate::history::{HISTORY_SAMPLES, line};
 /// than a look in half a minute.
 pub const JUDGED_EVERY: u64 = 30_000;
 
+/// A list of a repository's runners that GitHub did not give: which list it is, of which repository or organisation,
+/// and GitHub's own words for why.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unread {
+    pub layer: RunnerLayer,
+    pub why: String,
+}
+
 /// How many of a machine's runners the engine listed were online and how many of those were busy, as GitHub's list said
-/// it, of the runners that carry the machine's label.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// it, of the runners that carry the machine's label, and the lists that could not be read: where there are any, the
+/// counts are of the lists read, so each is at least that many.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunnersSeen {
+    /// The repository, by its full name, whose project listed them: one machine is listed by every project that shares
+    /// it, and what each said stands apart from what another said.
+    pub source: String,
     pub online: usize,
     pub busy: usize,
+    pub unread: Vec<Unread>,
 }
 
 /// What a wait says of a machine, at the moment it says it.
@@ -72,13 +85,14 @@ struct Stretch {
     unseen: bool,
 }
 
-/// What the engine keeps in memory of the machines: when each was last judged, what its runners last said, whose
+/// What the engine keeps in memory of the machines: when each was last judged, what its runners last said to each project, whose
 /// measurement holds each, the stretch of holding under way, and the turns measurements asked for before. What the
 /// outside says at a moment, lost in a stop, and no record decides anything of it but the turns kept ([`MachineHold`]),
 /// which the history of the stretches is worked out from.
 #[derive(Debug, Default)]
 pub struct Loads {
-    runners: BTreeMap<String, (Time, RunnersSeen)>,
+    /// What each project's listing of the runners of each machine last said, by the machine and the project's repository.
+    runners: BTreeMap<(String, String), (Time, RunnersSeen)>,
     holders: BTreeMap<(String, WorkNumber), (Time, String)>,
     /// The runs of a work that wait in a machine's gate behind a measurement.
     behind: BTreeSet<(String, WorkNumber)>,
@@ -105,7 +119,8 @@ impl Loads {
         match seen {
             Seen::Beat => {}
             Seen::Runners(runners) => {
-                self.runners.insert(machine.to_string(), (now, runners));
+                self.runners
+                    .insert((machine.to_string(), runners.source.clone()), (now, runners));
             }
             Seen::Holds(Some(name)) => {
                 self.holders.insert((machine.to_string(), work), (now, name));
@@ -224,9 +239,62 @@ impl Loads {
         lengths
     }
 
-    /// What its runners last said, and when.
+    /// How long measurements held the machine in each hour, in milliseconds, by the number of the hour: each turn that
+    /// began, from when it began to when it ended, cut at the hours it spans. A turn that never began holds nothing.
+    pub fn held_by_hour(&self, machine: &str) -> BTreeMap<u64, u64> {
+        let mut by_hour: BTreeMap<u64, u64> = BTreeMap::new();
+        for hold in self.holds.iter().filter(|hold| hold.machine == machine) {
+            let Some(began) = hold.began else {
+                continue;
+            };
+            for hour in began.0 / HOUR..=hold.ended.0 / HOUR {
+                let held = (hold.ended.0.min((hour + 1) * HOUR)).saturating_sub(began.0.max(hour * HOUR));
+                if held > 0 {
+                    *by_hour.entry(hour).or_default() += held;
+                }
+            }
+        }
+        by_hour
+    }
+
+    /// What its runners last said, and when: the counts of the latest listing, of whichever project made it, and the
+    /// lists not read in the latest listing of each project, each once.
     pub fn runners_of(&self, machine: &str) -> Option<(Time, RunnersSeen)> {
-        self.runners.get(machine).copied()
+        let (at, latest) = (self.runners.iter())
+            .filter(|((on, _), _)| on == machine)
+            .map(|(_, listed)| listed)
+            .max_by_key(|(at, _)| *at)?;
+        Some((
+            *at,
+            RunnersSeen {
+                unread: self.unread_of(machine),
+                ..latest.clone()
+            },
+        ))
+    }
+
+    /// The lists of the machine's runners that the latest listing of each project could not read, each once, in order.
+    pub fn unread_of(&self, machine: &str) -> Vec<Unread> {
+        let unread: BTreeSet<&Unread> = (self.runners.iter())
+            .filter(|((on, _), _)| on == machine)
+            .flat_map(|(_, (_, seen))| seen.unread.iter())
+            .collect();
+        let mut once: Vec<Unread> = Vec::new();
+        for unread in unread {
+            if !once.iter().any(|kept| kept.layer == unread.layer) {
+                once.push(unread.clone());
+            }
+        }
+        once
+    }
+
+    /// The machines whose runners the latest listing of a project could not read in full.
+    pub fn unread_machines(&self) -> Vec<String> {
+        let machines: BTreeSet<&str> = (self.runners.iter())
+            .filter(|(_, (_, seen))| !seen.unread.is_empty())
+            .map(|((machine, _), _)| machine.as_str())
+            .collect();
+        machines.into_iter().map(str::to_string).collect()
     }
 
     /// Whether the machine is to be judged at this time: it was not judged in the last [`JUDGED_EVERY`] milliseconds.
@@ -242,23 +310,35 @@ impl Loads {
     }
 }
 
-/// How long each job of the readings that ran on the machine waited for a runner, in milliseconds, each with the time
-/// GitHub created the job: the history a run waiting for a runner of the machine is judged by. A job with no creation
-/// time cannot be placed in the history's time and is not in it.
-pub fn queue_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<(Time, f64)> {
-    readings
+/// The worst wait for a runner that the machine's jobs had in each hour, in milliseconds: one value for each hour in
+/// which GitHub created a job that ran on the machine, the largest wait of those jobs, with the start of the hour. This is
+/// the history a run waiting for a runner of the machine is judged by: a run's wait is one case of the worst the machine
+/// gave in the hour it began, and a history of every job's wait is dominated by the dispatch latency of the great
+/// majority of jobs, whose line stands at the median (`research/queue-wait-per-hour-measured.md`). A job with no creation
+/// time cannot be placed in an hour and is not in it.
+pub fn queue_worst_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<(Time, f64)> {
+    let mut worst: BTreeMap<u64, u64> = BTreeMap::new();
+    let jobs = readings
         .flat_map(|reading| reading.jobs.iter())
         .filter(|job| job.machine.as_deref() == Some(machine))
-        .filter_map(|job| Some((Time(job.created_at?), job.queued_millis? as f64)))
+        .filter_map(|job| Some((job.created_at? / HOUR, job.queued_millis?)));
+    for (hour, queued) in jobs {
+        let longest = worst.entry(hour).or_insert(queued);
+        *longest = (*longest).max(queued);
+    }
+    (worst.into_iter())
+        .map(|(hour, queued)| (Time(hour * HOUR), queued as f64))
         .collect()
 }
 
 /// How many separate hours the history must have its values from, as the values it must have: the jobs that began in
-/// one hour met one state of the machine, so they are one occasion and not many.
+/// one hour met one state of the machine, so they are one occasion and not many. A history of stretches ([`Loads::hold_history`])
+/// has many values in an hour; a queue's ([`queue_worst_waits`]) has one for each hour, so that it holds the rule by its
+/// make.
 const HISTORY_HOURS: usize = HISTORY_SAMPLES;
 
 /// An hour, in milliseconds, the length of one occasion of a history.
-const HOUR: u64 = 3_600_000;
+pub(crate) const HOUR: u64 = 3_600_000;
 
 /// What a history says of a value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,21 +354,45 @@ pub enum Judgment {
     Past(f64),
 }
 
-/// What the history, each of whose values comes with the time it was met, says of the value, in milliseconds.
-pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
+/// The line of the history, each of whose values comes with the time it was met: none where the history is too young to
+/// give one ([`Judgment::TooYoung`]).
+pub fn line_of(history: &[(Time, f64)]) -> Option<f64> {
     let hours: BTreeSet<u64> = history.iter().map(|(at, _)| at.0 / HOUR).collect();
     if history.len() < HISTORY_SAMPLES || hours.len() < HISTORY_HOURS {
-        return Judgment::TooYoung;
+        return None;
     }
     let values: Vec<f64> = history.iter().map(|(_, value)| *value).collect();
-    // default: a history of values has a line; none only for no value, which is too young already.
-    let Some(line) = line(&values) else {
-        return Judgment::TooYoung;
-    };
-    match value as f64 > line {
-        true => Judgment::Past(line),
-        false => Judgment::Within,
+    line(&values)
+}
+
+/// What the history, each of whose values comes with the time it was met, says of the value, in milliseconds.
+pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
+    match line_of(history) {
+        None => Judgment::TooYoung,
+        Some(line) if value as f64 > line => Judgment::Past(line),
+        Some(_) => Judgment::Within,
     }
+}
+
+/// The least that a wait is past a line of the history by, in milliseconds: GitHub stamps the creation and the start of a
+/// job in whole seconds, and the engine reads a run's wait on its own clock, so that a wait differs from a value of the
+/// history by up to a stamp without being longer.
+const RESOLUTION: u64 = 1_000;
+
+/// What the history of a machine's worst waits ([`queue_worst_waits`]) says of a run's wait, in milliseconds: as
+/// [`over_line`], where a wait is past the line only if it is more than [`RESOLUTION`] past it.
+pub fn queue_past(wait: u64, history: &[(Time, f64)]) -> Judgment {
+    match over_line(wait, history) {
+        Judgment::Past(line) if wait as f64 <= line + RESOLUTION as f64 => Judgment::Within,
+        judged => judged,
+    }
+}
+
+/// The longest a wait for a runner of a machine may be before it is past the line of the machine's worst waits of earlier
+/// hours ([`queue_past`]), in milliseconds: the line and the resolution; none where the history is too young. A wait
+/// longer than it is past, and no other is.
+pub fn queue_threshold(history: &[(Time, f64)]) -> Option<u64> {
+    line_of(history).map(|line| (line + RESOLUTION as f64) as u64)
 }
 
 /// A time of milliseconds as the words of an observation say it: seconds under two minutes, and minutes after.
@@ -308,30 +412,67 @@ fn works_of(works: impl IntoIterator<Item = WorkNumber>) -> String {
     }
 }
 
+/// The lists of runners that could not be read, as words: each with its repository or organisation, the permission
+/// GitHub's table asks of an App to list it, and GitHub's words for why it was not given.
+pub fn unread_said(words: &ObservedWords, unread: &[Unread]) -> String {
+    let said: Vec<String> = (unread.iter())
+        .map(|unread| {
+            let text = match unread.layer.kind {
+                store::LayerKind::Repository => &words.load_layer_repository,
+                store::LayerKind::Organisation => &words.load_layer_organisation,
+            };
+            fill(
+                text,
+                &[("name", unread.layer.name.as_str()), ("why", unread.why.as_str())],
+            )
+        })
+        .collect();
+    said.join("; ")
+}
+
 /// What the engine last heard of the machine's runners, as words: how many of those online were busy and how long ago it
-/// listed them, or that it listed none, so that an unlisted set is never taken for runners that are idle.
+/// listed them, with the lists it could not read and why, where there are any, so that each count is said to be at
+/// least that; or that it listed none, so that an unlisted set is never taken for runners that are idle.
 pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, RunnersSeen)>) -> String {
-    match seen {
-        Some((at, runners)) => fill(
-            &words.load_runners,
-            &[
-                ("busy", runners.busy.to_string().as_str()),
-                ("online", runners.online.to_string().as_str()),
-                ("ago", span(now.0.saturating_sub(at.0)).as_str()),
-            ],
-        ),
-        None => words.load_runners_unlisted.clone(),
+    let Some((at, runners)) = seen else {
+        return words.load_runners_unlisted.clone();
+    };
+    let ago = span(now.0.saturating_sub(at.0));
+    let counts = [
+        ("busy", runners.busy.to_string()),
+        ("online", runners.online.to_string()),
+        ("ago", ago.clone()),
+    ];
+    let counts: Vec<(&str, &str)> = counts.iter().map(|(key, value)| (*key, value.as_str())).collect();
+    if runners.unread.is_empty() {
+        return fill(&words.load_runners, &counts);
+    }
+    let why = unread_said(words, &runners.unread);
+    let slots: Vec<(&str, &str)> = counts.iter().copied().chain([("why", why.as_str())]).collect();
+    match runners.online {
+        0 => fill(&words.load_runners_uncounted, &slots),
+        _ => fill(&words.load_runners_unread, &slots),
     }
 }
 
-/// Runs that waited for a runner of a machine longer than the machine's jobs usually do.
+/// What the engine says to the architect of a machine whose runners it could not all read, as the title and the text of
+/// an observation, in the words of the flow: the lists it could not read, each with GitHub's words for why.
+pub fn say_runners(words: &ObservedWords, machine: &str, unread: &[Unread]) -> (String, String) {
+    let why = unread_said(words, unread);
+    let slots = [("machine", machine), ("why", why.as_str())];
+    (fill(&words.runners_title, &slots), fill(&words.runners_text, &slots))
+}
+
+/// Runs that waited for a runner of a machine longer than the machine's worst waits of earlier hours.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub machine: String,
     /// Each work whose run waits for a runner of the machine, with how long, in milliseconds, the longest first.
     pub waiting: Vec<(WorkNumber, u64)>,
-    /// The line of the machine's history that the longest wait is past, in milliseconds, whole.
+    /// The line of the machine's worst waits of earlier hours that the longest wait is past, in milliseconds, whole.
     pub line: u64,
+    /// What the machine's latest hour held, said as the words of the flow say it ([`crate::requests::cause`]).
+    pub cause: String,
 }
 
 /// What the engine says to the architect of runs that wait too long for a runner, as the title and the text of an
@@ -355,6 +496,7 @@ pub fn say_queue(
         ("oldest", oldest.as_str()),
         ("line", line.as_str()),
         ("runners", runners.as_str()),
+        ("cause", queue.cause.as_str()),
     ];
     Some((fill(&words.queue_title, &slots), fill(&words.queue_text, &slots)))
 }
@@ -467,6 +609,7 @@ mod tests {
             machine: machine.map(str::to_string),
             runner: None,
             created_at: created,
+            failed_step: None,
         }
     }
 
@@ -481,6 +624,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            run: None,
             picked: None,
             jobs,
             tests: Vec::new(),
@@ -496,7 +640,34 @@ mod tests {
                 .to_string(),
             load_runners: "{busy} of {online} busy {ago} ago".to_string(),
             load_runners_unlisted: "runners not listed".to_string(),
+            load_runners_unread: "at least {busy} of at least {online} busy {ago} ago; not read: {why}".to_string(),
+            load_runners_uncounted: "none counted {ago} ago; not read: {why}".to_string(),
+            load_layer_repository: "repository {name} ({why})".to_string(),
+            load_layer_organisation: "organisation {name} ({why})".to_string(),
+            runners_title: "Runners of {machine}".to_string(),
+            runners_text: "Not read: {why}.".to_string(),
             ..ObservedWords::default()
+        }
+    }
+
+    /// What a project's listing of the runners said.
+    fn counted(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+        RunnersSeen {
+            source: source.to_string(),
+            online,
+            busy,
+            unread,
+        }
+    }
+
+    /// A list of runners that GitHub did not give, of the repository or of the organisation.
+    fn not_read(kind: store::LayerKind, name: &str, why: &str) -> Unread {
+        Unread {
+            layer: RunnerLayer {
+                kind,
+                name: name.to_string(),
+            },
+            why: why.to_string(),
         }
     }
 
@@ -504,10 +675,12 @@ mod tests {
         names.iter().map(|name| name.to_string()).collect()
     }
 
-    // The waits of one machine's jobs are the history of that machine alone, each with the time GitHub created the job:
-    // a job of another machine, of none known, one no runner took and one with no creation time has no place in it.
+    // The history of a machine's queue is its jobs' worst wait in each hour, with the start of the hour: a job of another
+    // machine, of none known, one no runner took and one with no creation time has no place in it, and of the jobs
+    // created in one hour only the longest wait is a value. Fails where a value is given for each job, where another
+    // machine's job is counted or where a job with no creation time is put in an hour.
     #[test]
-    fn the_history_of_a_machine_holds_only_the_waits_of_the_jobs_that_ran_on_it_with_their_creation_times() {
+    fn the_history_of_a_machine_holds_the_worst_wait_of_each_hour_of_the_jobs_that_ran_on_it() {
         let readings = [reading(vec![
             job(Some("14900k"), Some(4_000), Some(10_000)),
             job(Some("github"), Some(9_000), Some(11_000)),
@@ -515,27 +688,56 @@ mod tests {
             job(Some("14900k"), None, Some(13_000)),
             job(Some("14900k"), Some(2_000), Some(14_000)),
             job(Some("14900k"), Some(3_000), None),
+            job(Some("14900k"), Some(1_000), Some(HOUR + 5_000)),
+            job(Some("14900k"), Some(6_000), Some(2 * HOUR - 1)),
+            job(Some("14900k"), Some(5_000), Some(2 * HOUR)),
         ])];
         assert_eq!(
-            queue_waits(readings.iter(), "14900k"),
-            [(Time(10_000), 4_000.0), (Time(14_000), 2_000.0)]
+            queue_worst_waits(readings.iter(), "14900k"),
+            [(Time(0), 4_000.0), (Time(HOUR), 6_000.0), (Time(2 * HOUR), 5_000.0)]
         );
-        assert_eq!(queue_waits(readings.iter(), "github"), [(Time(11_000), 9_000.0)]);
-        assert!(queue_waits(readings.iter(), "other").is_empty());
+        assert_eq!(queue_worst_waits(readings.iter(), "github"), [(Time(0), 9_000.0)]);
+        assert!(queue_worst_waits(readings.iter(), "other").is_empty());
     }
 
     // The waits of a measurement's jobs for a runner are the machine's waits like any run's: a job of a reading of source
-    // `measure` is in the machine's history. Fails where a measurement's job is left out.
+    // `measure` is in the machine's history, and an hour's worst is of the jobs of every reading together. Fails where a
+    // measurement's job is left out or where the readings are taken one by one.
     #[test]
     fn the_history_of_a_machine_holds_the_waits_of_the_jobs_of_a_measurement_too() {
         let mut measured = reading(vec![job(Some("14900k"), Some(5_000), Some(20_000))]);
         measured.source = Source::Measure;
         measured.measure = "compare".to_string();
-        let fast = reading(vec![job(Some("14900k"), Some(4_000), Some(10_000))]);
+        let fast = reading(vec![
+            job(Some("14900k"), Some(4_000), Some(10_000)),
+            job(Some("14900k"), Some(2_000), Some(HOUR)),
+        ]);
         let readings = [fast, measured];
         assert_eq!(
-            queue_waits(readings.iter(), "14900k"),
-            [(Time(10_000), 4_000.0), (Time(20_000), 5_000.0)]
+            queue_worst_waits(readings.iter(), "14900k"),
+            [(Time(0), 5_000.0), (Time(HOUR), 2_000.0)]
+        );
+    }
+
+    // A run's wait is past the line of the machine's worst waits only where it is more than a stamp of GitHub's (1 s) past
+    // it: the history's values are whole seconds. Nineteen hours of 2 s worst waits draw the line 2 s; 3 s is at the stamp
+    // above it and not past, 3.001 s is. A wait past the line by more than a stamp is judged as `over_line` judges it, and
+    // a history too young is not judged. Fails where a wait within a stamp of the line is past it, or where the line is
+    // moved by the stamp.
+    #[test]
+    fn a_wait_is_past_the_line_of_the_worst_waits_only_by_more_than_a_stamp_of_githubs_clock() {
+        let hours = history(HISTORY_SAMPLES, 2_000.0, HOUR);
+        assert_eq!(queue_past(2_000, &hours), Judgment::Within);
+        assert_eq!(
+            queue_past(3_000, &hours),
+            Judgment::Within,
+            "a stamp past the line is not past it"
+        );
+        assert_eq!(queue_past(3_001, &hours), Judgment::Past(2_000.0));
+        assert_eq!(queue_past(60_000, &hours), Judgment::Past(2_000.0));
+        assert_eq!(
+            queue_past(60_000, &history(HISTORY_SAMPLES - 1, 2_000.0, HOUR)),
+            Judgment::TooYoung
         );
     }
 
@@ -735,6 +937,7 @@ mod tests {
             machine: "14900k".to_string(),
             waiting: vec![(WorkNumber(12), 14 * 60_000), (WorkNumber(15), 5_000)],
             line: 300_000,
+            cause: String::new(),
         };
         let (title, text) = say_queue(&words(), Time(1_000_000), None, &queue).expect("a run waits");
         assert_eq!(title, "Queue on 14900k");
@@ -742,8 +945,8 @@ mod tests {
             text,
             "2 runs (W12, W15) wait; W12 14 min past 5 min. runners not listed"
         );
-        let seen = Some((Time(940_000), RunnersSeen { online: 8, busy: 8 }));
-        let (_, text) = say_queue(&words(), Time(1_000_000), seen, &queue).expect("a run waits");
+        let seen = Some((Time(940_000), counted("acme/widgets", 8, 8, Vec::new())));
+        let (_, text) = say_queue(&words(), Time(1_000_000), seen.clone(), &queue).expect("a run waits");
         // No run waits: nothing is said, and no run of no work is named.
         let none = Queue {
             waiting: Vec::new(),
@@ -751,6 +954,169 @@ mod tests {
         };
         assert_eq!(say_queue(&words(), Time(1_000_000), seen, &none), None);
         assert!(text.ends_with("8 of 8 busy 60 s ago"), "{text}");
+    }
+
+    // What the engine last heard of the runners is said with the lists that could not be read: a count of the lists read is
+    // said as at least that many, with each list not read, whose it is and GitHub's words, and a listing that counted
+    // none says so and not that none are busy. Fails where a count of part of the lists is said as the machine's, or
+    // where a list not read is left out.
+    #[test]
+    fn the_words_of_the_runners_say_a_count_of_part_of_the_lists_as_at_least_and_the_lists_not_read() {
+        use store::LayerKind::{Organisation, Repository};
+        let at = |seen: RunnersSeen| Some((Time(940_000), seen));
+        let now = Time(1_000_000);
+        let partial = counted(
+            "acme/widgets",
+            3,
+            1,
+            vec![
+                not_read(Repository, "acme/widgets", "HTTP 403"),
+                not_read(Organisation, "acme", "HTTP 404"),
+            ],
+        );
+        assert_eq!(
+            runners_said(&words(), now, at(partial)),
+            "at least 1 of at least 3 busy 60 s ago; not read: repository acme/widgets (HTTP 403); organisation acme (HTTP 404)"
+        );
+        let none = counted(
+            "acme/widgets",
+            0,
+            0,
+            vec![not_read(Repository, "acme/widgets", "HTTP 403")],
+        );
+        assert_eq!(
+            runners_said(&words(), now, at(none)),
+            "none counted 60 s ago; not read: repository acme/widgets (HTTP 403)"
+        );
+        // Every list read says the count as it was said.
+        assert_eq!(
+            runners_said(&words(), now, at(counted("acme/widgets", 4, 2, Vec::new()))),
+            "2 of 4 busy 60 s ago"
+        );
+        let (title, text) = say_runners(&words(), "14900k", &[not_read(Organisation, "acme", "HTTP 404")]);
+        assert_eq!(
+            (title.as_str(), text.as_str()),
+            ("Runners of 14900k", "Not read: organisation acme (HTTP 404).")
+        );
+    }
+
+    // Two projects that share a machine each list its runners: what one said stands beside what the other said, and the
+    // lists not read are those of the latest listing of each project, so that a project that reads a list well clears it
+    // and one that does not leaves it. Fails where the later listing replaces the earlier one of another project, where a
+    // list read well later is still said not read, or where the same list of two projects is said twice.
+    #[test]
+    fn the_listings_of_two_projects_of_one_machine_stand_beside_each_other() {
+        use store::LayerKind::{Organisation, Repository};
+        let mut loads = Loads::default();
+        let work = WorkNumber(1);
+        let widgets = vec![
+            not_read(Repository, "acme/widgets", "HTTP 403"),
+            not_read(Organisation, "acme", "HTTP 404"),
+        ];
+        loads.seen(
+            Time(1),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/widgets", 1, 0, widgets.clone())),
+        );
+        let other = vec![
+            not_read(Repository, "acme/other", "HTTP 403"),
+            not_read(Organisation, "acme", "HTTP 404"),
+        ];
+        loads.seen(
+            Time(2),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/other", 3, 1, other)),
+        );
+        let (at, seen) = loads.runners_of("14900k").expect("listed");
+        assert_eq!(
+            (at, seen.source.as_str(), seen.online, seen.busy),
+            (Time(2), "acme/other", 3, 1)
+        );
+        let names: Vec<(store::LayerKind, &str)> = (seen.unread.iter())
+            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (Repository, "acme/other"),
+                (Repository, "acme/widgets"),
+                (Organisation, "acme")
+            ],
+            "each list of each project once, the organisation's one list of both"
+        );
+        assert_eq!(loads.unread_machines(), ["14900k"]);
+        // The other project reads its lists well: only what the first project could not read stands.
+        loads.seen(
+            Time(3),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/other", 3, 1, Vec::new())),
+        );
+        assert_eq!(loads.unread_of("14900k"), {
+            let mut left = widgets.clone();
+            left.sort();
+            left
+        });
+        loads.seen(
+            Time(4),
+            "14900k",
+            work,
+            Seen::Runners(counted("acme/widgets", 1, 0, Vec::new())),
+        );
+        assert_eq!(loads.unread_of("14900k"), []);
+        assert!(loads.unread_machines().is_empty());
+        assert_eq!(loads.runners_of("elsewhere"), None);
+    }
+
+    // The threshold a call of `run_tests` is given for a machine is where a wait is past the line of the machine's worst
+    // waits: the line and a stamp of GitHub's clock. Nineteen hours of 2 s draw the line 2 s, so the threshold is 3 s: a
+    // wait is past it exactly where `queue_past` says it is, and a history of eighteen hours has none. Fails where the
+    // host would judge a wait by another line than the observation.
+    #[test]
+    fn the_threshold_a_call_is_given_is_where_a_wait_is_past_the_line_of_the_machines_worst_waits() {
+        let hours = history(HISTORY_SAMPLES, 2_000.0, HOUR);
+        assert_eq!(queue_threshold(&hours), Some(3_000));
+        for wait in [2_999, 3_000, 3_001, 60_000] {
+            assert_eq!(
+                wait > 3_000,
+                matches!(queue_past(wait, &hours), Judgment::Past(_)),
+                "a wait of {wait} ms"
+            );
+        }
+        assert_eq!(queue_threshold(&history(HISTORY_SAMPLES - 1, 2_000.0, HOUR)), None);
+    }
+
+    // What measurements held of a machine is cut at the hours a turn spans: a turn that began 10 min before an hour ended and
+    // ended 20 min into the next holds 10 min in the first and 20 in the second; a turn that never began holds nothing, and
+    // another machine's turn is not counted. Fails where a turn is counted whole in the hour it began, or where one that
+    // never began is counted.
+    #[test]
+    fn what_measurements_held_of_a_machine_is_cut_at_the_hours_a_turn_spans() {
+        let turn = |machine: &str, began: Option<u64>, ended: u64| MachineHold {
+            work: WorkNumber(1),
+            asking: "call/1".to_string(),
+            measure: "m".to_string(),
+            again: 0,
+            machine: machine.to_string(),
+            asked: Time(0),
+            began: began.map(Time),
+            ended: Time(ended),
+            cores: None,
+            how: store::HoldEnd::Finished,
+            unseen: false,
+            disturbed: false,
+        };
+        let mut loads = Loads::default();
+        for hold in [
+            turn("m", Some(HOUR - 600_000), HOUR + 1_200_000),
+            turn("m", None, 5 * HOUR),
+            turn("other", Some(0), 3 * HOUR),
+        ] {
+            loads.seen(hold.ended, "m", WorkNumber(1), Seen::Held(hold));
+        }
+        assert_eq!(loads.held_by_hour("m"), BTreeMap::from([(0, 600_000), (1, 1_200_000)]));
     }
 
     // A hold says since when it has gone on, who holds the turn with which measurement, and who waits for it.

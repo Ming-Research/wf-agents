@@ -66,19 +66,26 @@ pub(super) fn runs(hub: &Hub) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
+/// The runs of the full workflow `ci.yml` GitHub was asked for on the commit, as many as `times`, each with no test and
+/// no check named: where a job did not pass with no failed test to explain it, the check runs the workflow again once.
+pub(super) fn ci_runs(commit: &str, times: usize) -> Vec<(String, String, String, String)> {
+    let one = ("ci.yml".to_string(), commit.to_string(), String::new(), String::new());
+    vec![one; times]
+}
+
 /// The project's full workflow as main holds it in these tests: the page, the tests and the docs, and `check`, which
 /// needs every other job and so sums them up.
-const CI: &str = "name: ci\njobs:\n  page:\n    runs-on: x\n  test:\n    runs-on: x\n  docs:\n    runs-on: x\n  \
+pub(super) const CI: &str = "name: ci\njobs:\n  page:\n    runs-on: x\n  test:\n    runs-on: x\n  docs:\n    runs-on: x\n  \
                   check:\n    needs: [page, test, docs]\n    if: always()\n";
 
 /// A file of results of the job, named by it.
-fn file(job: &str, xml: &str) -> (String, Vec<u8>) {
+pub(super) fn file(job: &str, xml: &str) -> (String, Vec<u8>) {
     (format!("{job}.xml"), xml.as_bytes().to_vec())
 }
 
 impl Hub {
     /// Main holds this file of the full workflow, on GitHub as here: before the work starts, which takes main in.
-    fn with_workflow(&self, text: &str) {
+    pub(super) fn with_workflow(&self, text: &str) {
         let repo = &self.repo.project.repo;
         std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
         commit(repo, ".github/workflows/ci.yml", text);
@@ -97,7 +104,7 @@ impl Hub {
 
     /// The verdict of this round of the check on the commit, which holds main's head on GitHub: given again after the
     /// engine started again, a round is the same one.
-    async fn verdict_of(&self, commit: &str, round: Asking) -> Option<Verdict> {
+    pub(super) async fn verdict_of(&self, commit: &str, round: Asking) -> Option<Verdict> {
         let (place, main) = (self.place(), self.main_on_github());
         (self.host)
             .verdict(
@@ -686,8 +693,10 @@ async fn a_failed_test_with_no_time_and_how_each_job_ended_are_said_among_the_re
     );
 }
 
-// What failed beside the tests is not run again: a job that ended without judging the code, a unit not built. Nor is
-// anything where the fast workflow runs where the installation has no runner, which is said.
+// What failed beside the tests is not run again by the fast workflow: a job that ended without judging the code, a unit
+// not built; the full workflow is run again once, as a job did not pass with no failed test of its own, and fails the
+// commit where that run does not pass either. Nor is anything run by the fast workflow where it runs where the
+// installation has no runner, which is said.
 #[tokio::test]
 async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_them() {
     let unbuilt = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><failure/></testcase></testsuite>
@@ -706,8 +715,9 @@ async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_th
             .of_workflow("ci.yml", &head, jobs, Some(("test-results", junit)));
         let verdict = hub.verdict(&head).await.unwrap().expect("judged");
         let failed = verdict.failed.expect("failed");
-        assert!(!failed.contains("run again"), "{failed}");
-        assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+        assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+        assert!(failed.contains("`ci.yml` was run again on the commit"), "{failed}");
+        assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
     }
     let hub = Hub::new().with(|config| {
         if let Some(ci) = &mut config.ci {
@@ -733,9 +743,10 @@ async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_th
 }
 
 // A job of tests that did not pass and reported no failed test of its own, in the file named by it, failed for a step
-// before or beside its tests: the commit fails as the full workflows found it, and nothing is run again, though the
-// failed test of another job would pass again; and a step the job says failed, as its file says it, is said with the
-// job. Well under a second alone, a repository on disk and GitHub in memory; no other test holds a job to its own file.
+// before or beside its tests: the full workflow is run again once, and where that does not pass either the commit fails
+// as the full workflows found it and no test is run again by the fast workflow, though the failed test of another job
+// would pass again; and a step the job says failed, as its file says it, is said with the job. Well under a second
+// alone, a repository on disk and GitHub in memory; no other test holds a job to its own file.
 #[tokio::test]
 async fn a_job_red_with_no_failed_test_of_its_own_fails_the_commit_beside_a_test_that_would_pass_again() {
     let tests = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><failure/></testcase></testsuite></testsuites>"#;
@@ -756,19 +767,28 @@ async fn a_job_red_with_no_failed_test_of_its_own_fails_the_commit_beside_a_test
         let verdict = hub.verdict(&head).await.unwrap().expect("judged");
         assert_eq!((&verdict.held, verdict.observations.len()), (&None, 0), "{verdict:?}");
         let failed = verdict.failed.expect("failed");
-        assert!(!failed.contains("run again"), "{failed}");
+        assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
         assert!(failed.contains("- page: failed (failure)"), "{failed}");
+        assert!(
+            failed.ends_with(&format!(
+                "`ci.yml` was run again on the commit {head}, once, as `page` did not pass with no failed test of its \
+                 own (https://github.example/actions/runs/1000); it did not pass again \
+                 (https://github.example/actions/runs/1001)."
+            )),
+            "{failed}"
+        );
         if let Some(said) = said {
             assert!(failed.contains(said), "{failed}");
         }
-        assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+        assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
     }
 }
 
 // The job `tree` of a run on a change of only the design tree fails a step of its own: its results say so as a suite of
-// its name with an error, a unit not built, not as a test that failed. The commit fails as the full workflows found it,
-// with that step said, and nothing is run again, as would be a test of that name on the fast workflow. Well under a
-// second alone, a repository on disk and GitHub in memory; no other test holds a job of no tests to its own file.
+// its name with an error, a unit not built, not as a test that failed. The full workflow is run again once, and the
+// commit fails as the full workflows found it, with that step said, and no test is run by the fast workflow, as would be
+// a test of that name. Well under a second alone, a repository on disk and GitHub in memory; no other test holds a job
+// of no tests to its own file.
 #[tokio::test]
 async fn a_design_tree_check_that_failed_fails_the_commit_by_its_step_and_runs_no_test_again() {
     let step = r#"<testsuites><testsuite name="tree"><error message="the step Citations of the documents of the job failed"/></testsuite></testsuites>"#;
@@ -788,20 +808,25 @@ async fn a_design_tree_check_that_failed_fails_the_commit_by_its_step_and_runs_n
     let verdict = hub.verdict(&head).await.unwrap().expect("judged");
     assert_eq!((&verdict.held, verdict.observations.len()), (&None, 0), "{verdict:?}");
     let failed = verdict.failed.expect("failed");
-    assert!(!failed.contains("run again"), "{failed}");
+    assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
     assert!(failed.contains("- tree: failed (failure)"), "{failed}");
     assert!(
         failed.contains("tree: the step Citations of the documents of the job failed"),
         "{failed}"
     );
-    assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+    assert!(
+        failed.contains("as `tree` did not pass with no failed test of its own"),
+        "{failed}"
+    );
+    assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
 }
 
 // A job that did not pass and left no results of its own, as one whose runner died before it named them, is let
 // through only where the run again reproduces it, as a check the fast workflow runs by name, or where it only sums up
 // the others, needing every other job of the full workflow as main holds it: beside a failed test of another job that
-// would pass again, any other such job fails the commit as the full workflows found it, and nothing is run again.
-// Well under a second alone, a repository on disk and GitHub in memory; no other test holds a red job with no results.
+// would pass again, any other such job runs the full workflow again once, and fails the commit as the full workflows
+// found it where that does not pass either, and no test is run again by the fast workflow. Well under a second alone, a
+// repository on disk and GitHub in memory; no other test holds a red job with no results.
 #[tokio::test]
 async fn a_red_job_that_left_no_results_of_its_own_fails_the_commit_unless_the_run_again_or_the_sum_accounts_for_it() {
     let tests = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><failure/></testcase></testsuite></testsuites>"#;
@@ -826,10 +851,14 @@ async fn a_red_job_that_left_no_results_of_its_own_fails_the_commit_unless_the_r
     .await;
     let failed = verdict.failed.expect("the docs fail it");
     assert!(
-        failed.contains("- docs: failed (failure)") && !failed.contains("run again"),
+        failed.contains("- docs: failed (failure)") && !failed.contains("The fast workflow ran what failed again"),
         "{failed}"
     );
-    assert_eq!((ran, verdict.observations.len()), (1, 0), "nothing is run again");
+    assert_eq!(
+        (ran, verdict.observations.len()),
+        (2, 0),
+        "only the full workflow is run again, once"
+    );
     // The lint is a check the fast workflow runs by name, which the run again passes; `check` sums up the others.
     let (verdict, ran) = judged(
         true,
@@ -847,7 +876,7 @@ async fn a_red_job_that_left_no_results_of_its_own_fails_the_commit_unless_the_r
         verdict.failed.is_some_and(|f| f.contains("- check: failed (failure)")),
         "check fails it"
     );
-    assert_eq!(ran, 1, "nothing is run again");
+    assert_eq!(ran, 2, "check is no sum, so the full workflow is run again once");
 }
 
 // A run again that judged nothing fails the commit, never holds it, said as the full workflows found it and as that run
@@ -938,9 +967,10 @@ async fn a_test_the_run_again_did_not_run_fails_the_commit_and_is_never_said_to_
 // A full run whose `lint` is red has the job that sums the others up red as well, which is how every red of the real
 // workflow looks: the summing job is no second red, so the check is run again and judged as `lint` alone, held where
 // main's lint is red too. Where another job is red as well, one of tests that reported none failed of its own, the
-// commit fails as the full workflows found it and nothing is run again, though main's lint is red. Where the summing job
-// is red alone, it is accounted for but is no check the fast workflow runs by name, so nothing is run again either and
-// the commit fails: a run again would find nothing red and pass it. Reference: the summing job `check` of the project's
+// full workflow is run again once and the commit fails as the full workflows found it, though main's lint is red. Where
+// the summing job is red alone, it is accounted for but is no check the fast workflow runs by name and nothing explains
+// it, so the full workflow is run again once and the commit fails: a run by name again would find nothing red and pass
+// it. Reference: the summing job `check` of the project's
 // own `ci.yml` (it needs every other job and runs `if: always()`), as `CI` here writes it. Well under a second alone
 // each way, a repository on disk and GitHub in memory; no other test has the summing job red beside a red check or alone.
 #[tokio::test]
@@ -986,15 +1016,15 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
                 assert_eq!(verdict.held, None, "{verdict:?}");
                 let failed = verdict.failed.expect("failed");
                 assert!(failed.contains("- page: failed"), "{failed}");
-                assert!(!failed.contains("run again"), "{failed}");
-                assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+                assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+                assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
             }
             ["check"] => {
                 assert_eq!(verdict.held, None, "{verdict:?}");
                 let failed = verdict.failed.expect("failed: the summing job alone is red");
                 assert!(failed.contains("- check: failed"), "{failed}");
-                assert!(!failed.contains("run again"), "{failed}");
-                assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+                assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+                assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
             }
             other => unreachable!("a case of the loop: {other:?}"),
         }

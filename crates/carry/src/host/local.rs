@@ -1,18 +1,21 @@
-//! The local repository as the host: main is its own main branch, the verdict is the project's check command run on a
-//! checkout of the commit to merge and of nothing else, taken away as the command ends, and the merge is made in the
-//! repository's checkout. An agent's `run_tests` runs the same command on a checkout of the commit it names, or else of
+//! The local repository as the host: main is its own main branch, the commit a merge lands merges the work's head into
+//! main by the words of the engine's merge, the verdict is the project's check command run on a checkout of that commit
+//! and of nothing else, taken away as the command ends, and the merge moves main on to it in the repository's checkout.
+//! An agent's `run_tests` runs the same command on a checkout of the commit it names, or else of
 //! the last commit of the work's branch, made and taken away as the verdict's is, and says what it said, whether it passed
 //! or not.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use flow::agents::{CommitWords, LocalWords, Tool, fill};
 use store::Continues;
 use tokio::sync::Mutex;
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git;
 use crate::held::Stop;
+use crate::live::Swap;
 use crate::process::{self, Ran};
 use crate::programs::Git;
 use crate::settings::Project;
@@ -21,8 +24,9 @@ use crate::settings::Project;
 #[derive(Clone, Debug)]
 pub struct Local {
     project: Project,
-    /// The shell command whose exit with 0 means the work passes, from the project's declaration (`[local] check`).
-    check: String,
+    /// The shell command whose exit with 0 means the work passes, from the project's declaration (`[local] check`),
+    /// which a refresh of the declaration replaces.
+    check: Arc<Swap<String>>,
     /// The variables of the engine's environment the check command is given beside those always given.
     env: Vec<String>,
     /// What `run_tests` says here, from the tool's file beside the flows.
@@ -35,11 +39,17 @@ impl Local {
     pub fn new(project: Project, check: String) -> Local {
         Local {
             project,
-            check,
+            check: Swap::new(check),
             env: Vec::new(),
             words: None,
             commit: None,
         }
+    }
+
+    /// The host whose check command is what the cell holds, which a refresh of the project's declaration replaces.
+    pub fn checking(mut self, check: Arc<Swap<String>>) -> Local {
+        self.check = check;
+        self
     }
 
     /// The host that says what `run_tests` says in the words of the tool's file.
@@ -71,7 +81,8 @@ impl Local {
     /// it was told to stop. What the command left running in its group is said ([`Stop::left_behind`]).
     async fn run(&self, dir: &Path, asking: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
         let words = self.words()?;
-        let check = &self.check;
+        let check = self.check.get();
+        let check = check.as_str();
         let ran = process::run(process::shell(check, dir, &self.env), None, None, stop).await?;
         let Ran::Ended {
             status, stdout, left, ..
@@ -114,6 +125,21 @@ impl Host for Local {
         found.ok_or_else(|| Failed::refused(format!("the local repository has no branch {name}")))
     }
 
+    /// The commit merges the work's head into main, as a merge made in the checkout would: its two parents, and the
+    /// words of the engine's merge, named by the branch's title and ending with the lines that name the item and the
+    /// work.
+    async fn landing(&self, branch: &Branch<'_>, _: &str, _: &str, _: &mut Stop) -> Result<Landing, Failed> {
+        let commits = &self.project.commits;
+        let words = fill(
+            &commits.merge,
+            &[("branch", &branch.place.branch), ("name", branch.title)],
+        );
+        Ok(Landing {
+            message: branch.whose().ending(commits, &words),
+            merges: true,
+        })
+    }
+
     /// The command runs on a checkout of the commit alone, which the verdict is on and which is what a merge would
     /// land: what the work's worktree holds besides it, a file left there and not committed or an ignored cache, is no
     /// part of what is judged. The checkout is taken away when the command ends, or is stopped. The checkout is made
@@ -128,7 +154,8 @@ impl Host for Local {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        let check = &self.check;
+        let held = self.check.get();
+        let check = held.as_str();
         let dir = {
             let _held = repository.lock().await;
             git::check_out(&self.project, branch.place, git::checking(branch.place), commit).await?
@@ -206,6 +233,7 @@ impl Host for Local {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            run: None,
             picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
@@ -222,7 +250,8 @@ impl Host for Local {
                 .map_err(|why| format!("the checkout the check ran on could not be taken away: {why}"))?;
         }
         // What could not be run is said with the command, as what ran is.
-        let check = &self.check;
+        let held = self.check.get();
+        let check = held.as_str();
         // default: a check that could not be run is turned into the said words with the command and the reason, not
         // into a pass.
         let said = ran.unwrap_or_else(|why| Some(fill(&words.could_not, &[("command", check), ("why", &why)])));
@@ -265,6 +294,13 @@ impl Host for Local {
     /// The local repository has no pull requests: a work merges in its checkout.
     async fn close_pull(&self, _: u64, _: &str) -> service::PullClosedSaid {
         Ok(service::PullClosed::NoPulls)
+    }
+
+    /// The local repository has no pull requests: none of any number is merged.
+    async fn pull_merged(&self, number: u64) -> Result<service::PullMerged, Failed> {
+        Ok(service::PullMerged::NotMerged(format!(
+            "the project's repository is local and has no pull request {number}"
+        )))
     }
 
     /// The local repository has no pull requests: it cannot say by which a commit of main came in.
@@ -311,6 +347,22 @@ mod tests {
         assert_eq!(said, Ok(None));
     }
 
+    // The local repository has no pull requests, so none of any number is merged: it says so in words, which the engine
+    // gives for a pull request named to end an item as merged outside it.
+    #[tokio::test]
+    async fn the_local_repository_says_no_pull_request_is_merged() {
+        let repo = Repo::new("true");
+        let said = Local::new(repo.project.clone(), repo.check.clone())
+            .pull_merged(12)
+            .await;
+        assert_eq!(
+            said,
+            Ok(service::PullMerged::NotMerged(
+                "the project's repository is local and has no pull request 12".to_string()
+            ))
+        );
+    }
+
     /// The local host as the installation makes it, with the words of this repository's file of the tool.
     fn local(repo: &Repo) -> Local {
         let text = include_str!(concat!(
@@ -352,6 +404,28 @@ mod tests {
         .await
         .expect("it runs")
         .expect("nothing stopped it")
+    }
+
+    // The check command is read from the cell the host is given each time it runs, so that a command a later reading of the
+    // declaration gives is the one run from then on, and one already run is not told again. Fails where the host keeps the
+    // command it was made with.
+    #[tokio::test]
+    async fn the_check_command_a_later_declaration_gives_is_the_one_run_from_then_on() {
+        let repo = Repo::new("echo the first command ran");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        let cell = Swap::new(repo.check.clone());
+        let host = local(&repo).checking(cell.clone());
+        let before = said(&host, &repo, 1, &Named::default()).await;
+        assert!(before.contains("the first command ran"), "{before}");
+        cell.set("echo the second command ran".to_string());
+        let after = said(&host, &repo, 2, &Named::default()).await;
+        assert!(
+            after.contains("the second command ran") && !after.contains("the first"),
+            "{after}"
+        );
     }
 
     // A file git does not track is in no commit: the command does not see it, and the result names it before it begins,

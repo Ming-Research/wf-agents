@@ -58,3 +58,35 @@ async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
         })]
     );
 }
+
+// Where the engine runs another agents' program than the one the account taken was added for, that account is in use
+// for none of the engine's rounds and its sessions are kept warm under none: the round runs under no account and no
+// ping is handed out; run again for the program the account was added for, it is in use again. Milliseconds of the
+// paused clock, nothing run.
+#[tokio::test(start_paused = true)]
+async fn an_account_added_for_another_program_is_run_under_by_no_round_and_no_ping_and_again_where_its_program_runs() {
+    let mut trial = Trial::warm();
+    trial.restart_as("codex");
+    assert_eq!(
+        trial.service.driver().accounts().in_use(),
+        None,
+        "work was added for claude"
+    );
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.until_the_owners_call(work).await;
+    let ran = trial.work(work).ran;
+    assert!(!ran.is_empty(), "the work's rounds ran");
+    assert!(
+        ran.iter().all(|ran| ran.on.account.is_none()),
+        "no round ran under an account of another program: {ran:?}"
+    );
+    while trial.step().await.is_some() {
+        assert!(
+            trial.pinged().is_empty(),
+            "no session is kept warm under an account of another program"
+        );
+    }
+    trial.restart_as("claude");
+    assert_eq!(trial.service.driver().accounts().in_use(), Some("work"));
+}

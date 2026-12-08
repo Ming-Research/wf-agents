@@ -142,29 +142,54 @@ no_halt = "the work has no halt {halt}"
 # `{todo}` as `[paused] stray` says it and `{why}` the cause as it says it; `unsaved_title` and `unsaved_text` where the
 # store did not take it as the engine held it, `{work}` the work and `{why}` the cause as `[paused] unsaved` says it;
 # `held_title` and `held_text` where a work's records were refused as the engine started and it holds the work at fault,
-# `{work}`, `{what}` and `{why}` as `title` and `text` say them; `slower_title` and `slower_text` where a step became
+# `{work}`, `{what}` and `{why}` as `title` and `text` say them; `declaration_title` and `declaration_text` where main holds a
+# declaration of a project that the engine that is running cannot use, `{project}`, `{commit}` the commit of main it was read
+# at and `{why}` why it cannot; `slower_title` and `slower_text` where a step became
 # slower from a commit of main that a work this engine holds merged, `slower_text_unowned` where none did (`wait` lists
 # the observation all the same), `{command}`, `{step}` and `{unit}` the step as the commands name it, which are those of
 # the fast check or those of a nightly workflow that reports the seconds of its steps (the unit is empty where the step
 # has none), `{machine}` the machine the runs were on, `{base}` the commit of main the step is slower from, `{work}` the
 # work that merged it, and `{before}`, `{after}` and `{line}` the seconds the step took before, has taken since, and the
 # line of the history before draws; `queue_title` and `queue_text` where runs waited for a runner of a machine longer than
-# the machine's jobs usually do, `{machine}` the runner label the projects declare for it, `{runs}` how many runs wait,
-# `{works}` the works they are of, `{oldest_work}` and `{oldest}` the work that has waited longest and for how long,
-# `{line}` the line of the machine's history that wait is past, and `{runners}` what the engine last heard of the
-# machine's runners; `hold_title` and `hold_text` where measurements held a machine, or waited for the turn on it, longer
+# the machine's worst waits of earlier hours, `{machine}` the runner label the projects declare for it, `{runs}` how many
+# runs wait, `{works}` the works they are of, `{oldest_work}` and `{oldest}` the work that has waited longest and for how
+# long, `{line}` the line of the machine's worst waits that wait is past, and `{runners}` what the engine last heard of
+# the machine's runners; `hold_title` and `hold_text` where measurements held a machine, or waited for the turn on it, longer
 # than its earlier stretches, `{held}` how long, `{line}` the line of the earlier stretches, `{holding}` the measurements
 # that hold the turn, `{waiting}` the works whose measurements wait for it, `{behind}` the works whose runs wait in its gate
 # behind them, and `{runners}` as above; `beside_title` and `beside_text` where a job that is none of a measurement's
 # began on a machine only the engine dispatches to while the measurement held it, `{holding}` the measurements that hold
-# the turn, `{busy}` the runners busy with that job, and `{runners}` as above; `load_runners` where the engine listed
+# the turn, `{busy}` the runners busy with that job, and `{runners}` as above; `fault_title`, `fault_text` and
+# `fault_failure` where a step of a job of a measurement's workflow failed on a machine for several works, `{machine}`,
+# `{workflow}`, `{job}` and `{step}` where it failed, `{works}` how many works it failed for, `{measures}` the
+# measurements it is not run for on the machine, and `{failed}` each failed job said by `fault_failure`, joined by `; `,
+# which has `{work}`, `{measure}`, `{commit}` and `{run}`; `load_runners` where the engine listed
 # the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and `load_runners_unlisted` where
-# it has listed none; `looped_title` and `looped_text` where a session of a line whose file says `anew_at_limit`, begun
-# anew because the session before it reached the line's limit, reached the limit too after at most one turn of work
-# after its load, `{work}` the work, `{line}` the line, `{session}` the looped session's number, `{turns}` its turns of
-# work after its load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and
-# `{system}` the bytes of the system prompt it began with, each of the last two said by `looped_unknown` where it is not
-# known.
+# it has listed none; `load_runners_unread` where it listed them and could not read every list, the same counts, each
+# at least that many, with `{why}`, the lists not read, and `load_runners_uncounted` where it could count none, with
+# `{ago}` and `{why}`; each list not read is said by `load_layer_repository` or `load_layer_organisation`, `{name}` the
+# repository or the organisation and `{why}` GitHub's words; `runners_title` (`{machine}`) and `runners_text`
+# (`{machine}`, `{why}` the lists not read, joined by `; `) where a machine's runners could not all be read;
+# `looped_title` and `looped_text` where a session of a line whose file says `anew_at_limit`, begun anew because the
+# session before it reached the line's limit, reached the limit too after at most one turn of work after its load,
+# `{work}` the work, `{line}` the line, `{session}` the looped session's number, `{turns}` its turns of work after its
+# load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the bytes
+# of the system prompt it began with, each of the last two said by `looped_unknown` where it is not known.
+# `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
+# (`{figures}`, each said by `queue_cause_fast` for the fast jobs of a project, with `{project}`, `{took}`,
+# `{requests}`, `{median}` and the three states `{took_state}`, `{requests_state}` and `{median_state}`, or by
+# `queue_cause_other` for `{what}` (`queue_what_full`, `queue_what_held`), `{took}` and `{took_state}`; a state is said
+# by `queue_state_past` (`{line}`), `queue_state_within` or `queue_state_young`), or by `queue_cause_empty` where the
+# records hold nothing of the hour. `requests_title` (`{project}`, `{machine}`) and the parts of the text beneath it, each
+# only where it holds, are said where a project's fast request ran past the line of its own earlier requests, or its
+# fast jobs took of a machine in an hour more than the line of its own earlier hours: `requests_request` (`{asking}`,
+# `{work}`, `{ran}`, `{queued}`, `{line}`, `{median}`, and `{jobs}` each as `requests_job` says it, `{name}` and
+# `{took}`), `requests_hour` (`{ago}`, `{took}`, `{line}`, and `{kind}`, as `requests_kind_more`,
+# `requests_kind_heavier`, `requests_kind_both` or `requests_kind_neither` say it with `{requests}`,
+# `{requests_line}`, `{median}` and `{median_line}`), `requests_names_title` and one `requests_name` for each test
+# asked for (`{name}`, `{requests}`, `{works}`, `{with}`, and `{versus}` as `requests_versus` (`{without}`) or
+# `requests_alone` says it; `requests_works_more` with `{shown}` and `{left}` where the works are many),
+# `requests_more` (`{left}`) where tests are left out, and `requests_untimed` where no test has a time.
 [observed]
 ended = "had ended"
 stopping = "was being stopped"
@@ -179,17 +204,52 @@ held_text = "{what} was refused by the work {work}, so that the engine holds it 
 slower_title = "A step became slower: {step} ({command})"
 slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
 slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged."
+declaration_title = "The declaration of {project} on main cannot be used by this engine"
+declaration_text = "The declaration (`wf-agents.toml`) of the project {project} at the commit {commit} of its main cannot be used by the engine that is running: {why} The engine goes on with the last declaration of the project it could use. Start the engine again, on a program that reads the declaration, to use this one."
 queue_title = "Runs wait for a runner of the machine {machine}"
-queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the earlier waits of the machine's jobs draw. {runners} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
+queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the worst waits of the machine's earlier hours draw. {runners} {cause} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
 hold_title = "Measurements hold the machine {machine}"
 hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
 beside_title = "A job began beside a measurement on the machine {machine}"
 beside_text = "While {holding} held the machine {machine}, the runners {busy} were busy with a job that is none of the measurement's run, though the engine dispatches every job there and holds the machine for the measurement alone, so that the measurement's readings may be disturbed. {runners} Look for what started it: a workflow with the label of the machine that the engine did not dispatch, or a runner given the label of a machine the installation names engine-only."
+fault_title = "A step failed on the machine {machine} for {works} works: {step}"
+fault_text = "On the machine {machine}, the job {job} of the workflow {workflow} failed at the step {step} for {works} different works, and no job of the workflow has passed there since for the measurements {measures}. The failed jobs: {failed}. The engine does not know why the step fails, and two commits that each fail to build there look the same as a fault of the machine, so read the commits. The measurements {measures} are not run on {machine} until this observation is taken in."
+fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
 looped_title = "The line {line} goes round: each new session reaches its limit at once"
 looped_text = "The session {session} of the line {line} of the work {work} began anew because the session before it reached the line's limit of {limit} tokens, and reached that limit too with {turns} turn(s) of work done after its load, so that the line begins session after session and does at most one turn of work in each. The session held {loaded} tokens once its load ended. A session's first call holds the system prompt (here {system} bytes: the project's guide and constitution, the rules the line is given and, for a line that takes them, entries of the design tree), the definitions of the tools and of the form of return, and the first message; the load's reading comes on top of it."
 looped_unknown = "a number not known"
+load_runners_unread = "Its runners, as the engine listed them {ago} ago, though not every list could be read: at least {busy} of at least {online} online ones were busy. Not read: {why}."
+load_runners_uncounted = "The engine tried to list its runners {ago} ago and could count none of them, so it cannot say how many are busy. Not read: {why}."
+load_layer_repository = "the runners of the repository {name}, which GitHub's table of permissions says an App lists with the repository permission Administration (read) (GitHub said: {why})"
+load_layer_organisation = "the runners of the organisation {name}, which GitHub's table of permissions says an App lists with the organisation permission Self-hosted runners (read) (GitHub said: {why})"
+runners_title = "The engine cannot read all the runners of the machine {machine}"
+runners_text = "The engine could not read all the lists of the machine's runners. Not read: {why}. It counts the runners of the lists it can read as at least that many, and takes no machine whose idle runners it cannot count as having an idle one, so a fast request goes to the next machine its workflow may run on, where there is one. Where GitHub's words say the engine's App is refused, give the App that permission on GitHub and approve it again for the installation, or take this observation in to go without it: it is said again only for a list that is not named here."
+requests_title = "The fast checks of {project} are slow on the machine {machine}"
+requests_request = "The fast request {asking} of the work {work} ran {ran} after it waited {queued} for a runner. That is past the line of {line} that the run times of the project's earlier requests draw; their median is {median}. Its jobs, the longest first:\n{jobs}"
+requests_job = "- {name}: {took}"
+requests_hour = "In the hour that began {ago} ago, the fast jobs of the project took {took} of the machine, past the line of {line} that its earlier hours draw: {kind}"
+requests_kind_more = "there were more requests, {requests}, past the line of {requests_line} that the numbers of its earlier hours draw."
+requests_kind_heavier = "the requests ran longer, a median run of {median}, past the line of {median_line} that the median runs of its earlier hours draw."
+requests_kind_both = "there were more requests, {requests}, past the line of {requests_line}, and they ran longer, a median run of {median}, past the line of {median_line}."
+requests_kind_neither = "neither the number of requests, {requests}, nor their median run, {median}, is past the line of its own earlier hours, so many requests of the usual weight add up."
+requests_names_title = "The tests asked for in these requests, those that lengthen a request most first, each with the median run time of the requests that asked for it against the others:"
+requests_name = "- `{name}`: {requests} request(s) of the works {works}; they ran a median of {with}, {versus}"
+requests_versus = "against {without} for the others."
+requests_alone = "and no other request was made in the hour."
+requests_works_more = "{shown} and {left} more"
+requests_more = "{left} more tests are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of the project's fast runs, with `query`."
+requests_untimed = "No test of this project's fast runs has a time in its results, so what each test took is not known; only the seconds of the requests that asked for it are."
+queue_cause = "What the machine held in its latest hour: {figures}."
+queue_cause_empty = "The engine's records hold no job of the machine in its latest hour, which is not that the machine was idle."
+queue_cause_fast = "the fast jobs of {project} took {took} in {requests} request(s) with a median run of {median} (the seconds are {took_state}; the number of requests is {requests_state}; the median run is {median_state})"
+queue_cause_other = "{what} took {took} ({took_state})"
+queue_what_full = "the jobs of the checks before a merge"
+queue_what_held = "the measurements that held the machine"
+queue_state_past = "past the line of {line} that its earlier hours draw"
+queue_state_within = "within the line of its earlier hours"
+queue_state_young = "not judged, as its earlier hours are too few"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

@@ -144,7 +144,7 @@ async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
     let given = super::given(&sim.flow, &beside(), &work, dir, [HaltId(900)])
         .await
         .expect("the results are given");
-    given[&HaltId(900)].clone()
+    given[&HaltId(900)].full.clone()
 }
 
 // A request for a version of a datum the asking cell is given, by its number among the datum's versions, keeps that
@@ -287,4 +287,23 @@ async fn a_version_as_long_as_a_message_gives_whole_is_given_whole_by_the_tool()
         &given[given.len().saturating_sub(300)..]
     );
     assert!(!file.exists(), "no file holds a version given whole");
+    // The tool keeps no result, so the sentence a round is given in its place where the round's results leave it out
+    // tells it to be asked for again, and names no file.
+    let mut work = sim.work.clone();
+    work.halts.insert(
+        HaltId(900),
+        Halt::Asked(Ask::Tool {
+            name: VERSION.to_string(),
+            input: String::new(),
+        }),
+    );
+    work.results.insert(HaltId(900), kept.into());
+    let given = super::given(&sim.flow, &beside(), &work, dir.path(), [HaltId(900)])
+        .await
+        .expect("the results are given");
+    let words = &beside().results;
+    assert_eq!(
+        given[&HaltId(900)].left_out,
+        flow::agents::fill(&words.not_given, &[("most", &words.bytes.to_string())])
+    );
 }

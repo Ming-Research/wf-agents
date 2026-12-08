@@ -39,6 +39,8 @@ struct Kept {
     refuses_reads: Option<String>,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
+    /// Why the read of one pull request by its number is refused, where it is.
+    refuses_pull: Option<String>,
     /// What an open pull request reads once a push puts its head on its base, as GitHub shows a pull request merged
     /// where it sees its head reach the base: merged where no test said, closed or open where a test says so.
     reaches: Option<State>,
@@ -59,6 +61,9 @@ struct Kept {
     in_turn: BTreeMap<(String, String), Vec<ByHand>>,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
+    /// What is done each time a run by hand is asked for, as a refresh of the project's declaration is while a request
+    /// of the host runs.
+    on_dispatch: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     /// Why a run by hand of each workflow named here is refused, where it is.
     refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
@@ -176,6 +181,9 @@ fn created(id: u64) -> u64 {
     CLOCK_START + (id - 1000) * 1000
 }
 
+/// The repository the fake stands for, as the runners' listing names it.
+pub(crate) const REPOSITORY: &str = "acme/widgets";
+
 /// What the jobs of a run another request asked for come to, here: its tests cancelled.
 pub(crate) const ANOTHER_CALLS: &str = "cancelled by another call";
 
@@ -249,6 +257,11 @@ impl Fake {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Has this done each time a run by hand is asked for, after the ask is accepted and before it is answered.
+    pub(crate) fn on_dispatch(&self, hook: impl Fn() + Send + Sync + 'static) {
+        self.kept().on_dispatch = Some(std::sync::Arc::new(hook));
+    }
+
     /// Gives a run by hand on the commit these jobs, and this artifact where one is given.
     pub(crate) fn fast(&self, commit: &str, jobs: Vec<Check>, artifact: Option<(&str, Vec<File>)>) {
         let artifact = artifact.map(|(name, files)| (name.to_string(), files));
@@ -302,6 +315,11 @@ impl Fake {
     /// Refuses every run by hand of this workflow, with these words.
     pub(crate) fn refuse_dispatch_of(&self, workflow: &str, why: &str) {
         (self.kept().refuses_workflow).insert(workflow.to_string(), why.to_string());
+    }
+
+    /// Stops refusing the runs by hand of this workflow that [`Fake::refuse_dispatch_of`] refused.
+    pub(crate) fn allow_dispatch_of(&self, workflow: &str) {
+        self.kept().refuses_workflow.remove(workflow);
     }
 
     /// Refuses to give what a run uploaded, with these words, until it is told otherwise.
@@ -358,13 +376,13 @@ impl Fake {
     }
 
     /// Has a runner take the runs by hand that are queued, and every one asked for from now on: each starts, and goes
-    /// on where `runs_go_on` says, else completes.
+    /// on where `runs_go_on` says, else completes. A run that has completed stays as it ended.
     pub(crate) fn start_runs(&self) {
         let mut kept = self.kept();
         kept.queued = false;
         let going = kept.going;
         kept.requeued = false;
-        for asked in &mut kept.runs {
+        for asked in (kept.runs.iter_mut()).filter(|asked| !asked.run.completed) {
             asked.run.started = true;
             asked.run.completed = !going;
             asked.taken = true;
@@ -387,6 +405,7 @@ impl Fake {
     /// in GitHub's words.
     pub(crate) fn lists_runners(&self, repository: Layer, organisation: Option<Layer>) {
         self.kept().runners = Some(Runners {
+            named: REPOSITORY.to_string(),
             repository,
             organisation,
         });
@@ -519,6 +538,11 @@ impl Fake {
     /// Refuses the list of every open pull request, with these words.
     pub(crate) fn refuse_listing(&self, why: &str) {
         self.kept().refuses_listing = Some(why.to_string());
+    }
+
+    /// Refuses every read of one pull request by its number, with these words.
+    pub(crate) fn refuse_pull(&self, why: &str) {
+        self.kept().refuses_pull = Some(why.to_string());
     }
 
     /// Refuses every close of a pull request, with these words, the pull request reading `then` from then on.
@@ -836,6 +860,9 @@ impl Api for Fake {
     async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
         self.kept().calls.push("pull");
         self.kept().asked.push(Asked::Pull(number));
+        if let Some(why) = &self.kept().refuses_pull {
+            return Err(answered(why));
+        }
         let found = (self.kept().pulls.iter())
             .find(|(_, p)| p.number == number)
             .map(|(branch, _)| branch.clone());
@@ -1077,7 +1104,11 @@ impl Api for Fake {
         {
             return Err(answered(why));
         }
+        let hook = kept.on_dispatch.clone();
         drop(kept);
+        if let Some(hook) = hook {
+            hook();
+        }
         self.head(branch)
             .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
         let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;
@@ -1149,6 +1180,7 @@ impl Api for Fake {
                     labels: Vec::new(),
                     runner: None,
                     created: None,
+                    failed_step: None,
                     unsettled: None,
                 }]
             }
@@ -1187,6 +1219,7 @@ impl Api for Fake {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         self.kept().runners.clone().unwrap_or(Runners {
+            named: REPOSITORY.to_string(),
             repository: Ok(Vec::new()),
             organisation: None,
         })

@@ -3,6 +3,7 @@
 //! row across whole.
 
 use std::fs;
+use std::path::Path;
 
 /// The words of SQL that change or take out rows.
 const CHANGING: [&str; 4] = ["update", "delete", "replace", "upsert"];
@@ -15,14 +16,25 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Each file under `dir`, at any depth, into `files`: a subdirectory of the code holds code too, such as the crate's
+/// `tests` directory, and none of it is passed over.
+fn files_under(dir: &Path, files: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).expect("the sources are listed") {
+        let path = entry.expect("a source").path();
+        if path.is_dir() {
+            files_under(&path, files);
+        } else {
+            files.push(path.display().to_string());
+        }
+    }
+}
+
 #[test]
 fn neither_the_code_nor_the_schema_changes_or_takes_out_a_row() {
     let root = env!("CARGO_MANIFEST_DIR");
     let mut files = vec![format!("{root}/../../db/schema.sql")];
     for dir in ["src", "../../db/migrations"] {
-        for entry in fs::read_dir(format!("{root}/{dir}")).expect("the sources are listed") {
-            files.push(entry.expect("a source").path().display().to_string());
-        }
+        files_under(Path::new(&format!("{root}/{dir}")), &mut files);
     }
     assert!(files.len() >= 4, "the sources were not found: {files:?}");
     for file in files {

@@ -14,6 +14,12 @@ project's CI run the check. Where they say subagents only do chores and never st
 subagents do build the fix of a serious fault of the system, each ending in a pull request (section 2). It starts at
 most `agents.subagents.most` of them. `wf-agents help` says every command and how it is used.
 
+`wait` gives each thing when the mark it is asked with has not seen it: once as it comes, again only where what is to
+be done about it changed, and never again for the time that passes. So the overseer keeps `wf-agents wait --since
+<mark>`, the mark of the last answer, waiting in the background, and is woken only by what is new. At the start of a
+session and after the session is compressed it asks once with no mark (`wf-agents wait --for 0`), which gives
+everything that stands now, most pressing first, at most twenty lines and the mark to ask the rest with.
+
 ## 2. What an architect asks of it
 
 An architect asks the overseer with its act `tell`. The request stands as a line of `wait` until the overseer answers

@@ -758,6 +758,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "repo_rules"
+version = "0.1.0"
+dependencies = [
+ "carry_base",
+ "flow",
+ "proc-macro2",
+ "syn",
+ "tempfile",
+ "test_support",
+ "third-party",
+ "toml",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,15 +1358,14 @@ dependencies = [
  "hyper",
  "hyper-util",
  "page",
- "proc-macro2",
  "program",
+ "repo_rules",
  "rusqlite",
  "rustix",
  "serde",
  "serde_json",
  "service",
  "store",
- "syn",
  "tempfile",
  "test_support",
  "third-party",

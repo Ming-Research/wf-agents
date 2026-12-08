@@ -30,10 +30,12 @@
 //! from its records as any other, what its cancel abandoned leaving no record.
 //!
 //! A pause of the work changes none of this order. It holds back the run the walk comes to, unless one of that run's
-//! reasons is a note a person wrote, or the owner turning to the cell, since the cell last ran (since the run of its
+//! reasons is a note a person wrote, or the owner's words to the cell, since the cell last ran (since the run of its
 //! record started, or with no record its first run): a paused work holds everything it would do by itself, still
-//! answers the owner, and lets nothing else a person writes pass. Such a run has its rounds while the work is paused
-//! ([`hold`]), and once it has finished what it wrote waits, as anything else does, for the work to be let on.
+//! answers the owner's words, and lets nothing else a person writes pass, an answer to a question included: that
+//! waits, kept, for the work to be let on, and the cell then runs once for all that was answered. Such a run has its
+//! rounds while the work is paused ([`hold`]), and once it has finished what it wrote waits, as anything else does,
+//! for the work to be let on.
 //!
 //! The walk reads whether a slot is free and whether it is the work's turn to check and merge from what the scheduler
 //! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
@@ -55,6 +57,7 @@ use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
+use crate::meaning::{gives_meaning, says_nothing};
 use crate::records::{
     CallsLine, Cause, Ending, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, Returned, RunId,
     Seq, Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
@@ -75,7 +78,8 @@ pub enum Decision {
     /// have been abandoned already, its round being stopped.
     Busy { cell: CellId, run: RunId },
     /// The work is paused, and what it would do next is run this cell, none of whose reasons is a change of a note a
-    /// person made: that run waits for the work to be let on. A cell one of whose reasons is such a change runs as if
+    /// person made or of the owner's words: that run waits for the work to be let on, an answer to the cell's questions
+    /// among what it waits with. A cell one of whose reasons is such a change runs as if
     /// the work were not paused, and what begins no run is decided so too: a run at rest goes on, rests or is
     /// abandoned.
     Paused { cell: CellId },
@@ -547,7 +551,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         if !on.is_empty() || !held.is_empty() {
             return wait(on);
         }
-        // A pause holds back the run, unless it is for a note a person wrote or the owner turning to the cell:
+        // A pause holds back the run, unless it is for a note a person wrote or the owner's words to the cell:
         // everything before this is decided whether or not the work is paused.
         if walk.paused() && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
@@ -1116,9 +1120,9 @@ pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
 }
 
 /// What the pause of the work holds back of the run's rounds: nothing where the work is not paused; where it is, of a
-/// run one of whose reasons was a change of a note a person made, only the round after one that failed for which the
-/// engine paused the work, so that the owner sees why first, and nothing where the engine paused it for none of the
-/// run's rounds since its last began; and every round of any other run.
+/// run one of whose reasons was a change of a note a person made or of the owner's words, only the round after one that
+/// failed for which the engine paused the work, so that the owner sees why first, and nothing where the engine paused
+/// it for none of the run's rounds since its last began; and every round of any other run.
 pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
     hold_in(flow, records, run, Room::FREE)
 }
@@ -1482,7 +1486,7 @@ impl<'a> Meanings<'a> {
     /// Whether the versions at positions `p` and `q`, `p` not after `q`, have one meaning: no version after `p` up to
     /// `q` gives one of its own, or the latest that does is at the place of the meaning `p` has.
     fn same_meaning(&self, block: &BlockId, b: Versions<'a>, p: usize, q: usize) -> bool {
-        for j in (p + 1..=q).rev() {
+        for j in self.ix.candidates_between(b, p + 1, q).rev() {
             if self.gives(block, b, j) {
                 let at = self.ix.raw(b, j).at;
                 return self.ix.raw(b, p).at == at && self.meaning(block, b, p) == Some(at);
@@ -1494,20 +1498,15 @@ impl<'a> Meanings<'a> {
     /// The place of the version at which the meaning of the version at position `k` last changed: the latest at or
     /// before it that gives one; none where none does, as of a first version handed in as changing nothing.
     pub(crate) fn meaning(&self, block: &BlockId, b: Versions<'a>, k: usize) -> Option<Seq> {
-        (0..=k)
-            .rev()
+        (self.ix.candidates_between(b, 0, k).rev())
             .find(|&j| self.gives(block, b, j))
             .map(|j| self.ix.raw(b, j).at)
     }
 
-    /// Whether the version at position `k` changes its block's meaning: the meaning it has is its own.
+    /// Whether the version at position `k` changes its block's meaning: the meaning it has is its own. No two versions
+    /// of a block share a place, since each entry of the records takes a place of its own.
     pub(crate) fn changes(&self, block: &BlockId, b: Versions<'a>, k: usize) -> bool {
-        if self.gives(block, b, k) {
-            return true;
-        }
-        // A meaning of an earlier version is at an earlier place, unless two versions share the place.
-        let at = self.ix.raw(b, k).at;
-        k > 0 && self.ix.raw(b, k - 1).at == at && self.meaning(block, b, k) == Some(at)
+        self.gives(block, b, k)
     }
 }
 
@@ -1704,35 +1703,41 @@ impl<'a> Walk<'a> {
         let Some(b) = self.ix().block(block) else {
             return consumed;
         };
-        // Of the versions after the one consumed, the latest the cell wrote or the owner ruled on: one at or before it
-        // could not be later than it.
-        let latest = (0..b.count())
-            .rev()
-            .map(|k| self.ix().raw(b, k))
-            .take_while(|v| Some(v.at) > consumed)
-            .find(|v| self.own(cell, v) || self.ruled(block, v))
-            .map(|v| v.at);
-        consumed.max(latest)
+        // The latest the cell wrote, and the latest a judge of the dialogue wrote before the owner's ruling: a version
+        // at or before the one consumed could not be later than it.
+        let place = |k: usize| self.ix().raw(b, k).at;
+        let own = self.ix().wrote_last(cell, block, b, None).map(place);
+        let ruled = (self.flow.cells().iter())
+            .flat_map(|judge| judge.verdicts.iter().map(move |(verdict, of)| (judge, verdict, of)))
+            .filter(|(_, _, of)| &of.dialogue == block)
+            .filter_map(|(judge, verdict, _)| {
+                let ruling = self.ix().person(verdict)?;
+                self.ix().wrote_last(&judge.id, block, b, Some(ruling)).map(place)
+            })
+            .max();
+        consumed.max(own).max(ruled)
     }
 
-    /// The versions of the block that are new to the cell, the earliest first: later than the one it consumed,
+    /// The versions of the block that are new to the cell, from the latest back: later than the one it consumed,
     /// changing the block's meaning, and not written by a run of the cell itself (design document `data-and-context`,
-    /// 6 and 10).
-    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<Raw<'a>>) {
+    /// 6 and 10). It gives the version the cell consumed, and the versions one at a time, each read only as it is asked
+    /// for, among those that can change the block's meaning.
+    pub(crate) fn new_versions(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, impl Iterator<Item = Raw<'a>>) {
         let was = self.consumed(cell, block);
-        let Some(b) = self.ix().block(block) else {
-            return (was, Vec::new());
-        };
-        let mut new = Vec::new();
-        for k in (0..b.count()).rev() {
-            let v = self.ix().raw(b, k);
-            if Some(v.at) <= was {
-                break;
-            }
-            if !self.own(cell, &v) && !self.ruled(block, &v) && self.changes(block, b, k) {
-                new.push(v);
-            }
-        }
+        let new = (self.ix().block(block).into_iter()).flat_map(move |b| {
+            (self.ix().candidates_between(b, 0, b.count()).rev())
+                .map(move |k| (k, self.ix().raw(b, k)))
+                .take_while(move |(_, v)| Some(v.at) > was)
+                .filter(move |(k, v)| !self.own(cell, v) && !self.ruled(block, v) && self.changes(block, b, *k))
+                .map(|(_, v)| v)
+        });
+        (was, new)
+    }
+
+    /// The versions of the block that are new to the cell, the earliest first ([`Walk::new_versions`]).
+    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<Raw<'a>>) {
+        let (was, new) = self.new_versions(cell, block);
+        let mut new: Vec<Raw<'a>> = new.collect();
         new.reverse();
         (was, new)
     }
@@ -1820,7 +1825,7 @@ impl<'a> Walk<'a> {
         let latest = self.ix().finished_of(cell).next_back()?.finish;
         let waits = latest.waits_for.as_ref()?;
         let source = self.flow.outsiders(waits)?.outside.clone()?;
-        if !self.new_to(cell, waits).1.is_empty() {
+        if self.new_versions(cell, waits).1.next().is_some() {
             return None;
         }
         let written = (latest.writes.iter()).find(|w| keeping.contains(&&w.block))?;
@@ -1959,9 +1964,12 @@ impl<'a> Walk<'a> {
         let cell = &self.flow.cells()[i];
         (cell.runs_on.iter())
             .filter_map(|block| {
-                let (was, new) = self.new_to(&cell.id, block);
-                let behind = new.iter().all(|v| self.later(v, i));
-                (!new.is_empty()).then(|| Cause::Changed {
+                // Only whether some version is new, and whether each was written by a cell after this one, is asked: the
+                // reading stops at the first that a later cell did not write.
+                let (was, mut new) = self.new_versions(&cell.id, block);
+                let newest = new.next()?;
+                let behind = self.later(&newest, i) && new.all(|v| self.later(&v, i));
+                Some(Cause::Changed {
                     block: block.clone(),
                     was,
                     worked: self.worked(&cell.id, block),
@@ -2082,7 +2090,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether one of these reasons of a run of the cell at this place, which starts at `before` (now where `None`), is
-    /// the owner's since the cell last ran: a note a person wrote to the cell, or the owner turning to it, written
+    /// the owner's since the cell last ran: a note a person wrote to the cell, or the owner's words to it, written
     /// after the start of its latest run that finished dealing with something, or with none after the start of its
     /// first run, after the version the cell consumed, and before `before`. A cell with no record and one with a record
     /// so both count it until a run of it finishes, whatever runs were abandoned since. A cell no run of which has
@@ -2103,6 +2111,10 @@ impl<'a> Walk<'a> {
             },
         };
         let owners = |block: &BlockId, was: Option<Seq>| {
+            // Only a note a person wrote and the owner's words are theirs: no version of another block is read for it.
+            if !(self.flow.is_note(block) || self.flow.is_words(block)) {
+                return false;
+            }
             let Some(b) = self.ix().block(block) else {
                 return false;
             };
@@ -2112,7 +2124,7 @@ impl<'a> Walk<'a> {
                 .take_while(|(_, v)| v.at > since && Some(v.at) > was)
                 .any(|(k, v)| {
                     let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
-                        || (self.flow.interrupts(block) && v.by.is_none());
+                        || (self.flow.is_words(block) && v.by.is_none());
                     theirs && earlier(v.at) && self.changes(block, b, k)
                 })
         };
@@ -2275,34 +2287,4 @@ fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
 /// after it.
 fn way_round(because: &[Cause]) -> bool {
     because.iter().any(|c| matches!(c, Cause::Changed { .. })) && !because.iter().any(Cause::forward)
-}
-
-/// Whether a write gives its block a meaning of its own, the one reading of meaning (design document
-/// `data-and-context`, 9): of a choice, where this write or the version before has a value, where the value is
-/// another than the one before, whatever its writer says, its first version always; of any other block, where it
-/// matters, or where its writer did not see the meaning it would keep. `over` is the value of the version before, none
-/// where there is none; a first version that does not matter says nothing. A write that `says_nothing` gives none,
-/// whatever its writer says ([`says_nothing`]).
-pub(crate) fn gives_meaning(
-    value: Option<&str>,
-    over: Option<Option<&str>>,
-    matters: bool,
-    saw: bool,
-    says_nothing: bool,
-) -> bool {
-    if says_nothing {
-        return false;
-    }
-    match over {
-        Some(before) if value.is_some() || before.is_some() => value != before,
-        Some(_) => matters || !saw,
-        None => value.is_some() || matters,
-    }
-}
-
-/// Whether a write that holds nothing, with no value and no content but whitespace, says nothing: it stands where no
-/// version is before it, where the one before holds nothing too, and, of a block whose versions are entries added to a
-/// record, which replace none, wherever it stands. An empty text over content is a clearing, and says something.
-pub(crate) fn says_nothing(empty: bool, over_empty: Option<bool>, adds_entries: bool) -> bool {
-    empty && (adds_entries || over_empty.is_none_or(|e| e))
 }

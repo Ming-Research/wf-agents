@@ -137,7 +137,14 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
 
 #[test]
 fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_command_line() {
-    let place = Place::new(SCRIPT);
+    // The project's host says the pull request numbered 559 is merged into main and 561 into another branch, and 12 is
+    // open.
+    let script = format!(
+        "{SCRIPT}\n[[merged]]\nproject = \"script\"\nnumber = 559\n\n\
+         [[merged]]\nproject = \"script\"\nnumber = 561\ninto = \"other\"\n\n\
+         [[pulls]]\nproject = \"script\"\nnumber = 12\ntitle = \"Tune the page\"\nbranch = \"tune\"\nupdated = 0\n"
+    );
+    let place = Place::new(&script);
     let engine = Engine::start(&place);
     engine.add(&add("Tune the page", "request=Please."));
     engine.add(&add("Use the page", "request=Please."));
@@ -148,6 +155,39 @@ fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_comm
         let parse = engine.refuses(&["change", "--why", "Tuned in a session.", wrong]);
         assert!(parse.contains("the number of the pull request"), "{wrong}: {parse}");
     }
+    // A pull request the project's host does not say is merged into main ends nothing, whether the host has none of that
+    // number, says it is open, or says it merged into another branch: the refusal says which, and the item is as it was.
+    // Each is asked of an item of its own, and all are compared at once, so that a pull request taken as merged shows
+    // beside the others.
+    let cases = [
+        (6, "560", "the host has no pull request 560"),
+        (8, "12", "pull request 12 is still open"),
+        (10, "561", "it merged into other, not into main"),
+    ];
+    for (item, ..) in cases {
+        engine.add(&add(&format!("Check {item}"), "request=Please."));
+    }
+    let mut said = Vec::new();
+    for (item, wrong, why) in cases {
+        let change = format!("{item}:merged-outside={wrong}");
+        let out = engine.command(&["change", "--why", "Tuned in a session.", &change]);
+        let refused = String::from_utf8_lossy(&out.stderr);
+        let words = refused.contains(&format!(
+            "Pull request {wrong} is not merged into the main of the project of #{item}"
+        )) && refused.contains(why);
+        let ended = engine
+            .says(&["show", &item.to_string()])
+            .contains("merged outside the engine");
+        said.push((wrong, out.status.success(), words, ended));
+    }
+    assert_eq!(
+        said,
+        [
+            ("560", false, true, false),
+            ("12", false, true, false),
+            ("561", false, true, false)
+        ]
+    );
     assert_eq!(
         engine.says(&["change", "--why", "Tuned in a session.", "2:merged-outside=559"]),
         "#2 is ended as merged by pull request 559, outside the engine.\n"

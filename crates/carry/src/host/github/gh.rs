@@ -433,8 +433,11 @@ impl Api for Gh {
                 let value = read_json(&answer.body, |e| {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
+                // A run just made may not be filled in yet: the failure is one in passing, as [`read_all`] gives.
                 let run = run(&value).ok_or_else(|| {
-                    format!("GitHub's answer to GET {path} has no id, name, status, address or time to read the run by")
+                    Failed::passing(format!(
+                        "GitHub's answer to GET {path} has no id, name, status, address or time to read the run by"
+                    ))
                 })?;
                 Ok(One::Run { run, tag: answer.tag })
             }
@@ -525,6 +528,7 @@ impl Api for Gh {
             Err(why) => Some(Err(why)),
         };
         Runners {
+            named: self.repository.clone(),
             repository,
             organisation,
         }
@@ -973,16 +977,18 @@ fn pull(value: &Value) -> Result<Pull, String> {
 }
 
 /// Reads each entry of a list GitHub gave under `key`: all of them, or why not, so that an entry that cannot be read is
-/// not left out of what is read.
-fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Option<T>) -> Result<Vec<T>, String> {
+/// not left out of what is read. An entry GitHub has made and not yet filled in, as a job just begun, is read whole a
+/// moment later, so the failure is one in passing: the round is tried again after a wait, and pauses the work only where
+/// the list stays unreadable through every try.
+fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Option<T>) -> Result<Vec<T>, Failed> {
     let read: Vec<T> = entries.iter().filter_map(read).collect();
     match entries.len() - read.len() {
         0 => Ok(read),
-        left => Err(format!(
+        left => Err(Failed::passing(format!(
             "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name, status, address or time to \
              read them by",
             entries.len()
-        )),
+        ))),
     }
 }
 
@@ -1097,6 +1103,10 @@ fn job(job: &Value) -> Option<Check> {
             .filter(|name| !name.is_empty())
             .map(str::to_string),
         created: job["created_at"].as_str().and_then(millis),
+        failed_step: (job["steps"].as_array().into_iter().flatten())
+            .find(|step| step["conclusion"].as_str() == Some("failure"))
+            .and_then(|step| step["name"].as_str())
+            .map(str::to_string),
         unsettled: None,
     })
 }

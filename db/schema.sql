@@ -512,8 +512,11 @@ CREATE TABLE stops (
 -- An account the agents' program may run under was added, removed, or taken by the owner as the one the agents run
 -- under (`what`: `Added`, `Removed` or `Taken`), by the name the owner gave it, at `time`, `n` counting from one. Its
 -- credential is kept outside the store, under the name: a token in the login keychain, or a login directory in the
--- data directory, which `kind` says of a row that adds the account (`Token` or `Login`) and of no other. The account in
--- use is the latest taken that was not removed since; with none, the agents run under no account and no round begins.
+-- data directory, which `kind` says of a row that adds the account (`Token` or `Login`) and of no other. `program` says
+-- of a row that adds the account, and of no other, the agents' program it was added for, by the name the settings give
+-- the program: a row that takes or removes the account belongs to the program of the latest row that added its name
+-- before it, and only the accounts of the program the engine runs are used. The account in use is the latest taken
+-- that was not removed since; with none, the agents run under no account and no round begins.
 -- It is the installation's, not a work's, and it is the engine's own state and no setting, so that a change takes
 -- effect at once. `taker` says who took the account, the owner or the engine, which takes one only at a usage limit
 -- where the owner has switched that on; `left_resets` is, for an account the engine took, when the usage limit of the
@@ -526,7 +529,9 @@ CREATE TABLE accounts (
     taker TEXT NOT NULL DEFAULT 'Owner' CHECK (taker IN ('Owner', 'Engine')),
     left_resets INTEGER,
     kind TEXT CHECK (kind IN ('Token', 'Login')),
-    CHECK ((what = 'Added') = (kind IS NOT NULL))
+    program TEXT CHECK (program <> ''),
+    CHECK ((what = 'Added') = (kind IS NOT NULL)),
+    CHECK ((what = 'Added') = (program IS NOT NULL))
 );
 
 -- The slots of `project`, which bound how many rounds of agents of its works go on at once, were set to this number at
@@ -964,20 +969,25 @@ CREATE TABLE machines (
 
 -- A run of the project's CI that the host read, and how it came to the work: `asking` is what asked for it (`call/<call>`
 -- of `run_tests`, or `run/<run>/round/<round>` of the check before the merge), `source` is `fast` (the fast workflow),
--- `full` (the full workflows), `measure` (a measurement a call of `run_tests` named: it has jobs and no test and no step)
+-- `first` (the fast workflow's run of the checks a project runs first, which the check before the merge asks for on the
+-- commit beside the full workflows), `full` (the full workflows), `measure` (a measurement a call of `run_tests` named:
+-- it has jobs and no test and no step)
 -- or `command` (a host's run of the project's check command, which has no job and no test), `commit_id` is the commit it
 -- ran on, and `workflow` is the workflow it is a run of, by the name of its file (empty for a host's command). A run of a
 -- measurement says which measurement it is of in `measure`, the name the project declares it by, since every measurement
 -- of a project may share one workflow; it is empty for every other run. The same asking of the same source on the same
 -- commit, workflow and measurement is kept once; the check before a merge asks for each of the project's full workflows
 -- under one asking, so it has a run for each. The check asks for the same tests of one commit again where a test it is
--- judging for its time took longer than the project's limit, and each such run is told from the one before it by `again`:
--- none for the run first asked for, and one more for each run again; a call that names the same measurement more than
--- once has `again` count its entries, so that each is a run of its own. A measurement runs in slices, each a run of its
--- own: `slice` says which slice of the measurement's runs a run is, from 0, and is 0 for every other run. So the same
--- asking, source, commit, workflow, measurement, `again` and `slice` is kept once. A run of the fast workflow
--- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
--- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
+-- judging for its time took longer than the project's limit, and it asks for a full workflow of the commit again, once,
+-- as soon as the workflow's own run has ended, where a job of that run did not pass with no failed test of its own to
+-- explain it (so that a workflow may have two runs under one asking, and the check is judged by the later); each such
+-- run is told from the one before it by `again`: none for the run first asked for, and one more for each run again; a
+-- call that names the same measurement more than once has `again` count its entries, so that each is a run of its own.
+-- A measurement runs in slices, each a run of its own: `slice` says which slice of the measurement's runs a run is, from
+-- 0, and is 0 for every other run. So the same asking, source, commit, workflow, measurement, `again` and `slice` is kept
+-- once. A run of the fast workflow says the commit of main its commit stood on: the newest commit of main its commit
+-- contains, `base_commit`, when that commit was made, `base_time`, and the work whose merge made it, `base_work`, from
+-- the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
 -- no work. A run is a work's (`work` and `at`, its place among the work's records, are set and `project` is null) or a
 -- reading of main that no work asked for (`source` is `nightly`, `project` is the project whose nightly workflow made
@@ -988,9 +998,13 @@ CREATE TABLE machines (
 -- or the full workflows or of a measurement says the machine the engine placed it on among those its workflow may run on
 -- (`picked_machine`, as the project's declaration names it) and why (`picked_why`: `build_here`, the work's build is on it
 -- and it had an idle runner; `first`, the first machine declared that was open and had an idle runner; `queued`, none had
--- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine
--- declared; `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
--- command, for a reading of main, and for a run kept before they were. `timed_jobs.machine` is where a job really ran.
+-- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine the run
+-- may be placed on (the one declared, or the one left where a fault of a step keeps the measurement from the others);
+-- `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
+-- command, for a reading of main, and for a run kept before they were. `run_id` is the number GitHub gives the run, which
+-- tells a run from every other: a round of the check tried again reads the runs of the round before it, each under an
+-- asking of its own, and every reading of one run has its number; it is null for a host's command, for a reading of main
+-- and for a run kept before it was. `timed_jobs.machine` is where a job really ran.
 CREATE TABLE timed (
     reading INTEGER PRIMARY KEY,
     work INTEGER REFERENCES works (number),
@@ -1008,6 +1022,7 @@ CREATE TABLE timed (
     slice INTEGER NOT NULL DEFAULT 0,
     picked_machine TEXT,
     picked_why TEXT CHECK (picked_why IN ('build_here', 'first', 'queued', 'only', 'from_title')),
+    run_id INTEGER,
     UNIQUE (work, at),
     UNIQUE (project, workflow, asking, commit_id),
     CHECK (
@@ -1029,7 +1044,9 @@ CREATE TABLE timed (
 -- machine of GitHub's own, where the job's labels or its workflow's declared runner say so; `runner` is the name GitHub
 -- gives the one runner of that machine that took the job (a machine has many runners); `created_at` is when the host
 -- created the job, in milliseconds since 1970, so that the job held its runner from `created_at + queued_millis` for
--- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on.
+-- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on. `failed_step` is
+-- the name of the first step of the job that failed it, as the host gives the steps, NULL for a job that did not fail,
+-- one the host named no failed step of, and a job kept before it was kept.
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -1041,6 +1058,7 @@ CREATE TABLE timed_jobs (
     machine TEXT,
     runner TEXT,
     created_at INTEGER,
+    failed_step TEXT,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
@@ -1128,13 +1146,15 @@ CREATE TABLE machine_holds (
 );
 
 -- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,
--- what kind it was (`queue`: a run waited for a runner longer than the machine's jobs usually do; `hold`: the machine
--- was held by measurements longer than it usually is; `beside`: a job that is none of a measurement's began on an
--- engine-only machine the measurement held) and the observation that said it. The engine adds no second observation of
--- a machine and kind while the latest of them is not handled.
+-- what kind it was (`queue`: a run waited for a runner longer than the machine's worst waits of earlier hours; `hold`:
+-- the machine was held by measurements longer than it usually is; `beside`: a job that is none of a measurement's began
+-- on an engine-only machine the measurement held; `requests`: the fast requests of a project took more of the machine
+-- in an hour than the project's own earlier hours did, or one request ran longer than the project's earlier ones) and
+-- the observation that said it. The engine adds no second observation of a machine and kind while the latest of them is
+-- not handled.
 CREATE TABLE reported_loads (
     machine TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside')),
+    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside', 'requests')),
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (observation)
 );
@@ -1151,6 +1171,62 @@ CREATE TABLE reported_loops (
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (observation),
     UNIQUE (work, line, session)
+);
+
+-- What the engine said in an observation of a machine's fault: the machine, the workflow, the job and the step of the job
+-- that failed on that machine for at least two works, with no run of the same measurement passing there between a failure
+-- and the newest of them, and the observation that said it. The engine adds no second observation of the same four while
+-- the latest of them is not handled, and, while it is not handled, runs no measurement that failed at that step on that
+-- machine again.
+CREATE TABLE reported_machine_faults (
+    machine TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    job TEXT NOT NULL,
+    step TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation)
+);
+
+-- What the engine said in an observation of a machine whose runners it could not list in full: the machine, which list
+-- of runners it could not read (`repository`: the runners of the repository a project is in, `organisation`: those of the
+-- organisation that owns it), whose it is by the repository's full name or the organisation's name, and the observation
+-- that named it, one row for each list that observation named. The engine adds no second observation of a machine while
+-- the latest of them is not handled, and, once it is handled, adds another only for a list that latest observation did
+-- not name.
+CREATE TABLE reported_runner_layers (
+    machine TEXT NOT NULL,
+    layer TEXT NOT NULL CHECK (layer IN ('repository', 'organisation')),
+    name TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation, layer, name)
+);
+
+-- The text of a project's declaration (`wf-agents.toml` on its main) as the engine read it, once for each text, by its
+-- digest (SHA-1, in hexadecimal).
+CREATE TABLE declaration_texts (
+    digest TEXT PRIMARY KEY,
+    text TEXT NOT NULL
+);
+
+-- Each reading the engine made of a project's declaration, in the order they were kept (`n`): the project, when
+-- (`at`, milliseconds since 1970), the launch that read it, the commit of main it was read at (`commit_id`, whole), its
+-- text (`digest`, a row of `declaration_texts`; null where main held no file there that could be read) and why the
+-- engine cannot use it (`unusable`; null where it can). The first reading of each project in a launch is kept whatever
+-- the reading before it was; a later reading of that launch is kept only where its text or its being usable differs from
+-- the launch's last. What a launch runs on is the last of its readings of the project that is usable: where it has none,
+-- the project is held, and where its last reading is unusable after a usable one, the engine runs on an older
+-- declaration than main's. `observation` is the engine observation that said an unusable declaration read after the start;
+-- the start's own reading of an unusable declaration says none, the project being held.
+CREATE TABLE declaration_readings (
+    n INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    launch INTEGER NOT NULL REFERENCES launches (n),
+    commit_id TEXT NOT NULL,
+    digest TEXT REFERENCES declaration_texts (digest),
+    unusable TEXT,
+    observation INTEGER REFERENCES observations (number),
+    CHECK (observation IS NULL OR unusable IS NOT NULL)
 );
 
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit

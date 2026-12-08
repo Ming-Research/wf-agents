@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use decide::{End, HaltId, RunId};
 use engine::Event;
 use flow::Compiled;
-use service::{CallReply, Message, OfWork, Release, ReleaseReply, Round, RoundReply, Rounds, ToolCall, Tools};
+use service::{
+    CallReply, Message, OfWork, PullMerged, Release, ReleaseReply, Round, RoundReply, Rounds, ToolCall, Tools,
+};
 use store::{First, Item, ItemNumber, WorkNumber};
 use tokio::sync::mpsc;
 use work::{Given, Spent, Work};
@@ -153,9 +155,12 @@ fn call(item: Item) -> ToolCall {
         kept: Arc::new(Work::default()),
         test_time: None,
         fast_medians: Arc::default(),
+        fast_usual: Arc::default(),
+        queue_lines: Arc::default(),
         red_on_main: Vec::new(),
         red_checks_on_main: Vec::new(),
         built_on: None,
+        machine_faults: Vec::new(),
     }
 }
 
@@ -425,6 +430,39 @@ impl Rounds for Hosted {
             }]))
         })
     }
+
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        let said = if number == 7 {
+            PullMerged::Merged
+        } else {
+            PullMerged::NotMerged(format!("{project} has no pull request {number}"))
+        };
+        Box::pin(async move { Ok(said) })
+    }
+}
+
+// Whether a pull request is merged is asked of the named project's host alone; a project the settings do not name, or
+// one held for its declaration, is said not to be asked, with why and with no wait that would mend it.
+#[tokio::test]
+async fn a_pull_request_is_asked_of_the_named_projects_host_and_a_project_not_named_or_held_says_so() {
+    let rounds = by_project::<dyn Rounds>(Arc::new(Hosted));
+    let unasked = |why: String| Err(PullUnasked { why, hindrance: None });
+    // Each is asked and all are compared at once, so that a wrong answer to any shows beside the others.
+    let said = vec![
+        rounds.pull_merged("one", 7).await,
+        rounds.pull_merged("one", 8).await,
+        rounds.pull_merged("two", 7).await,
+        rounds.pull_merged("held", 7).await,
+    ];
+    assert_eq!(
+        said,
+        [
+            Ok(PullMerged::Merged),
+            Ok(PullMerged::NotMerged("one has no pull request 8".to_string())),
+            unasked("the installation's settings do not name the project two".to_string()),
+            unasked(format!("the project held is held: {HELD}")),
+        ]
+    );
 }
 
 // The pull requests open on a project's host are asked of that project's carriers alone; a project the settings do not
@@ -470,7 +508,6 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         github: None,
         commits: flow::agents::Commits::default(),
         identity: Default::default(),
-        tree: String::new(),
     };
     assert_eq!(needs_of_its_host(&own, &declaration), Vec::<String>::new());
     declaration.ci.as_mut().expect("it declares CI").nightly = Some(flow::agents::CiNightly {
@@ -493,4 +530,31 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         ..own
     };
     assert_eq!(needs_of_its_host(&hosted, &declaration), Vec::<String>::new());
+}
+
+// The declaration and the commit of main it was read at come of one start of git, once for each project as the engine
+// starts; a main that holds no file there, or a directory, is why it cannot be read, in the words that hold the project.
+// Fails where reading the commit takes a start of git of its own. Milliseconds.
+#[tokio::test]
+async fn the_declaration_and_the_commit_it_was_read_at_are_read_by_one_start_of_git() {
+    use crate::git::tests::starts::{counted, made};
+    use crate::git::tests::{Repo, commit, run};
+    let repo = Repo::new("true");
+    let text = "tree = \"design/\"\n";
+    let head = commit(&repo.project.repo, "wf-agents.toml", text);
+    let (read, starts) = counted(&repo, async { declaration_text(&repo.project) }).await;
+    let read = read.expect("the declaration is read");
+    assert_eq!((read.text.as_str(), read.commit.as_str()), (text, head.as_str()));
+    assert_eq!(read.at, "refs/heads/main:wf-agents.toml");
+    made(&starts, &[("git read", 1)]);
+    // A main with no such file, and one where the name is a directory.
+    let without = Repo::new("true");
+    let why = declaration_text(&without.project).expect_err("main holds no declaration");
+    assert!(why.starts_with(HELD), "{why}");
+    std::fs::create_dir(without.project.repo.join("wf-agents.toml")).expect("a directory");
+    std::fs::write(without.project.repo.join("wf-agents.toml/a"), "x").expect("a file");
+    run(&without.project.repo, &["add", "wf-agents.toml"]);
+    run(&without.project.repo, &["commit", "-q", "-m", "A directory"]);
+    let why = declaration_text(&without.project).expect_err("a directory is no declaration");
+    assert!(why.starts_with(HELD) && why.contains("a tree, not a file"), "{why}");
 }

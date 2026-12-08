@@ -1,9 +1,9 @@
-# A project's declaration, `wf-agents.toml` at the root of its repository, read from its main branch as the engine starts:
-# each project an installation names has its own. It holds what is the project's: its design tree; its files, which the
-# agents of its works are given as they are in the work's checkout; its settings, which the words sent to the agents
-# name as `project.<name>`; its tests and workflows; its heavy commands; and
-# how its host checks and merges. This one is the declaration of the project whose repository holds the flows. A path
-# is from the root of the project's checkout.
+# A project's declaration, `wf-agents.toml` at the root of its repository, read from its main branch as the engine
+# starts and again as main moves: each project an installation names has its own. It holds what is the project's: its
+# design tree; its files, which the agents of its works are given as they are in the work's checkout; its settings,
+# which the words sent to the agents name as `project.<name>`; its tests and workflows; its heavy commands; and how its
+# host checks and merges. This one is the declaration of the project whose repository holds the flows. A path is from
+# the root of the project's checkout.
 
 # The directory that holds the project's design tree, which the engine looks at on each work's branch. How its entries
 # are found and what forms its files take are the tree's rules, the same for every project (`agents/tree.toml` of the
@@ -37,6 +37,8 @@ paths = [
   ":(glob)client/**/*.test.tsx",
   ":(glob)client/**/testing.ts",
   ":(glob)client/**/fixtures.ts",
+  ":(glob)**/*_test.py",
+  ":(glob)flow/**/tests/**",
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 

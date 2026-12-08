@@ -31,6 +31,7 @@ pub(super) fn part(stops: Option<Vec<WaitSpan>>, taking: Spans, running: Spans) 
         decided: Default::default(),
         ci: Vec::new(),
         queued: Vec::new(),
+        queued_runs: Default::default(),
         taking,
         running,
         read: Default::default(),

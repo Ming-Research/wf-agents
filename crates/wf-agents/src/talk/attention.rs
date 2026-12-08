@@ -9,7 +9,7 @@ use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use web::works::{Now, Pauser};
 
 use super::present::{self, reason_clause, shared_wait};
-use super::said::{Fit, cut_title, duration, excerpt, numbers};
+use super::said::{Fit, cut_title, duration, excerpt, numbers, utc};
 use super::{clock, item_number, send, work_number};
 
 /// Waits for what needs whoever plans the work.
@@ -53,19 +53,14 @@ fn started_held(works: u64) -> String {
     )
 }
 
-/// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer that
-/// gives what stands whole says so first, and when it gives it again.
+/// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer to a
+/// call with no mark says that what it gives is everything that stands.
 fn attention(answer: &Attention, now: u64) -> String {
     let mut lines = Vec::new();
-    let again = duration(answer.again);
     match (answer.whole, answer.lines.is_empty()) {
-        (true, true) => lines.push(format!(
-            "Nothing stands to be handled; what comes is given as it comes, and what stands every {again}."
-        )),
+        (true, true) => lines.push("Nothing stands to be handled; what comes is given as it comes.".to_string()),
         (false, true) => lines.push("Nothing new since the mark.".to_string()),
-        (true, false) => lines.push(format!(
-            "Everything that stands to be handled, most pressing first, given again every {again} until it is gone:"
-        )),
+        (true, false) => lines.push("Everything that stands to be handled, most pressing first:".to_string()),
         (false, false) => {}
     }
     for line in &answer.lines {
@@ -118,6 +113,15 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             reason,
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
+        }
+        // The engine moved the agents to another account at a usage limit: told once, as it comes.
+        Line::Moved {
+            since,
+            from,
+            to,
+            left_resets,
+        } => {
+            return account_moved(from.as_deref(), to, *left_resets, duration(now.saturating_sub(*since)));
         }
         // The engine added an observation, for a work or for none, which stands until handled.
         Line::Observed {
@@ -536,6 +540,22 @@ fn counted(names: &[&str], left_out: u64) -> String {
     }
 }
 
+/// That the engine moved the agents from one account to another, how long ago, and why: the usage limit of the account
+/// it left was reached, which resets at the time said where it was said.
+fn account_moved(from: Option<&str>, to: &str, left_resets: Option<u64>, held: String) -> String {
+    let (left, limit) = match from {
+        Some(from) => (
+            format!("from {from} "),
+            match left_resets {
+                Some(at) => format!("{from}'s usage limit was reached, and resets at {}", utc(at)),
+                None => format!("{from}'s usage limit was reached, and when it resets was not said"),
+            },
+        ),
+        None => (String::new(), "no account was in use".to_string()),
+    };
+    format!("The engine moved the agents {left}to {to}, {held} ago: {limit}.")
+}
+
 /// That a nightly workflow of a project has not run on main as it usually does, or that GitHub refused the engine's read
 /// of it, since when, and why.
 fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since: u64, now: u64) -> String {
@@ -670,6 +690,46 @@ mod tests {
             "{said}"
         );
         assert_eq!(said.matches("Choose an account").count(), 1, "{said}");
+    }
+
+    // `wait` says that every work goes on once the check finds the account at its usage limit well, and, for any other
+    // cause, that one round goes first. Fails where a usage limit is said to let one round go first.
+    #[test]
+    fn wait_says_every_work_goes_on_once_a_usage_limit_is_found_well_and_one_round_goes_first_for_other_causes() {
+        let hour = 3_600_000;
+        let said = |failure| {
+            let outage = Outage {
+                service: web::works::Service::Agents,
+                failure,
+                why: "You've hit your limit".to_string(),
+                work: 1,
+                run: 2,
+                round: 1,
+                since: hour,
+                checked: None,
+                until: Until::Checked { at: 3 * hour },
+                holds: true,
+                first: None,
+                may_move: false,
+                unchecked: false,
+            };
+            heed(
+                &Line::Agents {
+                    since: hour,
+                    outage,
+                    mend: None,
+                },
+                2 * hour,
+            )
+        };
+        let limit = said(Failure::UsageLimit);
+        assert!(limit.contains("and every work goes on once it is well."), "{limit}");
+        assert!(!limit.contains("goes first"), "{limit}");
+        let offline = said(Failure::Offline);
+        assert!(
+            offline.contains("and one round goes first once it is well."),
+            "{offline}"
+        );
     }
 
     #[test]
@@ -836,6 +896,29 @@ mod tests {
         );
     }
 
+    // The engine's move of the agents to another account is said in one sentence: from which account to which, how long
+    // ago, and why, with when the account left resets where that was said and that it was not where it was not.
+    #[test]
+    fn wait_says_the_engines_move_to_another_account_from_which_to_which_how_long_ago_and_why() {
+        let hour = 3_600_000;
+        let line = |from: Option<&str>, left_resets| Line::Moved {
+            since: hour,
+            from: from.map(str::to_string),
+            to: "second".to_string(),
+            left_resets,
+        };
+        assert_eq!(
+            heed(&line(Some("first"), Some(3 * hour)), hour + hour / 2),
+            "The engine moved the agents from first to second, 30m 00s ago: first's usage limit was reached, and resets at \
+             1970-01-01 03:00 UTC."
+        );
+        assert_eq!(
+            heed(&line(Some("first"), None), 2 * hour),
+            "The engine moved the agents from first to second, 1h 00m ago: first's usage limit was reached, and when \
+             it resets was not said."
+        );
+    }
+
     // A nightly workflow that has not run on main as it usually does, and one GitHub refused, are lines of their own, said
     // with since when and why, and with when the workflow last ran where it did; one that ran once says its pace is not
     // known.
@@ -944,8 +1027,7 @@ mod tests {
     }
 
     // What holds work back with no one asked, what the owner may answer ahead, a pause with no reason and an item at a
-    // root are each said with how long they have stood; an answer that gives what stands whole says so first, with
-    // when it gives it again.
+    // root are each said with how long they have stood; an answer that gives what stands whole says so first.
     #[test]
     fn wait_says_each_thing_that_stands_with_how_long_it_has_stood() {
         let (minute, hour) = (60_000, 3_600_000);
@@ -1112,18 +1194,15 @@ mod tests {
             whole: true,
             lines: vec![root],
             left_out: 2,
-            mark: "1.2.1".to_string(),
-            again: 5 * minute,
+            mark: "m1.2.1".to_string(),
         };
         let said = attention(&answer, 26 * hour);
         assert_eq!(
             said.lines().next(),
-            Some(
-                "Everything that stands to be handled, most pressing first, given again every 5m 00s until it is gone:"
-            )
+            Some("Everything that stands to be handled, most pressing first:")
         );
         assert!(
-            said.ends_with("And 2 more, given at once from this mark.\nNext: wf-agents wait --since 1.2.1"),
+            said.ends_with("And 2 more, given at once from this mark.\nNext: wf-agents wait --since m1.2.1"),
             "{said}"
         );
     }

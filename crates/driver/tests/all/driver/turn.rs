@@ -580,6 +580,144 @@ fn a_work_whose_check_passed_keeps_the_turn_through_the_act_that_main_moving_cal
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
 }
 
+/// An act of the engine's own that looks at whether the work merges as main moves (it takes no slot and no turn), a
+/// review by an agent that its text runs, the check that the review runs, which takes the turn, and the merge, which
+/// takes it too and is the last cell: a work that waits for the turn at its check has an agent's round as its latest.
+fn turning_reviewed() -> Compiled {
+    let flow = r#"
+        name = "turning"
+        order = ["look", "review", "check", "land"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let look = r#"
+        title = "Look"
+        kind = "engine"
+        act = "merge"
+        watches = ["main"]
+        outputs = ["text"]
+    "#;
+    let agent = |title: &str, watches: &str, kind: &str, outputs: &str, turn: bool| {
+        format!(
+            r#"
+        title = "{title}"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Do it."
+        takes_turn = {turn}
+        watches = ["{watches}"]
+        outputs = ["{outputs}"]
+
+        [kinds]
+        {watches} = "{kind}"
+    "#
+        )
+    };
+    let review = agent("Review", "text", "last_and_latest", "opinion", false);
+    let check = agent("Check", "opinion", "last_and_latest", "verdict", true);
+    let land = agent("Land", "verdict", "last_and_latest", "merged", true);
+    let source = Source {
+        flow: flow.to_string(),
+        cells: [
+            ("look", look),
+            ("review", review.as_str()),
+            ("check", check.as_str()),
+            ("land", land.as_str()),
+        ]
+        .iter()
+        .map(|(id, text)| (id.to_string(), text.to_string()))
+        .collect(),
+        files: test_support::texts(&[
+            ("lines/main.toml", ""),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/opinion.toml", ""),
+            ("blocks/verdict.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]),
+    };
+    let has = Has {
+        sources: ["dependencies".to_string(), "main".to_string()].into(),
+        acts: ["merge".to_string()].into(),
+        ..Default::default()
+    };
+    compile(&source, &has).expect("the flow compiles")
+}
+
+/// A driver with three works of the flow that has a look and a review, the first at its check, which holds the turn, and
+/// the other two waiting for it in this order, each with its latest round the review's. Gives the driver and the works.
+fn waiting_behind_a_check() -> (H, [WorkNumber; 3]) {
+    let mut h = H::with_slots(vec![turning_reviewed()], 8);
+    let works = ["a", "b", "c"].map(|title| h.add_let_on(new_item(title, &[], "turning")).1);
+    let looks = begun(&h.outside("main", "Main is at 1."));
+    assert_eq!(looks.len(), 3, "each work looks first: {looks:?}");
+    for work in works {
+        assert_eq!(finishes(&mut h, work, "text").len(), 1, "its review begins");
+    }
+    assert_eq!(
+        finishes(&mut h, works[0], "opinion"),
+        [(works[0], "check".to_string(), 1)]
+    );
+    assert_eq!(finishes(&mut h, works[1], "opinion"), []);
+    assert_eq!(finishes(&mut h, works[2], "opinion"), []);
+    (h, works)
+}
+
+/// The works and cells of rounds, without their numbers.
+fn cells(rounds: &[(WorkNumber, String, usize)]) -> Vec<(WorkNumber, &str)> {
+    rounds.iter().map(|(work, cell, _)| (*work, cell.as_str())).collect()
+}
+
+// A work that waits for the turn keeps the time it has wanted it, and so its place among the others that wait, as main
+// moves and the engine looks again at whether the work merges: the look is an act of the engine's own that calls for no
+// round of an agent, and it gives up no wait. Here the look of the work that came to want the turn last ends first. A
+// work that the look sends back to the agent's review gives the wait up, and wants the turn again from the time it
+// comes back to the check, behind the one that waited. Fails where the look breaks the wait (each work then waits since
+// its look ended, and the one that came to want it last would check first), or where a work sent back keeps the time it
+// first wanted the turn.
+#[test]
+fn a_work_that_waits_for_the_turn_keeps_its_place_through_the_engines_look_and_gives_it_up_where_the_look_sends_it_back()
+ {
+    let (mut h, [a, b, c]) = waiting_behind_a_check();
+    let (since_b, since_c) = (h.decision(b), h.decision(c));
+    assert!(
+        matches!(since_b, Decision::Wait { ref on, .. } if matches!(on[..], [Waited::Turn(TurnWait { holder, .. })] if holder == a.0))
+    );
+    assert_eq!(kept_from(&h, c), Some(a));
+    // Main moves: the works that wait look again, the check being under way, and the look of the later work ends first.
+    let looks = begun(&h.outside("main", "Main is at 2."));
+    assert_eq!(looks.len(), 2, "the works that wait look again: {looks:?}");
+    assert_eq!(begun(&h.hands_in(c, &[])), []);
+    assert_eq!(begun(&h.hands_in(b, &[])), []);
+    assert_eq!(h.decision(b), since_b, "its wait goes on from when it began");
+    assert_eq!(h.decision(c), since_c);
+    // Main moves again, and the look of the work that came to want the turn first writes a new text: its review is to
+    // run again, which is the walk standing at a cell of an agent's.
+    h.outside("main", "Main is at 3.");
+    assert_eq!(begun(&h.hands_in(c, &[])), []);
+    assert_eq!(begun(&h.hands_in(b, &[("text", None)])), [(b, "review".to_string(), 1)]);
+    assert!(
+        !matches!(h.decision(b), Decision::Wait { ref on, .. } if matches!(on[..], [Waited::Turn(_)])),
+        "its walk is at the review"
+    );
+    assert_eq!(
+        h.decision(c),
+        since_c,
+        "the work that did not give up its wait waits as it did"
+    );
+    assert_eq!(finishes(&mut h, b, "opinion"), []);
+    assert_ne!(h.decision(b), since_b, "it waits since it came back to the check");
+    assert_eq!(kept_from(&h, b), Some(a));
+    // The check passes, the look main's move calls for runs again before the merge, and the work that did not give up
+    // its wait begins its check once the first has merged.
+    assert_eq!(cells(&finishes(&mut h, a, "verdict")), [(a, "look")]);
+    assert_eq!(cells(&begun(&h.hands_in(a, &[]))), [(a, "land")]);
+    assert_eq!(cells(&finishes(&mut h, a, "merged")), [(c, "check")]);
+}
+
 // A work let on alone while the holder stands paused in a batch waits for the turn, and begins its check once the
 // holder is let on and has merged. A pause of the holder by hand lets go (the tests below and above).
 #[test]

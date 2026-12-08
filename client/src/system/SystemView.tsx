@@ -14,28 +14,55 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CHOICE_KEYS, write } from '../kept';
-import { Coded, PanelPart, RoundLink, SpanLinks } from '../parts';
+import { Coded, PanelPart, ReadFailed, RoundLink, SpanLinks } from '../parts';
 import { hashOf, type Period } from '../route';
 import type { Copies, Engine, Item, Items, Spent } from '../works-api';
 import { NowLine } from '../works/marks';
 import { useChanges, useGoings, useItems, useReading, useSource } from '../works/source';
 import { waitingCount } from '../works/waiting';
 import {
-  CANCELLED_WHY,
   allTokens,
+  andMoreWords,
   asOf,
+  atMostWords,
+  CANCELLED_WHY,
   clock,
+  COPIES_WORDS,
+  copiesFailedWords,
   costWords,
+  crowdWords,
   dollars,
   duration,
   failureWords,
   fullTime,
+  GONE_WRONG_WORDS,
   lineWords,
+  moreWords,
+  NONE_WORD,
+  NOW_WORDS,
   outageWords,
+  OUTSIDE_WORDS,
+  PRODUCED_WORDS,
+  queuedMoreWords,
+  queuedTitleWords,
+  RAN_ON_WORDS,
   READ_ALL_TIME_AGAIN,
+  runGuardSays,
+  SPAN_WORDS,
+  SPENT_WORDS,
+  SYSTEM_SHARED_WORDS,
+  SYSTEM_WORDS,
+  systemReadFailedWords,
+  STANDING_WORDS,
+  takingMoreWords,
   tokens,
   tokensWords,
   waitCounted,
+  waitedCountWords,
+  waitTitleWords,
+  WAIT_WORDS,
+  WAITED_WORDS,
+  worksAverage,
 } from '../works/words';
 import {
   type Counted,
@@ -48,40 +75,17 @@ import {
   type UnderWay,
   useSystemSource,
 } from './api';
-import { copiesTone, copiesWords } from './copies';
+import { copiesTone, copiesWords, isShown, type ShownCopies } from './copies';
 import { LoadPart } from './LoadPart';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import {
-  OUTSIDE_WORDS,
-  byWords,
-  cannotWords,
-  commitRows,
-  mergeRows,
-  notByRows,
-  outsideTotals,
-  pullsWords,
-  untoldWords,
-} from './outside';
+import { byWords, cannotWords, commitRows, mergeRows, notByRows, outsideTotals, pullsWords, untoldWords } from './outside';
 import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
 import { mainEntries } from './unreadableMain';
-import {
-  crowdWords,
-  endedWords,
-  slotsWords,
-  takingTitle,
-  takingWords,
-  took,
-  WAIT_REASONS,
-  WAIT_WORDS,
-  WAITED_WORDS,
-  waitedBy,
-  weekCells,
-  works,
-} from './waited';
+import { endedWords, takingTitle, takingWords, took, waitedBy, weekCells, WAIT_REASONS } from './waited';
 import {
   cacheShare,
   percent,
-  STANDING_WORDS,
+  type ShownStanding,
   STANDINGS,
   type Standing,
   standingOf,
@@ -92,14 +96,24 @@ import {
 import { SPAN_EVERY_MS, useOnChange, usePaced } from './paced';
 
 const SPANS: { value: Period; name: string; href: string; title: string }[] = [
-  { value: 'week', name: 'This week', href: hashOf({ view: 'system', period: 'week' }), title: "From this week's Monday" },
+  {
+    value: 'week',
+    name: SPAN_WORDS.week.name,
+    href: hashOf({ view: 'system', period: 'week' }),
+    title: SPAN_WORDS.week.title,
+  },
   {
     value: '4w',
-    name: '4 weeks',
+    name: SPAN_WORDS['4w'].name,
     href: hashOf({ view: 'system', period: '4w' }),
-    title: 'From the Monday three weeks before this one',
+    title: SPAN_WORDS['4w'].title,
   },
-  { value: 'all', name: 'All time', href: hashOf({ view: 'system', period: 'all' }), title: 'Everything the engine recorded' },
+  {
+    value: 'all',
+    name: SPAN_WORDS.all.name,
+    href: hashOf({ view: 'system', period: 'all' }),
+    title: SPAN_WORDS.all.title,
+  },
 ];
 
 /// How many rows of a long list are drawn before the rest are counted: as many as the engine gives of one.
@@ -207,7 +221,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   return (
     <>
       <div className="view-line">
-        <span className="view-name">System</span>
+        <span className="view-name">{SYSTEM_WORDS.name}</span>
         <span className="view-end">
           {all && span.value !== null && (
             <span className="muted small" title={fullTime(span.value.now)}>
@@ -215,7 +229,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
             </span>
           )}
           <SpanLinks<Period>
-            label="The span the numbers count over"
+            label={SYSTEM_WORDS.spanLabel}
             value={period}
             choices={all ? SPANS.map((c) => (c.value === 'all' ? { ...c, title: READ_ALL_TIME_AGAIN } : c)) : SPANS}
             again={all ? span.read : undefined}
@@ -223,22 +237,19 @@ export function SystemView({ period, active = true }: { period: Period; active?:
         </span>
       </div>
       {[items.failed, engine.failed, span.failed, all ? week.failed : null, going.failed].some((f) => f !== null) && (
-        <p className="read-failed" role="alert">
-          {[
-            items.failed && `The works could not be read: ${items.failed}.`,
-            engine.failed && `The engine could not be read: ${engine.failed}.`,
-            span.failed && `The span could not be read: ${span.failed}.`,
-            all && week.failed && `The week under way could not be read: ${week.failed}.`,
-            going.failed && `What the rounds under way have come to could not be read: ${going.failed}.`,
-          ]
-            .filter(Boolean)
-            .join(' ')}{' '}
-          What is shown is from before.
-        </p>
+        <ReadFailed>
+          {systemReadFailedWords([
+            ...(items.failed ? [{ read: 'works' as const, why: items.failed }] : []),
+            ...(engine.failed ? [{ read: 'engine' as const, why: engine.failed }] : []),
+            ...(span.failed ? [{ read: 'span' as const, why: span.failed }] : []),
+            ...(all && week.failed ? [{ read: 'week' as const, why: week.failed }] : []),
+            ...(going.failed ? [{ read: 'going' as const, why: going.failed }] : []),
+          ])}
+        </ReadFailed>
       )}
       <main className="view-page">
         {items.value === null ? (
-          <p className="message muted">Reading the system</p>
+          <p className="message muted">{SYSTEM_WORDS.readingSystem}</p>
         ) : (
           <NowPart
             items={items.value}
@@ -250,7 +261,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
           />
         )}
         {span.value === null ? (
-          span.failed === null && <p className="message muted">Reading the span</p>
+          span.failed === null && <p className="message muted">{SYSTEM_WORDS.readingSpan}</p>
         ) : (
           <>
             <Produced s={span.value} items={byNumber} />
@@ -279,7 +290,7 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
 }) {
   const [open, setOpen] = useState<Standing | null>(null);
   // The works whose round is under way are in the list of the rounds under way, not among the numbers.
-  const by = STANDINGS.filter((standing) => standing !== 'running').map((standing) => ({
+  const by = STANDINGS.filter((standing): standing is ShownStanding => standing !== 'running').map((standing) => ({
     standing,
     list: items.items.filter((item) => standingOf(item.work) === standing),
   }));
@@ -289,7 +300,15 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
   const opened = by.find((b) => b.standing === open);
   // default: no engine read yet, or one with no stop standing, has no stop.
   const stopping = engine?.stopping ?? null;
-  const heads = ['Work', 'Item', 'Project', 'Cell', 'Since', ...(stopping === null ? [] : ['To go']), ...CALLS];
+  const heads = [
+    NOW_WORDS.heads.work,
+    NOW_WORDS.heads.item,
+    NOW_WORDS.heads.project,
+    NOW_WORDS.heads.cell,
+    NOW_WORDS.heads.since,
+    ...(stopping === null ? [] : [NOW_WORDS.heads.toGo]),
+    ...NOW_WORDS.calls,
+  ];
   // When the engine is expected to end: once the last of the rounds under way has.
   // default: no stop is none.
   const last = system?.stopping?.rest ?? null;
@@ -297,47 +316,46 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
     last === null
       ? ''
       : last.kind === 'expected'
-        ? `, expected in about ${duration(last.ms)}`
-        : ', one of them having taken longer than any round of its cell before';
+        ? NOW_WORDS.endsExpected(last.ms)
+        : NOW_WORDS.endsLonger;
   return (
-    <PanelPart label="Now">
+    <PanelPart label={SYSTEM_WORDS.partNow}>
       <dl className="pairs view-pairs">
-        <dt>Engine</dt>
+        <dt>{NOW_WORDS.engine}</dt>
         <dd>
           {engine === null
-            ? 'not given'
+            ? NOW_WORDS.notGiven
             : stopping !== null
-              ? `Stopping since ${clock(stopping.since)}${stopping.atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`
-              : engine.pausedTogether.byOwner + engine.pausedTogether.byEngine === 0
-                ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
-                : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
+              ? NOW_WORDS.stopping(stopping.since, stopping.atOnce, ends)
+              : NOW_WORDS.engineSaid(
+                  engine.going,
+                  engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
+                  engine.pausedTogether.byEngine,
+                  engine.pausedTogether.since,
+                )}
         </dd>
         {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
         {engine === null || engine.slots.length === 0 ? (
           <>
-            <dt title="Rounds of agents under way of each project's works, of how many may be at once: projects.<name>.slots">
-              Slots
-            </dt>
-            <dd>{engine === null ? 'not given' : 'no project has slots'}</dd>
+            <dt title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</dt>
+            <dd>{engine === null ? NOW_WORDS.notGiven : NOW_WORDS.noProjectSlots}</dd>
           </>
         ) : (
           engine.slots.map((s) => (
             <Fragment key={s.project}>
-              <dt title={`Rounds of agents under way of the works of ${s.project}, of how many may be at once: projects.${s.project}.slots`}>
-                Slots of {s.project}
-              </dt>
-              <dd>{`${s.taken} taken of ${s.slots}, ${Math.max(s.slots - s.taken, 0)} free`}</dd>
+              <dt title={NOW_WORDS.slotsOfTitle(s.project)}>{NOW_WORDS.slotsOf(s.project)}</dt>
+              <dd>{NOW_WORDS.slotsTaken(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
             </Fragment>
           ))
         )}
-        <dt>The wait every work shares</dt>
-        <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
+        <dt>{NOW_WORDS.shared}</dt>
+        <dd className={shared === null ? undefined : 'failed'}>{shared === null ? NONE_WORD : <Coded text={shared} />}</dd>
         {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
             one whose head could not be read at the latest look: each project once, with what is true of it. */}
         {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
         {mainEntries(system?.redMain ?? [], system?.unreadableMain ?? []).map((main) => (
           <Fragment key={main.project}>
-            <dt>Main of {main.project}</dt>
+            <dt>{NOW_WORDS.mainOf(main.project)}</dt>
             <dd className="failed">{main.said}</dd>
           </Fragment>
         ))}
@@ -346,13 +364,11 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
         {/* default: no system read yet has no red main to name, and `Reading the system` is said until it is. */}
         {nightlyReds(system?.redMain ?? []).map(({ project, since, nightly }) => (
           <Fragment key={`${project}/${nightly.workflow}`}>
-            <dt>
-              Nightly {nightly.workflow} of {project}
-            </dt>
+            <dt>{NOW_WORDS.nightlyOf(nightly.workflow, project)}</dt>
             <dd className="failed">
               {nightlyRedWords(nightly, since)}{' '}
               <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
-                the run
+                {NOW_WORDS.theRun}
               </a>
               {nightly.jobs
                 .filter((job) => job.tail !== undefined)
@@ -371,22 +387,20 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
         {/* default: an engine that does not say of its nightly workflows sends none it cannot say. */}
         {(system?.nightlyUnknown ?? []).map((unknown) => (
           <Fragment key={`${unknown.project}/${unknown.workflow}`}>
-            <dt>
-              Nightly {unknown.workflow} of {unknown.project}
-            </dt>
+            <dt>{NOW_WORDS.nightlyOf(unknown.workflow, unknown.project)}</dt>
             <dd className={nightlyUnknownTone(unknown) === 'failed' ? 'failed' : 'warn-text'}>
               {nightlyUnknownWords(unknown)}
             </dd>
           </Fragment>
         ))}
-        {/* An engine that keeps no copies, one that runs a script, has none to show. */}
-        {copies?.state.kind !== 'notKept' && (
+        {/* An engine that keeps no copies, one that runs a script, has none to show: no copies row is drawn for it. */}
+        {(copies === null || isShown(copies)) && (
           <>
-            <dt>Copies of the database</dt>
+            <dt>{NOW_WORDS.copies}</dt>
             <dd>
               {copies === null ? (
                 <span className={copiesFailed ? 'failed' : 'muted'}>
-                  {copiesFailed ? `could not be read: ${copiesFailed}` : 'reading'}
+                  {copiesFailed ? copiesFailedWords(copiesFailed) : NOW_WORDS.reading}
                 </span>
               ) : (
                 <CopiesFacts copies={copies} />
@@ -413,7 +427,10 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
         })}
       </Tiles>
       {opened !== undefined && opened.list.length > 0 && (
-        <ViewTable heads={['Work', 'Item', 'Now', 'Last']} label={STANDING_WORDS[opened.standing].name}>
+        <ViewTable
+          heads={[NOW_WORDS.listHeads.work, NOW_WORDS.listHeads.item, NOW_WORDS.listHeads.now, NOW_WORDS.listHeads.last]}
+          label={STANDING_WORDS[opened.standing].name}
+        >
           {opened.list.map((item) => (
             <tr key={item.work.number}>
               <td>
@@ -426,17 +443,19 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
                 <NowLine work={item.work} />
               </td>
               <td className="small muted" title={item.work.last === null ? undefined : fullTime(item.work.last)}>
-                {item.work.last === null ? 'nothing yet' : clock(item.work.last)}
+                {item.work.last === null ? NOW_WORDS.nothingYet : clock(item.work.last)}
               </td>
             </tr>
           ))}
         </ViewTable>
       )}
-      <h4 className="view-sub label">Rounds under way {running.length}</h4>
+      <h4 className="view-sub label">
+        {NOW_WORDS.roundsUnder} {running.length}
+      </h4>
       {running.length === 0 ? (
-        <p className="muted">No round is under way</p>
+        <p className="muted">{NOW_WORDS.noRoundUnder}</p>
       ) : (
-        <ViewTable heads={heads} numbers={CALLS.map((_, n) => heads.length - CALLS.length + n)}>
+        <ViewTable heads={heads} numbers={NOW_WORDS.calls.map((_, n) => heads.length - NOW_WORDS.calls.length + n)}>
           {running.map((item) => (
             <RunningRow
               key={item.work.number}
@@ -453,18 +472,11 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
   );
 }
 
-/// The columns of what a round's calls have come to so far.
-const CALLS = ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'];
-
 /// Whether the figures are those of the round the item's work has under way.
 function runsAs(item: Item, g: Going): boolean {
   const now = item.work.now;
   return now.kind === 'round' && g.work === item.work.number && g.run === now.run && g.round === now.round;
 }
-
-/// What the run guard stops a round on, said where a figure it is judged by is.
-const GUARD =
-  'The run guard stops a round only where its growth over the round, its growth for each call after the first and its growth for each thousand characters of the message it was given are all past their lines.';
 
 /// A round under way, with how much longer it is expected to take where `rests` gives what is under way, and what its
 /// calls have come to so far where `going` gives it.
@@ -488,44 +500,28 @@ function RunningRow({ item, rests, going }: { item: Item; rests: UnderWay[] | nu
       <td className="mono">{now.cell}</td>
       <td title={fullTime(now.since)}>{clock(now.since)}</td>
       {rests !== null && (
-        <td title="How much longer the round is expected to take: the median of what the rounds of its cell that took longer had left at this point">
-          {rest?.kind === 'round' && rest.rest ? restWords(rest.rest) : 'not known'}
+        <td title={NOW_WORDS.restTitle}>
+          {rest?.kind === 'round' && rest.rest ? restWords(rest.rest) : NOW_WORDS.notKnown}
         </td>
       )}
       <td className="num">
         {going?.context == null ? (
           <NotYet />
         ) : (
-          <span title="The whole prompt of the round's latest call, in tokens">{tokens(going.context)}</span>
+          <span title={NOW_WORDS.contextTitle}>{tokens(going.context)}</span>
         )}
       </td>
       <td className="num">
-        <FigureCell
-          figure={going?.added}
-          unit={tokens}
-          says={`The tokens the round's context has grown by since it began. ${GUARD}`}
-        />
+        <FigureCell figure={going?.added} unit={tokens} says={runGuardSays(NOW_WORDS.says.added)} />
       </td>
       <td className="num">
-        <FigureCell
-          figure={going?.perCall}
-          unit={tokens}
-          says={`The tokens its context has grown by for each call after the first, told from the second call. ${GUARD}`}
-        />
+        <FigureCell figure={going?.perCall} unit={tokens} says={runGuardSays(NOW_WORDS.says.perCall)} />
       </td>
       <td className="num">
-        <FigureCell
-          figure={going?.perThousandChars}
-          unit={tokens}
-          says={`The tokens its context has grown by since the round began, for each thousand characters of the message it was given: a round whose message is large is expected to grow more. ${GUARD}`}
-        />
+        <FigureCell figure={going?.perThousandChars} unit={tokens} says={runGuardSays(NOW_WORDS.says.perThousand)} />
       </td>
       <td className="num">
-        <FigureCell
-          figure={going?.cost}
-          unit={dollars}
-          says="What the round's calls cost so far, priced from the calls at their model's prices."
-        />
+        <FigureCell figure={going?.cost} unit={dollars} says={NOW_WORDS.says.cost} />
       </td>
     </tr>
   );
@@ -534,8 +530,8 @@ function RunningRow({ item, rests, going }: { item: Item; rests: UnderWay[] | nu
 /// What a round has no figure of yet: it has made no call, or it is an engine's own act, which makes none.
 function NotYet() {
   return (
-    <span className="muted" title="Told once the round has made a call; an engine's own act makes none">
-      none yet
+    <span className="muted" title={NOW_WORDS.noneYetTitle}>
+      {NOW_WORDS.noneYet}
     </span>
   );
 }
@@ -551,34 +547,33 @@ function FigureCell({ figure, unit, says }: {
   const line = figure.line;
   const title =
     line === null
-      ? `${says} No line yet: too few rounds to give one.`
-      : `${says} Its line is ${unit(line.value)}, which ${lineWords(line)}; it is ${figure.past ? 'past' : 'within'} it.`;
+      ? NOW_WORDS.noLine(says)
+      : NOW_WORDS.lineSaid(says, unit(line.value), lineWords(line), figure.past);
   return (
     <span className={figure.past ? 'warn-text' : undefined} title={title}>
       {unit(figure.value)}
-      {line !== null && <span className={figure.past ? undefined : 'muted'}> of {unit(line.value)}</span>}
+      {line !== null && <span className={figure.past ? undefined : 'muted'}>{NOW_WORDS.ofValue(unit(line.value))}</span>}
     </span>
   );
 }
 
 /// How much longer something under way is expected to take, in words.
 function restWords(rest: Rest): string {
-  return rest.kind === 'expected' ? `about ${duration(rest.ms)}` : 'longer than any before';
+  return rest.kind === 'expected' ? NOW_WORDS.aboutWords(rest.ms) : NOW_WORDS.longerThanAny;
 }
 
 /// How the copies stand, and when the newest was taken and kept off the machine, and the last that failed.
-function CopiesFacts({ copies }: { copies: Copies }) {
+function CopiesFacts({ copies }: { copies: ShownCopies }) {
   const tone = copiesTone(copies);
-  const at = (time: number | null) => (time === null ? 'never' : clock(time));
   return (
     <>
       <span className={tone === 'quiet' ? undefined : tone === 'failed' ? 'failed' : 'warn-text'}>{copiesWords(copies)}</span>
       <span className="muted">
-        {' '}
-        · newest taken {at(copies.lastTaken)} · newest kept off this machine {at(copies.lastUploaded)}
-        {copies.pending > 0 && ` · ${copies.pending} not yet kept off it`}
+        {COPIES_WORDS.factTaken(copies.lastTaken)}
+        {COPIES_WORDS.factKept(copies.lastUploaded)}
+        {copies.pending > 0 && COPIES_WORDS.factPending(copies.pending)}
         {copies.lastFailure !== null &&
-          ` · last failed ${clock(copies.lastFailure.at)}, at ${copies.lastFailure.step}: ${copies.lastFailure.why}`}
+          COPIES_WORDS.factLastFailed(copies.lastFailure.at, copies.lastFailure.step, copies.lastFailure.why)}
       </span>
     </>
   );
@@ -598,7 +593,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const commits = commitRows(mains);
   const unreachable = mergeRows(mains);
   const notBy = notByRows(mains);
-  // How many rows the list unfolded holds, of those it draws at most `ROWS` of.
+  // How many rows the list unfolded holds, of those it draws at most `ROWS`.
   const lists = {
     merged: s.whole.counts.merged,
     cancelled: s.whole.counts.cancelled,
@@ -612,16 +607,26 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const avg = s.whole.mergedAverage;
   const perMerge = spentPerMerge(s.spent, s.whole.counts.merged);
   return (
-    <PanelPart label="Produced">
+    <PanelPart label={SYSTEM_WORDS.partProduced}>
       <Tiles>
-        <Tile value={lists.merged} label="Works merged" open={open === 'merged'} onOpen={toggle('merged', lists.merged)} />
+        <Tile
+          value={lists.merged}
+          label={PRODUCED_WORDS.merged}
+          open={open === 'merged'}
+          onOpen={toggle('merged', lists.merged)}
+        />
         <Tile
           value={lists.cancelled}
-          label="Works cancelled"
+          label={PRODUCED_WORDS.cancelled}
           open={open === 'cancelled'}
           onOpen={toggle('cancelled', lists.cancelled)}
         />
-        <Tile value={lists.added} label="Items added" open={open === 'added'} onOpen={toggle('added', lists.added)} />
+        <Tile
+          value={lists.added}
+          label={PRODUCED_WORDS.added}
+          open={open === 'added'}
+          onOpen={toggle('added', lists.added)}
+        />
         {mains.length > 0 && (
           <>
             <Tile
@@ -632,7 +637,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               onOpen={toggle('outside', outside.commits)}
               more={
                 outside.cannot.length > 0 ? (
-                  <span title={OUTSIDE_WORDS.cannotTitle}>{outside.cannot.length} not said</span>
+                  <span title={OUTSIDE_WORDS.cannotTitle}>{PRODUCED_WORDS.notSaid(outside.cannot.length)}</span>
                 ) : undefined
               }
             />
@@ -653,19 +658,19 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           </>
         )}
         <Tile
-          value={avg?.tookMs == null ? 'none' : duration(avg.tookMs)}
-          label="To merge, on average"
-          title="From a merged work's first round to its merge"
+          value={avg?.tookMs == null ? NONE_WORD : duration(avg.tookMs)}
+          label={PRODUCED_WORDS.toMerge}
+          title={PRODUCED_WORDS.toMergeTitle}
         />
         <Tile
-          value={perMerge === null ? 'none' : dollars(perMerge)}
-          more={avg === null ? undefined : `the merged works' own: ${dollars(avg.usdMicros)}`}
-          label="A merge's cost, on average"
-          title="What the span spent in all, the rounds that ended in it and the keep-warm pings, for each work merged in it: what the works that did not merge and the rounds sent back or failed cost is in it. Beside it, what the merged works cost themselves on average, from their first round to the merge, some of which may be before the span."
+          value={perMerge === null ? NONE_WORD : dollars(perMerge)}
+          more={avg === null ? undefined : PRODUCED_WORDS.mergedOwn(dollars(avg.usdMicros))}
+          label={PRODUCED_WORDS.mergeCost}
+          title={PRODUCED_WORDS.mergeCostTitle}
         />
       </Tiles>
       {open === 'merged' && (
-        <ViewTable heads={['Item', 'Work', 'Merged', 'Took', 'Under way', 'Cost']} numbers={[3, 4, 5]}>
+        <ViewTable heads={PRODUCED_WORDS.mergedHeads} numbers={[3, 4, 5]}>
           {s.merged.map((m) => (
             <tr key={m.work}>
               <td className="view-cell-wide">
@@ -675,7 +680,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
                 <WorkLink work={m.work} />
               </td>
               <td title={fullTime(m.at)}>{clock(m.at)}</td>
-              <td className="num">{m.from === null ? 'none' : duration(m.at - m.from)}</td>
+              <td className="num">{m.from === null ? NONE_WORD : duration(m.at - m.from)}</td>
               <td className="num">{duration(m.spent.workingMs)}</td>
               <td className="num">{dollars(m.spent.usdMicros)}</td>
             </tr>
@@ -683,7 +688,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'cancelled' && (
-        <ViewTable heads={['Item', 'Work', 'Cancelled', 'Why']}>
+        <ViewTable heads={PRODUCED_WORDS.cancelledHeads}>
           {s.cancelled.map((c) => (
             <tr key={c.work}>
               <td className="view-cell-wide">
@@ -703,7 +708,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'added' && (
-        <ViewTable heads={['Item', 'Work', 'Added']}>
+        <ViewTable heads={PRODUCED_WORDS.addedHeads}>
           {s.added.slice(0, ROWS).map((a) => (
             <tr key={a.work}>
               <td className="view-cell-wide">
@@ -718,7 +723,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'outside' && (
-        <ViewTable heads={['Project', 'Commit', 'Committed', 'Author', 'Subject', 'Pull request']}>
+        <ViewTable heads={PRODUCED_WORDS.outsideHeads}>
           {commits.slice(0, ROWS).map(({ project, commit }) => (
             <tr key={`${project}/${commit.sha}`}>
               <td>
@@ -738,7 +743,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'unreachable' && (
-        <ViewTable heads={['Project', 'Item', 'Work', 'Recorded', 'How', 'Pull request']} numbers={[5]}>
+        <ViewTable heads={PRODUCED_WORDS.unreachableHeads} numbers={[5]}>
           {unreachable.slice(0, ROWS).map(({ project, merge }) => (
             <tr key={`${project}/${merge.work}/${merge.pull}`}>
               <td>
@@ -758,7 +763,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'notBy' && (
-        <ViewTable heads={['Project', 'Commit', 'On main', 'Author', 'Committer', 'Subject']}>
+        <ViewTable heads={PRODUCED_WORDS.notByHeads}>
           {notBy.slice(0, ROWS).map(({ project, commit }) => (
             <tr key={`${project}/${commit.sha}`}>
               <td>
@@ -805,62 +810,55 @@ export function WaitedPart({ s }: { s: System }) {
   if (waited === undefined) return null;
   const ci = waited.ci;
   const o = waited.occupancy;
-  const stopsWords = (stops: number, what: string) => `${stops} ${stops === 1 ? what : `${what}s`}`;
   return (
-    <PanelPart label="Waited">
+    <PanelPart label={SYSTEM_WORDS.partWaited}>
       <Tiles>
         {waitedBy(waited).map((by) => (
           <Tile
             key={by.reason}
             value={took(by.totalMs)}
-            more={[stopsWords(by.stops, 'stop'), endedWords(by)].filter(Boolean).join(' · ')}
+            more={[waitedCountWords(by.stops, 'stop'), endedWords(by)].filter(Boolean).join(' · ')}
             label={WAIT_WORDS[by.reason].name}
-            title={`${WAIT_WORDS[by.reason].title}. ${
-              by.longestMs === null ? '' : `The longest stop that ended: ${duration(by.longestMs)}. `
-            }Counted where a stop ended; a stop still going on counts its time so far.`}
+            title={waitTitleWords(WAIT_WORDS[by.reason].title, by.longestMs)}
           />
         ))}
       </Tiles>
       <Tiles>
         <Tile
           value={took(ci.totalMs)}
-          more={[stopsWords(ci.stops, 'call'), endedWords(ci)].filter(Boolean).join(' · ')}
+          more={[waitedCountWords(ci.stops, 'call'), endedWords(ci)].filter(Boolean).join(' · ')}
           label={WAITED_WORDS.ci}
           title={WAITED_WORDS.ciTitle}
         />
         <Tile
-          value={ci.queuedMedianMs === null ? 'not kept' : duration(ci.queuedMedianMs)}
-          more={
-            ci.queuedLongestMs === null
-              ? undefined
-              : `${WAITED_WORDS.longest} ${duration(ci.queuedLongestMs)} · ${stopsWords(ci.jobs, 'job')}`
-          }
+          value={ci.queuedMedianMs === null ? SYSTEM_SHARED_WORDS.notKept : duration(ci.queuedMedianMs)}
+          more={ci.queuedLongestMs === null ? undefined : queuedMoreWords(ci.queuedLongestMs, ci.jobs)}
           label={WAITED_WORDS.queued}
-          title={`${WAITED_WORDS.queuedTitle}. Jobs run before the engine kept it say none.`}
+          title={queuedTitleWords()}
         />
         <Tile
-          value={works(o.takingAvg)}
-          more={`${o.takingPeak} at most, of ${slotsWords(o.slots, o.recorded)}`}
-          label={WAITED_WORDS.taking}
+          value={worksAverage(o.takingAvg)}
+          more={takingMoreWords(o.takingPeak, o.slots, o.recorded)}
+          label={SYSTEM_SHARED_WORDS.slotsTaken}
           title={takingTitle(o)}
         />
         <Tile
-          value={works(o.runningAvg)}
-          more={`${o.runningPeak} at most`}
-          label={WAITED_WORDS.running}
+          value={worksAverage(o.runningAvg)}
+          more={atMostWords(o.runningPeak)}
+          label={SYSTEM_SHARED_WORDS.worksRunning}
           title={WAITED_WORDS.runningTitle}
         />
       </Tiles>
       {s.weeks.length > 1 && (
         <>
-          <h4 className="view-sub label">Week by week</h4>
+          <h4 className="view-sub label">{SYSTEM_WORDS.weekByWeek}</h4>
           <ViewTable
             heads={[
               WAITED_WORDS.week,
               ...WAIT_REASONS.map((reason) => WAIT_WORDS[reason].name),
               WAITED_WORDS.ci,
-              WAITED_WORDS.taking,
-              WAITED_WORDS.running,
+              SYSTEM_SHARED_WORDS.slotsTaken,
+              SYSTEM_SHARED_WORDS.worksRunning,
             ]}
             numbers={[1, 2, 3, 4, 5, 6, 7, 8]}
           >
@@ -907,72 +905,54 @@ function ranOnWords(on: RanOn) {
     case 'model':
       return on.model;
     case 'act':
-      return <span className="muted">none: the engine's own acts</span>;
+      return <span className="muted">{RAN_ON_WORDS.act}</span>;
     case 'notRecorded':
-      return <span className="muted">not recorded: agents' rounds kept before their tries were</span>;
+      return <span className="muted">{RAN_ON_WORDS.notRecorded}</span>;
   }
 }
 
 /// What a list leaves out after the rows it draws, and which they are: the earliest, unless it says otherwise.
-function More({ shown, of, which = 'the earliest' }: { shown: number; of: number; which?: string }) {
-  return of > shown ? <p className="small muted">and {of - shown} more, {which}</p> : null;
+function More({ shown, of, which = SYSTEM_SHARED_WORDS.theEarliest }: { shown: number; of: number; which?: string }) {
+  return of > shown ? <p className="small muted">{moreWords(of - shown, which)}</p> : null;
 }
 
-/// The columns of the rounds sent back, by item.
-const SENT_BACK_HEADS = ['Item', 'Work', 'Sent back', 'Reasons', 'Cells', 'Cost', 'Latest'];
-
 /// A cost's share of the span's.
-const shareOf = (spent: Spent, of: Spent) => (of.usdMicros === 0 ? 'none' : percent(spent.usdMicros / of.usdMicros));
+const shareOf = (spent: Spent, of: Spent) => (of.usdMicros === 0 ? NONE_WORD : percent(spent.usdMicros / of.usdMicros));
 
 /// Where the span's money and time went: in all, week by week over more than one week, by project, by cell, by model,
 /// and by work, the costliest first. The projects together spent what the span did.
 function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   const share = cacheShare(s.spent);
   return (
-    <PanelPart label="Spent">
+    <PanelPart label={SYSTEM_WORDS.partSpent}>
       <Tiles>
-        <Tile value={costWords(s.spent)} label="Cost" />
-        <Tile value={s.spent.rounds} label="Rounds" />
-        <Tile value={duration(s.spent.workingMs)} label="Under way" title="How long the rounds were under way" />
-        <Tile value={tokens(allTokens(s.spent))} label="Tokens" more={tokensWords(s.spent)} />
+        <Tile value={costWords(s.spent)} label={SPENT_WORDS.cost} />
+        <Tile value={s.spent.rounds} label={SPENT_WORDS.rounds} />
+        <Tile value={duration(s.spent.workingMs)} label={SPENT_WORDS.underWay} title={SPENT_WORDS.underWayTitle} />
+        <Tile value={tokens(allTokens(s.spent))} label={SPENT_WORDS.tokens} more={tokensWords(s.spent)} />
         <Tile
-          value={share === null ? 'none' : percent(share)}
-          label="Read from the cache"
-          title="The share of the tokens sent that the prompt cache gave"
+          value={share === null ? NONE_WORD : percent(share)}
+          label={SPENT_WORDS.cache}
+          title={SPENT_WORDS.cacheTitle}
         />
         {s.pinged && s.pinged.rounds > 0 && (
           <Tile
             value={costWords(s.pinged)}
-            label="Keep-warm pings"
-            title={`${s.pinged.rounds} pings, which keep the sessions of lines that wait in the prompt cache`}
+            label={SPENT_WORDS.keepWarm}
+            title={SPENT_WORDS.pingsTitle(s.pinged.rounds)}
           />
         )}
       </Tiles>
       {s.weeks.length > 1 && (
         <>
-          <h4 className="view-sub label">Week by week</h4>
-          <ViewTable
-            heads={[
-              'Week of',
-              'Cost',
-              'Rounds',
-              'Pings',
-              'Merged',
-              'Cancelled',
-              'Added',
-              'Sent back',
-              'Failed',
-              'Outside flow',
-              'Not on main',
-            ]}
-            numbers={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
-          >
+          <h4 className="view-sub label">{SYSTEM_WORDS.weekByWeek}</h4>
+          <ViewTable heads={SPENT_WORDS.weekHeads} numbers={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}>
             {s.weeks.map((w) => (
               <tr key={w.start}>
                 <td title={fullTime(w.start)}>{clock(w.start).slice(0, 5)}</td>
                 <td className="num">{dollars(w.spent.usdMicros)}</td>
                 <td className="num">{w.spent.rounds}</td>
-                <td className="num" title={w.pinged ? `${w.pinged.rounds} keep-warm pings` : undefined}>
+                <td className="num" title={w.pinged ? SPENT_WORDS.keepWarmTitle(w.pinged.rounds) : undefined}>
                   {/* default: `pinged` is absent from an engine that keeps no keep-warm pings, so a week without it
                      spent nothing on pings. */}
                   {dollars(w.pinged?.usdMicros ?? 0)}
@@ -995,8 +975,8 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
       )}
       {s.byProject.length > 0 && (
         <>
-          <h4 className="view-sub label">By project</h4>
-          <ViewTable heads={['Project', 'Rounds', 'Under way', 'Cost', 'Share']} numbers={[1, 2, 3, 4]}>
+          <h4 className="view-sub label">{SPENT_WORDS.byProject}</h4>
+          <ViewTable heads={SPENT_WORDS.projectHeads} numbers={[1, 2, 3, 4]}>
             {s.byProject.map((p) => (
               <tr key={JSON.stringify(p.project)}>
                 <td>
@@ -1011,11 +991,11 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
           </ViewTable>
         </>
       )}
-      <h4 className="view-sub label">By cell</h4>
+      <h4 className="view-sub label">{SPENT_WORDS.byCell}</h4>
       {s.byCell.length === 0 ? (
-        <p className="muted">No round ended in the span</p>
+        <p className="muted">{SPENT_WORDS.noRoundEnded}</p>
       ) : (
-        <ViewTable heads={['Cell', 'Flow', 'Rounds', 'Under way', 'Cost', 'Share']} numbers={[2, 3, 4, 5]}>
+        <ViewTable heads={SPENT_WORDS.cellHeads} numbers={[2, 3, 4, 5]}>
           {s.byCell.map((c) => (
             <tr key={`${c.flow}/${c.cell}`}>
               <td className="mono">{c.cell}</td>
@@ -1030,8 +1010,8 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
       )}
       {s.byModel.length > 0 && (
         <>
-          <h4 className="view-sub label">By model</h4>
-          <ViewTable heads={['Model', 'Rounds', 'Tokens', 'Cost', 'Share']} numbers={[1, 2, 3, 4]}>
+          <h4 className="view-sub label">{SPENT_WORDS.byModel}</h4>
+          <ViewTable heads={SPENT_WORDS.modelHeads} numbers={[1, 2, 3, 4]}>
             {s.byModel.map((m) => (
               <tr key={m.on.kind === 'model' ? m.on.model : m.on.kind}>
                 <td className={m.on.kind === 'model' ? 'mono' : undefined}>{ranOnWords(m.on)}</td>
@@ -1048,8 +1028,8 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
       )}
       {s.byWork.length > 0 && (
         <>
-          <h4 className="view-sub label">The costliest works</h4>
-          <ViewTable heads={['Work', 'Item', 'Rounds', 'Under way', 'Cost', 'Share']} numbers={[2, 3, 4, 5]}>
+          <h4 className="view-sub label">{SPENT_WORDS.costliest}</h4>
+          <ViewTable heads={SPENT_WORDS.costliestHeads} numbers={[2, 3, 4, 5]}>
             {s.byWork.slice(0, 10).map((w) => (
               <tr key={w.work}>
                 <td>
@@ -1065,7 +1045,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
               </tr>
             ))}
           </ViewTable>
-          {s.whole.counts.byWork > 10 && <p className="small muted">and {s.whole.counts.byWork - 10} more</p>}
+          {s.whole.counts.byWork > 10 && <p className="small muted">{andMoreWords(s.whole.counts.byWork - 10)}</p>}
         </>
       )}
     </PanelPart>
@@ -1098,24 +1078,24 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
   const [openSent, setOpenSent] = useState(false);
   const { counts, sentBackSpent: sentBack, failedSpent: failed, sentBackByItem: byItem } = s.whole;
   return (
-    <PanelPart label="Gone wrong">
+    <PanelPart label={SYSTEM_WORDS.partGoneWrong}>
       <Tiles>
         <Tile
           value={counts.sentBack}
-          label="Rounds sent back"
+          label={GONE_WRONG_WORDS.sentBack}
           more={counts.sentBack > 0 ? costWords(sentBack) : undefined}
-          title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
+          title={GONE_WRONG_WORDS.sentBackTitle}
           open={openSent}
           onOpen={counts.sentBack > 0 ? () => setOpenSent(!openSent) : undefined}
         />
         <Tile
           value={counts.failed}
-          label="Rounds failed"
+          label={GONE_WRONG_WORDS.failed}
           more={counts.failed > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (
-        <ViewTable heads={SENT_BACK_HEADS} numbers={[2, 5]} label="Rounds sent back, by item">
+        <ViewTable heads={GONE_WRONG_WORDS.sentBackHeads} numbers={[2, 5]} label={GONE_WRONG_WORDS.sentBackByItem}>
           {byItem.slice(0, ROWS).map((b) => (
             <tr key={b.item}>
               <td className="view-cell-wide">
@@ -1124,26 +1104,19 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
               <td>
                 <WorkLink work={b.work} />
               </td>
-              <td className="num" title="How many of the item's rounds were given back what the round before handed in">
+              <td className="num" title={GONE_WRONG_WORDS.countTitle}>
                 {b.rounds}
               </td>
               <td
                 className="view-cell-wide"
-                title={`${countedWords(b.reasons)}: each reason by its key in [faults] of agents/return/sent_back.toml and the block or name it is about, with how many of these rounds were told it; the work's Step gives what was recorded of each`}
+                title={GONE_WRONG_WORDS.reasonsTitle(countedWords(b.reasons))}
               >
                 <CountedList list={b.reasons} />
               </td>
-              <td title={`${countedWords(b.cells)}: each cell with how many of these rounds ran it`}>
+              <td title={GONE_WRONG_WORDS.cellsTitle(countedWords(b.cells))}>
                 <CountedList list={b.cells} />
               </td>
-              <td
-                className="num"
-                title={
-                  b.underWay === 0
-                    ? 'What these rounds took'
-                    : `What these rounds took, but ${b.underWay} still under way, counted once it ends`
-                }
-              >
+              <td className="num" title={GONE_WRONG_WORDS.tookTitle(b.underWay)}>
                 {dollars(b.spent.usdMicros)}
               </td>
               <td title={fullTime(b.latest)}>{clock(b.latest)}</td>
@@ -1152,14 +1125,14 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {openSent && (
-        <More shown={Math.min(ROWS, byItem.length)} of={counts.sentBackItems} which="the items sent back least" />
+        <More shown={Math.min(ROWS, byItem.length)} of={counts.sentBackItems} which={GONE_WRONG_WORDS.leastSentBack} />
       )}
-      <h4 className="view-sub label">The latest rounds that failed</h4>
+      <h4 className="view-sub label">{GONE_WRONG_WORDS.latestFailed}</h4>
       {s.failed.length === 0 ? (
-        <p className="muted">No round failed in the span</p>
+        <p className="muted">{GONE_WRONG_WORDS.noRoundFailed}</p>
       ) : (
         <>
-          <ViewTable heads={['Ended', 'Work', 'Item', 'Cell', 'Cause', 'Why']}>
+          <ViewTable heads={GONE_WRONG_WORDS.failedHeads}>
             {s.failed.slice(0, ROWS).map((f) => (
               <tr key={`${f.work}/${f.run}/${f.round}`}>
                 <td title={fullTime(f.ended)}>{clock(f.ended)}</td>

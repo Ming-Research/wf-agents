@@ -44,8 +44,7 @@ pub struct Settings {
     /// The GitHub App the engine acts as on GitHub, which settings that put a project's repository or the copies there
     /// name; with none, nothing is done on GitHub.
     pub github_app: Option<GitHubApp>,
-    /// When `wf-agents wait` gives again what stands, and how long work may be held up before that is something to
-    /// handle.
+    /// How long work may be held up before `wf-agents wait` gives that as something to handle.
     #[serde(default)]
     pub wait: Wait,
     /// What is true of the installation's machines, which belongs to no project: a machine is one fact for every project
@@ -232,15 +231,12 @@ impl GitHubApp {
 /// A minute, in milliseconds.
 const MINUTE: u64 = 60_000;
 
-/// What `wf-agents wait` goes by, in minutes: how long after it gave what stands to be handled it gives it whole again,
-/// until each thing is gone; how long a work may hold its project's turn to check and merge, its round or call under
-/// way, while other works wait for the turn, before that is something to handle; how long a round or call may wait for
-/// a runner before that is something to handle; and how long a measurement may wait for its turn on its machine before
-/// that is something to handle.
+/// What `wf-agents wait` goes by, in minutes: how long a work may hold its project's turn to check and merge, its round
+/// or call under way, while other works wait for the turn, before that is something to handle; how long a round or call
+/// may wait for a runner before that is something to handle; and how long a measurement may wait for its turn on its
+/// machine before that is something to handle.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Wait {
-    #[serde(default = "again_minutes")]
-    pub again_minutes: u64,
     #[serde(default = "turn_minutes")]
     pub turn_minutes: u64,
     #[serde(default = "queued_minutes")]
@@ -252,16 +248,11 @@ pub struct Wait {
 impl Default for Wait {
     fn default() -> Self {
         Wait {
-            again_minutes: again_minutes(),
             turn_minutes: turn_minutes(),
             queued_minutes: queued_minutes(),
             machine_minutes: machine_minutes(),
         }
     }
-}
-
-fn again_minutes() -> u64 {
-    5
 }
 
 fn turn_minutes() -> u64 {
@@ -277,16 +268,11 @@ fn machine_minutes() -> u64 {
 }
 
 impl Wait {
-    /// How long after what stands was given whole it is given again, how long a turn may be held so, how long a round
-    /// may wait for a runner, and how long a measurement may wait for its machine, in milliseconds.
-    pub fn ms(&self) -> (u64, u64, u64, u64) {
+    /// How long a turn may be held so, how long a round may wait for a runner, and how long a measurement may wait for
+    /// its machine, in milliseconds.
+    pub fn ms(&self) -> (u64, u64, u64) {
         let ms = |minutes: u64| minutes.saturating_mul(MINUTE);
-        (
-            ms(self.again_minutes),
-            ms(self.turn_minutes),
-            ms(self.queued_minutes),
-            ms(self.machine_minutes),
-        )
+        (ms(self.turn_minutes), ms(self.queued_minutes), ms(self.machine_minutes))
     }
 }
 
@@ -318,10 +304,6 @@ pub struct Project {
     /// as the carriers are made (`carry::carry`).
     #[serde(skip)]
     pub identity: Identity,
-    /// The directory of the repository that holds the project's design tree: not in the settings, but in the
-    /// project's declaration, `wf-agents.toml` on its main, put here as the carriers are made.
-    #[serde(skip)]
-    pub tree: String,
 }
 
 /// The project's repository on GitHub: the works' branches are pushed there, checked by its CI, which the engine runs
@@ -495,7 +477,7 @@ impl Agents {
         }
         // What every agent is refused, and the heavy commands of each project's declaration, are checked as the
         // engine starts, beside the flows and the declarations it reads (`permissions::faults`,
-        // `permissions::heavy_faults`).
+        // `permissions::heavy_faults`), and the heavy commands again for each declaration it reads after main moves.
         wrong
     }
 }
@@ -678,6 +660,10 @@ const FAST_MOVED: &str = "github.fast: the fast workflow is the project's, not t
      project's wf-agents.toml as [ci.fast] (workflow, runners, the inputs, results, and `checks` for named_checks), \
      and its separators are gone, for a test's name is the one its results give it; delete the table, and name in \
      github.runners the runners this installation has";
+
+/// What the settings are told where they name `wait.again_minutes`, which the engine no longer reads.
+const AGAIN_GONE: &str = "wait.again_minutes: this setting was removed, as `wf-agents wait` gives each thing when the mark \
+     it is asked with has not seen it, and never again for the time that passes; delete the line";
 
 /// What the settings are told where they name `github.log`, which the engine no longer reads.
 const LOG_GONE: &str = "github.log: the engine reads no log by a project's patterns: a test's result and what it said \
@@ -964,6 +950,10 @@ fn retired(table: Option<&toml::Table>, programs: &Registry) -> (Vec<String>, Ve
             );
         }
     }
+    let wait = table.and_then(|t| t.get("wait")).and_then(|w| w.as_table());
+    if has(wait, "again_minutes") {
+        told.of("wait.again_minutes", AGAIN_GONE);
+    }
     let backup = table.and_then(|t| t.get("backup")).and_then(|b| b.as_table());
     if has(backup, "token_env") {
         told.of("backup.token_env", TOKEN_GONE.replace("{key}", "backup"));
@@ -1062,9 +1052,6 @@ impl Settings {
                 "agents.let_on_allowance_usd: what a letting-on allows is a number of dollars, none below nothing"
                     .to_string(),
             );
-        }
-        if self.wait.again_minutes == 0 {
-            wrong.push("wait.again_minutes: what stands is given again at least a minute after it was".to_string());
         }
         if self.projects.is_empty() {
             wrong.push(
@@ -1575,15 +1562,15 @@ mod tests {
         );
     }
 
-    // What `wf-agents wait` goes by is read from its table, each time left out at its default, and a time of nought
-    // between two givings of what stands is refused, by its key. Fails where a default is not the one the sample says,
-    // a key is not read, or a key the table does not know is.
+    // What `wf-agents wait` goes by is read from its table, each time left out at its default; the time after which what
+    // stands was given again, which the command no longer repeats, is told as removed, in one line, and not as a key the
+    // table does not know. Fails where a default is not the one the sample says, a key is not read, the removed key is
+    // read or said twice, or a key the table does not know is read.
     #[test]
-    fn what_wait_goes_by_is_read_each_left_out_at_its_default_and_no_time_between_givings_is_refused() {
+    fn what_wait_goes_by_is_read_each_left_out_at_its_default_and_the_removed_time_between_givings_is_told() {
         let settings = Settings::read(SAMPLE, &programs()).expect("the sample reads");
-        assert_eq!(settings.wait.ms(), (5 * MINUTE, 30 * MINUTE, 15 * MINUTE, 60 * MINUTE));
-        let without = (SAMPLE.replace("again_minutes = 5\n", ""))
-            .replace("turn_minutes = 30\n", "")
+        assert_eq!(settings.wait.ms(), (30 * MINUTE, 15 * MINUTE, 60 * MINUTE));
+        let without = (SAMPLE.replace("turn_minutes = 30\n", ""))
             .replace("queued_minutes = 15\n", "")
             .replace("machine_minutes = 60\n", "");
         assert_ne!(without, SAMPLE, "the sample sets them");
@@ -1592,18 +1579,19 @@ mod tests {
             Wait::default()
         );
         assert_eq!(Wait::default(), settings.wait, "the sample sets each at its default");
-        let set = (SAMPLE.replace("again_minutes = 5", "again_minutes = 2"))
-            .replace("queued_minutes = 15", "queued_minutes = 40")
+        let set = (SAMPLE.replace("queued_minutes = 15", "queued_minutes = 40"))
             .replace("machine_minutes = 60", "machine_minutes = 90");
         let read = Settings::read(&set, &programs()).expect("it reads");
-        assert_eq!(read.wait.ms(), (2 * MINUTE, 30 * MINUTE, 40 * MINUTE, 90 * MINUTE));
-        let never = SAMPLE.replace("again_minutes = 5", "again_minutes = 0");
+        assert_eq!(read.wait.ms(), (30 * MINUTE, 40 * MINUTE, 90 * MINUTE));
+        let old = SAMPLE.replace("[wait]\n", "[wait]\nagain_minutes = 5\n");
+        assert_ne!(old, SAMPLE, "the sample has the table");
+        let told = Settings::read(&old, &programs()).expect_err("refused");
         assert!(
-            Settings::read(&never, &programs())
-                .expect_err("refused")
-                .contains("wait.again_minutes")
+            told.starts_with("wait.again_minutes: this setting was removed") && told.ends_with("delete the line"),
+            "{told}"
         );
-        let unknown = SAMPLE.replace("again_minutes = 5", "again_seconds = 30");
+        assert_eq!(told.lines().count(), 1, "said once, and not as an unknown key: {told}");
+        let unknown = SAMPLE.replace("[wait]\n", "[wait]\nagain_seconds = 30\n");
         assert!(
             Settings::read(&unknown, &programs()).is_err(),
             "a key the table does not know is read"

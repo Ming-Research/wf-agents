@@ -280,9 +280,6 @@ impl Main {
 pub struct Result {
     pub halt: HaltHead,
     pub result: Option<String>,
-    /// The result is left out of the message, the results it is given having come to more than a message gives of
-    /// them: the words of `results.toml` say so in its place.
-    pub left_out: bool,
 }
 
 /// What a halt was, by which its result is headed.
@@ -948,17 +945,14 @@ impl Build<'_> {
                         HaltHead::AtLimit => Vec::new(),
                         HaltHead::Unknown(halt) => vec![("halt", halt.0.to_string())],
                     };
-                    let result = match r.left_out {
-                        true => flow::agents::fill(&words.not_given, &[("most", &words.bytes.to_string())]),
-                        false => r
-                            .result
-                            .as_deref()
-                            .map(str::trim_end)
-                            // default: a call with no result is told with the `none` words of `results.toml` ("It has
-                            // no result."), so it is said.
-                            .unwrap_or(&words.none)
-                            .to_string(),
-                    };
+                    let result = r
+                        .result
+                        .as_deref()
+                        .map(str::trim_end)
+                        // default: a call with no result is told with the `none` words of `results.toml` ("It has
+                        // no result."), so it is said.
+                        .unwrap_or(&words.none)
+                        .to_string();
                     let places: Vec<(&str, &str)> = (places.iter().map(|(n, v)| (*n, v.as_str())))
                         .chain([("result", result.as_str())])
                         .collect();
@@ -1112,6 +1106,7 @@ impl Build<'_> {
                 let watched = ticked.join(&words.between);
                 vec![("name", name.to_string()), ("watched", watched)]
             }
+            Unmet::WordOwedAlone { name } => vec![("name", name.to_string())],
             Unmet::NoPoint { block: b, value, name } => {
                 vec![block(b), ("value", value.clone()), ("name", name.to_string())]
             }

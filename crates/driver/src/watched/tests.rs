@@ -513,7 +513,7 @@ fn opened(dir: &tempfile::TempDir, now: Time) -> Driver {
         None,
         crate::ToolWords::default(),
         now,
-        crate::Launch::new("test"),
+        crate::Launch::new("test", "claude"),
     )
     .expect("the driver opens");
     driver
@@ -602,6 +602,7 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: (0..50)
@@ -952,7 +953,7 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
         Some(policy),
         crate::ToolWords::default(),
         now,
-        crate::Launch::new("test"),
+        crate::Launch::new("test", "claude"),
     )
     .expect("the driver opens");
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));

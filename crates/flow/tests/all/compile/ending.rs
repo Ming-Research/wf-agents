@@ -72,7 +72,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "tree",
                 "words",
             ]),
-            acts: names(&["start", "check", "mergeable", "merge"]),
+            acts: names(&["start", "check", "mergeable", "landable", "merge"]),
             tools: tools.clone(),
             ..Default::default()
         },
@@ -94,7 +94,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
             ..Default::default()
         },
     );
-    for (flow, end) in [(&engineer, "M2"), (&study, "C1"), (&deliver, "V1")] {
+    for (flow, end) in [(&engineer, "M3"), (&study, "C1"), (&deliver, "V1")] {
         assert_eq!(ending(flow), [end], "{}", flow.name);
         let last = flow.flow.cells().last().expect("a cell");
         assert_eq!(last.id.as_str(), end, "{} ends at its last cell", flow.name);

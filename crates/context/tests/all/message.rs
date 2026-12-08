@@ -11,7 +11,7 @@ use context::text::as_written;
 use context::{Entered, Main, Stands, Values};
 use decide::Outsider;
 use decide::run::Unmet;
-use decide::{BlockId, Seq};
+use decide::{BlockId, HaltId, Seq};
 use engine::{Ask, Came, Event, Fill, Why};
 use flow::agents::{Agents, MessagePart, Part, fill};
 use support::{FOR, Sim, carry, changed};
@@ -738,10 +738,220 @@ fn asked(name: &str, n: usize) -> Ask {
     }
 }
 
+/// The review asks for `n` calls of the tool `query` in one return, each on an input of its own, and is given each its
+/// result (`sizes`, in the order asked, a result of that many bytes each), so that it is entered for the results.
+fn asked_calls(sizes: &[usize]) -> (Sim, support::Given, Vec<HaltId>) {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let asks = (0..sizes.len())
+        .map(|n| Ask::Tool {
+            name: "query".to_string(),
+            input: format!("{{\"sql\": \"select {n}\"}}"),
+        })
+        .collect();
+    sim.returns(&round, Came::asks(asks), 0);
+    let calls = sim.calls();
+    assert_eq!(calls.len(), sizes.len());
+    for (call, size) in calls.iter().zip(sizes) {
+        sim.done(*call, &"r".repeat(*size));
+    }
+    let round = sim.round().expect("the review is entered for the results");
+    (sim, round, calls)
+}
+
+/// What the carrier gives of the result of each call: the result as it is, and the sentence that stands in its place,
+/// which names the call.
+fn given_results(calls: &[HaltId], sizes: &[usize]) -> BTreeMap<HaltId, context::GivenResult> {
+    (calls.iter().zip(sizes))
+        .map(|(call, size)| {
+            let given = context::GivenResult {
+                full: "r".repeat(*size),
+                left_out: format!("(Left out: call {}.)", call.0),
+            };
+            (*call, given)
+        })
+        .collect()
+}
+
+/// What the round is sent, its results given as `given` says.
+fn entered_with_results(sim: &Sim, round: &support::Given, given: &BTreeMap<HaltId, context::GivenResult>) -> Entered {
+    entered_anew_with_results(sim, round, given, false)
+}
+
+/// What the round is sent, its results given as `given` says, in a session begun anew where `anew` says so.
+fn entered_anew_with_results(
+    sim: &Sim,
+    round: &support::Given,
+    given: &BTreeMap<HaltId, context::GivenResult>,
+    anew: bool,
+) -> Entered {
+    let changes = sim.changes(round);
+    let carried = context::Carried {
+        about: context::sim::FOR,
+        main: None,
+        compared: &sim.compared,
+        changes: &changes,
+        given_as: &BTreeMap::new(),
+        added: &BTreeMap::new(),
+        named: &sim.named,
+        results: given,
+    };
+    context::enter(
+        &sim.flow,
+        &sim.words,
+        &sim.work,
+        round.run,
+        round.number,
+        &carried,
+        anew,
+    )
+    .expect("the round is entered")
+}
+
+/// What a round is told of the results of the calls `asked_calls` made, the results of the first `left` of them given as
+/// `given` says they are left out, the others as they are.
+fn told_results(calls: &[HaltId], sizes: &[usize], left: usize) -> String {
+    let given = given_results(calls, sizes);
+    let said: Vec<(String, String, String)> = (calls.iter().enumerate())
+        .map(|(n, call)| {
+            let result = match n < left {
+                true => given[call].left_out.clone(),
+                false => given[call].full.clone(),
+            };
+            ("query".to_string(), format!("{{\"sql\": \"select {n}\"}}"), result)
+        })
+        .collect();
+    results(
+        &said
+            .iter()
+            .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
+            .collect::<Vec<_>>(),
+    )
+}
+
+// The results a round is given are given whole within `bytes` of `results.toml`, counted from the latest call, and each
+// older one is given under its heading as the sentence the carrier made of it, which says where its whole is. Fails
+// where the round is given every result whole, gives the oldest ones whole and the latest left out, or leaves a heading
+// out.
+#[test]
+fn the_results_a_round_is_given_are_whole_within_the_bytes_counted_from_the_latest_and_the_older_stand_as_their_sentences()
+ {
+    let bytes = told().results.bytes;
+    let size = bytes / 4 + 1;
+    let sizes = [size; 6];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let given = given_results(&calls, &sizes);
+    let entered = entered_with_results(&sim, &round, &given);
+    // Three of them are within `bytes`, and the fourth from the latest would pass it.
+    let expected = told_results(&calls, &sizes, 3);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    assert_eq!(
+        entered.fills.last(),
+        Some(&Fill::Results(calls)),
+        "the session holds all six as given, the sentences among them"
+    );
+}
+
+// A round whose results together are within `bytes` is given every one whole, as it was before there was a bound.
+#[test]
+fn the_results_a_round_is_given_within_the_bytes_are_all_given_whole() {
+    let bytes = told().results.bytes;
+    let sizes = [bytes / 4; 4];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 0);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// The latest result is given whole though it alone passes `bytes`, and each older one is left out.
+#[test]
+fn the_latest_result_is_given_whole_though_it_alone_passes_the_bytes() {
+    let bytes = told().results.bytes;
+    let sizes = [bytes / 2, bytes + 10];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 1);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// Once a result would pass `bytes`, it and every older one is left out, however small the older one is: a later, smaller
+// result is not taken into the room the one left out would have taken.
+#[test]
+fn once_a_result_is_left_out_every_older_one_is_left_out_though_it_would_fit() {
+    let bytes = told().results.bytes;
+    // Oldest first: one byte, then a result that does not fit beside the latest, then the latest.
+    let sizes = [1, bytes / 2 + 10, bytes / 2];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 2);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// Forty-four results of 20 KB are given in the bytes the words allow and the sentences of the rest, and the owner's word
+// or a call the work does not hold, which has no result of the carrier's, is given whole and counted by its text.
+#[test]
+fn forty_four_results_are_given_within_the_bytes_and_a_call_the_carrier_gave_nothing_of_is_given_whole() {
+    let bytes = told().results.bytes;
+    let sizes = vec![20_000; 44];
+    let (mut sim, round, calls) = asked_calls(&sizes);
+    // The first call is one the work does not hold: its result is the records' own, and the carrier gives none.
+    sim.work.halts.remove(&calls[0]);
+    let mut given = given_results(&calls, &sizes);
+    given.remove(&calls[0]);
+    let entered = entered_with_results(&sim, &round, &given);
+    let heading = told().results.heading.clone();
+    let after = told().results.after.clone();
+    let part = under_results(&entered.text, &heading, &after);
+    let whole = bytes / 20_000;
+    assert_eq!(
+        part.matches(&"r".repeat(20_000)).count(),
+        whole + 1,
+        "{whole} whole and the one the work does not hold"
+    );
+    let sentences = part.matches("(Left out: call ").count();
+    assert_eq!(sentences, 44 - whole - 1);
+    assert!(
+        part.len() <= bytes + 20_000 + 44 * 300,
+        "{} bytes for {bytes} allowed",
+        part.len()
+    );
+}
+
+/// What a message holds of the results, from their heading to what follows them.
+fn under_results<'a>(text: &'a str, heading: &str, after: &str) -> &'a str {
+    let from = text
+        .find(heading)
+        .unwrap_or_else(|| panic!("{heading} is in {}", test_support::cut(text, 2_000)));
+    let rest = &text[from..];
+    let to = rest.rfind(after).expect("the words after the results are in it");
+    &rest[..to]
+}
+
 /// The review asks three queries and a run of the tests, each query's result half of what a message gives of results
-/// and the tests' a quarter, together past it by a query's: gives the work, the round entered for the results, and the
-/// four results in the order they were asked.
-fn past_the_results_bound() -> (Sim, support::Given, [String; 4]) {
+/// whole and the tests' a quarter, together past it by a query's: gives the work, the round entered for the results, the
+/// four results in the order they were asked, and what the carrier gives of each, the queries told to be asked again
+/// where they are left out and the tests' named by the file that holds them.
+fn past_the_results_bound() -> (Sim, support::Given, [String; 4], BTreeMap<HaltId, context::GivenResult>) {
     let mut sim = reviewed();
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
     carry(&mut sim, &[("code", CODE, None)]);
@@ -763,20 +973,35 @@ fn past_the_results_bound() -> (Sim, support::Given, [String; 4]) {
         "c".repeat(half),
         "d".repeat(quarter),
     ];
-    for (call, result) in sim.calls().into_iter().zip(&results) {
-        sim.done(call, result);
+    let calls = sim.calls();
+    for (call, result) in calls.iter().zip(&results) {
+        sim.done(*call, result);
     }
+    let given = (calls.iter().zip(&results).enumerate())
+        .map(|(n, (call, result))| {
+            let left_out = match n {
+                3 => format!("(The tests' result is in the file of call {}.)", call.0),
+                _ => not_given(),
+            };
+            let given = context::GivenResult {
+                full: result.clone(),
+                left_out,
+            };
+            (*call, given)
+        })
+        .collect();
     let round = sim.round().expect("the review is entered for the results");
-    (sim, round, results)
+    (sim, round, results, given)
 }
 
-/// What stands in place of a result the bound of a message's results leaves out.
+/// What stands in place of a result of a tool that keeps none, which the bound of a message's results leaves out.
 fn not_given() -> String {
     let words = &told().results;
     fill(&words.not_given, &[("most", &words.bytes.to_string())])
 }
 
-/// That the message gives the last query's result and the tests', and leaves out the first two queries', each said.
+/// That the message gives the last query's result and the tests', and leaves out the first two queries', each told to
+/// be asked again.
 fn leaves_out_the_first_two(text: &str, results: &[String; 4]) {
     assert_eq!(
         text.matches(&not_given()).count(),
@@ -794,53 +1019,15 @@ fn leaves_out_the_first_two(text: &str, results: &[String; 4]) {
     );
 }
 
-// The results a round is given come to at most what a message gives of them (`results.toml`): past it, the results the
-// store keeps no text of are left out, the earliest first, until the rest fit, each told in its place that it is not
-// given; a kept tool's result, as of a run of the tests, is never left out. Fails where the bound is passed while a
-// result the store does not keep could be left out, where a kept result is left out, or where a later result is left
-// out before an earlier one.
+// The results a round is given are given whole within what a message gives of them (`results.toml`), counted from the
+// latest: three queries and a run of the tests past it leave out the first two queries, each in the sentence the
+// carrier made of it, which tells a result of a tool that keeps none to be asked for again. Fails where the bound is
+// passed, where a later result is left out before an earlier one, or where a result left out is given whole.
 #[test]
-fn the_results_past_what_a_message_gives_leave_out_the_earliest_of_tools_that_keep_none_and_never_a_kept_one() {
-    let (sim, round, results) = past_the_results_bound();
-    let entered = sim.enter(&round, false);
+fn the_results_past_what_a_message_gives_leave_out_the_earliest_in_the_sentence_the_carrier_made_of_each() {
+    let (sim, round, results, given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
     leaves_out_the_first_two(&entered.text, &results);
-}
-
-// A result that brought in what the records hold nowhere else, as a `look` that read the project's host, is kept past
-// the bound though it is the earliest: a `look` of about 150 KB that read the host and a `query` of about 100 KB after
-// it, together past the bound, leave out the query and give the look. Fails where the mark of a call that read the
-// host is not looked at, so that the look is left out first and asking again would read the host again.
-#[test]
-fn a_look_that_read_the_host_is_kept_past_the_bound_and_a_later_query_is_left_out() {
-    let mut sim = reviewed();
-    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    carry(&mut sim, &[("code", CODE, None)]);
-    let round = sim.round().expect("the review is entered again");
-    let entered = sim.enter(&round, false);
-    sim.tries(&round, 1, entered.fills);
-    sim.returns(&round, Came::asks(vec![asked("look", 1), asked("query", 2)]), 0);
-    let bytes = told().results.bytes;
-    // Each within the bound alone, and together past it.
-    let (look, query) = ("l".repeat(bytes * 3 / 4), "q".repeat(bytes / 2));
-    let calls = sim.calls();
-    assert_eq!(calls.len(), 2, "the look and the query are asked");
-    sim.take(Event::Brought {
-        halt: calls[0],
-        result: look.clone(),
-    });
-    sim.done(calls[1], &query);
-    let round = sim.round().expect("the review is entered for the results");
-    let text = sim.enter(&round, false).text;
-    assert!(
-        text.contains(&look),
-        "the look is given: {}",
-        test_support::cut(&text, 2_000)
-    );
-    assert!(
-        !text.contains(&query) && text.matches(&not_given()).count() == 1,
-        "the query alone is left out: {}",
-        test_support::cut(&text, 2_000)
-    );
 }
 
 // The round after one whose return was sent back, in a session that holds nothing, as one begun again under it, is
@@ -848,8 +1035,8 @@ fn a_look_that_read_the_host_is_kept_past_the_bound_and_a_later_query_is_left_ou
 // Fails where results given again pass the bound, or where a session that holds nothing is given none.
 #[test]
 fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_first_time() {
-    let (mut sim, round, results) = past_the_results_bound();
-    let entered = sim.enter(&round, false);
+    let (mut sim, round, results, given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
     sim.tries(&round, 1, entered.fills);
     let mut came = Came::hands_in(Vec::new());
     came.found = vec![Unmet::NotATool {
@@ -857,7 +1044,7 @@ fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_firs
     }];
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the review is entered again after it was sent back");
-    let entered = sim.enter(&again, true);
+    let entered = entered_anew_with_results(&sim, &again, &given, true);
     assert!(
         entered.situation.sent_back,
         "{}",
@@ -870,15 +1057,22 @@ fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_firs
 // Fails where a call asked again is answered as left out, or where its result is not given.
 #[test]
 fn a_result_left_out_and_asked_for_again_is_given_in_the_next_round() {
-    let (mut sim, round, results) = past_the_results_bound();
-    let entered = sim.enter(&round, false);
+    let (mut sim, round, results, mut given) = past_the_results_bound();
+    let entered = entered_with_results(&sim, &round, &given);
     leaves_out_the_first_two(&entered.text, &results);
     sim.tries(&round, 1, entered.fills);
     sim.returns(&round, Came::asks(vec![asked("query", 1)]), 0);
     let call = *sim.calls().last().expect("the query is asked again");
     sim.done(call, &results[0]);
+    given.insert(
+        call,
+        context::GivenResult {
+            full: results[0].clone(),
+            left_out: not_given(),
+        },
+    );
     let round = sim.round().expect("the review is entered for the result asked again");
-    let entered = sim.enter(&round, false);
+    let entered = entered_with_results(&sim, &round, &given);
     assert!(
         entered.text.contains(&results[0]),
         "{}",
@@ -1088,7 +1282,8 @@ reasons! {
     NotAnEntry { block: None, line: "x".into() } => "not_an_entry",
     TreeForm { lines: vec![] } => "tree_form",
     Unanswered { block: BlockId::from("b"), runs: vec![] } => "unanswered",
-    WordOwed { name: BlockId::from("b"), watched: vec![] } => "word_owed",
+    WordOwed { name: BlockId::from("b"), watched: vec![BlockId::from("c")] } => "word_owed",
+    WordOwedAlone { name: BlockId::from("b") } => "word_owed_alone",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
 }
@@ -1325,6 +1520,23 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
         test_support::cut(&text, 2_000)
     );
     assert!(text.contains("`head`, `main`"), "the blocks the check reads are named");
+}
+
+// A word owed where the other side watches nothing the cell's round can change is sent back in words that ask only for
+// the answer or a question: no empty list of blocks, and no telling to change what the dialogue is about.
+#[test]
+fn a_word_owed_where_the_other_side_watches_nothing_the_cell_can_change_is_sent_back_for_an_answer_or_a_question_alone()
+{
+    let text = told_after_a_return_sent_back_for(Unmet::WordOwedAlone { name: "testing".into() });
+    let said = format!("{}\n", item(&fault("word_owed_alone", &[("name", "testing")])));
+    assert!(
+        text.contains(&said),
+        "{said:?} is not in {}",
+        test_support::cut(&text, 2_000)
+    );
+    for left_out in ["changes none of", "change what it is about"] {
+        assert!(!said.contains(left_out), "{left_out:?} is in {said:?}");
+    }
 }
 
 #[test]

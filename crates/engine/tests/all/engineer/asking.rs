@@ -287,7 +287,8 @@ fn a_work_past_its_plans_reviews_as_the_flow_is_installed_is_asked_about_once_an
     );
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
     w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[("merged", None)], Vec::new());
+    w.hands_in("M2", &[], Vec::new());
+    w.hands_in("M3", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(decide::End::Merged));
     for cell in ["R1", "R2", "P1", "P2", "Q1", "I1", "T1", "T2", "T3", "M1"] {
         assert_eq!(runs(&w, cell), 1, "{cell}");

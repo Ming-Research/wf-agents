@@ -7,22 +7,21 @@
 import { useState } from 'react';
 
 import { PanelPart } from '../parts';
-import { clock, fullTime } from '../works/words';
-import type { System } from './api';
 import {
-  dayCrowds,
-  failedWords,
-  LOAD_DAYS_SHOWN,
+  busiestWords,
+  clock,
+  failedCellWords,
+  fullTime,
   LOAD_WORDS,
-  loopWords,
-  meanWords,
-  millis,
+  loadFailuresWords,
+  longestMillisWords,
+  longestThingWords,
   moreDaysWords,
-  percent,
-  processorWords,
-  slowestFirst,
-  summed,
-} from './load';
+  SYSTEM_SHARED_WORDS,
+  SYSTEM_WORDS,
+} from '../works/words';
+import type { System } from './api';
+import { dayCrowds, LOAD_DAYS_SHOWN, loopWords, meanWords, millis, percent, processorWords, slowestFirst, summed } from './load';
 import { Tile, Tiles, ViewTable } from './parts';
 import { takingTitle } from './waited';
 
@@ -35,7 +34,7 @@ export function LoadPart({ s }: { s: System }) {
   const longest = routes.reduce((top, r) => Math.max(top, r.maxMs), 0);
   const days = load.days.slice(0, LOAD_DAYS_SHOWN);
   return (
-    <PanelPart label="Load">
+    <PanelPart label={SYSTEM_WORDS.partLoad}>
       {load.unreadable !== null && (
         <p className="small warn-text">
           {LOAD_WORDS.unreadable}: {load.unreadable}.
@@ -43,30 +42,26 @@ export function LoadPart({ s }: { s: System }) {
       )}
       <Tiles>
         <Tile
-          value={sum === null ? LOAD_WORDS.notKept : sum.requests}
-          more={
-            sum === null
-              ? undefined
-              : `${sum.failures} ${LOAD_WORDS.failed}${sum.aborted === 0 ? '' : ` · ${sum.aborted} ${LOAD_WORDS.givenUp}`}`
-          }
+          value={sum === null ? SYSTEM_SHARED_WORDS.notKept : sum.requests}
+          more={sum === null ? undefined : loadFailuresWords(sum.failures, sum.aborted)}
           label={LOAD_WORDS.requests}
           title={LOAD_WORDS.requestsTitle}
         />
         <Tile
-          value={sum === null ? LOAD_WORDS.notKept : meanWords(sum.totalMs, sum.requests)}
-          more={routes.length === 0 ? undefined : `${LOAD_WORDS.longest} ${millis(longest)}`}
+          value={sum === null ? SYSTEM_SHARED_WORDS.notKept : meanWords(sum.totalMs, sum.requests)}
+          more={routes.length === 0 ? undefined : longestMillisWords(millis(longest))}
           label={LOAD_WORDS.answer}
           title={LOAD_WORDS.answerTitle}
         />
         <Tile
-          value={sum === null ? LOAD_WORDS.notKept : percent(sum.cpuMs, sum.spanMs)}
-          more={sum === null ? undefined : `${Math.round(sum.busiestCpuMilli / 10)}% ${LOAD_WORDS.busiest}`}
+          value={sum === null ? SYSTEM_SHARED_WORDS.notKept : percent(sum.cpuMs, sum.spanMs)}
+          more={sum === null ? undefined : busiestWords(`${Math.round(sum.busiestCpuMilli / 10)}%`)}
           label={LOAD_WORDS.processor}
           title={LOAD_WORDS.processorTitle}
         />
         <Tile
-          value={sum === null ? LOAD_WORDS.notKept : percent(sum.loopBusyMs, sum.spanMs)}
-          more={sum === null ? undefined : `${LOAD_WORDS.longestThing} ${millis(sum.loopLongestMs)}`}
+          value={sum === null ? SYSTEM_SHARED_WORDS.notKept : percent(sum.loopBusyMs, sum.spanMs)}
+          more={sum === null ? undefined : longestThingWords(millis(sum.loopLongestMs))}
           label={LOAD_WORDS.loop}
           title={LOAD_WORDS.loopTitle}
         />
@@ -97,7 +92,7 @@ export function LoadPart({ s }: { s: System }) {
                   {r.requests}
                 </td>
                 <td className="num" title={LOAD_WORDS.failedTitle}>
-                  {failedWords(r.failures, r.aborted)}
+                  {failedCellWords(r.failures, r.aborted)}
                 </td>
                 <td className="num" title={LOAD_WORDS.answerTitle}>
                   {meanWords(r.totalMs, r.requests)}
@@ -121,8 +116,8 @@ export function LoadPart({ s }: { s: System }) {
               LOAD_WORDS.answer,
               LOAD_WORDS.processor,
               LOAD_WORDS.loop,
-              LOAD_WORDS.slots,
-              LOAD_WORDS.running,
+              SYSTEM_SHARED_WORDS.slotsTaken,
+              SYSTEM_SHARED_WORDS.worksRunning,
             ]}
             numbers={[1, 2, 3, 4, 5, 6, 7, 8]}
           >
@@ -133,13 +128,13 @@ export function LoadPart({ s }: { s: System }) {
                 <tr key={day.day}>
                   <td title={fullTime(day.day)}>{clock(day.day).slice(0, 5)}</td>
                   <td className="num" title={LOAD_WORDS.minutesTitle}>
-                    {r === null ? LOAD_WORDS.notKept : r.minutes}
+                    {r === null ? SYSTEM_SHARED_WORDS.notKept : r.minutes}
                   </td>
                   <td className="num" title={r === null ? undefined : LOAD_WORDS.requestsTitle}>
                     {r === null ? '' : r.requests}
                   </td>
                   <td className="num" title={r === null ? undefined : LOAD_WORDS.failedTitle}>
-                    {r === null ? '' : failedWords(r.failures, r.aborted)}
+                    {r === null ? '' : failedCellWords(r.failures, r.aborted)}
                   </td>
                   <td className="num" title={r === null ? undefined : LOAD_WORDS.answerTitle}>
                     {r === null ? '' : meanWords(r.totalMs, r.requests)}

@@ -7,8 +7,17 @@ What is one project's alone (its files, tests, workflows, heavy, check and lock 
 - replaced: Keeping the local check command, the merge method, branch deletion and the fast workflow's time limit in the installation's settings was on main; the owner changed it, because each installation had to copy them, and it was not clear whose they were.
 
 ### decision a-declaration-is-wf-agents-toml-at-the-root
-A project's declaration is `wf-agents.toml` at the root of its repository, read from its main branch; no default declaration stands beside the flows for a project that has none.
+A project's declaration is `wf-agents.toml` at the root of its repository, read from its main branch at the start and as main moves; no default stands beside the flows for a project with none.
 - replaced: The declaration was `flow/project.toml`, beside the flows, with a copy of it read there for the page and the commands, was on main; the owner changed it, because the declaration is the project's, not the flows', and a copy beside the flows is a default no project owns.
+- replaced: Reading the declaration only as the engine started was on main; the owner changed it, because a declaration merged after the start was ignored: seven measurements merged in one project could not be named, and a key the running program did not know held a whole project.
+
+### decision a-declaration-main-gains-that-the-engine-cannot-use-is-gone-without
+A declaration main gains after the start that the engine cannot use is gone without: it keeps the last it could use, and says so in an observation and in the owner's question before the merge.
+- rejected: an agent proposed holding the project as a start does, its works paused with the reason said, until the engine starts again; the owner rejected it, because the hold of a whole project that happened once would repeat at each such merge, with every work waiting for the owner's restart.
+
+### decision each-reading-of-a-declaration-is-kept
+Each launch's first reading of a project's declaration, and each later one whose text or whose being usable differs, is kept with its commit and time in records only added to.
+- rejected: an agent proposed keeping only the declaration in use, and why the engine is behind, in memory; the owner rejected it, because a restart would say the same unusable one again, none could tell which declaration a run went on, and the page and the engine would read memories of their own.
 
 ### decision the-engines-own-project-is-a-required-setting
 The settings name, as `engine.project`, the project the engine's own observations are of; it has no default, and a start with it missing or naming no project of the settings is refused, saying which.

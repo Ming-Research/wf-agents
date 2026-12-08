@@ -42,6 +42,42 @@ pub struct SlowStep {
     pub machine: String,
 }
 
+/// A step of a job that failed on a machine for several works, as the engine said it in an observation: the machine, the
+/// workflow, the job and the step. What is said of one is said once while its latest observation is not handled.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MachineFaultKey {
+    pub machine: String,
+    pub workflow: String,
+    pub job: String,
+    pub step: String,
+}
+
+/// Which of the two lists of a repository's runners a list is: the repository's own, or its organisation's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LayerKind {
+    Repository,
+    Organisation,
+}
+
+impl LayerKind {
+    /// Its name as the table `reported_runner_layers` keeps it.
+    fn name(self) -> &'static str {
+        match self {
+            LayerKind::Repository => "repository",
+            LayerKind::Organisation => "organisation",
+        }
+    }
+}
+
+/// A list of runners the engine could not read, as the engine said it in an observation: which list it is and of whom,
+/// the repository's full name or the organisation's name. What is said of one is said once while its latest observation
+/// is not handled, and once it is handled again only for a list that observation did not name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RunnerLayer {
+    pub kind: LayerKind,
+    pub name: String,
+}
+
 /// An observation, as the owner's page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observation {
@@ -279,10 +315,15 @@ struct Row {
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
-/// `number`: it was added for a work, it says that a step became slower, or it says that a CI machine's load went past
-/// the line of its own history (the last two name no work).
+/// `number`: it was added for a work, it says that a step became slower, it says that a CI machine's load went past
+/// the line of its own history, it says that a step of a job failed on a machine for several works, it says that a
+/// declaration of main cannot be used, or it says that lists of a machine's runners could not be read (the last five
+/// name no work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
-     OR number IN (SELECT observation FROM reported_loads))";
+     OR number IN (SELECT observation FROM reported_loads) \
+     OR number IN (SELECT observation FROM reported_machine_faults) \
+     OR number IN (SELECT observation FROM reported_runner_layers) \
+     OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
 
 /// Adds the observation with its tags, unless `latest`, the latest observation said of the same thing, is not handled yet:
 /// not deleted, and not taken in by an item that is not cancelled. Gives its number, or none where `latest` stands.
@@ -450,7 +491,10 @@ impl Observations {
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
              WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps)
-                 OR o.number IN (SELECT observation FROM reported_loads))
+                 OR o.number IN (SELECT observation FROM reported_loads)
+                 OR o.number IN (SELECT observation FROM reported_machine_faults)
+                 OR o.number IN (SELECT observation FROM reported_runner_layers)
+                 OR o.number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))
              ORDER BY o.number DESC",
         )?;
         let rows = query
@@ -793,6 +837,125 @@ impl Observations {
         Ok(Some(number))
     }
 
+    /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same
+    /// transaction of the caller's, that it was said, unless the latest observation kept for this machine, workflow,
+    /// job and step is not handled yet, or is handled and no failure of the step was created after it was handled:
+    /// `failed_at` is when the newest failed job was created, in milliseconds since 1970. The engine says it once while
+    /// whoever plans the work has not taken it in, and again only for a failure after it was: a job that failed while
+    /// the observation stood, placed before it kept the measurement from the machine, is no probe of the fault once it
+    /// is handled. Gives the observation's number, or none where nothing was added.
+    pub(crate) fn insert_machine_fault(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        key: &MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, Fault> {
+        let latest: Option<(u64, i64)> = db
+            .query_row(
+                "SELECT r.observation, o.added_at FROM reported_machine_faults r
+                 JOIN observations o ON o.number = r.observation
+                 WHERE r.machine = ?1 AND r.workflow = ?2 AND r.job = ?3 AND r.step = ?4
+                 ORDER BY r.observation DESC LIMIT 1",
+                params![key.machine, key.workflow, key.job, key.step],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((latest, added)) = latest {
+            if !is_handled(db, latest)? {
+                return Ok(None);
+            }
+            // default: a handled observation was taken in or deleted by a change that has its time; the time it was
+            // added stands where it has none.
+            let handled = handled_at(db, latest)?.unwrap_or(added);
+            if i64::try_from(failed_at).is_ok_and(|failed| failed <= handled) {
+                return Ok(None);
+            }
+        }
+        let number = Self::insert(db, new, at)?;
+        db.execute(
+            "INSERT INTO reported_machine_faults (machine, workflow, job, step, observation)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![key.machine, key.workflow, key.job, key.step, number],
+        )?;
+        Ok(Some(number))
+    }
+
+    /// Adds an observation that says lists of a machine's runners could not be read, and, in the same transaction of
+    /// the caller's, which lists, unless the latest observation kept for this machine is not handled yet, or is handled
+    /// and every list in `layers` is among those it named: the engine says it once while whoever plans the work has not
+    /// taken it in, and again only for a list that observation did not name, so that a list that is never to be read,
+    /// which is a choice of the installation's, is not said again once it was taken in. A list is told by its kind and
+    /// name, never by the words of the observation. Gives the observation's number, or none where nothing was added.
+    pub(crate) fn insert_unread_runners(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        layers: &[RunnerLayer],
+    ) -> Result<Option<u64>, Fault> {
+        let latest: Option<u64> = db
+            .query_row(
+                "SELECT MAX(observation) FROM reported_runner_layers WHERE machine = ?1",
+                params![machine],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(latest) = latest {
+            if !is_handled(db, latest)? {
+                return Ok(None);
+            }
+            let mut named = db.prepare("SELECT layer, name FROM reported_runner_layers WHERE observation = ?1")?;
+            let named: BTreeSet<(String, String)> = named
+                .query_map(params![latest], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            if layers
+                .iter()
+                .all(|layer| named.contains(&(layer.kind.name().to_string(), layer.name.clone())))
+            {
+                return Ok(None);
+            }
+        }
+        let number = Self::insert(db, new, at)?;
+        let layers: BTreeSet<(&str, &String)> = layers.iter().map(|layer| (layer.kind.name(), &layer.name)).collect();
+        for (kind, name) in layers {
+            db.execute(
+                "INSERT INTO reported_runner_layers (machine, layer, name, observation) VALUES (?1, ?2, ?3, ?4)",
+                params![machine, kind, name, number],
+            )?;
+        }
+        Ok(Some(number))
+    }
+
+    /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
+    /// that observation's number.
+    pub(crate) fn unhandled_machine_faults(db: &Connection) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
+        let mut query = db.prepare(
+            "SELECT machine, workflow, job, step, MAX(observation) FROM reported_machine_faults
+             GROUP BY machine, workflow, job, step ORDER BY machine, workflow, job, step",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                MachineFaultKey {
+                    machine: row.get(0)?,
+                    workflow: row.get(1)?,
+                    job: row.get(2)?,
+                    step: row.get(3)?,
+                },
+                row.get::<_, u64>(4)?,
+            ))
+        })?;
+        let mut unhandled = Vec::new();
+        for row in rows {
+            let (key, observation) = row?;
+            if !is_handled(db, observation)? {
+                unhandled.push((key, observation));
+            }
+        }
+        Ok(unhandled)
+    }
+
     /// The steps the engine said became slower, each as it was kept.
     pub(crate) fn said_slow(db: &Connection) -> Result<BTreeSet<SlowStep>, Fault> {
         let mut query = db.prepare("SELECT base, command, step, unit, machine FROM reported_slow_steps")?;
@@ -978,6 +1141,39 @@ fn judge(
 /// Whether the query finds a row for the number.
 fn has(db: &Connection, sql: &str, number: u64) -> Result<bool, Fault> {
     Ok(db.query_row(sql, [number], |_| Ok(())).optional()?.is_some())
+}
+
+/// Whether the observation is handled: whoever plans the work took it in by an item that is not cancelled, or it was
+/// deleted, or there is none of the number. One that is not stands waiting for them.
+fn is_handled(db: &Connection, observation: u64) -> Result<bool, Fault> {
+    Ok(match standing_of(db, observation)? {
+        // An observation that was deleted stands no more: it is not waiting for anyone.
+        Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+            Some(item) => !cancelled_items(db)?.contains(&item.0),
+            None => false,
+        },
+        _ => true,
+    })
+}
+
+/// When the observation was handled, in milliseconds since 1970: the time of the latest change that took it in or deleted
+/// it; none where no change did.
+fn handled_at(db: &Connection, observation: u64) -> Result<Option<i64>, Fault> {
+    let mut query = db.prepare("SELECT at, change FROM observation_changes WHERE observation = ?1 ORDER BY n")?;
+    let rows = query.query_map([observation], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut handled = None;
+    for row in rows {
+        let (at, change) = row?;
+        if matches!(
+            parse(&change)?,
+            ObservationChange::TakenIn(_) | ObservationChange::Deleted
+        ) {
+            handled = Some(at);
+        }
+    }
+    Ok(handled)
 }
 
 /// The items whose work is cancelled: a work is cancelled while it has been cancelled more often than it was reopened.

@@ -422,7 +422,7 @@ A step that the commands got by taking one count of processor time from another 
 the kernel counts in ticks; it is written as nothing, because the engine refuses a file with a number under nothing as a
 whole, and a step that ran is not left out for it.
 
-Requests differ in what they change and which tests they name, so a request's total is never compared. Only a step whose
+Requests differ in what they change and which tests they name, so a request's total is not what finds the merge that made a step slower (the next section says what it is compared for). Only a step whose
 seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the
 JUnit), and it is compared with the same step of the same project on the same machine, for the compiling and the linking
 the same crate or file. The runs are grouped by the commit of main they stood on, in the order the commits were made; a
@@ -455,3 +455,40 @@ be steady, and two groups may be too few or too many for a run of slow groups; b
 first weeks. Nor has the engine read a run of the nightly workflow: the script was tried on three commits of main through
 the measure workflow (`research/whole-rebuild-per-merge-measured.md`, "A trial of the nightly script"), and what it wrote
 is read by the tests of the reading, but the first nights' runs are still to come.
+
+## What the engine says of slow requests
+
+A step that did not change can still make the fast check slow: Whitefoot's fast check took 43 requests with a mean wait for
+a runner of 2.3 s on 4 December 2026 and 836 requests, 1,956 jobs and a mean wait of 33 s on 7 December, because agents
+named the tests that walk the whole corpus, and no step was slower (a query of the engine's records). So the engine also judges the requests, each project by its own history and each machine by its
+own (decision `a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs`), with the same line as every other
+history (`history::line`: twice the largest value after the top twentieth is set aside, less the median; judged only from 19
+values of 19 separate hours):
+
+- A request's run time is the time from the first of its jobs starting to the last ending, without the wait for a runner.
+  When a request's reading arrives, it is judged against the run times of the project's earlier requests, and the project's
+  fast job seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier hours. Either past its
+  line adds one observation of the machine, of the kind `requests`, and `wait` lists it; the engine adds no second for
+  the machine while the latest is not handled. The hour is judged as it stands, so it can only be low, and a request
+  that is long in an hour that is not is judged on its own.
+- The observation says whether the hour had more requests or longer ones, the longest jobs, and the tests the requests
+  asked for, each with how many requests asked for it, from which works, and the median run time of the requests that asked
+  for it against those that did not. The tests are the ones the call named, read from the work's record of the call, and the
+  tests of the results where the call is not there. Of these at most `LISTED` (20) are named, with the number left out and
+  where to read the rest. Where no test of the project has a time in its results (Whitefoot's JUnit gives none: 0 of 5,630
+  rows), it says so, and the seconds named are the seconds of the requests.
+- The observation of a queue says why: for the machine's last hour, the seconds of the fast jobs of each project, of the
+  full workflows and of the measurements' turns, each said against its own earlier hours as past its line, within it, or
+  not judged for want of hours, so that more requests, heavier ones and other jobs can be told apart. It is worked out from the records when the queue is judged, not from
+  what a reading kept, since a job that came after the last fast reading counts.
+- A request whose jobs name no machine (28 of Whitefoot's 1,224 recorded requests) is judged by neither rule, since an
+  observation is of a machine; the engine says nothing of it.
+- The result of `run_tests` has one more paragraph after its head where the request ran past the project's line, or waited
+  for a runner past the line the machine's queue observation uses; the paragraph says its seconds, the usual ones and,
+  for each test the request named that earlier requests also asked for, the median run time of those requests. A request
+  within both lines gets the result it had before.
+
+No declaration of tests that must not be named in the fast check is added: the declared budget (`ci.fast.budget`) already
+refuses a request by the median of each test's own times in the project's earlier fast runs, and a list kept by hand would
+fall behind the tests written after it. The budget is each project's own, and the default of 10 minutes lets a test of
+150 s through; a project that wants seconds sets it so.

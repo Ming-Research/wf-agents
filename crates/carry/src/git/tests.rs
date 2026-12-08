@@ -150,7 +150,6 @@ impl Repo {
                 github: None,
                 commits: crate::acts::writes().commits,
                 identity: tester(),
-                tree: "design/".to_string(),
             },
             check: check.to_string(),
             data,
@@ -224,6 +223,28 @@ pub(crate) const WHOSE: Whose = Whose {
 
 /// The name of the work's merge.
 const NAME: &str = "Say goodbye as well";
+
+/// Merges main's head at `main` into the branch checked out in the worktree as the first run of a cell that takes main
+/// in merges it ([`merge_as`], which sets aside what stands in its way, with the words of a run's merge), and gives the
+/// branch's head after it and whether that commit is this merge; where the branch holds main's head already, its head
+/// as it is, and whether it is this merge, made before.
+pub(crate) async fn take_main_in(
+    dir: &Path,
+    main: &str,
+    project: &Project,
+    whose: Whose,
+) -> Result<(String, bool), String> {
+    let slots = [("main", project.main.as_str()), ("head", main), ("run", "1")];
+    let message = whose.ending(&project.commits, &fill(&project.commits.run, &slots));
+    if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"])
+        .await?
+        .ok
+    {
+        let (head, ours) = head_merged_as(dir, main, &message).await?;
+        return Ok((head, ours.is_some()));
+    }
+    Ok((merge_as(dir, main, &message, &project.identity).await?, true))
+}
 
 #[test]
 fn a_place_is_named_by_the_work_and_the_installation() {
@@ -581,66 +602,152 @@ async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_ref
     );
 }
 
+/// The commit the check makes for the work's merge to land where the local repository is the host: main's head and the
+/// work's head merged, in the local host's words for it, dated by when the check's run began.
+pub(crate) async fn landing(repo: &Repo) -> String {
+    let place = repo.place(WORK);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let Merged::Clean(tree) = merge_of(&repo.project, &main, &head).await.unwrap() else {
+        panic!("the work merges into main");
+    };
+    let branch = crate::host::Branch {
+        work: WORK,
+        item: WHOSE.item,
+        title: NAME,
+        about: "",
+        place: &place,
+        continues: None,
+    };
+    let host = crate::host::Local::new(repo.project.clone(), repo.check.clone());
+    let mut stop = crate::held::Stop::never();
+    let said = crate::host::Host::landing(&host, &branch, &main, &head, &mut stop).await;
+    let at = work::Time(1_765_000_000_000);
+    land(&repo.project, &place, (&main, &head, &tree), &said.unwrap(), at)
+        .await
+        .unwrap()
+}
+
+// The local host lands the very commit the check made and judged: main moves on to it, and it is a merge of the work's
+// head into main, named by the work's merge and ending with the lines that name its item and its work. Given again, as
+// after the engine stopped, it finds it landed. Fails where the merge makes a commit of its own, as it did before the
+// check made the one to land.
 #[tokio::test]
-async fn the_merge_puts_the_checked_commit_on_main_once() {
+async fn the_merge_lands_the_checked_commit_itself_once() {
     let repo = Repo::new("true");
     let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
     let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
-    let merged = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+    let before = run(&repo.project.repo, &["rev-parse", "main"]);
+    let checked = landing(&repo).await;
+    let merged = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
         .await
         .expect("the work merges");
-    assert_eq!(merged, run(&repo.project.repo, &["rev-parse", "main"]));
+    assert_eq!(merged, checked);
+    assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), checked);
     let parents = run(&repo.project.repo, &["rev-list", "--parents", "-n", "1", "main"]);
     assert_eq!(
-        parents.split(' ').nth(2),
-        Some(head.as_str()),
-        "a merge commit of the work's head"
-    );
-    assert_eq!(
-        run(&repo.project.repo, &["log", "-1", "--format=%s", "main"]),
-        NAME,
-        "named by the work's merge"
+        parents,
+        format!("{checked} {before} {head}"),
+        "a merge of the work's head"
     );
     assert_eq!(
         run(&repo.project.repo, &["log", "-1", "--format=%B", "main"]),
         format!("{NAME}\n\nItem: 36\nWork: W1"),
-        "ending with the lines that name its item and its work"
+        "named by the work's merge and ending with the lines that name its item and its work"
     );
-    assert!(repo.project.repo.join("farewell.txt").is_file());
-    let again = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+    assert!(
+        repo.project.repo.join("farewell.txt").is_file(),
+        "the checkout is on it"
+    );
+    assert_eq!(run(&repo.project.repo, &["status", "--porcelain"]), "");
+    let again = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
         .await
         .expect("merged again");
-    assert_eq!(again, merged);
+    assert_eq!(again, checked);
+    // A merge that landed is found as long as main's line of first parents holds it.
+    let later = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let found = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked)).await;
+    assert_eq!(found, Ok(checked.clone()));
+    assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), later);
 }
 
+// The commit the check passed lands only where its first parent is main's head: main moved since the check made it, or
+// it is no commit made to be landed, as the branch's head with main merged in that a check of an earlier engine
+// passed, and the merge is refused as for a main that moved, with nothing landed. Fails where it lands a commit main is
+// merely an ancestor of. A commit main holds only as the second parent of a merge of its own did not land.
 #[tokio::test]
-async fn the_merge_refuses_a_branch_moved_on_from_what_was_checked() {
+async fn the_merge_lands_no_commit_whose_first_parent_is_not_mains_head() {
     let repo = Repo::new("true");
     let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
-    let checked = commit(&started.place.dir, "farewell.txt", "Bye.\n");
-    commit(&started.place.dir, "later.txt", "Later.\n");
-    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
-        .await
-        .expect_err("refused");
-    let refused = failed(refused);
-    assert!(refused.contains("the commit the check passed"), "{refused}");
-    assert!(!repo.project.repo.join("farewell.txt").exists(), "nothing was merged");
+    let dir = &started.place.dir;
+    commit(dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
+    let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked)).await;
+    let main_moved = NotMerged::Moved {
+        main: moved.clone(),
+        checked: checked.clone(),
+    };
+    assert_eq!(refused, Err(main_moved));
+    // The branch's head with main merged in, its first parent the work's own commit.
+    let (tip, _) = take_main_in(dir, &moved, &repo.project, WHOSE).await.unwrap();
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&tip)).await;
+    let not_landed = NotMerged::Moved {
+        main: moved.clone(),
+        checked: tip.clone(),
+    };
+    assert_eq!(refused, Err(not_landed.clone()));
+    assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), moved, "nothing landed");
+    assert!(!repo.project.repo.join("farewell.txt").exists());
+    // Main holds it only as the second parent of a merge of its own: an earlier engine's merge of that head.
+    let message = format!("Merge {tip}");
+    run(&repo.project.repo, &["merge", "-q", "--no-ff", "-m", &message, &tip]);
+    let now = run(&repo.project.repo, &["rev-parse", "main"]);
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&tip)).await;
+    let not_landed = NotMerged::Moved {
+        main: now,
+        checked: tip,
+    };
+    assert_eq!(refused, Err(not_landed));
 }
 
+// Moving main on to the commit runs no hook of the repository, as no other git command of the engine's does. Fails
+// where the merge runs `post-merge`, which git runs after a merge that only moves the branch on.
 #[tokio::test]
 async fn the_merge_runs_no_hook_of_the_repository() {
     let repo = Repo::new("true");
     let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
-    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let hooks = repo.project.repo.join(".git/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join("pre-merge-commit");
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+    let marked = repo.data.join("hook-ran");
+    marking(&hooks.join("post-merge"), &marked);
+    let checked = landing(&repo).await;
+    merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
         .await
-        .expect("the hook is not run");
+        .expect("the work merges");
+    assert!(!marked.exists(), "the repository's hook was run");
+}
+
+// The commit the check made to be landed is kept under the engine's reference while the work waits for its merge, which
+// nothing else holds it by, and the reference goes with the work's worktree; taken away again, as after the engine
+// stopped, with no reference left. Fails where the commit is not kept, or the reference outlives the work.
+#[tokio::test]
+async fn the_commit_made_to_be_landed_is_kept_until_the_work_is_taken_away() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
+    let reference = checked_reference(&repo.place(WORK));
+    assert_eq!(run(&repo.project.repo, &["rev-parse", &reference]), checked);
+    remove(&repo.project, &repo.place(WORK)).await.expect("taken away");
+    assert_eq!(
+        run(&repo.project.repo, &["for-each-ref", "refs/wf-agents/checked/"]),
+        ""
+    );
+    remove(&repo.project, &repo.place(WORK))
+        .await
+        .expect("taken away again");
 }
 
 #[tokio::test]
@@ -694,11 +801,12 @@ pub(crate) fn filtering(repo: &Path, program: &Path, file: &Path) {
 async fn the_merge_refuses_a_filter_before_it_looks_at_the_owners_checkout() {
     let repo = Repo::new("true");
     let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
-    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
     let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
     marking(&program, &marked);
     filtering(&repo.project.repo, &program, &repo.project.repo.join("greeting.txt"));
-    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
         .await
         .expect_err("refused");
     assert!(failed(refused).contains("filter.x.clean"));
@@ -715,9 +823,10 @@ async fn the_merge_refuses_a_repository_whose_configuration_names_a_program() {
     ] {
         let repo = Repo::new("true");
         let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
-        let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        let checked = landing(&repo).await;
         run(&repo.project.repo, &["config", key, value]);
-        let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+        let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
             .await
             .expect_err(key);
         let refused = failed(refused);
@@ -770,8 +879,9 @@ async fn an_allowed_key_lets_the_work_start_and_merge() {
     let started = start(&repo.project, &repo.place(WORK), "main", "main")
         .await
         .expect("allowed");
-    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
-    merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
+    merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked))
         .await
         .expect("allowed");
 }
@@ -1003,42 +1113,6 @@ async fn the_works_end_takes_away_the_checkouts_of_calls_a_stopped_engine_left()
     );
 }
 
-// The engine's merge of main into a work's branch ends with the same two lines as every other commit of the work, and
-// is known as the engine's by its whole message: a commit by the same address with the same first line and another
-// body is not its merge.
-#[tokio::test]
-async fn the_checks_merge_of_main_ends_with_the_lines_and_is_known_as_the_engines_by_its_whole_message() {
-    let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
-    commit(&started.place.dir, "farewell.txt", "Bye.\n");
-    let main = commit(&repo.project.repo, "other.txt", "Other.\n");
-    let dir = &started.place.dir;
-
-    let (made, ours) = take_in(dir, &main, &repo.project, WHOSE).await.unwrap();
-    assert!(ours, "the check made the commit");
-    let said = format!("Merge main at {main} into the work's branch\n\nItem: 36\nWork: W1");
-    assert_eq!(run(dir, &["log", "-1", "--format=%B"]), said);
-    assert_eq!(run(dir, &["rev-parse", "HEAD"]), made);
-
-    // Given again after the engine stopped, it finds its own merge and makes no other.
-    let again = take_in(dir, &main, &repo.project, WHOSE).await.unwrap();
-    assert_eq!(again, (made.clone(), true));
-
-    // The same first line with another body is no merge of the engine's.
-    run(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "--amend",
-            "-m",
-            &format!("Merge main at {main} into the work's branch"),
-        ],
-    );
-    let other = run(dir, &["rev-parse", "HEAD"]);
-    assert_eq!(take_in(dir, &main, &repo.project, WHOSE).await.unwrap(), (other, false));
-}
-
 // The messages of the work's own commits are what the squash that merges it reads the co-authors from: its merges of main
 // are left out.
 #[tokio::test]
@@ -1048,7 +1122,7 @@ async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_th
     let dir = &started.place.dir;
     commit(dir, "first.txt", "1\n");
     let main = commit(&repo.project.repo, "other.txt", "Other.\n");
-    take_in(dir, &main, &repo.project, WHOSE).await.unwrap();
+    take_main_in(dir, &main, &repo.project, WHOSE).await.unwrap();
     let head = commit(dir, "second.txt", "2\n");
     let said = work_messages(&repo.project.repo, &main, &head).await.unwrap();
     assert_eq!(said, ["Write first.txt", "Write second.txt"]);
@@ -1086,7 +1160,7 @@ async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_i
     std::fs::write(&target, "Target.\n").unwrap();
     let main = on_main_in(&repo, "weather.txt", "Sunny.\n");
     std::os::unix::fs::symlink(&target, dir.join("weather.txt")).unwrap();
-    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
     assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
     assert_eq!(
@@ -1110,7 +1184,7 @@ async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
     let main = on_main_in(&repo, "weather.txt", "Sunny.\n");
     std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
     std::os::unix::fs::symlink("nowhere/at/all", dir.join("weather.txt")).unwrap();
-    let failed = take_in(&dir, &main, &repo.project, WHOSE)
+    let failed = take_main_in(&dir, &main, &repo.project, WHOSE)
         .await
         .expect_err("git refuses");
     assert!(failed.contains("would be overwritten by merge"), "{failed}");
@@ -1134,7 +1208,7 @@ async fn a_repository_of_its_own_where_main_adds_a_file_is_set_aside_whole() {
     std::fs::create_dir(dir.join("tools")).unwrap();
     run(&dir.join("tools"), &["init", "-q"]);
     std::fs::write(dir.join("tools/note.txt"), "Mine.\n").unwrap();
-    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("tools");
     assert_eq!(std::fs::read_to_string(kept.join("note.txt")).unwrap(), "Mine.\n");
     assert!(kept.join(".git/HEAD").is_file(), "the repository came whole");
@@ -1157,7 +1231,7 @@ async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(at, format!("Mine {file}.\n")).unwrap();
     }
-    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    take_main_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main);
     for file in ["notes/b/c.txt", "notes/d.txt", "docs/a.txt"] {
         let read = std::fs::read_to_string(kept.join(file)).unwrap();
@@ -1192,7 +1266,7 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
         std::fs::write(at, format!("Mine {file}.\n")).unwrap();
     }
     let status = run(&dir, &["status", "--porcelain"]);
-    take_in(&dir, &main, &repo.project, WHOSE)
+    take_main_in(&dir, &main, &repo.project, WHOSE)
         .await
         .expect_err("git refuses");
     for file in ["notes/b/c.txt", "notes/d.txt"] {
@@ -1344,4 +1418,28 @@ async fn a_worktree_is_off_the_works_branch_by_where_it_is_and_where_it_should_b
             branch,
         }))
     );
+}
+
+// What `git cat-file --batch` says of each object is `<id> <type> <size>` and then the content, or `<name> missing`: a
+// line of another shape is no object the engine can take for one.
+#[test]
+fn a_line_of_cat_file_that_is_not_an_id_a_type_and_a_size_is_refused_and_a_missing_object_is_none() {
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let said = format!("{id} blob 5\nhello\n{id}:wf-agents.toml missing\n");
+    let objects = found(said.as_bytes(), 2).unwrap();
+    let first = objects[0].as_ref().expect("an object");
+    assert_eq!(
+        (first.id.as_str(), first.kind.as_str(), first.content.as_slice()),
+        (id, "blob", &b"hello"[..])
+    );
+    assert!(objects[1].is_none());
+    for (said, why) in [
+        ("abc 5\nhello\n", "which is not `<id> <type> <size>`"),
+        ("abc blob 5 more\nhello\n", "which is not `<id> <type> <size>`"),
+        ("abc blob five\nhello\n", "which gives no size"),
+        ("abc blob 9\nhello\n", "ended within an object"),
+    ] {
+        let refused = found(said.as_bytes(), 1).expect_err(said);
+        assert!(refused.contains(why), "{said:?}: {refused}");
+    }
 }

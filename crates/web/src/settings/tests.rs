@@ -105,7 +105,7 @@ const KNOWN: [(&str, &[&str]); 3] = [
 ];
 
 /// The agents' programs the stand-in reading knows, as the engine's binary registers its own.
-const PROGRAMS: [&str; 2] = ["claude", "other"];
+const PROGRAMS: [&str; 3] = ["claude", "other", "third"];
 
 /// The stand-in for the engine's reading of the settings.
 fn read(text: &str) -> Result<JsonValue, String> {
@@ -175,9 +175,27 @@ fn install(dir: &Path, text: &str) -> Install {
         file,
         read: Box::new(read),
         running: read(text).unwrap(),
-        declarations: BTreeMap::new(),
+        declarations: Box::new(BTreeMap::new),
         git: Box::new(run_git),
-        priced: vec!["other".to_string()],
+        programs: vec![
+            registered("claude", false, (100_000, 1_000_000), false),
+            registered("other", true, (50_000, 1_000_000), false),
+            registered("third", true, (50_000, 500_000), true),
+        ],
+    }
+}
+
+/// A program as the page is given it: its name, whether the file gives its table, whether it reports no cost, the range
+/// of the context it compacts at, and whether it has logins.
+type Facts<'a> = (&'a str, bool, bool, (u64, u64), bool);
+
+/// What the stand-in binary says of a program it registers.
+fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool) -> Registered {
+    Registered {
+        name: name.to_string(),
+        priced,
+        compact_range,
+        logins,
     }
 }
 
@@ -321,8 +339,8 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
     );
     assert_eq!(
         key(&page, "agents.programs.claude", "command").change,
-        None,
-        "only the file changes it"
+        Some(Change::Name),
+        "the command that starts a program is changed on the page"
     );
     assert_eq!(key(&page, "agents", "program").change, Some(Change::Program));
     assert_eq!(
@@ -349,8 +367,26 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
         Some(Change::Price)
     );
     assert_eq!(page.levels, ["1", "2"]);
-    assert_eq!(page.programs, ["claude", "other"]);
-    assert_eq!(page.priced, ["other"], "the programs that report no cost");
+    let programs: Vec<Facts> = (page.programs.iter())
+        .map(|p| {
+            (
+                p.program.name.as_str(),
+                p.tabled,
+                p.program.priced,
+                p.program.compact_range,
+                p.program.logins,
+            )
+        })
+        .collect();
+    assert_eq!(
+        programs,
+        [
+            ("claude", true, false, (100_000, 1_000_000), false),
+            ("other", true, true, (50_000, 1_000_000), false),
+            ("third", false, true, (50_000, 500_000), true),
+        ],
+        "every program the engine knows, whether the file gives its table, what it takes"
+    );
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
 }
@@ -450,6 +486,81 @@ fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
     assert!(
         text.contains("[agents.programs.other.prices.huge]\ninput = 2.5\ncached = 0.25\noutput = 15.0\n"),
         "{text}"
+    );
+}
+
+// A program the engine knows and the file gives no table of is taken into use in one change: its command, the model and
+// the context of each level and the prices of each model are written as the tables the engine reads, with the program
+// in use set to it, and the file is read as settings with each value as asked; a model whose name holds a dot, as the
+// names of Codex's models do, is a quoted key of the prices' table. Fails where the change is refused for a program the
+// file has no table of, where a key is written outside its table, where a name with a dot is split into tables, or
+// where what is written is not what was asked.
+#[test]
+fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_into_use_in_one_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    let change = set(
+        &page.base,
+        &[
+            ("agents.program", serde_json::json!("third")),
+            ("agents.programs.third.command", serde_json::json!("third")),
+            ("agents.programs.third.models.1", serde_json::json!("big-1.5")),
+            ("agents.programs.third.models.2", serde_json::json!("big-2")),
+            ("agents.programs.third.compact_at.1", serde_json::json!(100000)),
+            ("agents.programs.third.compact_at.2", serde_json::json!(200000)),
+            ("agents.programs.third.prices.\"big-1.5\".input", serde_json::json!(1.5)),
+            (
+                "agents.programs.third.prices.\"big-1.5\".cached",
+                serde_json::json!(0.15),
+            ),
+            ("agents.programs.third.prices.\"big-1.5\".output", serde_json::json!(6)),
+        ],
+    );
+    let (saved, _) = changed(&install, &change).map_err(|r| r.1).unwrap();
+    assert!(
+        saved
+            .said
+            .starts_with("agents.program = \"third\" instead of \"claude\"; "),
+        "{}",
+        saved.said
+    );
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    assert!(
+        text.starts_with("# The settings.\n\n[owner]\n# The language the owner reads.\n"),
+        "{text}"
+    );
+    assert!(text.contains("program = \"third\"\n"), "{text}");
+    for table in [
+        "[agents.programs.third]\ncommand = \"third\"\n",
+        "[agents.programs.third.models]\n1 = \"big-1.5\"\n2 = \"big-2\"\n",
+        "[agents.programs.third.compact_at]\n1 = 100000\n2 = 200000\n",
+        "[agents.programs.third.prices.\"big-1.5\"]\ninput = 1.5\ncached = 0.15\noutput = 6.0\n",
+    ] {
+        assert!(text.contains(table), "{table:?} is not in\n{text}");
+    }
+    assert!(
+        saved
+            .said
+            .contains("agents.programs.third.prices.\"big-1.5\".input = 1.5"),
+        "{}",
+        saved.said
+    );
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert_eq!(page.unreadable, None);
+    assert_eq!(
+        key(&page, "agents.programs.third.prices.\"big-1.5\"", "input")
+            .written
+            .as_deref(),
+        Some("1.5"),
+        "the table of a model with a dot in its name is named with the name quoted"
+    );
+    let third = page.programs.iter().find(|p| p.program.name == "third").unwrap();
+    assert!(third.tabled, "the file gives its table now");
+    assert_eq!(
+        key(&page, "agents", "program").running.as_deref(),
+        Some("\"claude\""),
+        "the engine runs with the program until it starts again"
     );
 }
 
@@ -580,12 +691,12 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
     let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
     for (sets, why) in [
         (
-            vec![("agents.programs.claude.command", serde_json::json!("other"))],
-            "agents.programs.claude.command is changed only in the file",
+            vec![("agents.programs.claude.warm_minutes", serde_json::json!(30))],
+            "agents.programs.claude.warm_minutes is changed only in the file",
         ),
         (
             vec![("agents.program", serde_json::json!("codex"))],
-            "agents.program is one of the agents' programs the file gives a table of: claude, other",
+            "agents.program is one of the agents' programs the engine knows: claude, other, third",
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
@@ -623,11 +734,11 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
     assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
 }
 
-// The program the rounds run with is chosen on the page among those the file gives a table of, as a level is among
-// the levels: written into the file, and taken as the engine starts again. A table of a program the engine does not
-// know keeps the file from reading, and no choice of it is saved.
+// The program the rounds run with is chosen on the page among those the engine knows, as a level is among the levels:
+// written into the file, and taken as the engine starts again. A program the engine does not know is no choice, though
+// the file gives a table of it, which keeps the file from reading.
 #[test]
-fn the_program_in_use_is_chosen_among_those_the_file_gives_a_table_of_and_one_the_engine_does_not_know_is_refused() {
+fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
     let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
@@ -662,7 +773,7 @@ fn the_program_in_use_is_chosen_among_those_the_file_gives_a_table_of_and_one_th
         (status, said.as_str()),
         (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "the settings would not read: agents.programs.gone: there is no agents' program named so"
+            "agents.program is one of the agents' programs the engine knows: claude, other, third"
         )
     );
     assert_eq!(std::fs::read_to_string(&install.file).unwrap(), unknown);
@@ -769,4 +880,115 @@ fn a_change_that_could_not_be_committed_says_the_file_is_as_it_was_only_where_it
     assert!(!failed.contains("is as it was:"), "{failed}");
     assert!(failed.contains("may not be as it was"), "{failed}");
     assert!(failed.contains("the file: install.toml: permission denied"), "{failed}");
+}
+
+// A key the page sends is a dotted key whose parts are quoted as a JSON string quotes them, which is a TOML basic string,
+// so that a model name with a dot, a space or a quote is one part. The reference is the TOML parser (TOML 1.0, quoted
+// keys): the parts it reads from the key are the parts `path_of` gives. Fails where a name the parser reads as one part
+// is split, cut, or given with its escapes still in it.
+#[test]
+fn a_key_with_a_quoted_part_is_split_into_the_parts_the_toml_parser_reads() {
+    let names = [
+        "big-1.5",
+        "gpt-6.2 mini",
+        "it's",
+        "a#b",
+        "a=b",
+        "[x]",
+        "é",
+        "a\"b",
+        "a\\b",
+        "a\tb",
+    ];
+    let mut wrong = Vec::new();
+    for name in names {
+        let quoted = serde_json::to_string(name).unwrap();
+        let written = format!("agents.programs.third.prices.{quoted}.input");
+        let table: toml::Table = toml::from_str(&format!("{written} = 1")).expect("the parser reads the key");
+        let mut parts = Vec::new();
+        let mut at = &toml::Value::Table(table);
+        while let Some(only) = at.as_table().and_then(|t| t.iter().next()) {
+            parts.push(only.0.clone());
+            at = only.1;
+        }
+        assert_eq!(parts.len(), 6, "the parser reads six parts of {written}");
+        if path_of(&written) != parts {
+            wrong.push(format!("{written}: parser {parts:?}, path_of {:?}", path_of(&written)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// A model whose name holds a space, an apostrophe, a hash sign, an equals sign and a bracket is saved with its prices as
+// a table of that name, and the file read as TOML gives its prices under that name. The reference is the TOML parser
+// reading the file. Fails where the name is cut at a character, or the prices land in a table of another name.
+#[test]
+fn a_model_named_with_characters_toml_quotes_is_saved_with_its_prices_under_that_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    let model = "big 1.5's #1 [x]=y";
+    let quoted = serde_json::to_string(model).unwrap();
+    let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
+    let change = set(
+        &page.base,
+        &[
+            ("agents.program", serde_json::json!("third")),
+            ("agents.programs.third.command", serde_json::json!("third")),
+            ("agents.programs.third.models.1", serde_json::json!(model)),
+            ("agents.programs.third.models.2", serde_json::json!(model)),
+            ("agents.programs.third.compact_at.1", serde_json::json!(100000)),
+            ("agents.programs.third.compact_at.2", serde_json::json!(200000)),
+            (price("input").as_str(), serde_json::json!(1.5)),
+            (price("cached").as_str(), serde_json::json!(0.15)),
+            (price("output").as_str(), serde_json::json!(6)),
+        ],
+    );
+    changed(&install, &change).map_err(|r| r.1).unwrap();
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    let file: toml::Table = toml::from_str(&text).expect("the file is TOML");
+    let third = &file["agents"]["programs"]["third"];
+    assert_eq!(third["models"]["1"].as_str(), Some(model), "{text}");
+    let prices = third["prices"].as_table().expect("the prices are a table");
+    assert_eq!(prices.keys().collect::<Vec<_>>(), [model], "{text}");
+    assert_eq!(prices[model]["input"].as_float(), Some(1.5), "{text}");
+    assert_eq!(prices[model]["output"].as_float(), Some(6.0), "{text}");
+}
+
+// A model whose name holds a double quote or a backslash is either saved under that name or refused with the file left
+// as it was; the page never writes its prices under another name. The reference is the TOML parser reading the file
+// after the save. Fails where the file is written with the prices under a name the model is not.
+#[test]
+fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused_and_nothing_is_written() {
+    for model in ["a\"b", "a\\b"] {
+        let dir = tempfile::tempdir().unwrap();
+        let install = install(dir.path(), FILE);
+        let before = std::fs::read_to_string(&install.file).unwrap();
+        let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+        let quoted = serde_json::to_string(model).unwrap();
+        let price = |name: &str| format!("agents.programs.third.prices.{quoted}.{name}");
+        let change = set(
+            &page.base,
+            &[
+                ("agents.program", serde_json::json!("third")),
+                ("agents.programs.third.command", serde_json::json!("third")),
+                ("agents.programs.third.models.1", serde_json::json!(model)),
+                ("agents.programs.third.models.2", serde_json::json!(model)),
+                ("agents.programs.third.compact_at.1", serde_json::json!(100000)),
+                ("agents.programs.third.compact_at.2", serde_json::json!(200000)),
+                (price("input").as_str(), serde_json::json!(1.5)),
+                (price("cached").as_str(), serde_json::json!(0.15)),
+                (price("output").as_str(), serde_json::json!(6)),
+            ],
+        );
+        let after = || std::fs::read_to_string(&install.file).unwrap();
+        match changed(&install, &change) {
+            Err(_) => assert_eq!(after(), before, "a refused change writes nothing ({model:?})"),
+            Ok(_) => {
+                let file: toml::Table = toml::from_str(&after()).expect("the file is TOML");
+                let prices = file["agents"]["programs"]["third"]["prices"].as_table().unwrap();
+                assert_eq!(prices.keys().collect::<Vec<_>>(), [model], "{}", after());
+            }
+        }
+    }
 }

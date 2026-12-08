@@ -40,7 +40,7 @@ fn serving_kept(kept: Option<(bool, usize)>) -> (axum::Router, Backups, tempfile
         vec![flow],
         Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         clock,
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     let handle = service.handle();

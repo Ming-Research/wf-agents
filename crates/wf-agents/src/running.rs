@@ -64,14 +64,20 @@ enum Read {
     Settings(Box<carry::Settings>, Box<flow::agents::Agents>, String),
 }
 
+/// The name an engine that runs on a script keeps the accounts added under it for. It runs no agents' program, so
+/// these accounts are no credential of any program and no engine that runs one uses them.
+const SCRIPTED_PROGRAM: &str = "script";
+
 impl Read {
-    /// What the launch of an engine that runs on this is kept with: the program, and the text of the settings' file as it
-    /// was read where it was read; a script reads none.
+    /// What the launch of an engine that runs on this is kept with: the program, the agents' program the settings name
+    /// (a script has none, [`SCRIPTED_PROGRAM`]), and the text of the settings' file as it was read where it was read;
+    /// a script reads none.
     fn launch(&self) -> driver::Launch {
-        let launch = driver::Launch::new(crate::VERSION);
         match self {
-            Read::Script(_) => launch,
-            Read::Settings(_, _, text) => launch.with_settings(text),
+            Read::Script(_) => driver::Launch::new(crate::VERSION, SCRIPTED_PROGRAM),
+            Read::Settings(settings, _, text) => {
+                driver::Launch::new(crate::VERSION, &settings.agents.program).with_settings(text)
+            }
         }
     }
 }
@@ -218,16 +224,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
         // settings take where the table is left out.
-        let (again, turn, queued, machine) = match &with {
+        let (turn, queued, machine) = match &with {
             Read::Script(_) => carry::Wait::default().ms(),
             Read::Settings(settings, ..) => settings.wait.ms(),
         };
-        let times = web::attention::Times {
-            again,
-            turn,
-            queued,
-            machine,
-        };
+        let times = web::attention::Times { turn, queued, machine };
         // The projects an item may be added to: the settings'; a script's one, named as its file is.
         let projects = match &with {
             Read::Script(_) => scripted.clone(),
@@ -253,40 +254,42 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
-        let (mut carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
-            Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new()),
-            Read::Settings(settings, beside, _) => {
-                if let Some(file) = settings_file {
-                    match installed(file, &settings) {
-                        Ok(made) => install = Some(made),
+        let (mut carriers, watches, readings): (Carriers, Vec<carry::ProjectWatch>, Vec<store::DeclarationReading>) =
+            match with {
+                Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new(), Vec::new()),
+                Read::Settings(settings, beside, _) => {
+                    if let Some(file) = settings_file {
+                        match installed(file, &settings) {
+                            Ok(made) => install = Some(made),
+                            Err(why) => {
+                                engine_log::say!("{why}");
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    }
+                    match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
+                        Ok(keeping) => copies = Some(keeping),
                         Err(why) => {
                             engine_log::say!("{why}");
                             return ExitCode::FAILURE;
                         }
                     }
-                }
-                match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
-                    Ok(keeping) => copies = Some(keeping),
-                    Err(why) => {
-                        engine_log::say!("{why}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-                match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
-                    Ok((carriers, watches, declarations)) => {
-                        // The page shows each project's declaration as the carriers read it, or why it is held.
-                        if let Some(install) = install.as_mut() {
-                            install.declarations = declarations_shown(declarations);
+                    match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
+                        Ok(carried) => {
+                            // The page shows each project's declaration as the carriers go on with it, or why it is held.
+                            if let Some(install) = install.as_mut() {
+                                let shown = carried.shown.clone();
+                                install.declarations = Box::new(move || declarations_shown(shown.now()));
+                            }
+                            (carried.carriers, carried.watches, carried.readings)
                         }
-                        (carriers, watches)
-                    }
-                    Err(why) => {
-                        engine_log::say!("The carriers cannot be made: {why}");
-                        return ExitCode::FAILURE;
+                        Err(why) => {
+                            engine_log::say!("The carriers cannot be made: {why}");
+                            return ExitCode::FAILURE;
+                        }
                     }
                 }
-            }
-        };
+            };
         carriers.views = views;
         carriers.acting = acting;
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
@@ -310,6 +313,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // What the engine read of each project's declaration as it started is kept by the loop, as what it reads after.
+        for reading in readings {
+            service.handle().declaration_read(reading);
+        }
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
         // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
         // loop as well, which keeps it for the owner's page.
@@ -319,6 +326,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             watch,
             line,
             nightly,
+            refresh,
         } in watches
         {
             let (handle, main_says) = (service.handle(), main_says.clone());
@@ -344,18 +352,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             let lines = handle.clone();
             let named = project.clone();
             tokio::spawn(line.run(move |read| lines.main_line(&named, read)));
-            tokio::spawn(watch.run(move |head| match head {
-                Ok(head) => {
-                    let says = match &main_says {
-                        Some(text) => flow::agents::fill(text, &[("main", &main), ("head", &head)]),
-                        None => head,
-                    };
-                    handle.outside(&project, carry::MAIN, &says);
-                }
-                // The block of main keeps the last head that was read, which holds back no work: what is not read is
-                // kept for the owner's page.
-                Err(why) => handle.main_unreadable(&project, &why),
-            }));
+            // The project's declaration at each head is read again where it changed, in the order the heads come, and the
+            // carriers go on with it where the engine can use it; the loop keeps what was read.
+            carry::refresh::watching((&project, &main, main_says), (watch, &refresh), Arc::new(handle));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
         // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
@@ -595,11 +594,15 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
         running,
-        declarations: BTreeMap::new(),
+        declarations: Box::new(BTreeMap::new),
         git: Box::new(carry::git::blocking_text),
-        priced: (crate::programs().programs())
-            .filter(|program| !program.reports_cost())
-            .map(|program| program.name().to_string())
+        programs: (crate::programs().programs())
+            .map(|program| web::settings::Registered {
+                name: program.name().to_string(),
+                priced: !program.reports_cost(),
+                compact_range: program.compact_range(),
+                logins: program.logins(program.name()).is_some(),
+            })
             .collect(),
     })
 }
@@ -611,7 +614,7 @@ fn declarations_shown(
     (declarations.into_iter())
         .map(|(name, read)| {
             let read = read.map(|read| web::settings::DeclarationText {
-                at: read.at,
+                at: format!("{} ({})", read.at, read.commit),
                 text: read.text,
             });
             (name, read)
@@ -854,7 +857,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
         return checked;
     };
     let account = match account {
-        Some(name) => match account_named(data, name, temp) {
+        Some(name) => match account_named(data, name, temp, &read.agents.program) {
             Named::Added(account) => Account::Named(account),
             Named::Assumed(account, why) => {
                 checked.found.push(format!(
@@ -867,7 +870,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
                 Account::Unreadable
             }
         },
-        None => match account_in_use(data, temp) {
+        None => match account_in_use(data, temp, &read.agents.program) {
             Ok(Some(account)) => Account::Named(account),
             Ok(None) => Account::NoneInUse,
             Err(why) => {
@@ -902,15 +905,15 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
     checked
 }
 
-/// The accounts the store of the data directory records, read without opening the store to write, as the program's
-/// opening would leave them where the store lacks migrations the program has (the copy is made in `temp`); none where
-/// the directory holds no store yet.
-fn accounts_recorded(data: &Path, temp: &Path) -> Result<Option<driver::Accounts>, store::Fault> {
+/// The accounts the store of the data directory records, those added for this agents' program the ones used, read
+/// without opening the store to write, as the program's opening would leave them where the store lacks migrations the
+/// program has (the copy is made in `temp`); none where the directory holds no store yet.
+fn accounts_recorded(data: &Path, temp: &Path, program: &str) -> Result<Option<driver::Accounts>, store::Fault> {
     let file = data.join(store::FILE);
     if !file.exists() {
         return Ok(None);
     }
-    Ok(Some(driver::Accounts::new(Store::read_accounts(&file, temp)?)))
+    Ok(Some(driver::Accounts::new(Store::read_accounts(&file, temp)?, program)))
 }
 
 /// The refusal of the store of the data directory, said in words.
@@ -934,8 +937,8 @@ enum Named {
 }
 
 /// The account of this name, as the store of the data directory says it was added.
-fn account_named(data: &Path, name: &str, temp: &Path) -> Named {
-    named(data, name, accounts_recorded(data, temp))
+fn account_named(data: &Path, name: &str, temp: &Path, program: &str) -> Named {
+    named(data, name, accounts_recorded(data, temp, program))
 }
 
 /// The account of this name, as what was read of the store of the data directory says.
@@ -966,8 +969,8 @@ fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, sto
 
 /// The account the agents run under as the store of the data directory says, with what its credential is; none where
 /// the directory holds no store yet or none is in use.
-fn account_in_use(data: &Path, temp: &Path) -> Result<Option<service::Account>, String> {
-    in_use(data, accounts_recorded(data, temp))
+fn account_in_use(data: &Path, temp: &Path, program: &str) -> Result<Option<service::Account>, String> {
+    in_use(data, accounts_recorded(data, temp, program))
 }
 
 /// The account the agents run under, as what was read of the store of the data directory says.
@@ -1527,7 +1530,7 @@ mod tests {
 
     // The text a start keeps of the settings is the file as the engine read it, a comment of it too, so that what the engine
     // ran on is known after the file is changed by hand and never committed. Fails where the text kept is the settings
-    // written again, or none.
+    // written again, or none, or where the launch does not name the agents' program the settings give.
     #[test]
     fn the_settings_text_a_start_keeps_is_the_file_as_it_was_read() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -1544,6 +1547,10 @@ mod tests {
             "{launch:?}"
         );
         assert_eq!(launch.program, crate::VERSION);
+        assert_eq!(
+            launch.agents_program, "claude",
+            "the program the sample's settings name"
+        );
     }
 
     // An engine that runs on a script reads no settings, so its launch is kept with none, which is told from a launch
@@ -1551,7 +1558,10 @@ mod tests {
     #[test]
     fn a_launch_of_an_engine_on_a_script_is_kept_with_no_settings() {
         let script = Script::read("[took]\nms = 0\n").expect("the script reads");
-        assert_eq!(Read::Script(script).launch(), driver::Launch::new(crate::VERSION));
+        assert_eq!(
+            Read::Script(script).launch(),
+            driver::Launch::new(crate::VERSION, SCRIPTED_PROGRAM)
+        );
     }
 
     /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a
@@ -1774,6 +1784,7 @@ mod tests {
             name: "work".to_string(),
             what,
             kind,
+            program: (what == store::AccountAct::Added).then(|| "codex".to_string()),
             at: work::Time(1_795_000_000_000 + at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
@@ -1798,10 +1809,25 @@ mod tests {
             kind: store::AccountKind::Login,
         };
         assert_eq!(
-            account_named(dir.path(), "work", temp.path()),
+            account_named(dir.path(), "work", temp.path(), "codex"),
             Named::Added(login.clone())
         );
-        assert_eq!(account_in_use(dir.path(), temp.path()), Ok(Some(login)));
+        assert_eq!(
+            account_in_use(dir.path(), temp.path(), "codex"),
+            Ok(Some(login.clone()))
+        );
+        assert_eq!(
+            account_in_use(dir.path(), temp.path(), "claude"),
+            Ok(None),
+            "the account in use of another program is none in use"
+        );
+        assert!(
+            matches!(
+                account_named(dir.path(), "work", temp.path(), "claude"),
+                Named::Wrong(_)
+            ),
+            "an account of another program is no account added"
+        );
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         assert_eq!(
             held_by(temp.path()),
@@ -1886,13 +1912,14 @@ mod tests {
     fn the_account_in_use_is_read_from_the_store_and_a_directory_with_no_store_has_none() {
         let dir = tempfile::tempdir().expect("a directory");
         let temp = tempfile::tempdir().expect("a directory for the check");
-        assert_eq!(account_in_use(dir.path(), temp.path()), Ok(None));
+        assert_eq!(account_in_use(dir.path(), temp.path(), "codex"), Ok(None));
         assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
         let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
         let record = |name: &str, what: store::AccountAct, at: u64| store::AccountRecord {
             name: name.to_string(),
             what,
             kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Login),
+            program: (what == store::AccountAct::Added).then(|| "codex".to_string()),
             at: work::Time(1_795_000_000_000 + at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
@@ -1903,7 +1930,7 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_in_use(dir.path(), temp.path()),
+            account_in_use(dir.path(), temp.path(), "codex"),
             Ok(Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
@@ -1927,7 +1954,7 @@ mod tests {
             kind,
         };
         let token = |name: &str| account(name, store::AccountKind::Token);
-        let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path()) else {
+        let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path(), "codex") else {
             panic!("a directory with no store says nothing of the account");
         };
         assert_eq!(assumed, token("work"));
@@ -1939,6 +1966,7 @@ mod tests {
                 name: name.to_string(),
                 what,
                 kind,
+                program: (what == store::AccountAct::Added).then(|| "codex".to_string()),
                 at: work::Time(1_795_000_000_000 + at),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
@@ -1953,11 +1981,11 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_named(dir.path(), "plan", temp.path()),
+            account_named(dir.path(), "plan", temp.path(), "codex"),
             Named::Added(account("plan", store::AccountKind::Login))
         );
         for gone in ["key", "never"] {
-            let Named::Wrong(why) = account_named(dir.path(), gone, temp.path()) else {
+            let Named::Wrong(why) = account_named(dir.path(), gone, temp.path(), "codex") else {
                 panic!("{gone} is no account added");
             };
             assert!(why.contains(&format!("no account named {gone} is added")), "{why}");
@@ -1965,7 +1993,7 @@ mod tests {
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         // A file that is no store is a fault, not an account of no kind.
         std::fs::write(dir.path().join(store::FILE), "not a database").unwrap();
-        let Named::Wrong(why) = account_named(dir.path(), "plan", temp.path()) else {
+        let Named::Wrong(why) = account_named(dir.path(), "plan", temp.path(), "codex") else {
             panic!("a file that is no store says no account");
         };
         assert!(why.contains("the accounts cannot be read"), "{why}");
@@ -2427,6 +2455,102 @@ mod tests {
         assert_eq!(
             (install.read)(&no_level),
             Err("items.highest_level: there is no level \"9\"".to_string())
+        );
+    }
+
+    /// A program as the page is given it: its name, whether the file gives its table, whether it reports no cost, the
+    /// range of the context it compacts at, and whether it has logins.
+    type Facts = (String, bool, bool, (u64, u64), bool);
+
+    // The page offers every program the binary registers, each as the program itself says what it takes, and the
+    // engine's reading of the file takes the table of a program the file gave none of as the page writes it: the
+    // program in use set to it, its command, a model and a context for each level and the prices of each model, and
+    // refuses one that leaves a model unpriced or names a model the program does not take. Fails where the page is
+    // given no program the engine's binary registers, or the reading takes what the program would not.
+    #[test]
+    fn the_page_offers_every_program_the_engine_knows_and_the_engine_reads_the_table_it_writes_of_one() {
+        let sample = include_str!("../../carry/install.sample.toml");
+        let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("install.toml");
+        std::fs::write(&file, sample).unwrap();
+        let install = installed(file, &settings).expect("it is made");
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        let known = crate::programs();
+        let facts: Vec<Facts> = (page.programs.iter())
+            .map(|p| {
+                (
+                    p.program.name.clone(),
+                    p.tabled,
+                    p.program.priced,
+                    p.program.compact_range,
+                    p.program.logins,
+                )
+            })
+            .collect();
+        let expected: Vec<Facts> = (known.programs())
+            .map(|p| {
+                (
+                    p.name().to_string(),
+                    p.name() == "claude",
+                    !p.reports_cost(),
+                    p.compact_range(),
+                    p.logins(p.name()).is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(facts, expected, "the sample gives the table of `claude` alone");
+        assert_eq!(
+            facts.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+            ["claude", "codex"],
+            "the binary registers both"
+        );
+        let table = |models: &[(&str, &str)], priced: &[&str]| {
+            let mut text = sample.replacen("\nprogram = \"claude\"\n", "\nprogram = \"codex\"\n", 1);
+            text.push_str("\n[agents.programs.codex]\ncommand = \"codex\"\n\n[agents.programs.codex.models]\n");
+            for (level, model) in models {
+                text.push_str(&format!("{level} = \"{model}\"\n"));
+            }
+            text.push_str("\n[agents.programs.codex.compact_at]\n1 = 230000\n2 = 230000\n3 = 230000\n4 = 230000\n");
+            for model in priced {
+                text.push_str(&format!(
+                    "\n[agents.programs.codex.prices.\"{model}\"]\ninput = 1.25\ncached = 0.125\noutput = 10.0\n"
+                ));
+            }
+            text
+        };
+        let models = [
+            ("1", "gpt-6-luna"),
+            ("2", "gpt-6.1-terra"),
+            ("3", "gpt-6.2-sol"),
+            ("4", "gpt-6.2-astra"),
+        ];
+        let all = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
+        let read = (install.read)(&table(&models, &all)).expect("the table the page writes is read");
+        assert_eq!(read["agents"]["program"], "codex");
+        assert_eq!(read["agents"]["programs"]["codex"]["models"]["3"], "gpt-6.2-sol");
+        let unpriced = (install.read)(&table(&models, &all[..3])).expect_err("a model with no prices is refused");
+        assert!(
+            unpriced.contains("gpt-6.2-astra") && unpriced.contains("prices"),
+            "{unpriced}"
+        );
+        let strange = [
+            ("1", "not-a-model"),
+            ("2", "gpt-6.1-terra"),
+            ("3", "gpt-6.2-sol"),
+            ("4", "gpt-6.2-astra"),
+        ];
+        let refused = (install.read)(&table(&strange, &all)).expect_err("a model the program does not take is refused");
+        assert!(refused.contains("takes no model named"), "{refused}");
+        let low = table(&models, &all).replacen(
+            "[agents.programs.codex.compact_at]\n1 = 230000",
+            "[agents.programs.codex.compact_at]\n1 = 10",
+            1,
+        );
+        let refused = (install.read)(&low).expect_err("a context outside the range the program compacts at is refused");
+        assert!(
+            refused.contains("agents.programs.codex.compact_at.1") && refused.contains("compacts a session within"),
+            "{refused}"
         );
     }
 

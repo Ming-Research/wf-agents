@@ -34,6 +34,7 @@ use tokio::sync::Mutex;
 use crate::git;
 use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
+use crate::live::Swap;
 use crate::settings::Project;
 
 pub use lock::Locking;
@@ -67,8 +68,9 @@ struct Inner<H> {
     held: Held<(WorkNumber, HaltId, usize), CallReply>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
-    /// What a request for the lock files runs: the project's lock commands, and with what.
-    locking: Locking,
+    /// What a request for the lock files runs: the project's lock commands, and with what; a refresh of the project's
+    /// declaration replaces the commands, and the lock of the repository and the turns stay.
+    locking: Arc<Swap<Locking>>,
 }
 
 /// What came of a call.
@@ -150,13 +152,14 @@ impl<H: Host> Tools<H> {
                 said,
                 held: Held::new(),
                 query,
-                locking: Locking::none(),
+                locking: Swap::new(Locking::none()),
             }),
         }
     }
 
-    /// The same tools, a request for the lock files running these commands: those of the project's declaration.
-    pub fn locking(self, locking: Locking) -> Self {
+    /// The same tools, a request for the lock files running what the cell gives, which a refresh of the project's
+    /// declaration replaces.
+    pub fn declared_by(self, locking: Arc<Swap<Locking>>) -> Self {
         let mut inner = Arc::into_inner(self.inner).expect("the tools are not shared yet");
         inner.locking = locking;
         Tools { inner: Arc::new(inner) }
@@ -175,9 +178,11 @@ impl<H: Host> ToolsTrait for Tools<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
+            .fast_usual(call.fast_usual.clone(), call.queue_lines.clone())
             .red_on_main(call.red_on_main.clone())
             .red_checks_on_main(call.red_checks_on_main.clone())
             .built_on_machine(call.built_on.clone())
+            .machine_faults(call.machine_faults.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -218,11 +223,13 @@ impl<H: Host> ToolsTrait for Tools<H> {
                     said: &inner.said,
                     tools: &tools,
                 };
+                // The commands the declaration gives as the call begins, one reading for the whole call.
+                let locking = inner.locking.get();
                 let asked = Call {
                     id: call.call,
                     name: &call.name,
                     input: &call.input,
-                    locking: &inner.locking,
+                    locking: &locking,
                     may_change: may_change(&call),
                 };
                 answer(
@@ -274,15 +281,17 @@ impl<H> Tools<H> {
 /// result of the tool `query` longer than its file says a message gives, cut as the tool cuts it; one of a tool whose
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
-/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). A result of `version` is
-/// not among them: [`given_versions`] gives it. Of the calls named, which are those a round may be given
-/// (`context::needs`), so that no result is worked out that no round is sent.
+/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). Each is given with the
+/// sentence a round is given in its place where the round's results together pass the bytes the words allow
+/// ([`left_out_of`]). A result of `version` is not among them: [`given_versions`] gives it. Of the calls named, which
+/// are those a round may be given (`context::needs`), so that no result is worked out that no round is sent.
 pub fn given(
     work: &work::Work,
     tools: &BTreeMap<String, Tool>,
+    words: &flow::agents::Results,
     dir: &Path,
     calls: impl IntoIterator<Item = HaltId>,
-) -> BTreeMap<HaltId, String> {
+) -> BTreeMap<HaltId, context::GivenResult> {
     (calls.into_iter())
         .filter_map(|call| {
             let (call, asked) = work.halts.get_key_value(&call)?;
@@ -309,9 +318,31 @@ pub fn given(
                     )
                 }
             };
-            Some((*call, given))
+            let left_out = left_out_of(words, filed(work, *call, tool), result.len(), &file);
+            Some((*call, context::GivenResult { full: given, left_out }))
         })
         .collect()
+}
+
+/// Whether the whole result of the call is written to its file for the round it is given to, whether a message gives
+/// it whole, cut or not at all: a result of a tool that keeps its results, or of a call that brought in what the
+/// records hold nowhere else, as a view that read the project's host. A result of a tool that keeps none, as `query`,
+/// `version` and `look`, is worked out again when asked again, and has a file only where it is cut (decision
+/// a-tools-result-is-kept-whole-and-given-cut).
+fn filed(work: &work::Work, call: HaltId, tool: Option<&Tool>) -> bool {
+    // default: a call of a tool the words beside the flows do not name is filed as a kept tool's result is, so that
+    // its whole is never lost.
+    work.brought.contains_key(&call) || tool.is_none_or(|tool| tool.kept)
+}
+
+/// The sentence a round is given in place of a result it is not given whole, as `results.toml` words it: of a result
+/// written to its file ([`filed`]), how many bytes, `size`, the whole is and the `file` that holds it; of one worked out
+/// again when asked again, that it may be asked for again.
+fn left_out_of(words: &flow::agents::Results, filed: bool, size: usize, file: &str) -> String {
+    match filed {
+        true => fill(&words.left_out, &[("size", &size.to_string()), ("file", file)]),
+        false => fill(&words.not_given, &[("most", &words.bytes.to_string())]),
+    }
 }
 
 /// How many days a file of a cut result is kept after it was last written ([`sweep`]).
@@ -352,8 +383,8 @@ fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, s
     }
 }
 
-/// Of the calls named, the results a message gives cut, each with the file of `dir` that [`given`] says holds its whole.
-/// A result whose text the work no longer holds has none.
+/// Of the calls named, the results written to their files ([`filed`]) and those a message gives cut, each with the file
+/// of `dir` that [`given`] says holds its whole. A result whose text the work no longer holds has none.
 pub fn wholes<'a>(
     work: &'a work::Work,
     tools: &BTreeMap<String, Tool>,
@@ -367,13 +398,14 @@ pub fn wholes<'a>(
                 return None;
             };
             let result: &str = (name != VERSION).then(|| work.results.get(call)).flatten()?;
-            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result))
+            let tool = tools.get(name);
+            (filed(work, *call, tool) || is_cut(name, result, tool)).then(|| (file_of(dir, *call), result))
         })
         .collect()
 }
 
-/// Writes each whole result [`wholes`] names of the calls a round is given, as the round is made ready: a cut result's
-/// file is for the round it is given to, and is written for no other (decision
+/// Writes each whole result [`wholes`] names of the calls a round is given, as the round is made ready: a result's file
+/// is for the round it is given to, and is written for no other (decision
 /// a-cut-results-file-is-for-the-round-it-is-given-to). The sweep removes it once it is old ([`sweep`]).
 pub async fn keep_wholes(
     work: &work::Work,
@@ -819,8 +851,8 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked"),
         );
         let work = work_with(&one, "{}");
-        let shown = given(&work, &tools, &dir, work.halts.keys().copied());
-        let text = &shown[&HaltId(1)];
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
+        let text = &shown[&HaltId(1)].full;
         let file = dir.join("1.txt");
         let each = format!(
             "(What some tests said is cut above. The whole result, {} bytes, is in the file {}.)",
@@ -835,7 +867,7 @@ pub(crate) mod tests {
         );
         assert!(!text.contains("The result is cut here"), "{text}");
         let held = wholes(&work, &tools, &dir, work.halts.keys().copied());
-        assert_eq!(held.len(), 1, "what a test said is cut, so a file holds the whole");
+        assert_eq!(held.len(), 1, "the tool keeps its results, so a file holds the whole");
         assert_eq!(held[0].1, one);
         keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
             .await
@@ -850,7 +882,8 @@ pub(crate) mod tests {
             *one,
             "the records hold what each test said whole"
         );
-        // A result in which no test said more than the words allow is given as it is, and has no file.
+        // A result in which no test said more than the words allow is given as it is, and has its file all the same:
+        // the tool keeps its results, and a round given it as a sentence is told the file.
         let small = format!(
             "{}\n{}",
             failed_saying(&tool, "tests::a", "a panicked"),
@@ -858,18 +891,21 @@ pub(crate) mod tests {
         );
         let work = work_with(&small, "{}");
         assert_eq!(
-            given(&work, &tools, &dir, work.halts.keys().copied())[&HaltId(1)],
+            given(&work, &tools, &results_words(), &dir, work.halts.keys().copied())[&HaltId(1)].full,
             small.trim_end()
         );
-        assert!(wholes(&work, &tools, &dir, work.halts.keys().copied()).is_empty());
+        assert_eq!(
+            wholes(&work, &tools, &dir, work.halts.keys().copied()),
+            [(file.clone(), small.as_str())]
+        );
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
             .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long.trim_end()))
             .collect::<Vec<_>>()
             .join("\n");
         let work = work_with(&many, "{}");
-        let shown = given(&work, &tools, &dir, work.halts.keys().copied());
-        let text = &shown[&HaltId(1)];
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
+        let text = &shown[&HaltId(1)].full;
         let size = many.len();
         assert!(
             text.ends_with(&format!(
@@ -902,6 +938,15 @@ pub(crate) mod tests {
         work.results.insert(HaltId(1), tests.to_string().into());
         work.results.insert(HaltId(2), query.to_string().into());
         work
+    }
+
+    /// The words of the results as the flow has them.
+    fn results_words() -> flow::agents::Results {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/message/results.toml"
+        ));
+        toml::from_str(text).expect("the words of the results read")
     }
 
     /// The tools' files as the flow has them, `run_tests` given cut at 30 bytes and `query` at 20.
@@ -940,23 +985,23 @@ pub(crate) mod tests {
             "the file holds the whole result"
         );
         assert!(dir.join("2.txt").is_file(), "a cut query result has its file too");
-        let given = given(&work, &tools, &dir, work.halts.keys().copied());
+        let given = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
         assert!(
-            given[&HaltId(1)].contains(&file.display().to_string()),
+            given[&HaltId(1)].full.contains(&file.display().to_string()),
             "{}",
-            given[&HaltId(1)]
+            given[&HaltId(1)].full
         );
-        assert!(!given[&HaltId(1)].contains("the last line"), "the message is cut");
-        let cut: serde_json::Value = serde_json::from_str(&given[&HaltId(2)]).unwrap();
+        assert!(!given[&HaltId(1)].full.contains("the last line"), "the message is cut");
+        let cut: serde_json::Value = serde_json::from_str(&given[&HaltId(2)].full).unwrap();
         assert_eq!(cut["cut"]["file"], dir.join("2.txt").display().to_string());
         // Nothing of it is in the data directory the works' worktrees are in.
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
     }
 
-    // A cut result's file is written for the round it is given to alone: the files of the calls a round is given are
+    // A result's file is written for the round it is given to alone: the files of the calls a round is given are
     // written, and those of the work's other calls are not; and a call whose text the work no longer holds has none.
-    // Fails where every cut result the work had is written again for each round, or a file is written of a text the
-    // work no longer holds.
+    // Fails where every result the work had is written again for each round, or a file is written of a text the work
+    // no longer holds.
     #[tokio::test]
     async fn the_files_of_the_cut_results_a_round_is_given_are_written_and_no_other() {
         let temp = tempfile::tempdir().unwrap();
@@ -968,7 +1013,7 @@ pub(crate) mod tests {
         assert_eq!(
             wholes(&work, &tools, &dir, work.halts.keys().copied()).len(),
             2,
-            "both are cut"
+            "the tests' result is kept, and the query's is cut"
         );
         keep_wholes(&work, &tools, &dir, [HaltId(2)]).await.unwrap();
         assert!(
@@ -987,19 +1032,37 @@ pub(crate) mod tests {
         );
     }
 
+    // A result of a tool that keeps its results is written to its file whether a message gives it whole or not, and is
+    // given the sentence that names that file where the round's results leave it out; a result of a tool that keeps
+    // none, given whole, has no file, and is told to be asked for again, unless its call read the project's host, which
+    // asking again would read again: that one is written to its file and named by it. Fails where a result that can be
+    // worked out again is written to a file, or where a sentence names a file that is not written.
     #[tokio::test]
-    async fn a_result_given_whole_has_no_file() {
+    async fn a_result_of_a_tool_that_keeps_its_results_has_its_file_and_one_worked_out_again_has_none() {
         let temp = tempfile::tempdir().unwrap();
         let dir = files_dir(temp.path(), TAG, WORK);
-        let work = work_with("short", "{\"rows\": []}");
+        let mut work = work_with("short", "{\"rows\": []}");
+        let words = results_words();
         keep_wholes(&work, &bounded(), &dir, work.halts.keys().copied())
             .await
             .unwrap();
-        assert!(!dir.exists());
-        assert_eq!(
-            given(&work, &bounded(), &dir, work.halts.keys().copied())[&HaltId(1)],
-            "short"
-        );
+        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), "short");
+        assert!(!dir.join("2.txt").exists(), "the query's result is worked out again");
+        let shown = given(&work, &bounded(), &words, &dir, work.halts.keys().copied());
+        assert_eq!(shown[&HaltId(1)].full, "short");
+        let file = dir.join("1.txt").display().to_string();
+        let left_out = fill(&words.left_out, &[("size", "5"), ("file", &file)]);
+        assert_eq!(shown[&HaltId(1)].left_out, left_out);
+        let not_given = fill(&words.not_given, &[("most", &words.bytes.to_string())]);
+        assert_eq!(shown[&HaltId(2)].left_out, not_given);
+        // The query read what the records hold nowhere else.
+        work.brought.insert(HaltId(2), ());
+        keep_wholes(&work, &bounded(), &dir, [HaltId(2)]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("2.txt")).unwrap(), "{\"rows\": []}");
+        let shown = given(&work, &bounded(), &words, &dir, [HaltId(2)]);
+        let file = dir.join("2.txt").display().to_string();
+        let left_out = fill(&words.left_out, &[("size", "12"), ("file", &file)]);
+        assert_eq!(shown[&HaltId(2)].left_out, left_out);
     }
 
     #[tokio::test]
@@ -1142,11 +1205,9 @@ pub(crate) mod tests {
         }
         let github = tool.github.as_ref().expect("the file says it");
         let lock = tool.lock.as_ref().expect("the file says it");
-        let check = &beside.acts.check.refused;
         for (key, text) in [
             ("github.not_on_branch", &github.not_on_branch),
             ("lock.not_on_branch", &lock.not_on_branch),
-            ("check refused.not_on_branch", &check.not_on_branch),
         ] {
             assert_eq!(places(text), ["at", "branch", "dir"], "{key}: {text}");
         }
@@ -1341,9 +1402,12 @@ pub(crate) mod tests {
             kept: Arc::new(work::Work::default()),
             test_time: None,
             fast_medians: Arc::default(),
+            fast_usual: Arc::default(),
+            queue_lines: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             built_on: None,
+            machine_faults: Vec::new(),
         }
     }
 
@@ -1607,6 +1671,7 @@ pub(crate) mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                run: None,
                 picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
@@ -1631,11 +1696,15 @@ pub(crate) mod tests {
             &repo.project,
             &repo.data,
             TAG,
-            (crate::acts::words(), crate::acts::Protecting::default(), None),
+            (
+                crate::acts::words(),
+                crate::live::Swap::new(crate::acts::Protecting::default()),
+                None,
+            ),
             (
                 Querying::new(Limits::FIXED, None, &repo.data, ""),
                 said(),
-                Locking::none(),
+                crate::live::Swap::new(Locking::none()),
             ),
             std::sync::Arc::new(service::SystemClock),
         );
@@ -2142,10 +2211,10 @@ pub(crate) mod tests {
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         )
-        .locking(Locking {
+        .declared_by(crate::live::Swap::new(Locking {
             entries: vec![writing],
             ..Locking::none()
-        });
+        }));
         let file = repo.place(WORK).dir.join("a.lock");
         let cells = [(true, false, false), (false, true, false), (false, false, true)];
         for (n, (reads_only, tests_only, may_change)) in cells.into_iter().enumerate() {

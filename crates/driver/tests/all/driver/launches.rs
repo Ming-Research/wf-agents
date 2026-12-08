@@ -54,6 +54,60 @@ fn each_opening_keeps_a_launch_with_its_program_and_the_version_of_each_flow() {
     }
 }
 
+// The accounts the driver uses are those added for the agents' program its launch runs: an account added under one
+// program is no account of another, though the store keeps it and the program that added it uses it again; a name an
+// account of another program holds is refused to a new one, saying whose it is. Fails where the account in use of one
+// program is the account in use of another, or a name of another program's account is added again.
+#[test]
+fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
+    let mut h = H::new();
+    h.add_account("key");
+    h.take_account("key");
+    let open = |program: &str| {
+        let (store, _) = Failing::new(h.db.open());
+        let launch = Launch::new("test", program);
+        let opened = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            slots_of(SLOTS),
+            None,
+            driver::ToolWords::default(),
+            Time(h.clock + 1000),
+            launch,
+        );
+        opened.expect("the driver opens").0
+    };
+    let names = |d: &Driver| d.accounts().live().into_iter().map(|l| l.name).collect::<Vec<_>>();
+    let claude = open("claude");
+    assert_eq!(
+        (names(&claude), claude.accounts().in_use()),
+        (vec!["key".to_string()], Some("key"))
+    );
+    let mut codex = open("codex");
+    assert_eq!((names(&codex), codex.accounts().in_use()), (Vec::<String>::new(), None));
+    assert_eq!(
+        codex.add_account(Time(h.clock + 2000), "key"),
+        Err(driver::Failed::NameInUse {
+            name: "key".to_string(),
+            program: "claude".to_string()
+        })
+    );
+    codex
+        .add_account(Time(h.clock + 3000), "plan")
+        .expect("a name no account holds is added");
+    assert_eq!(
+        (codex.accounts().holder("plan"), codex.accounts().in_use()),
+        (Some("codex"), None)
+    );
+    drop(codex);
+    let claude = open("claude");
+    assert_eq!(
+        (names(&claude), claude.accounts().holder("plan")),
+        (vec!["key".to_string()], Some("codex"))
+    );
+    assert_eq!(names(&open("codex")), ["plan"]);
+}
+
 // The text of the settings the engine read is kept with the launch it read them for, and a launch of a script keeps none.
 // Fails where the text is not kept whole or is tied to the wrong launch.
 #[test]
@@ -68,7 +122,7 @@ fn the_settings_text_a_launch_read_is_kept_with_it_and_none_with_a_launch_that_r
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),
-        Launch::new("test").with_settings(text),
+        Launch::new("test", "claude").with_settings(text),
     )
     .expect("the driver opens");
     assert_eq!(driver.launched().id, LaunchId(2));
@@ -162,7 +216,7 @@ fn an_opening_that_fails_after_its_launch_was_kept_ends_it_as_a_fault() {
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),
-        Launch::new("test"),
+        Launch::new("test", "claude"),
     );
     assert_eq!(opened.err(), Some(Fault::Store(failure())));
     let ended = rows(&h, "SELECT launch, how FROM launch_ends");
@@ -190,7 +244,7 @@ fn an_opening_that_fails_before_the_driver_is_made_keeps_no_launch() {
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),
-        Launch::new("test"),
+        Launch::new("test", "claude"),
     );
     assert_eq!(opened.err(), Some(Fault::Store(failure())));
     assert_eq!(

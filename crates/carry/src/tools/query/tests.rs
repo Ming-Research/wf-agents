@@ -27,6 +27,7 @@ fn texts() -> BTreeMap<String, String> {
         ("timeout", "Stopped after {ms} ms."),
         ("unavailable", "The store could not be read."),
         ("row_too_long", "A row is over {bytes} bytes."),
+        ("too_big", "A value is over {bytes} bytes; read a stored one with part."),
         ("store", "{opening}\n{tables}"),
         ("store_table", "### {table}: {columns}"),
         ("description", "{comment}\n{columns}"),
@@ -99,6 +100,7 @@ fn open_of(kept: &Kept) -> Open {
         hidden: vec!["secrets".to_string()],
         hidden_columns: vec![("things".to_string(), "place".to_string())],
         descriptions: Arc::new(descriptions(SCHEMA, &texts())),
+        tables: Arc::new(tables(SCHEMA)),
     }
 }
 
@@ -363,6 +365,176 @@ fn a_row_over_the_byte_limit_is_refused_even_the_first_and_even_of_many_columns(
     assert_eq!(rows(&ask(&kept.querying, "SELECT hex(zeroblob(100)) a")).len(), 1);
 }
 
+/// A text of 150,000 characters, 200,000 bytes, of which every third is two bytes long.
+fn long_text() -> String {
+    "ab\u{e9}".repeat(50_000)
+}
+
+/// The store of `kept` with the things `names`, the first being thing 1.
+fn named(names: &[&str]) -> Kept {
+    let kept = kept(0, on());
+    let db = Connection::open(&kept.file).unwrap();
+    for name in names {
+        db.execute("INSERT INTO things (name) VALUES (?1)", [name]).unwrap();
+    }
+    kept
+}
+
+// A stored value over the bound fails the query that reads it, whatever way it is read, and with it the rows beside it,
+// and the answer says to read it in parts. `part` reads it in parts of any length the bound allows: the parts are the
+// characters `substr` counts, the end is a part shorter than asked and then an empty one, and a row that is not there is
+// null. Fails where a long value is refused to `part` too, where the parts do not join into the value, or where a row's
+// value is cut in the middle of a character.
+#[test]
+fn a_stored_value_over_the_bound_fails_the_query_and_is_read_in_parts_by_part() {
+    let long = long_text();
+    let kept = named(&[long.as_str(), "short"]);
+    for sql in [
+        "SELECT name FROM things WHERE id = 1",
+        "SELECT name FROM things",
+        "SELECT substr(name, 1, 1) AS s FROM things WHERE id = 1",
+        "SELECT length(name) AS n FROM things",
+    ] {
+        assert_eq!(ask(&kept.querying, sql), TOO_BIG, "{sql}");
+    }
+    let both = ask(
+        &kept.querying,
+        "SELECT id, part('things', 'name', id, 1, 5) AS p FROM things ORDER BY id",
+    );
+    assert_eq!(
+        rows(&both),
+        [json!({"id": 1, "p": "ab\u{e9}ab"}), json!({"id": 2, "p": "short"})]
+    );
+    let mut joined = String::new();
+    let mut from = 1;
+    loop {
+        let sql = format!("SELECT part('things', 'name', 1, {from}, 20000) AS p");
+        let part = rows(&ask(&kept.querying, &sql))[0]["p"].as_str().unwrap().to_string();
+        if part.is_empty() {
+            break;
+        }
+        assert!(part.chars().count() <= 20_000);
+        from += part.chars().count();
+        joined.push_str(&part);
+    }
+    assert_eq!(joined, long);
+    assert_eq!(from, 150_001);
+    let one = |sql: &str| rows(&ask(&kept.querying, sql))[0]["p"].clone();
+    assert_eq!(one("SELECT part('things', 'name', 1, 3, 1) AS p"), json!("\u{e9}"));
+    assert_eq!(one("SELECT part('things', 'name', 1, 150001, 5) AS p"), json!(""));
+    assert_eq!(one("SELECT part('things', 'name', 99, 1, 5) AS p"), Value::Null);
+}
+
+// A part is a value like any other and is held to the bound, so that a call asking for more characters than fit is
+// answered as a value over the bound. Fails where `part` gives a value longer than the bound.
+#[test]
+fn a_part_longer_than_the_bound_is_answered_as_a_value_over_it() {
+    let kept = named(&[long_text().as_str()]);
+    let answer = ask(&kept.querying, "SELECT part('things', 'name', 1, 1, 100000) AS p");
+    assert_eq!(answer, TOO_BIG);
+    assert_eq!(
+        rows(&ask(
+            &kept.querying,
+            "SELECT length(part('things', 'name', 1, 1, 40000)) AS n"
+        )),
+        [json!({"n": 40000})]
+    );
+}
+
+// `part` gives what a query may read and no more: a hidden table or column, one it is not told exactly, and a value that
+// is not a name are refused, and nothing of what they hold is in the answer. Fails where `part` reads a column the
+// schema hides, or any name the schema does not have.
+#[test]
+fn part_reads_only_the_columns_agents_may_read() {
+    let kept = named(&["thing"]);
+    assert_eq!(
+        rows(&ask(&kept.querying, "SELECT part('things', 'name', 1, 1, 5) AS p")),
+        [json!({"p": "thing"})]
+    );
+    for sql in [
+        "SELECT part('secrets', 'value', 1, 1, 5)",
+        "SELECT part('things', 'place', 1, 1, 5)",
+        "SELECT part('THINGS', 'name', 1, 1, 5)",
+        "SELECT part('things', 'NAME', 1, 1, 5)",
+        "SELECT part('nothing', 'name', 1, 1, 5)",
+        "SELECT part('things', 'nothing', 1, 1, 5)",
+        "SELECT part('things', 'name\" FROM secrets --', 1, 1, 5)",
+        "SELECT part('sqlite_master', 'sql', 1, 1, 5)",
+        "SELECT part('table_descriptions', 'description', 1, 1, 5)",
+    ] {
+        let answer = ask(&kept.querying, sql);
+        assert!(answer.contains("is no column that can be read"), "{sql}: {answer}");
+        assert!(!answer.contains("hush") && !answer.contains("/home"), "{answer}");
+    }
+    for sql in [
+        "SELECT part(NULL, 'name', 1, 1, 5)",
+        "SELECT part('things', 'name', 'one', 1, 5)",
+    ] {
+        let answer = ask(&kept.querying, sql);
+        assert!(answer.starts_with("The query failed: "), "{sql}: {answer}");
+        assert!(!answer.contains("no such function"), "{sql}: {answer}");
+    }
+}
+
+// The query's own time holds `part` too: a call made after the query's time has run out is refused, and the agent is
+// given the words of a stop, not the library's. A call made after the query was told to stop is refused as well.
+// Fails where `part` goes on reading after the time or the stop.
+#[test]
+fn a_part_asked_for_after_the_querys_time_or_stop_is_refused_and_the_query_is_answered_as_stopped() {
+    let kept = named(&[long_text().as_str()]);
+    let late = Limits {
+        timeout: Duration::ZERO,
+        ..on()
+    };
+    let querying = Querying::new(late, Some(&tool("Words.")), kept.dir.path(), SCHEMA);
+    assert_eq!(
+        ask(&querying, "SELECT part('things', 'name', 1, 1, 5) AS p"),
+        "Stopped after 0 ms."
+    );
+    let cancel = Arc::new(Cancel::default());
+    let conn = connect(&open_of(&kept), &cancel).unwrap();
+    let part =
+        |conn: &Connection| conn.query_row("SELECT part('things', 'name', 1, 1, 5)", [], |r| r.get::<_, String>(0));
+    assert_eq!(part(&conn).unwrap(), "ab\u{e9}ab");
+    assert!(!cancel.part_stopped());
+    // Told without the interrupt, which would stop the query before it reaches `part`.
+    cancel.told.store(true, Ordering::SeqCst);
+    assert!(part(&conn).is_err());
+    assert!(cancel.part_stopped());
+}
+
+// The case the tool is for, on the real store and the tool's own file: a version of a block whose content is over the
+// bound is read in parts by the row's id, the words say how, and a query that selects the content is answered with the
+// file's own words. Fails where the real schema's `contents` is not readable by `part`, or the words of the file do not
+// name it.
+#[test]
+fn a_block_version_over_the_bound_is_read_by_its_row_id_on_the_real_store_with_the_tools_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let _store = store::Store::open(&file).unwrap();
+    let content = long_text();
+    let db = Connection::open(&file).unwrap();
+    // The version stands alone: the work it names is not made, which the store's foreign keys would refuse.
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    db.execute(
+        "INSERT INTO contents (work, block, version, content) VALUES (352, 'conclusion', 1, ?1)",
+        [&content],
+    )
+    .unwrap();
+    let real = real_tool();
+    let querying = Querying::new(on(), Some(&real), dir.path(), store::SCHEMA);
+    assert!(querying.words().contains("part(table, column, rowid, from, length)"));
+    let said = ask(&querying, "SELECT content FROM contents WHERE block = 'conclusion'");
+    assert!(said.contains("65536") && said.contains("part("), "{said}");
+    let sql = "SELECT part('contents', 'content', rowid, 100001, 50) AS p FROM contents WHERE block = 'conclusion'";
+    let given = rows(&ask(&querying, sql));
+    let chars: Vec<char> = content.chars().collect();
+    assert_eq!(
+        given,
+        [json!({"p": chars[100_000..100_050].iter().collect::<String>()})]
+    );
+}
+
 #[test]
 fn a_query_that_runs_too_long_is_stopped() {
     let kept = kept(
@@ -381,6 +553,9 @@ fn a_query_that_runs_too_long_is_stopped() {
     assert!(began.elapsed() < Duration::from_secs(10));
 }
 
+/// What a query is answered with where a value, read or made, is over the bound, as `texts()` has it.
+const TOO_BIG: &str = "A value is over 65536 bytes; read a stored one with part.";
+
 #[test]
 fn one_call_over_long_values_costs_what_the_value_limit_allows_however_the_values_are_made() {
     let kept = kept(
@@ -394,7 +569,7 @@ fn one_call_over_long_values_costs_what_the_value_limit_allows_however_the_value
     let began = Instant::now();
     let made = "SELECT instr(hex(zeroblob(500000)), substr(hex(zeroblob(500000)), 1, 200000) || '1')";
     let answer = ask(&kept.querying, made);
-    assert!(answer.starts_with("The query failed: "), "{answer}");
+    assert_eq!(answer, TOO_BIG, "{answer}");
     for builder in [
         "SELECT zeroblob(1000000)",
         "SELECT randomblob(1000000)",
@@ -402,10 +577,7 @@ fn one_call_over_long_values_costs_what_the_value_limit_allows_however_the_value
         "SELECT hex(zeroblob(40000))",
         "SELECT replace(hex(zeroblob(30000)), '0', hex(zeroblob(30000)))",
     ] {
-        assert!(
-            ask(&kept.querying, builder).starts_with("The query failed: "),
-            "{builder}"
-        );
+        assert_eq!(ask(&kept.querying, builder), TOO_BIG, "{builder}");
     }
     assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
     // One that fits the limit is as costly as the limit allows, and no more.
@@ -1055,4 +1227,354 @@ CREATE TABLE after (
     assert_eq!(found[0].columns[1].comment, "A comment with a parenthesis closed).");
     assert_eq!(found[0].columns[1].kind, "INTEGER");
     assert_eq!(found[1].comment, "After them.");
+}
+
+// What `part` counts is what SQLite's own `substr` counts, for any start and length the SQL can give: negative, zero,
+// past either end and at the extremes of an integer, over a text with a two-byte, a four-byte and a NUL character, an
+// empty text, a number and a null. Reference: SQLite's `substr` (https://sqlite.org/lang_corefunc.html#substr), asked
+// for the same value in the same query. Fails where `part` counts bytes, cuts a character, or reads a start or a length
+// differently from `substr` in any one of the combinations.
+#[test]
+fn part_gives_what_substr_gives_for_every_start_and_length() {
+    let kept = named(&["ab\u{e9}\u{1F600}cd", "x\0y", "", "plain"]);
+    let db = Connection::open(&kept.file).unwrap();
+    db.execute("UPDATE things SET size = 12345 WHERE id = 4", []).unwrap();
+    let numbers = [
+        "(-9223372036854775807 - 1)",
+        "-100",
+        "-5",
+        "-2",
+        "-1",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "100",
+        "9223372036854775807",
+    ];
+    for column in ["name", "size"] {
+        let mut select = String::from("SELECT id");
+        let mut at = 0;
+        for from in numbers {
+            for length in numbers {
+                select.push_str(&format!(
+                    ", substr({column}, {from}, {length}) AS s{at}, part('things', '{column}', id, {from}, {length}) AS p{at}"
+                ));
+                at += 1;
+            }
+        }
+        select.push_str(" FROM things ORDER BY id");
+        let answer = ask(&kept.querying, &select);
+        let given = rows(&answer);
+        assert_eq!(given.len(), 4, "{column}: {answer}");
+        for row in &given {
+            for n in 0..at {
+                assert_eq!(
+                    row[format!("p{n}")],
+                    row[format!("s{n}")],
+                    "{column}, row {row}, combination {n}"
+                );
+            }
+        }
+    }
+    // The control: the comparison above is of values that are there and not all null.
+    let one = rows(&ask(
+        &kept.querying,
+        "SELECT part('things', 'name', 1, 3, 2) AS p, part('things', 'size', 4, 2, 3) AS q",
+    ));
+    assert_eq!(one, [json!({"p": "\u{e9}\u{1F600}", "q": "234"})]);
+    // A row that is not there is null, whatever its id.
+    for id in ["0", "-1", "5", "9223372036854775807"] {
+        let sql = format!("SELECT part('things', 'name', {id}, 1, 5) AS p");
+        assert_eq!(rows(&ask(&kept.querying, &sql)), [json!({"p": null})], "{id}");
+    }
+}
+
+// The bound on a value is SQLite's: a value of the bound's length is given and one byte more is answered as over it, for
+// a part as for a value a function makes. Reference: SQLITE_LIMIT_LENGTH
+// (https://sqlite.org/limits.html#max_length), the same bound for a built value on the same connection. Fails where a
+// part is held to a bound other than the one the query's own values are.
+#[test]
+fn a_part_of_the_bounds_length_is_given_and_one_byte_more_is_not() {
+    let kept = named(&[&"a".repeat(70_000)]);
+    let built = |n: usize| format!("SELECT length(zeroblob({n})) AS n");
+    assert_eq!(rows(&ask(&kept.querying, &built(65_536))), [json!({"n": 65_536})]);
+    assert_eq!(ask(&kept.querying, &built(65_537)), TOO_BIG);
+    assert_eq!(
+        rows(&ask(
+            &kept.querying,
+            "SELECT length(part('things', 'name', 1, 1, 65536)) AS n"
+        )),
+        [json!({"n": 65_536})]
+    );
+    assert_eq!(
+        ask(
+            &kept.querying,
+            "SELECT length(part('things', 'name', 1, 1, 65537)) AS n"
+        ),
+        TOO_BIG
+    );
+    // Read apart from the first, the same.
+    assert_eq!(
+        rows(&ask(
+            &kept.querying,
+            "SELECT length(part('things', 'name', 1, 4000, 65536)) AS n"
+        )),
+        [json!({"n": 65_536})]
+    );
+}
+
+// `part` reads exactly the columns the real schema lets a query read, and no others: for every column of every table of
+// the real store, `part` refuses it where a plain `SELECT` of it is refused and reads it where the `SELECT` reads, and
+// no refusal of `part` is told in the words of the connection or the other way about. Reference: the connection's own
+// authorizer, which the schema's "Hidden from agents" comments set, asked about the same column in a plain query; and the
+// names of the tables and columns come from SQLite's own `sqlite_master` and `pragma_table_info`, not from the engine's
+// reading of the schema's text. Fails where the schema's reading holds a column that is not there or misses one that is
+// (so that `part` refuses what a query reads), or reads one that a query is refused.
+#[test]
+fn part_refuses_the_columns_of_the_real_store_that_a_plain_query_is_refused_and_reads_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let _store = store::Store::open(&file).unwrap();
+    let querying = Querying::new(on(), Some(&real_tool()), dir.path(), store::SCHEMA);
+    let db = Connection::open(&file).unwrap();
+    let tables: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(tables.len() > 20, "{tables:?}");
+    // One connection of a query asks about every column: a plain select is refused at its preparation, by the authorizer.
+    let conn = connect(&querying.open, &Arc::new(Cancel::default())).unwrap();
+    let (mut read, mut refused) = (Vec::new(), 0);
+    for table in &tables {
+        let columns: Vec<String> = db
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for column in columns {
+            let plain = conn.prepare(&format!("SELECT \"{column}\" FROM \"{table}\" LIMIT 1"));
+            let by_part = conn.query_row(
+                &format!("SELECT part('{table}', '{column}', 9223372036854775807, 1, 5)"),
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            );
+            if plain.is_ok() {
+                assert_eq!(by_part, Ok(None), "{table}.{column}");
+                read.push((table.clone(), column));
+            } else {
+                let said = by_part.unwrap_err().to_string();
+                assert!(
+                    said.contains("is no column that can be read"),
+                    "{table}.{column}: {said}"
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert!(
+        refused > 5 && read.len() > 100,
+        "{refused} refused, {} read",
+        read.len()
+    );
+    // Every column that is read, in one query, which is more statements than the connection of `part` keeps.
+    let all: Vec<String> = read
+        .iter()
+        .enumerate()
+        .map(|(n, (t, c))| format!("part('{t}', '{c}', 9223372036854775807, 1, 5) AS c{n}"))
+        .collect();
+    let answer = ask(&querying, &format!("SELECT {}", all.join(", ")));
+    let given = rows(&answer);
+    assert_eq!(given.len(), 1, "{answer}");
+    assert!(given[0].as_object().unwrap().values().all(Value::is_null));
+}
+
+// What names `part` is given that are not exactly a table and a column of the schema: other spellings and quotings of the
+// right ones, a name qualified with the database, a name with a stray character, and the engine's own names. Each is
+// refused, with a control that reads, and none of what the hidden table and column hold is in an answer. Reference:
+// SQLite's rules for an identifier (https://sqlite.org/lang_keywords.html), under which each of these would name the
+// table or column if it were put into the statement. Fails where a name is put into the statement without being the
+// schema's exact name.
+#[test]
+fn part_refuses_names_that_only_spell_a_table_or_column_another_way() {
+    let kept = named(&["thing"]);
+    let db = Connection::open(&kept.file).unwrap();
+    db.execute("UPDATE things SET place = '/home/somebody/else'", [])
+        .unwrap();
+    let control = ask(&kept.querying, "SELECT part('things', 'name', 1, 1, 5) AS p");
+    assert_eq!(rows(&control), [json!({"p": "thing"})]);
+    for (table, column) in [
+        ("things ", "name"),
+        (" things", "name"),
+        ("things", "name "),
+        ("things", " name"),
+        ("main.things", "name"),
+        ("things", "things.name"),
+        ("things.name", "name"),
+        ("\"things\"", "name"),
+        ("things", "\"name\""),
+        ("[things]", "name"),
+        ("`things`", "name"),
+        ("things", "'name'"),
+        ("things", "rowid"),
+        ("things", "_rowid_"),
+        ("things", "oid"),
+        ("things", "*"),
+        ("things", "name, place"),
+        ("things", "name), (SELECT value FROM secrets"),
+        ("things\" WHERE 1=0 UNION SELECT value, 1, 1 FROM \"secrets", "name"),
+        ("secrets", "value"),
+        ("main.secrets", "value"),
+        ("temp.table_descriptions", "description"),
+        ("", ""),
+    ] {
+        let sql = format!(
+            "SELECT part('{}', '{}', 1, 1, 50) AS p",
+            table.replace('\'', "''"),
+            column.replace('\'', "''")
+        );
+        let answer = ask(&kept.querying, &sql);
+        assert!(answer.contains("is no column that can be read"), "{sql}: {answer}");
+        assert!(!answer.contains("hush") && !answer.contains("/home"), "{sql}: {answer}");
+    }
+    // A value that is not a text where a text is asked for, or not a number where a number is, is the query's own failure.
+    for sql in [
+        "SELECT part(x'7468696e6773', 'name', 1, 1, 5)",
+        "SELECT part(1, 'name', 1, 1, 5)",
+        "SELECT part('things', 1.5, 1, 1, 5)",
+        "SELECT part('things', 'name', 1.5, 1, 5)",
+        "SELECT part('things', 'name', 1, NULL, 5)",
+        "SELECT part('things', 'name', 1, 1, NULL)",
+        "SELECT part('things', 'name', 1, 'a', 5)",
+        "SELECT part('things', 'name', 1, 1)",
+        "SELECT part('things', 'name', 1, 1, 5, 6)",
+    ] {
+        let answer = ask(&kept.querying, sql);
+        assert!(answer.starts_with("The query failed: "), "{sql}: {answer}");
+    }
+}
+
+// What a query does with `part` does not outlast the query's time: a query that calls it again and again on a long value
+// is stopped at the query's time, well before it would have finished, and is answered with the words of a stop. The
+// value is 8 MiB so that each call costs milliseconds, as a call on a long block does, and the calls are as many as a
+// recursive query makes in a second. Reference: the query's own time limit, the limit the same query meets on every
+// other function (`a_query_that_runs_too_long_is_stopped`). Fails where a call of `part` is not counted in the query's
+// time, so that the query runs past it.
+#[test]
+fn a_query_that_calls_part_again_and_again_is_stopped_at_its_time() {
+    let big = "ab\u{e9}".repeat(1 << 21);
+    let kept = named(&[&big]);
+    let limits = Limits {
+        timeout: Duration::from_millis(100),
+        ..on()
+    };
+    let querying = Querying::new(limits, Some(&tool("Words.")), kept.dir.path(), SCHEMA);
+    let one = Instant::now();
+    assert_eq!(
+        rows(&ask(
+            &kept.querying,
+            "SELECT length(part('things', 'name', 1, 5000000, 40000)) AS n"
+        )),
+        [json!({"n": 40_000})]
+    );
+    let once = one.elapsed();
+    let began = Instant::now();
+    let answer = ask(
+        &querying,
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) \
+         SELECT sum(length(part('things', 'name', 1, 5000000 + i, 40000))) AS n FROM n",
+    );
+    assert_eq!(answer, "Stopped after 100 ms.", "one call took {once:?}");
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
+// A query told to stop while `part` is reading is stopped and answered with the words of a stop, however many calls are
+// left. Reference: the same stop on a query that runs without `part` (`a_query_told_to_stop_is_stopped_where_it_runs`).
+// Fails where the stop is not seen by a query whose time is spent in `part`.
+#[test]
+fn a_query_told_to_stop_while_it_calls_part_is_stopped() {
+    let big = "ab\u{e9}".repeat(1 << 21);
+    let kept = named(&[&big]);
+    let limits = Limits {
+        timeout: Duration::from_millis(60_000),
+        ..on()
+    };
+    let querying = Querying::new(limits, Some(&tool("Words.")), kept.dir.path(), SCHEMA);
+    let cancel = Arc::new(Cancel::default());
+    let told = cancel.clone();
+    let stopper = std::thread::spawn(move || {
+        let began = Instant::now();
+        while told.handle.lock().expect("the handle is read").is_none() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the query never ran");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        told.tell();
+    });
+    let began = Instant::now();
+    let answer = querying.answer(
+        &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000000) \
+                        SELECT sum(length(part('things', 'name', 1, 5000000 + i, 40000))) AS n FROM n"})
+        .to_string(),
+        &cancel,
+    );
+    stopper.join().unwrap();
+    assert_eq!(answer, "Stopped after 60000 ms.");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+}
+
+// A writer of the store, which the engine always is, does not stop `part` or make it read the wrong thing: while another
+// connection holds an open write transaction and then commits a new row between two calls of one query, every call is
+// answered, and a row of the query's own is read whole by its id. Reference: SQLite's write-ahead log
+// (https://sqlite.org/wal.html), under which a reader neither blocks a writer nor is blocked by it. Fails where `part`'s
+// own connection waits for a lock that the query's connection holds, or reads a row of another value.
+#[test]
+fn part_reads_while_the_engine_writes() {
+    let kept = named(&["first"]);
+    let writer = Connection::open(&kept.file).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    writer
+        .execute("INSERT INTO things (name) VALUES ('second')", [])
+        .unwrap();
+    let began = Instant::now();
+    let answer = ask(
+        &kept.querying,
+        "SELECT id, part('things', 'name', id, 1, 10) AS p FROM things ORDER BY id",
+    );
+    assert_eq!(rows(&answer), [json!({"id": 1, "p": "first"})], "{answer}");
+    writer.execute_batch("COMMIT").unwrap();
+    let answer = ask(
+        &kept.querying,
+        "SELECT id, part('things', 'name', id, 1, 10) AS p FROM things ORDER BY id",
+    );
+    assert_eq!(
+        rows(&answer),
+        [json!({"id": 1, "p": "first"}), json!({"id": 2, "p": "second"})],
+        "{answer}"
+    );
+    assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+}
+
+// A name with a NUL in it is no table or column, and the refusal says so in its own words: SQLite's text of a function's
+// error ends at a NUL, and the library gives no text at all where one holds it, so that the agent would be told only
+// "constraint failed". Reference: the same refusal of the same name without the NUL, in the words the tool's other
+// refusals of `part` have. Fails where a refusal of `part` repeats the name it was given.
+#[test]
+fn part_refuses_a_name_with_a_nul_in_the_words_of_every_other_refusal() {
+    let kept = named(&["thing"]);
+    for sql in [
+        "SELECT part('things' || char(0), 'name', 1, 1, 5)",
+        "SELECT part('things', 'name' || char(0), 1, 1, 5)",
+        "SELECT part('things' || char(0) || 'x', 'name', 1, 1, 5)",
+    ] {
+        let answer = ask(&kept.querying, sql);
+        assert!(answer.contains("is no column that can be read"), "{sql}: {answer}");
+    }
 }

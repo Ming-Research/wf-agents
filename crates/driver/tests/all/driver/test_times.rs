@@ -106,6 +106,7 @@ pub(super) fn reading(asking: &str) -> Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![Test {
@@ -191,6 +192,51 @@ fn the_datum_is_written_as_a_call_of_the_tests_ends_and_again_only_where_it_says
     assert_eq!(versions(&h, work), [first.to_string(), second]);
 }
 
+// A round of the check whose checks run first failed keeps every run it read, each told apart: the run of those checks
+// on the commit, the fast workflow's run again of what failed on the same commit (the same asking, workflow, commit and
+// run again), and each full workflow's run cancelled beside them; and each read again, as a round tried again reads
+// them, is kept once. Fails where the run of the checks run first and the run again on the commit are one run, as they
+// are but for their source, so that the records drop one.
+#[test]
+fn a_round_whose_first_checks_failed_keeps_each_run_it_read_once() {
+    let mut h = H::with(vec![timed()]);
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let round = |source: work::Source, workflow: &str| Reading {
+        source,
+        workflow: workflow.to_string(),
+        ..reading("run/1/round/1")
+    };
+    let runs = [
+        round(work::Source::First, "fast.yml"),
+        round(work::Source::Fast, "fast.yml"),
+        round(work::Source::Full, "ci.yml"),
+        round(work::Source::Full, "proofs.yml"),
+    ];
+    for _ in 0..2 {
+        for reading in &runs {
+            h.on(
+                work,
+                Event::Timed {
+                    reading: reading.clone(),
+                },
+            );
+        }
+    }
+    let kept = h.d().work(work).expect("the work").work;
+    let sources: Vec<(work::Source, &str)> = (kept.timed.iter())
+        .map(|timed| (timed.reading.source, timed.reading.workflow.as_str()))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            (work::Source::First, "fast.yml"),
+            (work::Source::Fast, "fast.yml"),
+            (work::Source::Full, "ci.yml"),
+            (work::Source::Full, "proofs.yml"),
+        ]
+    );
+}
+
 // A work whose runs reported nothing and whose host gives no time of any test is told apart from one whose runs
 // reported none yet.
 #[test]
@@ -209,6 +255,7 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: Vec::new(),
@@ -378,6 +425,7 @@ fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str
             .collect(),
         jobs: Vec::new(),
         tests: Vec::new(),
+        run: None,
         picked: None,
     };
     store::MainReadings {

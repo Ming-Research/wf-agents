@@ -1,0 +1,3 @@
+# Only the look at whether the commit lands writes it, and only where it found that the commit the check passed cannot
+# land as it is: the check watches it and runs again, on main's head as it is now.
+what = "That the commit the check passed cannot land on main as it is, because main's head is not its parent and main does not hold it; the check runs again on main's head."

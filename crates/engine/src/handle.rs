@@ -1830,7 +1830,16 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
         // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
         // kept return is still under way.
         .map_or(0, ended_before);
-    run::Log { rounds, let_go, let_on }
+    // Whether the run's cell is an engine cell, as the flow says: an act of the engine's own carries it out. Its start
+    // is read through the index kept of the records.
+    let engine_cell =
+        (work.records.started_of(run)).is_some_and(|s| flow.cells.iter().any(|c| c.id == s.cell && c.act.is_some()));
+    run::Log {
+        rounds,
+        let_go,
+        let_on,
+        engine_cell,
+    }
 }
 
 /// What the records hold of one run's rounds, read once through the index kept of them: its returns and the places its

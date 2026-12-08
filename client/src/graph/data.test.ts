@@ -54,6 +54,7 @@ describe('the trunks of the arrows a write runs', () => {
       'I1 change > T1 +review; T2 +test_review; T3 +design_review',
       'I1 testing > T4',
       'T2 needs_testing > T4',
+      'M1 checked > M3',
     ]);
   });
 });

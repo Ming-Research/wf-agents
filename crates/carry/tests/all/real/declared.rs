@@ -166,15 +166,27 @@ fn each_project_is_carried_with_its_own_heavy_commands_and_a_time_no_one_can_cou
     };
     assert_eq!(carried("with").declaration.heavy.commands.len(), 9);
     assert_eq!(carried("other").declaration.heavy.commands, ["make"]);
+    // The commit of main the text was read at is the repository's own head, whole.
+    let head = |name: &str| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path().join(name))
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .expect("git runs");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
     for (name, text) in [("with", &good), ("other", &other)] {
         assert_eq!(
             carried(name).text,
             DeclarationText {
                 at: "refs/heads/main:wf-agents.toml".to_string(),
+                commit: head(name),
                 text: text.clone(),
             },
             "{name}"
         );
+        assert_eq!(head(name).len(), 40, "{name}");
     }
     let why = found["huge"]
         .as_ref()

@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use service::{Changes, Diff, Diffstat, FileChanged, OfWork, Pull, Round, RoundReply, Rounds, Scripted, Seen};
+use service::script::MergedPullScript;
+use service::{
+    Changes, Diff, Diffstat, FileChanged, OfWork, Pull, PullMergedSaid, Round, RoundReply, Rounds, Scripted, Seen,
+};
 use store::Store;
 
 use crate::routes::{Running, get_json, greeted, pass, post, refused, running, running_carried, trial_script};
@@ -27,6 +30,10 @@ impl Rounds for Repository {
 
     fn stop(&self, round: Round, reply: RoundReply) {
         self.acts.stop(round, reply);
+    }
+
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        self.acts.pull_merged(project, number)
     }
 
     fn seen(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Seen, String>> + Send + '_>> {
@@ -131,7 +138,15 @@ impl Rounds for Pulling {
 fn with_repository(pulling: bool) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
+    // The trial's host says the pull request numbered 9 is merged, which the item of a work ended as merged outside the
+    // engine names.
+    let mut script = trial_script();
+    script.merged.push(MergedPullScript {
+        project: "trial".to_string(),
+        number: 9,
+        into: None,
+    });
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Repository {
         acts: carriers.acts.clone(),
     });

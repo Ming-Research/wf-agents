@@ -1163,7 +1163,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, \
-             picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
+             picked_machine, picked_why, slice, run_id FROM timed WHERE work = ?1 ORDER BY at",
             End::at("timed"),
         ),
         &values,
@@ -1180,6 +1180,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 row.get::<_, String>(9)?,
                 row.get::<_, Option<String>>(10)?.zip(row.get::<_, Option<String>>(11)?),
                 row.get::<_, u32>(12)?,
+                row.get::<_, Option<u64>>(13)?,
             ))
         },
     )?;
@@ -1187,8 +1188,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     for (at, job) in rows(
         db,
         &part.of(
-            "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at FROM timed_jobs \
-             WHERE work = ?1 ORDER BY at, name",
+            "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at, failed_step \
+             FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
             End::at("timed"),
         ),
         &values,
@@ -1204,6 +1205,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     machine: row.get(6)?,
                     runner: row.get(7)?,
                     created_at: row.get(8)?,
+                    failed_step: row.get(9)?,
                 },
             ))
         },
@@ -1261,7 +1263,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         steps.entry(at).or_default().push(step);
     }
-    for (at, asking, source, commit, workflow, again, base, base_work, measure, picked, slice) in runs {
+    for (at, asking, source, commit, workflow, again, base, base_work, measure, picked, slice, run) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
             message: format!("{source:?} is no source of a run's times"),
@@ -1288,6 +1290,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 // default: a timed entry with no rows of tests has no tests, which is a legal list.
                 tests: tests.remove(&at).unwrap_or_default(),
                 picked: picked.map(|(machine, why)| Picked { machine, why }),
+                run,
             },
         });
     }
@@ -2081,8 +2084,8 @@ pub(crate) fn save(
         execute(
             db,
             "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, \
-             measure, picked_machine, picked_why, slice) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14)",
+             measure, picked_machine, picked_why, slice, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
+             ?13, ?14, ?15)",
             params![
                 w,
                 t.at.0,
@@ -2097,7 +2100,8 @@ pub(crate) fn save(
                 r.measure,
                 r.picked.as_ref().map(|p| &p.machine),
                 r.picked.as_ref().map(|p| &p.why),
-                r.slice
+                r.slice,
+                r.run
             ],
         )?;
         // Before anything else is inserted: the steps of the run name it by the number the store gave it.
@@ -2121,7 +2125,7 @@ pub(crate) fn save(
             execute(
                 db,
                 "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check, machine, runner, \
-                 created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 created_at, failed_step) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     w,
                     t.at.0,
@@ -2132,7 +2136,8 @@ pub(crate) fn save(
                     job.named_check,
                     job.machine,
                     job.runner,
-                    job.created_at
+                    job.created_at,
+                    job.failed_step
                 ],
             )?;
         }

@@ -1,15 +1,15 @@
 //! The engine's moving to another account at a usage limit, where the owner lets it: with the account in use at its
-//! usage limit and the switch on, the engine checks the other accounts one at a time, in the order they were added,
-//! each by the short request under it, takes the first that is found well, and the agents go on under it; it records
-//! that it took the account, which account it left and when that account's limit resets. An account whose limit stands
-//! until a time to come is not checked before it, one found at its limit is passed over until its own reset, a cause
-//! that is no account's is checked again after the spacing of the checks, and an account whose token is refused is
-//! passed over for the wait. Nothing moves for a cause that is not a usage limit, with the switch off, or while
-//! everything is paused.
+//! usage limit and the switch on, the engine checks every other account, each by the short request under it, takes of
+//! those found well the one whose usage resets first, and the agents go on under it; it records that it took the
+//! account, which account it left and when that account's limit resets. An account whose limit stands until a time to
+//! come is not checked before it, one found at its limit is passed over until its own reset, a cause that is no
+//! account's is checked again after the spacing of the checks, and an account whose token is refused is passed over for
+//! the wait. Nothing moves for a cause that is not a usage limit, with the switch off, or while everything is paused.
+//! The account the owner takes is checked at once, whatever the record of its limit says, and moved on from only after.
 
 use decide::run::Failure;
 use driver::outage::spacing;
-use driver::{Found, Moved, Wake};
+use driver::{Found, Moved, Said, Wake, Window};
 use store::{AccountAct, AccountTaker};
 
 use super::outage::{agents_rounds, down, fails, two};
@@ -76,8 +76,10 @@ fn with_the_switch_off_the_same_history_moves_nothing() {
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
 }
 
+// The accounts are all checked before one is taken, so that the one taken is the one whose usage resets first: the
+// second found well is not taken while the third was never checked; with no usage known of either, the order added.
 #[test]
-fn with_the_switch_on_a_usage_limit_moves_the_agents_to_the_first_account_a_check_finds_well() {
+fn with_the_switch_on_a_usage_limit_moves_the_agents_to_an_account_found_well_once_each_other_was_checked() {
     let (mut h, a, _) = under(&["first", "second", "third"]);
     h.set_moving_on(true);
     assert!(h.d().moving_on());
@@ -89,28 +91,38 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_the_first_account_a_chec
     let wake = h.d().wake().expect("a check is asked for");
     assert_eq!((wake.at, wake.candidate.as_deref()), (outage.met, Some("second")));
     assert!(wake.check && !wake.look_at_host);
-    let todos = h.tick_candidate(wake.at, "second", Found::Well);
-    assert_eq!(h.d().accounts().in_use(), Some("second"));
-    // The check that found the second well is the one the account taken is given: one round goes first, and nothing
-    // more is asked of the third.
-    let outage = h
-        .d()
-        .outage()
-        .expect("the wait stands until a round under the second comes back");
-    assert!(outage.moved && !outage.holds() && !outage.may_move, "{outage:?}");
+    assert_eq!(h.tick_candidate(wake.at, "second", Found::Well), vec![]);
+    assert_eq!(h.d().accounts().in_use(), Some("first"), "the third was never checked");
+    let (at, account) = asked(&h).expect("the third is checked");
+    assert_eq!(account, "third");
+    let todos = h.tick_candidate(at, "third", Found::Well);
+    assert_eq!(
+        h.d().accounts().in_use(),
+        Some("second"),
+        "no usage is known of either: the order added"
+    );
+    // The check that found the second well is the one the account taken is given: the first's limit holds no round under
+    // it, and nothing more is asked.
+    assert_eq!(h.d().outage(), None, "the second was found well");
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
     assert_eq!(
         h.d().moves(),
         vec![Moved {
-            at: wake.at,
+            at,
             from: Some("first".to_string()),
             to: "second".to_string(),
             left_resets: Some(resets),
         }]
     );
-    let record = h.d().accounts().records().last().cloned().expect("the take is kept");
+    let record = h
+        .d()
+        .accounts()
+        .every_record()
+        .last()
+        .cloned()
+        .expect("the take is kept");
     assert_eq!((record.what, record.taker), (AccountAct::Taken, AccountTaker::Engine));
-    assert_eq!(h.d().wake(), None, "the third is checked no more");
+    assert_eq!(h.d().wake(), None, "no account is checked more");
     // The first's limit stands, though no round runs under it.
     assert_eq!(
         h.d().limits().get("first").map(|limit| limit.resets),
@@ -495,4 +507,259 @@ fn a_usage_limit_is_not_a_wait_on_the_owner() {
         }
         assert_eq!(at_once.cannot_run(), None);
     }
+}
+
+// An account the owner takes is checked at once, whatever a check of it kept from before says of when its limit resets
+// and whatever its limit's record says: the owner may have reset it. Fails where the check kept holds the wait until
+// the reset it said, as the check of the account taken was once asked for at that time.
+#[test]
+fn an_account_the_owner_takes_is_checked_at_once_though_a_check_kept_of_it_says_its_limit_resets_later() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    // The engine checked the second as a candidate and found it at its limit, until a time to come: the check is kept.
+    let (at, account) = asked(&h).expect("a check is asked for");
+    assert_eq!(account, "second");
+    let second_resets = Time(at.0 + 2 * HOUR);
+    h.tick_candidate(at, "second", at_limit(Some(second_resets)));
+    // The owner has reset it since, and takes it.
+    h.take_account("second");
+    let outage = h.d().outage().expect("the wait stands until the second is checked");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    let now = Time(h.clock);
+    assert_eq!(
+        h.d().wake(),
+        Some(Wake {
+            at: now,
+            check: true,
+            candidate: None,
+            look_at_host: false
+        }),
+        "checked at once, not at the reset the check kept says"
+    );
+    let todos = h.tick(now, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+}
+
+// The owner takes back the account whose limit round stands, though the limit's record says it resets later: the
+// account is checked at once, and found well, every work's round begins, and the limit stands no more: no wait says it
+// and the account has no limit. Fails where one round goes first and the rest wait for it to come back (the account
+// then keeps its limit until a round under it does), or where the account taken back is checked at the reset its
+// limit's record says, which holds every round until then, as it did for an account the owner reset before the record
+// said.
+#[test]
+fn an_account_taken_back_with_its_limit_standing_is_checked_at_once_and_found_well_it_lets_every_work_go_on() {
+    let (mut h, a, b) = under(&["first", "second"]);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let todos = h.take_account("first");
+    assert_eq!(agents_rounds(&todos), vec![]);
+    let outage = h.d().outage().expect("the wait stands until the first is checked");
+    assert!(outage.holds() && outage.moved && outage.unchecked(), "{outage:?}");
+    assert_eq!(outage.reset(), None, "the record's reset is no basis");
+    let now = Time(h.clock);
+    let wake = h.d().wake().expect("a check is asked for");
+    assert!((wake.at, wake.check) == (now, true), "{wake:?}");
+    let todos = h.tick(now, Some(Found::Well));
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None, "no wait says the old limit");
+    assert!(!h.d().limits().contains_key("first"), "its limit stands no more");
+}
+
+// The engine does not move off an account the owner just took before it is checked, though another account has a check
+// that found it well in this wait: a record of a limit older than the take is no reason to move. Moved on from once the
+// check finds it at its limit, to the account found well.
+#[test]
+fn the_engine_does_not_move_off_an_account_the_owner_took_before_it_is_checked() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let wake = h.d().wake().expect("a check is asked for");
+    h.tick_candidate(wake.at, "second", Found::Well);
+    assert_eq!(h.d().accounts().in_use(), Some("second"), "the engine moved");
+    h.ran_under(a, "second");
+    h.hands_in(a, &[("text", None)]);
+    assert_eq!(h.d().outage(), None, "a round under the second came back");
+    // The owner takes the first back. The check kept of the second, found well before, is the engine's reason to move
+    // off the first at once: it must wait for the first's own check.
+    h.take_account("first");
+    let outage = h.d().outage().expect("the first's own limit stands");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    let late = Time(h.clock + 1);
+    assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
+    assert_eq!(h.d().accounts().in_use(), Some("first"));
+    assert_eq!(h.d().moves().len(), 1, "no second move before the first is checked");
+    assert!(!h.d().outage().expect("the wait stands").may_move);
+    // Found at its limit, it is moved on from at once to the account found well, which nothing else would ask to check.
+    let now = Time(late.0 + 1);
+    h.tick(now, Some(at_limit(Some(resets))));
+    assert_eq!(h.d().accounts().in_use(), Some("second"));
+    assert!(
+        h.d().outage().is_none_or(|outage| !outage.holds()),
+        "no wait holds the rounds under the second, which a round has come back under"
+    );
+    assert_eq!(h.d().moves().len(), 2);
+    assert_eq!(
+        (h.d().moves()[0].from.as_deref(), h.d().moves()[0].left_resets),
+        (Some("first"), Some(resets))
+    );
+}
+
+// What the owner took is in the store and the checks are not: opened again, the driver reads the account in use from
+// the store and checks it at once, not at the reset its limit's record says; found well, it lets every work's round
+// begin, the old limit standing in the records no more.
+#[test]
+fn after_a_restart_an_account_the_owner_took_with_its_limit_standing_is_checked_at_once() {
+    let (mut h, a, b) = under(&["first", "second"]);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    h.take_account("first");
+    h.reopen();
+    assert_eq!(h.d().accounts().in_use(), Some("first"));
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    let wake = h.d().wake().expect("a check is asked for");
+    assert!(wake.check, "{wake:?}");
+    assert!(wake.at.0 <= h.clock, "not at the reset: {wake:?}");
+    // The driver pauses every work as it opens: the owner lets them on, and the check finds the account well.
+    h.let_on(a);
+    h.let_on(b);
+    let todos = h.tick(Time(h.clock), Some(Found::Well));
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None);
+}
+
+// A check that found the account well is of the outside before a later take of it: the owner takes the account again,
+// and the limit that check ended stands again until the account is checked, at once. Fails where the account taken
+// keeps the check that found it well, so that its old limit is no limit and nothing is checked.
+#[test]
+fn an_account_taken_again_after_a_check_found_it_well_is_checked_again_at_once() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    h.take_account("first");
+    h.tick(Time(h.clock), Some(Found::Well));
+    assert_eq!(h.d().outage(), None, "the check found the account well");
+    h.take_account("second");
+    h.take_account("first");
+    let outage = h
+        .d()
+        .outage()
+        .expect("the old limit stands until the account is checked");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    let wake = h.d().wake().expect("a check is asked for");
+    assert!(wake.check && wake.at.0 <= h.clock, "{wake:?}");
+}
+
+// What the engine took keeps the check that found it well as its basis: the account moved to is not checked again, and
+// the limit of the account left holds no round under it.
+#[test]
+fn an_account_the_engine_took_is_not_checked_again_after_the_check_that_found_it_well() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let wake = h.d().wake().expect("a check is asked for");
+    h.tick_candidate(wake.at, "second", Found::Well);
+    assert_eq!(
+        h.d().outage(),
+        None,
+        "the check that found it well ended the limit: no check is asked for first"
+    );
+    assert_eq!(h.d().wake(), None);
+}
+
+/// What the service says of the usage of an account when its weekly window, the one a quota lapses at, resets at this
+/// time.
+fn weekly(resets: Time) -> Said {
+    Said::Windows(vec![Window {
+        name: "weekly".to_string(),
+        utilization: Some(0.5),
+        resets: Some(resets),
+        allowed: true,
+        lapses: true,
+    }])
+}
+
+/// What the service says when it names only a window that is not the one a quota lapses at, resetting at this time.
+fn shorter(resets: Time) -> Said {
+    Said::Windows(vec![Window {
+        name: "shorter".to_string(),
+        utilization: Some(0.9),
+        resets: Some(resets),
+        allowed: true,
+        lapses: false,
+    }])
+}
+
+/// Three accounts, the first at its usage limit, the others checked and found well, in the order they were added; gives
+/// which the engine took, none where it took none. `heard` is what the service said of each account's usage, told after
+/// the limit and, where `restart` is set, after the driver was opened again: what is known of usage and the checks taken
+/// are kept in memory, so a restart loses them, and the checks are asked for again once the owner lets a work on.
+fn moves_to(heard: &[(&str, Said)], restart: bool) -> Option<String> {
+    let (mut h, a, _) = under(&["first", "second", "third"]);
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    if restart {
+        let (at, account) = asked(&h).expect("an account is checked");
+        h.tick_candidate(at, &account, Found::Well);
+        h.reopen();
+        // The driver pauses every work as it opens, and nothing moves while none goes on: the owner lets one on.
+        h.let_on(a);
+    }
+    let now = Time(h.clock);
+    for (account, said) in heard {
+        h.dm().heard_usage(now, account, said.clone());
+    }
+    for _ in 0..2 {
+        let (at, account) = asked(&h).expect("an account is checked");
+        h.tick_candidate(at, &account, Found::Well);
+    }
+    (h.d().accounts().in_use() != Some("first")).then(|| h.d().accounts().in_use().expect("one is in use").to_string())
+}
+
+// Of the accounts found well, the engine takes the one whose usage resets first, since what it has left unused is lost
+// at its reset: not the first added, and an account whose reset is not known after those known. What a window that is
+// not the one a quota lapses at says is no reset, so the accounts are never compared by different windows. Two cases
+// show the driver's own wiring from what the service said (`heard_usage`) to the choice, which the unit tests of
+// `resets_of` and `move_on` leave to it: the account that resets first is taken; and after a restart, which loses the
+// checks and what was heard, both are asked for again and the account last reported by a shorter window alone, whose
+// sooner reset is not the one that counts, is taken after the account whose weekly reset is known. That the order added
+// decides where nothing is known, and ties, is shown by the test of the switch and by the unit test of `move_on`.
+// Fails where the first found well is taken, where any window's reset counts, where an account of no known reset comes
+// before one with a reset, or where a check taken before a restart is counted after it.
+#[test]
+fn of_the_accounts_found_well_the_engine_takes_the_one_whose_usage_resets_first() {
+    let day = 24 * HOUR;
+    let soon = |plus: u64| Time(START + plus);
+    assert_eq!(
+        moves_to(
+            &[("second", weekly(soon(5 * day))), ("third", weekly(soon(2 * day)))],
+            false
+        )
+        .as_deref(),
+        Some("third"),
+        "the third resets before the second"
+    );
+    assert_eq!(
+        moves_to(
+            &[("second", shorter(soon(day / 2))), ("third", weekly(soon(5 * day)))],
+            true
+        )
+        .as_deref(),
+        Some("third"),
+        "the second's sooner reset is of a window a quota does not lapse at"
+    );
 }

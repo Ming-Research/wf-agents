@@ -25,7 +25,7 @@ import { type CSSProperties, type RefObject, memo, useLayoutEffect, useMemo, use
 
 import { CHOICE_KEYS, useKept, useKeptFoldedGroups, useKeptProjectOrder, useKeptTicks } from '../kept';
 import { Legend } from '../marks';
-import { Arrow, Edge, ProjectGroup, StateButtons } from '../parts';
+import { Arrow, Edge, ProjectGroup, ReadFailed, StateButtons } from '../parts';
 import { groupByProject } from '../projects';
 import { WIDTH_KEYS, useKeptWidths } from '../sizes';
 import type { Item, Items } from '../works-api';
@@ -50,6 +50,7 @@ import {
   projectsUnreadable,
   waitCount,
   worksCounted,
+  readAgainWords,
 } from './words';
 
 /// An order as it is kept: its column, and `turned` after it where it runs the other way.
@@ -312,14 +313,10 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
         </span>
       </div>
       {projectsFailed !== null && (
-        <p className="read-failed" role="alert">
-          {projectsUnreadable(projectsFailed)}
-        </p>
+        <ReadFailed>{projectsUnreadable(projectsFailed)}</ReadFailed>
       )}
       {failed !== null && (
-        <p className="read-failed" role="alert">
-          The works could not be read again: {failed}. What is shown is from before.
-        </p>
+        <ReadFailed>{readAgainWords('works', failed)}</ReadFailed>
       )}
       <main ref={list} className="list-view">
         {groups.length === 0 ? (

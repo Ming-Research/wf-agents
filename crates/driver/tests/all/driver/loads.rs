@@ -1,14 +1,15 @@
 //! The load of a CI machine, said to the architect in an observation of the engine's own project where runs wait for a
-//! runner longer than the machine's jobs usually do, or measurements hold the machine longer than its earlier
-//! stretches. The expectations come from the rule the decision states (a line drawn from the history of the machine
-//! itself: past the largest value left once the top one in twenty is set aside, by as much as that is past the median;
+//! runner longer than the machine's worst waits of earlier hours, or measurements hold the machine longer than its
+//! earlier stretches. The expectations come from the rule the decision states (a line drawn from the history of the
+//! machine itself: for a queue one value for each hour, the longest wait of the jobs created in it, for holds each
+//! stretch; past the largest value left once the top one in twenty is set aside, by as much as that is past the median;
 //! 19 values at least, met in 19 separate hours at least; a run's wait counted from when its oldest job that has not
-//! started was created, as the history's waits are) and from the definition of each term, never from the code's own
-//! output.
+//! started was created, as the history's waits are, and past the line only by more than the 1 s of GitHub's stamps) and
+//! from the definition of each term, never from the code's own output.
 
-use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
+use driver::load::{JUDGED_EVERY, RunnersSeen, Seen, Unread};
 use driver::{Along, Queued, Under};
-use store::{HoldEnd, MachineHold, ObservationChange, Observations, Storage};
+use store::{HoldEnd, LayerKind, MachineHold, ObservationChange, Observations, RunnerLayer, Storage};
 use work::timed::{Job, Picked, Reading, Source};
 
 use super::test_times::{ENGINE, observed_works, reading, timed};
@@ -35,6 +36,7 @@ fn job(name: String, machine: Option<&str>, queued_millis: u64, created_at: u64)
         machine: machine.map(str::to_string),
         runner: None,
         created_at: Some(created_at),
+        failed_step: None,
     }
 }
 
@@ -50,6 +52,39 @@ fn run_of(asking: &str, waits: &[u64], others: usize, from_hour: u64) -> Reading
     Reading {
         jobs,
         ..reading(asking)
+    }
+}
+
+/// What a project's listing of the machine's runners said: how many of the lists read were online and busy, and the lists
+/// it could not read.
+fn listing(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+    RunnersSeen {
+        source: source.to_string(),
+        online,
+        busy,
+        unread,
+    }
+}
+
+/// A list of the repository's runners that GitHub refused.
+fn repository_refused(name: &str) -> Unread {
+    Unread {
+        layer: RunnerLayer {
+            kind: LayerKind::Repository,
+            name: name.to_string(),
+        },
+        why: "HTTP 403: Resource not accessible by integration".to_string(),
+    }
+}
+
+/// A list of the organisation's runners that GitHub refused.
+fn organisation_refused(name: &str) -> Unread {
+    Unread {
+        layer: RunnerLayer {
+            kind: LayerKind::Organisation,
+            name: name.to_string(),
+        },
+        why: "HTTP 404: Not Found".to_string(),
     }
 }
 
@@ -135,7 +170,7 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     assert_eq!(h.dm().machine_seen(soon, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     // 60 s is past the line, and the engine has listed the runners: all 8 online are busy.
     let past = Time(began.0 + 60_000);
-    let runners = RunnersSeen { online: 8, busy: 8 };
+    let runners = listing("acme/widgets", 8, 8, Vec::new());
     assert_eq!(
         h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Runners(runners)),
         Ok(1)
@@ -208,11 +243,11 @@ fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_come_from_too_few
     assert!(said(&h)[0].1.contains("26 s"), "{}", said(&h)[0].1);
 }
 
-// A machine whose jobs the engine kept enough waits of, but met within a few hours, is not judged: the jobs of one hour
-// met one state of the machine, and the line they draw stands on 4 occasions. The history has the shape of the recorded
-// case, its waits 2 s to 6 s: 24 waits, in 4 readings an hour apart; its line is 9 s, and a run that waited 15 s, and one
-// that waited 10 min, are not said. That the driver gives `over_line` the hours of the jobs it kept is what this adds to
-// the unit test of the rule. Fails where 19 values judge though they were met in 4 hours.
+// A machine whose jobs the engine kept many waits of, but met within a few hours, is not judged: the jobs of one hour
+// met one state of the machine, and are one value of the history, so that 4 hours are 4 values. The history has the
+// shape of the recorded case, its waits 2 s to 6 s: 24 waits, in 4 readings an hour apart; a run that waited 15 s, and
+// one that waited 10 min, are not said. Fails where the history is a value for each job (24 values, which the line of
+// 9 s would be drawn from) and not for each hour.
 #[test]
 fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_are_many_but_come_from_a_few_hours() {
     let (mut h, a, _) = two_works();
@@ -239,6 +274,87 @@ fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_are_many_but_come
     let later = Time(began.0 + JUDGED_EVERY);
     assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     assert_eq!(said(&h), []);
+}
+
+/// The jobs of the machine that GitHub created in the hours `0..worst.len()`: in each hour `others` jobs that waited 1 s
+/// and one that waited the hour's worst wait, so that the history of the machine's worst waits is `worst` and the jobs'
+/// own are mostly 1 s.
+fn hours_of_waits(asking: &str, worst: &[u64], others: u64) -> Reading {
+    let mut jobs = Vec::new();
+    for (hour, worst) in worst.iter().enumerate() {
+        let start = hour as u64 * HOUR;
+        jobs.push(job(format!("worst-{hour}"), Some(MACHINE), *worst, start));
+        for n in 0..others {
+            jobs.push(job(
+                format!("other-{hour}-{n}"),
+                Some(MACHINE),
+                1_000,
+                start + 1_000 * (n + 1),
+            ));
+        }
+    }
+    Reading {
+        jobs,
+        ..reading(asking)
+    }
+}
+
+// What a run's wait is judged by is the worst wait the machine gave in each hour, and not the wait of each job, which
+// is 1 s to 2 s for almost every job, so that a line drawn from them stands at 1 s. The history is the recorded one of
+// the machine `14900k`: 25 hours whose worst waits were 2 s in 14, 3 s in 3, 5 s, 8 s, 67 s twice, 86 s, 118 s, 361 s
+// and 434 s, each hour with forty more jobs of 1 s, so that 11 of the 1,025 jobs waited more than 2 s. The line of those
+// 25 values, worked out by hand: the median is 2 s, the top 2 are set aside, 118 s is the largest left, and
+// 2 x 118 - 2 = 234 s, which is 3 min. A run that waited 9 s is not said, as the 10 runs of 2 s to 9 s that were no fault
+// were not; one that waited 5 min is, once, past a line of 3 min. Fails where the line is drawn from each job's wait
+// (it stands at 1 s and 9 s is said).
+#[test]
+fn a_run_is_said_to_wait_too_long_only_past_the_worst_waits_of_the_machines_earlier_hours() {
+    let (mut h, a, _) = two_works();
+    let mut worst = vec![2_000; 14];
+    worst.extend([
+        3_000, 3_000, 3_000, 5_000, 8_000, 67_000, 67_000, 86_000, 118_000, 361_000, 434_000,
+    ]);
+    h.on(
+        a,
+        Event::Timed {
+            reading: hours_of_waits("call/1", &worst, 40),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 9_000)));
+    assert_eq!(h.dm().machine_seen(began, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), [], "9 s is within what the machine's hours have met");
+    let later = Time(began.0 + JUDGED_EVERY);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 300_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let said = said(&h);
+    assert_eq!(said.len(), 1);
+    for part in ["5 min", "past the line of 3 min"] {
+        assert!(said[0].1.contains(part), "{part} is not in {}", said[0].1);
+    }
+}
+
+// A wait that is no more than a stamp of GitHub's clock past the line is not past it: the history's values are whole
+// seconds and the engine reads a run's wait on its own clock. The history is 19 hours whose worst wait was 2 s, with a
+// job of 1 s beside it, so that the line of the worst waits is 2 s, and that of every job's wait 2.5 s. A run that waited
+// 3 s is not said, one that waited 4 s is. Fails where 3 s is said.
+#[test]
+fn a_run_that_waited_a_stamp_more_than_the_line_of_a_quiet_machine_is_not_said() {
+    let (mut h, a, _) = two_works();
+    h.on(
+        a,
+        Event::Timed {
+            reading: hours_of_waits("call/1", &[2_000; 19], 1),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 3_000)));
+    assert_eq!(h.dm().machine_seen(began, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), [], "3 s is a stamp past the line of 2 s");
+    let later = Time(began.0 + JUDGED_EVERY);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 4_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    assert!(said(&h)[0].1.contains("4 s"), "{}", said(&h)[0].1);
 }
 
 // A run is judged by what it has waited as its jobs are: from when GitHub created its oldest job that has not started,
@@ -558,6 +674,7 @@ fn a_call_of_run_tests_is_given_the_machine_of_the_works_build_and_a_call_of_ano
         a,
         Event::Timed {
             reading: Reading {
+                run: None,
                 picked: Some(Picked {
                     machine: "nuc".to_string(),
                     why: "first".to_string(),
@@ -588,6 +705,7 @@ fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed(
     assert_eq!(h.d().built_on(a), None, "no run has been placed");
     let placed = |asking: &str, source: Source, machine: Option<&str>| Reading {
         source,
+        run: None,
         picked: machine.map(|machine| Picked {
             machine: machine.to_string(),
             why: "first".to_string(),
@@ -628,5 +746,335 @@ fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed(
         Some("14900k".to_string()),
         "the latest run says where"
     );
+    // The run of the checks a project runs first is a run of the fast workflow, and builds in the work's checkout as one.
+    h.on(
+        a,
+        Event::Timed {
+            reading: placed("run/1/round/2", Source::First, Some("nuc")),
+        },
+    );
+    assert_eq!(
+        h.d().built_on(a),
+        Some("nuc".to_string()),
+        "the run of the first checks says where"
+    );
     assert_eq!(h.d().built_on(b), None, "another work's runs are not this work's");
+}
+
+/// A job of the machine that GitHub created at this time, which waited and ran this long.
+fn ran_job(name: &str, created: u64, queued: u64, millis: u64) -> Job {
+    Job {
+        millis: Some(millis),
+        ..job(name.to_string(), Some(MACHINE), queued, created)
+    }
+}
+
+/// A run of the fast workflow of one job.
+fn fast_run(n: u64, created: u64, millis: u64) -> Reading {
+    Reading {
+        jobs: vec![ran_job("tests", created, 2_000, millis)],
+        ..reading(&format!("call/{n}"))
+    }
+}
+
+/// A run of the full workflows of one job.
+fn full_run(n: u64, created: u64, millis: u64) -> Reading {
+    Reading {
+        source: Source::Full,
+        workflow: "ci.yml".to_string(),
+        jobs: vec![ran_job("full", created, 2_000, millis)],
+        ..reading(&format!("run/{n}/round/1"))
+    }
+}
+
+/// The twenty hours of fast jobs of a machine that a queue is judged against: in each a fast request of 10 s that began
+/// 1 s into it, which waited 2 s for a runner.
+fn twenty_fast_hours(h: &mut H, work: WorkNumber) {
+    for hour in 0..20u64 {
+        let reading = fast_run(hour, hour * HOUR + 1_000, 10_000);
+        h.on(work, Event::Timed { reading });
+    }
+}
+
+/// The twenty hours of jobs of the full workflows of a machine: in each a job of 10 s that began 2 s into it, which waited
+/// 2 s for a runner.
+fn twenty_full_hours(h: &mut H, work: WorkNumber) {
+    for hour in 0..20u64 {
+        let reading = full_run(hour, hour * HOUR + 2_000, 10_000);
+        h.on(work, Event::Timed { reading });
+    }
+}
+
+// A queue's observation says what the machine held in its latest hour, each figure against the machine's earlier hours of
+// its own kind: here the fast jobs of the project took 50 s in five requests, against hours of one request of 10 s (the
+// line of the seconds is 10 s, that of the number of requests 1, and the median run, 10 s, is within the line of 10 s); the
+// jobs of the full workflows and the measurements, which held the machine 15 min, have no earlier hour of their own, so
+// are not judged. The full job and the turn came after the last fast run was read, so the cause is worked out from the
+// records as they stand. Fails where a figure is said against another's history, where a young history is judged, or
+// where what came after the last fast run is not in it.
+#[test]
+fn a_queue_says_the_fast_jobs_of_its_latest_hour_against_the_hours_before_and_what_came_after_them() {
+    let (mut h, a, _) = two_works();
+    twenty_fast_hours(&mut h, a);
+    for n in 0..5u64 {
+        let reading = fast_run(20 + n, 20 * HOUR + n * MINUTE, 10_000);
+        h.on(a, Event::Timed { reading });
+    }
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE),
+        },
+    );
+    let ended = 20 * HOUR + 50 * MINUTE;
+    assert_eq!(
+        says_the_turn_ended(&mut h, a, turn_of(a, ended - 15 * MINUTE, ended, false)),
+        0
+    );
+    let now = Time(20 * HOUR + 55 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    for part in [
+        "What the machine held in its latest hour:",
+        "the fast jobs of one took 50 s in 5 request(s) with a median run of 10 s",
+        "the seconds are past the line of 10 s that its earlier hours draw",
+        "the number of requests is past the line of 1 that its earlier hours draw",
+        "the median run is within the line of its earlier hours",
+        "the jobs of the checks before a merge took 20 min (not judged, as its earlier hours are too few)",
+        "the measurements that held the machine took 15 min (not judged, as its earlier hours are too few)",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+}
+
+// The jobs of the full workflows are judged against the earlier hours of their own kind: a job of 20 min in an hour after
+// twenty hours of jobs of 10 s is past the line of 10 s, while the one fast request of the hour has no earlier hour of its
+// own and is not judged. Fails where the full jobs are judged by the fast jobs' hours, or the fast jobs by theirs.
+#[test]
+fn a_queue_says_the_full_jobs_of_its_latest_hour_against_their_own_earlier_hours() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: fast_run(20, 20 * HOUR + 1_000, 10_000),
+        },
+    );
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    for part in [
+        "the jobs of the checks before a merge took 20 min (past the line of 10 s that its earlier hours draw)",
+        "the seconds are not judged, as its earlier hours are too few",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+}
+
+// In an hour like the ones before it every figure of the fast jobs is within its line, and says so; no turn of a
+// measurement was kept in it, and the text names none. An hour of which the records hold no job is said so, not said
+// idle. Fails where a figure within its line is said past it, a measurement is named that held nothing, or an hour with no
+// job is said to hold nothing.
+#[test]
+fn a_queue_in_an_ordinary_hour_says_the_fast_figures_within_their_lines_and_an_empty_hour_says_so() {
+    let (mut h, a, _) = two_works();
+    twenty_fast_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: fast_run(20, 20 * HOUR + 1_000, 10_000),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("the seconds are within the line of its earlier hours; the number of requests is within the line of its earlier hours; the median run is within the line of its earlier hours"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("measurements that held"),
+        "no turn was kept in the hour: {text}"
+    );
+    // Ten hours later the engine's records hold no job of the machine in the hour.
+    let observed = h.reader.engine_observations().expect("read")[0].number;
+    handle(&mut h, observed);
+    let later = Time(30 * HOUR + 10 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("The engine's records hold no job of the machine in its latest hour, which is not that the machine was idle."),
+        "{text}"
+    );
+}
+
+// The run of the checks a project runs first is one of the check's own runs, beside its full workflows: its job of 20 min
+// in an hour after twenty hours of full jobs of 10 s is counted with them, past their line, and is not counted with the
+// fast requests, which have no earlier hour of their own. Fails where the run is left out of the check's jobs or counted
+// as a fast request.
+#[test]
+fn a_queue_counts_the_run_of_the_first_checks_among_the_jobs_of_the_checks() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    let first = Reading {
+        source: Source::First,
+        workflow: "fast.yml".to_string(),
+        ..full_run(20, 20 * HOUR + 5 * MINUTE, 20 * MINUTE)
+    };
+    h.on(a, Event::Timed { reading: first });
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains(
+            "the jobs of the checks before a merge took 20 min (past the line of 10 s that its earlier hours draw)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("the fast jobs of"), "{text}");
+}
+
+// In an hour like the ones before it the jobs of the full workflows are within their line, and say so. Fails where a job of
+// an ordinary hour is said past its line.
+#[test]
+fn a_queue_in_an_ordinary_hour_says_the_full_jobs_within_their_line() {
+    let (mut h, a, _) = two_works();
+    twenty_full_hours(&mut h, a);
+    h.on(
+        a,
+        Event::Timed {
+            reading: full_run(20, 20 * HOUR + 2_000, 10_000),
+        },
+    );
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    waits_for_runner(&mut h, a, Some(Time(now.0 - 60_000)));
+    assert_eq!(h.dm().machine_seen(now, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let text = said(&h)[0].1.clone();
+    assert!(
+        text.contains("the jobs of the checks before a merge took 10 s (within the line of its earlier hours)"),
+        "{text}"
+    );
+}
+
+// A machine whose runners a listing could not read in full is said in an observation of the engine's own project that
+// `wait` lists, whether or not a run waits for it: once while it is not handled, not again once it is handled while the
+// lists not read are those it named, again for a list that observation did not name (the organisation's, whose name is
+// the front of the repository's full name), and not at all where every list is read. The observation names each list not
+// read and holds GitHub's words, and the permission GitHub's table asks for it. Fails where a listing read in full is
+// said, where the same list is said twice while it stands, where a handled observation is followed by another for the
+// same list, where a new list is not said because its name is part of the one said, or where a list is said with no name
+// or without GitHub's words.
+#[test]
+fn a_machine_whose_runners_cannot_all_be_read_is_said_once_and_again_only_for_a_list_not_said() {
+    let (mut h, a, _) = two_works();
+    let t0 = h.now();
+    let at = |after: u64| Time(t0.0 + after * JUDGED_EVERY + 1);
+    let seen = |h: &mut H, when: Time, unread: Vec<Unread>| {
+        let listed = listing("acme/widgets", 2, 1, unread);
+        h.dm().machine_seen(when, ENGINE, a, MACHINE, Seen::Runners(listed))
+    };
+    // Every list read: nothing is said.
+    assert_eq!(seen(&mut h, at(0), Vec::new()), Ok(0));
+    assert_eq!(said(&h), []);
+    // The repository's list refused: said, with its name, GitHub's words and the permission asked for it.
+    assert_eq!(seen(&mut h, at(1), vec![repository_refused("acme/widgets")]), Ok(1));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].project.as_deref(), Some(ENGINE));
+    assert_eq!(kept[0].engine_work, None);
+    assert!(
+        kept[0].title.as_deref().is_some_and(|t| t.contains(MACHINE)),
+        "{:?}",
+        kept[0].title
+    );
+    for part in [
+        "the repository acme/widgets",
+        "HTTP 403: Resource not accessible by integration",
+        "Administration",
+    ] {
+        assert!(kept[0].text.contains(part), "{part} is not in {}", kept[0].text);
+    }
+    assert_eq!(
+        observed_works(&h),
+        [None],
+        "`wait` lists it, with no work of its own to name"
+    );
+    // Said again while it stands, the list is not said again.
+    assert_eq!(seen(&mut h, at(2), vec![repository_refused("acme/widgets")]), Ok(0));
+    assert_eq!(said(&h).len(), 1);
+    // Handled, the same list is not said again: the installation may live without it.
+    handle(&mut h, kept[0].number);
+    assert_eq!(seen(&mut h, at(3), vec![repository_refused("acme/widgets")]), Ok(0));
+    assert_eq!(said(&h), []);
+    // The organisation's list is another list, though its name is the front of the repository's: it is said, with the
+    // repository's list, which is not read still.
+    assert_eq!(
+        seen(
+            &mut h,
+            at(4),
+            vec![repository_refused("acme/widgets"), organisation_refused("acme")]
+        ),
+        Ok(1)
+    );
+    let texts = said(&h);
+    assert_eq!(texts.len(), 1);
+    for part in [
+        "the organisation acme",
+        "HTTP 404: Not Found",
+        "the repository acme/widgets",
+    ] {
+        assert!(texts[0].1.contains(part), "{part} is not in {}", texts[0].1);
+    }
+    // Every list read again: nothing more is said.
+    assert_eq!(seen(&mut h, at(5), Vec::new()), Ok(0));
+    assert_eq!(said(&h).len(), 1);
+}
+
+// A queue's observation says the count of the lists that were read as at least that many, with the list that was not
+// read, whose it is and GitHub's words, in place of a count that says nothing of what is missing. The line is drawn from
+// the 20 waits of the first test of this file. Fails where the count is said as the machine's whole, or where the list
+// not read is left out of the queue's text.
+#[test]
+fn a_queue_says_the_count_of_the_lists_read_as_at_least_with_the_list_that_could_not_be_read() {
+    let (mut h, a, _) = two_works();
+    let waits: Vec<u64> = (1..=20).map(|n| n * 1_000).collect();
+    h.on(
+        a,
+        Event::Timed {
+            reading: run_of("call/1", &waits, 20, 0),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(began));
+    let past = Time(began.0 + 60_000);
+    let listed = listing("acme/widgets", 3, 2, vec![repository_refused("acme/widgets")]);
+    // The queue and the unread list are two observations.
+    assert_eq!(
+        h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Runners(listed)),
+        Ok(2)
+    );
+    let texts = said(&h);
+    let queue = texts
+        .iter()
+        .find(|(title, _)| title.starts_with("Runs wait"))
+        .expect("the queue is said");
+    for part in [
+        "at least 2 of at least 3 online ones were busy",
+        "the repository acme/widgets",
+        "HTTP 403: Resource not accessible by integration",
+    ] {
+        assert!(queue.1.contains(part), "{part} is not in {}", queue.1);
+    }
+    assert!(!queue.1.contains("2 of the 3 online ones were busy"), "{}", queue.1);
 }

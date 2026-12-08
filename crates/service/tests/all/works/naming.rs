@@ -200,7 +200,7 @@ fn opened_with(keeper: Compiled) -> Opened {
         vec![keeper, trial_flow()],
         carriers,
         clock.clone(),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
     .unwrap();
     Opened {

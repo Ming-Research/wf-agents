@@ -1,0 +1,4 @@
+# What the engine's act `landable` writes into the block its cell writes, where the commit the check passed cannot land
+# as it is; where it can, or main holds it already, it writes nothing. Filled in a run: `{main}` the main branch's name,
+# `{head}` its head as the engine last read it, `{checked}` the commit the check passed.
+text = "{checked}, the commit the check passed, does not have {main} at {head} as its parent, and {main} does not hold it, so the merge cannot land it as it is. The check runs again on {head}."

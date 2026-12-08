@@ -16,7 +16,7 @@ fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
         None,
         driver::ToolWords::default(),
         Time(START),
-        driver::Launch::new("test"),
+        driver::Launch::new("test", "claude"),
     )
 }
 
@@ -248,7 +248,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             driver::ToolWords::default(),
             Time(h.clock),
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
@@ -259,7 +259,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             driver::ToolWords::default(),
             Time(h.clock),
-            driver::Launch::new("test"),
+            driver::Launch::new("test", "claude"),
         )
         .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");

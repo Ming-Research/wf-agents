@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     /// A run of the fast workflow, which a call of `run_tests` asked for: it runs only the tests and checks it names.
     Fast,
+    /// The run of the fast workflow that a round of the check before the merge asks for on the commit it checks, beside
+    /// the full workflows: it runs by name only the checks the project runs first (`ci.full.first_checks`).
+    First,
     /// A run of the full workflows, which a round of the check before the merge asked for.
     Full,
     /// A host's run of the project's check command, which reads no JUnit: it has no job and no test, and says so by
@@ -29,6 +32,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Fast => "fast",
+            Source::First => "first",
             Source::Full => "full",
             Source::Command => "command",
             Source::Nightly => "nightly",
@@ -38,15 +42,24 @@ impl Source {
 
     /// The source a name the store keeps names; none for any other.
     pub fn named(name: &str) -> Option<Source> {
-        [
-            Source::Fast,
-            Source::Full,
-            Source::Command,
-            Source::Nightly,
-            Source::Measure,
-        ]
-        .into_iter()
-        .find(|s| s.as_str() == name)
+        Source::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+
+    /// Every source, each once.
+    pub const ALL: [Source; 6] = [
+        Source::Fast,
+        Source::First,
+        Source::Full,
+        Source::Command,
+        Source::Nightly,
+        Source::Measure,
+    ];
+
+    /// Whether it is a run of the fast workflow, read as such: its jobs, its steps and the machine it was placed on are
+    /// those of a fast run, whoever asked for it. Whether it is a request of the fast workflow, which the history of
+    /// the fast requests holds, is another question (`driver::requests::is_request`).
+    pub fn of_fast_workflow(self) -> bool {
+        matches!(self, Source::Fast | Source::First)
     }
 }
 
@@ -84,6 +97,10 @@ pub struct Job {
     /// the host gave no usable time, and for a job read before this was kept.
     #[serde(default)]
     pub created_at: Option<u64>,
+    /// The name of the first step of the job that failed it, as the host gives the steps; none for a job that did not
+    /// fail, where the host named no step that failed, and for a job read before this was kept.
+    #[serde(default)]
+    pub failed_step: Option<String>,
 }
 
 /// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
@@ -233,7 +250,9 @@ impl Asked {
 pub struct Reading {
     /// What asked for the run, as the host names it (`call/<call>` or `run/<run>/round/<round>`): the same asking
     /// given again after the engine started again reads the same run, and is kept once. The asking of the check before
-    /// a merge runs every full workflow, each a run of its own, so a run is told apart by its workflow too.
+    /// a merge runs every full workflow, each a run of its own, so a run is told apart by its workflow too. A round of
+    /// the check tried again reads the runs of the round before it under its own asking, so one run may be read under
+    /// several ([`each_run_once`]).
     pub asking: String,
     pub source: Source,
     /// The commit the run ran on.
@@ -268,6 +287,12 @@ pub struct Reading {
     /// was.
     #[serde(default)]
     pub picked: Option<Picked>,
+    /// The number GitHub gives the run, which tells a run from every other however many readings read it: a round of
+    /// the check tried again reads the runs of the round before it, each as a reading of its own asking, and all of them
+    /// have this number. None for a host's own command, which is no run of GitHub's, and for a reading kept before it
+    /// was, which cannot read a run twice, as every round then asked for runs of its own.
+    #[serde(default)]
+    pub run: Option<u64>,
 }
 
 /// Where the engine placed a run among the machines its workflow may run on, and why.
@@ -276,8 +301,9 @@ pub struct Picked {
     /// The machine, as the declaration names it.
     pub machine: String,
     /// Why: `build_here` (the work's build is there and it has an idle runner), `first` (the first declared that is open
-    /// and has an idle runner), `queued` (none had an idle runner, so the run queues), `only` (it is the one machine
-    /// declared) or `from_title` (a run asked for before the engine started again was there already, which its title says).
+    /// and has an idle runner), `queued` (none had an idle runner, so the run queues), `only` (it is the one machine the
+    /// run may be placed on: the one declared, or the one left where a fault of a step keeps a measurement from the
+    /// others) or `from_title` (a run asked for before the engine started again was there already, which its title says).
     pub why: String,
 }
 
@@ -324,6 +350,23 @@ impl Reading {
     }
 }
 
+/// The readings with each run once, the first reading of it kept: a round of the check before a merge that is tried
+/// again reads the runs the round before it asked for, so the run is read under both rounds, and what is counted of the
+/// runs that were made must not count it twice. A reading with no number of a run ([`Reading::run`]) is kept.
+pub fn each_run_once<'a>(readings: impl Iterator<Item = &'a Reading>) -> impl Iterator<Item = &'a Reading> {
+    each_run_once_by(readings, |reading| reading)
+}
+
+/// [`each_run_once`] of entries that hold a reading, `reading_of` giving it, where what is counted needs more of the
+/// entry than its reading, as the place it was kept at.
+pub fn each_run_once_by<'a, T: 'a>(
+    entries: impl Iterator<Item = &'a T>,
+    reading_of: impl Fn(&'a T) -> &'a Reading,
+) -> impl Iterator<Item = &'a T> {
+    let mut read = std::collections::HashSet::new();
+    entries.filter(move |entry| reading_of(entry).run.is_none_or(|run| read.insert(run)))
+}
+
 /// How long a test took, from the `time` its results give, in seconds with a fraction: in milliseconds, to the nearest.
 /// An empty time is none; a time that is no number of seconds, is negative, or is more milliseconds than the store's
 /// signed 64-bit integers keep, is why it is none.
@@ -343,6 +386,18 @@ pub fn millis_of(seconds: &str) -> Result<Option<u64>, String> {
         }
         _ => Err(format!("{seconds:?} is no time in seconds")),
     }
+}
+
+/// The names a request of `run_tests` asks for, as the request the call kept says them: the strings of its `tests`. A
+/// request that is not a JSON object with a list of strings as `tests` names none: the call that asked it ran nothing.
+pub fn asked_tests(input: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(default)]
+        tests: Vec<String>,
+    }
+    // default: input that is no such request names no test, as a request the engine refused ran no test.
+    serde_json::from_str::<Asked>(input).map_or_else(|_| Vec::new(), |asked| asked.tests)
 }
 
 #[cfg(test)]
@@ -371,6 +426,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: vec![
                 Job {
                     name: "b".to_string(),
@@ -381,6 +437,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 },
                 Job {
                     name: "a".to_string(),
@@ -391,6 +448,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 },
             ],
             tests: vec![
@@ -427,6 +485,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -449,6 +508,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -473,6 +533,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -486,15 +547,79 @@ mod tests {
         };
         assert!(!run("a", 0).same_run(&second));
         assert!(second.same_run(&second.clone()));
-        for source in [
-            Source::Fast,
-            Source::Full,
-            Source::Command,
-            Source::Nightly,
-            Source::Measure,
-        ] {
+        for source in Source::ALL {
             assert_eq!(Source::named(source.as_str()), Some(source));
         }
+    }
+
+    // The run of the checks the project runs first and the run again of what it failed are both runs of the fast workflow
+    // that one round of the check asks for, on one commit, neither of them again: only their source tells them apart, so
+    // that the second is not dropped as the first read again. Both are runs of the fast workflow; the run again alone is a
+    // request of it.
+    #[test]
+    fn the_first_checks_run_and_a_run_again_of_one_round_on_one_commit_are_two_runs() {
+        let run = |source: Source| Reading {
+            asking: "run/1/round/1".to_string(),
+            source,
+            commit: "c".to_string(),
+            workflow: "fast.yml".to_string(),
+            again: 0,
+            slice: 0,
+            measure: String::new(),
+            base: None,
+            steps: Vec::new(),
+            picked: None,
+            run: None,
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        assert!(!run(Source::First).same_run(&run(Source::Fast)));
+        assert!(run(Source::First).same_run(&run(Source::First)));
+        let fast: Vec<Source> = (Source::ALL.into_iter()).filter(|s| s.of_fast_workflow()).collect();
+        assert_eq!(fast, [Source::Fast, Source::First]);
+    }
+
+    // The run a round of the check tried again read once more is counted once: the readings of the two rounds have the
+    // number GitHub gave the run, a run asked for afresh has another number, even on the same commit and workflow, and a
+    // reading with no number is kept.
+    #[test]
+    fn a_run_read_under_two_rounds_is_one_run_and_a_run_made_afresh_is_another() {
+        let reading = |asking: &str, workflow: &str, run: Option<u64>| Reading {
+            asking: asking.to_string(),
+            source: Source::Full,
+            commit: "c".to_string(),
+            workflow: workflow.to_string(),
+            again: 0,
+            slice: 0,
+            measure: String::new(),
+            base: None,
+            steps: Vec::new(),
+            picked: None,
+            run,
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        let all = [
+            reading("run/1/round/1", "gate.yml", Some(7)),
+            reading("run/1/round/2", "gate.yml", Some(7)),
+            reading("run/1/round/2", "proof.yml", Some(8)),
+            reading("run/1/round/3", "gate.yml", Some(9)),
+            reading("run/1/round/1", "io.yml", None),
+            reading("run/1/round/2", "io.yml", None),
+        ];
+        let kept: Vec<(&str, &str)> = each_run_once(all.iter())
+            .map(|r| (r.asking.as_str(), r.workflow.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("run/1/round/1", "gate.yml"),
+                ("run/1/round/2", "proof.yml"),
+                ("run/1/round/3", "gate.yml"),
+                ("run/1/round/1", "io.yml"),
+                ("run/1/round/2", "io.yml"),
+            ]
+        );
     }
 
     // A time is read to the millisecond, and one that is no time is refused rather than read as nothing.

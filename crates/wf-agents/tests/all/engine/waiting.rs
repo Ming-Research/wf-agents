@@ -1,5 +1,5 @@
 //! `wf-agents wait`: what needs whoever plans the work, waited for and said a line each, with the mark to give next:
-//! what stands, whole, with no mark, and what came since a mark.
+//! what stands, whole, with no mark, and what a mark has not seen.
 
 use crate::engine::{Engine, Place, SCRIPT};
 
@@ -13,8 +13,7 @@ fn split(said: &str) -> (&str, &str) {
 }
 
 /// The first line of an answer that gives what stands whole.
-const WHOLE: &str =
-    "Everything that stands to be handled, most pressing first, given again every 5m 00s until it is gone:";
+const WHOLE: &str = "Everything that stands to be handled, most pressing first:";
 
 #[test]
 fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_then_nothing_from_its_mark_then_the_merge()
@@ -23,10 +22,7 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
     let engine = Engine::start(&place);
     let said = engine.says(&["wait", "--for", "0"]);
     let (lines, start) = split(&said);
-    assert_eq!(
-        lines,
-        "Nothing stands to be handled; what comes is given as it comes, and what stands every 5m 00s."
-    );
+    assert_eq!(lines, "Nothing stands to be handled; what comes is given as it comes.");
     // The item stands under a home, #1, so that it is #2: it stands at no root, and `wait` says none.
     engine.add(&[
         "add",
@@ -186,10 +182,16 @@ fn wait_refuses_a_mark_that_is_none_and_one_later_than_the_engines_clock() {
     let engine = Engine::start(&place);
     assert_eq!(
         engine.refuses(&["wait", "--since", "soon"]),
-        "\"soon\" is not a mark: a mark is three or five numbers joined by dots, then any keys of eight hex digits \
-         each after a dash, such as 1800000000000.1800000300000.0.\n"
+        "\"soon\" is not a mark: a mark is the letter m, then one number or three numbers joined by dots, then any \
+         keys of eight hex digits each after a dash, such as m1800000000000-0f3a29c1.\n"
     );
-    let later = "99999999999999.99999999999999.0";
+    assert!(
+        engine
+            .refuses(&["wait", "--since", "1800000000000.1800000300000.0"])
+            .contains("is not a mark"),
+        "a mark of the form before the letter m is read"
+    );
+    let later = "m99999999999999";
     let refused = engine.refuses(&["wait", "--since", later, "--for", "0"]);
     assert!(
         refused.starts_with("The mark is later than the engine's clock"),
