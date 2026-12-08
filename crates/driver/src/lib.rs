@@ -3121,14 +3121,14 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered)
     }
 
-    /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
-    /// of the work's whole life without reading every round. None for a work the driver does not hold.
     /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for
     /// a work the driver does not hold.
     pub fn words(&self, work: WorkNumber) -> Option<&news::Words> {
         self.works.get(&work).map(|held| &held.words)
     }
 
+    /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
+    /// of the work's whole life without reading every round. None for a work the driver does not hold.
     pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
         self.works.get(&work).map(|held| &held.tally)
     }
@@ -5343,6 +5343,7 @@ impl Held {
         self.stored = kept.results.keys().copied().collect();
         self.work = kept;
         self.tally = history::Tally::default();
+        self.words = news::Words::default();
         self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
@@ -5395,7 +5396,7 @@ impl Held {
     /// version the work is on tells it, its cell as it is on the flow installed, through the renumberings since for a
     /// work on an earlier version, and none for a work on no version kept, whose rounds are history of the flow's alone;
     /// its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do
-    /// not change under a tally.
+    /// not change under a tally. The words of its words blocks are caught up with it ([`news::Words`]).
     fn tally_up(&mut self, policy: Option<&Policy>) {
         tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
         let kept = Kept {
@@ -5615,6 +5616,7 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.tally = history::Tally::default();
+    held.words = news::Words::default();
     // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
     held.rounds = outage::Rounds::default();
     held.update(policy).map_err(StepFailed::Refused)?;

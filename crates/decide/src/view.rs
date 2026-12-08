@@ -325,6 +325,7 @@ pub fn version_at_place(flow: Option<&Flow>, records: &Records, block: &BlockId,
 /// page of them numbers it ([`version_page`]): read through the records' index. None where the block has no version of
 /// that number.
 pub fn place_of_number(records: &Records, block: &BlockId, number: u64) -> Option<Seq> {
+    // default: a number past what this machine counts is past every version, as the documented none says.
     let k = usize::try_from(number.checked_sub(1)?).ok()?;
     records.with_index(|index, _, _| {
         crate::index::count_entries(1);

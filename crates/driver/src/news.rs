@@ -303,29 +303,13 @@ pub fn of_work(kept: &Kept<'_>) -> News {
     news(kept.work, &card_of(kept), &replies_of(kept))
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many entries of a work's records the keeping of its words read on this thread ([`Words::catch_up`]): what a
-    /// test of what one more message costs counts.
-    pub(crate) static WORDS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Counts entries the keeping of a work's words read ([`WORDS_READ`]).
-#[cfg(test)]
-fn count_read(entries: usize) {
-    WORDS_READ.with(|read| read.set(read.get() + entries));
-}
-
-/// Counts nothing outside the tests.
-#[cfg(not(test))]
-fn count_read(_: usize) {}
-
 /// What the driver keeps of the words blocks of a work as its records grow, so that a page of a cell's words, and the
 /// versions a page shows, are told what is said of them without reading the work whole: of each words block of the
 /// version the work is on and of those it was on before ([`words_of`]), its replies ([`replies_of`]), its messages, and
 /// the latest version any run of its cell was told of ([`taken_of`]). Caught up with the entries added; started over
-/// where the tally is (`by`), where a list it read does not go on from where it read it, and where what the outlines
-/// declare of the words changes, as a reopen onto the installed version keeps the blocks while a reply text may differ.
+/// where the tally is (`by`), where a list it read does not go on from where it read it, where an entry added stands
+/// at or before the latest place read, and where what the outlines declare of the words changes, as a reopen onto the
+/// installed version keeps the blocks while a reply text may differ.
 #[derive(Clone, Debug, Default)]
 pub struct Words {
     key: Option<WordsKey>,
@@ -333,6 +317,9 @@ pub struct Words {
     finished: ListRead,
     started: ListRead,
     put_in: ListRead,
+    /// The latest place of the entries read: an entry added at or before it would change what was worked out before
+    /// it, so the words are read again from the first.
+    latest: Option<Seq>,
     blocks: BTreeMap<BlockId, Said>,
 }
 
@@ -395,7 +382,8 @@ impl Words {
     }
 
     /// Catches up with the entries the work kept added since the words were last read, `by` being its tally's key;
-    /// starts over where the key, a list read or what the outlines declare of the words differs.
+    /// starts over where the key, a list read or what the outlines declare of the words differs, or where an entry
+    /// added stands at or before the latest place read.
     pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) {
         let key = WordsKey {
             by: (by.0.map(str::to_string), by.1),
@@ -408,48 +396,74 @@ impl Words {
             && self.started.goes_on(&r.started, |e| e.at)
             && self.put_in.goes_on(&r.put_in, |e| e.at);
         if !goes_on {
-            *self = Words {
-                blocks: key
-                    .declared
-                    .keys()
-                    .map(|block| (block.clone(), Said::default()))
-                    .collect(),
-                key: Some(key),
-                ..Words::default()
-            };
+            *self = Words::anew(key.clone());
         }
-        self.read(kept);
+        if !self.read(kept) {
+            *self = Words::anew(key);
+            let anew = self.read(kept);
+            debug_assert!(
+                anew,
+                "words read from the first entry have nothing read before to be out of order with"
+            );
+        }
     }
 
-    /// Reads the entries added since the words were last read.
-    fn read(&mut self, kept: &Kept<'_>) {
+    /// Words read by this key that have read nothing yet: each words block it declares, with nothing said.
+    fn anew(key: WordsKey) -> Words {
+        Words {
+            blocks: (key.declared.keys())
+                .map(|block| (block.clone(), Said::default()))
+                .collect(),
+            key: Some(key),
+            ..Words::default()
+        }
+    }
+
+    /// Reads the entries added since the words were last read; false, reading nothing, where one of them stands at or
+    /// before the latest place read before.
+    fn read(&mut self, kept: &Kept<'_>) -> bool {
         let Some(key) = &self.key else {
-            return;
+            return true;
         };
         let work = kept.work;
         let r = &work.records;
+        let (written, finished, started, put_in) = (
+            r.written.after(self.written.len),
+            r.finished.after(self.finished.len),
+            r.started.after(self.started.len),
+            r.put_in.after(self.put_in.len),
+        );
+        let places = (written.iter().map(|e| e.at))
+            .chain(finished.iter().map(|e| e.at))
+            .chain(started.iter().map(|e| e.at))
+            .chain(put_in.iter().map(|e| e.at));
+        let mut latest = self.latest;
+        for at in places {
+            if self.latest.is_some_and(|read| at <= read) {
+                return false;
+            }
+            latest = latest.max(Some(at));
+        }
         // The writes of the words blocks, a person's or the outside's and a run's, in the order of their places, a
         // person's or the outside's first at one place.
         let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
-        for (k, w) in r.written.after(self.written.len).iter().enumerate() {
-            count_read(1);
+        for (k, w) in written.iter().enumerate() {
             if key.declared.contains_key(&w.block) {
-                writes.push((w.at, WordsWrite::Written(self.written.len + k)));
+                writes.push((w.at, WordsWrite::Written(k)));
             }
         }
-        for (k, f) in r.finished.after(self.finished.len).iter().enumerate() {
-            count_read(1);
+        for (k, f) in finished.iter().enumerate() {
             for (j, w) in f.writes.iter().enumerate() {
                 if key.declared.contains_key(&w.block) {
-                    writes.push((f.at, WordsWrite::Run(self.finished.len + k, j)));
+                    writes.push((f.at, WordsWrite::Run(k, j)));
                 }
             }
         }
         writes.sort();
         for (at, write) in writes {
             match write {
-                WordsWrite::Written(i) => {
-                    let w = &r.written[i];
+                WordsWrite::Written(k) => {
+                    let w = &written[k];
                     let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
                     else {
                         continue;
@@ -464,8 +478,8 @@ impl Words {
                         said.messages.push(at);
                     }
                 }
-                WordsWrite::Run(f, j) => {
-                    let w = &r.finished[f].writes[j];
+                WordsWrite::Run(k, j) => {
+                    let w = &finished[k].writes[j];
                     let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
                     else {
                         continue;
@@ -481,42 +495,47 @@ impl Words {
                 }
             }
         }
-        // What each words cell's runs were told: at each start, and at each version put in to a run since.
-        let blocks_of = |cell: &CellId| -> Vec<BlockId> {
+        // What each words cell's runs were told: what each start began from, with what was put in to its run before
+        // it, and each version put in to a run since.
+        let of_cell = |cell: &CellId| {
             (key.declared.iter())
                 .filter(|(_, declared)| declared.cells.contains(cell))
-                .map(|(block, _)| block.clone())
-                .collect()
+                .map(|(block, _)| block)
+                .collect::<Vec<_>>()
         };
-        let mut told: Vec<(decide::RunId, CellId)> = Vec::new();
-        for s in r.started.after(self.started.len) {
-            count_read(1);
-            told.push((s.run, s.cell.clone()));
-        }
-        for p in r.put_in.after(self.put_in.len) {
-            count_read(1);
-            if let Some(started) = r.started_of(p.run) {
-                told.push((p.run, started.cell.clone()));
+        for s in started {
+            for block in of_cell(&s.cell) {
+                let began = s.basis.get(block).copied().flatten();
+                let told = began.max(r.run_told(s.run, block));
+                if let Some(said) = self.blocks.get_mut(block) {
+                    said.told = said.told.max(told);
+                }
             }
         }
-        for (run, cell) in told {
-            for block in blocks_of(&cell) {
-                let latest = r.run_told(run, &block);
-                if let Some(said) = self.blocks.get_mut(&block) {
-                    said.told = said.told.max(latest);
-                }
+        for p in put_in {
+            // default: a version put in to a run not started yet is read with the run's start, which reads what was
+            // put in to its run before it.
+            let Some(started) = r.started_of(p.run) else {
+                continue;
+            };
+            if of_cell(&started.cell).contains(&&p.block)
+                && let Some(said) = self.blocks.get_mut(&p.block)
+            {
+                said.told = said.told.max(Some(p.version));
             }
         }
         self.written = ListRead::of(&r.written, |e| e.at);
         self.finished = ListRead::of(&r.finished, |e| e.at);
         self.started = ListRead::of(&r.started, |e| e.at);
         self.put_in = ListRead::of(&r.put_in, |e| e.at);
+        self.latest = latest;
+        true
     }
 }
 
-/// A write of a words block, as a keeping of the words reads it: a person's or the outside's, by its position in the
-/// list of writes, or a run's, by its finish's position and the write's within it. At one place a person's or the
-/// outside's comes first.
+/// A write of a words block, as a keeping of the words reads it: a person's or the outside's, by its position among the
+/// writes added, or a run's, by its finish's position among the finishes added and the write's within it. At one place a
+/// person's or the outside's comes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum WordsWrite {
     Written(usize),
@@ -1702,11 +1721,12 @@ mod tests {
             Box::new(|work: &mut Work| run(work, "write_words", 12, true)),
             reply(13, says("Again.")),
         ];
-        for (on, passed) in [
-            (crate::On::installed_flow(&with_words), &[][..]),
-            (crate::On::installed_flow(&without), &passed[..]),
-        ] {
-            let flow = if passed.is_empty() { &with_words } else { &without };
+        // The work on the flow installed, and on one whose cell with words was taken out, the earlier version passed.
+        let cases = [
+            (crate::On::installed_flow(&with_words), &with_words, &[][..]),
+            (crate::On::installed_flow(&without), &without, &passed[..]),
+        ];
+        for (on, flow, passed) in &cases {
             let mut work = Work::default();
             let mut words = Words::default();
             for (n, step) in steps.iter().enumerate() {
@@ -1715,7 +1735,7 @@ mod tests {
                     head: &head,
                     item: &item,
                     flow,
-                    on: &on,
+                    on,
                     passed,
                     work: &work,
                 };
@@ -1737,19 +1757,63 @@ mod tests {
                 head: &head,
                 item: &item,
                 flow,
-                on: &on,
+                on,
                 passed,
                 work: &work,
             };
             let said = &said_whole(&kept)[&block("write_words")];
             assert_eq!(said.0, [Seq(5), Seq(13)], "the replies, passed: {}", passed.len());
         }
+        // The words kept of the work on the first version, caught up once the work is on the second, are read again:
+        // the version it is on now no longer writes the cell's words from outside as the owner's.
+        let mut work = Work::default();
+        for step in &steps {
+            step(&mut work);
+        }
+        let first = Kept {
+            head: &head,
+            item: &item,
+            flow: cases[0].1,
+            on: &cases[0].0,
+            passed: cases[0].2,
+            work: &work,
+        };
+        let second = Kept {
+            flow: cases[1].1,
+            on: &cases[1].0,
+            passed: cases[1].2,
+            ..first
+        };
+        let mut words = Words::whole(&first, (cases[0].0.version(), 0));
+        words.catch_up(&second, (cases[1].0.version(), 0));
+        assert_ne!(
+            said_whole(&first),
+            said_whole(&second),
+            "the versions differ in the words"
+        );
+        assert_eq!(said_kept(&second, &words), said_whole(&second));
     }
 
-    /// How many entries catching the words of a work up read, once one more of the owner's words comes after this many
-    /// words, each answered, were read.
-    fn read_for_one_more_message(messages: u64) -> usize {
-        let flow = asking();
+    /// The work kept, of this flow on the version installed, its head and item made up.
+    fn kept_of<'k>(
+        flow: &'k Compiled,
+        on: &'k crate::On,
+        work: &'k Work,
+        item: &'k Item,
+        head: &'k WorkHead,
+    ) -> Kept<'k> {
+        Kept {
+            head,
+            item,
+            flow,
+            on,
+            passed: &[],
+            work,
+        }
+    }
+
+    /// The head and item of a work of the flow [`asking`].
+    fn asking_head() -> (WorkHead, Item) {
         let head = WorkHead {
             number: WorkNumber(1),
             item: ItemNumber(1),
@@ -1764,49 +1828,97 @@ mod tests {
             tags: Vec::new(),
             continues: None,
         };
-        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        (head, Item::new(ItemNumber(1), Time(0), first, Vec::new()))
+    }
+
+    /// One more of the owner's words to the writer, the `n`th, in five places: the words, a run of the writer begun from
+    /// them, its round, the words put into that round, and the run's finish with its answer, unless `answered` is false.
+    /// The records hold no fault, so that what is read of a run is read through their index.
+    fn said_once_more(work: &mut Work, n: u64, answered: bool) {
+        let place = 5 * n;
+        spoken(work, "write_words", place + 1, false);
+        began(work, place + 2, "write", "write_words", Some(place + 1));
+        work.records.rounds.push(decide::Round {
+            run: RunId(place + 2),
+            at: Seq(place + 3),
+        });
+        put_in(work, place + 2, "write_words", place + 1, place + 4);
+        if answered {
+            work.records.finished.push(Finished {
+                run: RunId(place + 2),
+                at: Seq(place + 5),
+                writes: vec![Write {
+                    block: block("write_words"),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                dealt_with: None,
+                waits_for: None,
+            });
+            work.contents
+                .insert((block("write_words"), Seq(place + 5)), "An agent:\n\nDone.".into());
+        }
+    }
+
+    /// How many entries of the work, its records and their index catching its words up reads, once one more of the
+    /// owner's words, a run begun from them, its round and the words put into it come after this many words, each
+    /// answered, were read.
+    fn read_for_one_more_message(messages: u64) -> u64 {
+        let flow = asking();
+        let (head, item) = asking_head();
         let on = crate::On::installed_flow(&flow);
         let mut work = Work::default();
         for n in 0..messages {
-            spoken(&mut work, "write_words", 2 * n + 1, false);
-            run(&mut work, "write_words", 2 * n + 2, false);
-            work.contents
-                .insert((block("write_words"), Seq(2 * n + 2)), "An agent:\n\nDone.".into());
+            said_once_more(&mut work, n, true);
         }
         let by = (on.version(), 0);
-        let kept = |work: &Work| -> Words {
-            let kept = Kept {
-                head: &head,
-                item: &item,
-                flow: &flow,
-                on: &on,
-                passed: &[],
-                work,
-            };
-            Words::whole(&kept, by)
-        };
-        let mut words = kept(&work);
-        spoken(&mut work, "write_words", 2 * messages + 1, false);
-        let kept = Kept {
-            head: &head,
-            item: &item,
-            flow: &flow,
-            on: &on,
-            passed: &[],
-            work: &work,
-        };
-        let before = WORDS_READ.with(std::cell::Cell::get);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        said_once_more(&mut work, messages, false);
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        let before = decide::entries_read();
         words.catch_up(&kept, by);
-        let read = WORDS_READ.with(std::cell::Cell::get) - before;
+        let read = decide::entries_read() - before;
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(said.messages.len() as u64, 2 * messages + 1);
+        assert_eq!(said.told, Some(Seq(5 * messages + 1)), "the words put in are told");
         read
     }
 
-    // One more of the owner's words is caught up reading as many entries after 2,000 messages as after 20: the entry
-    // added alone. Fails where the words are read again from the first.
+    // One more of the owner's words, a run begun from them and the words put into its round are caught up reading as
+    // many entries of the work, its records and their index after 2,000 messages as after 20: the entries added alone.
+    // Fails where the words are read again from the first, or what a run was told is read of every run or every version
+    // put in.
     #[test]
     fn one_more_message_reads_as_many_entries_after_many_messages_as_after_few() {
         assert_eq!(read_for_one_more_message(1_000), read_for_one_more_message(10));
+    }
+
+    // Words caught up, then given an entry at a place before one read, are read again from the first and are what the
+    // whole reading gives: the owner's words written before an answer read already make that answer a reply. Fails where
+    // a catch-up reads such an entry as if it came last, so that the reply is lost.
+    #[test]
+    fn words_given_an_entry_before_one_read_are_read_again_from_the_first() {
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        let mut work = Work::default();
+        run(&mut work, "write_words", 5, false);
+        work.contents
+            .insert((block("write_words"), Seq(5)), "An agent:\n\nDone.".into());
+        let by = (on.version(), 0);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        assert_eq!(
+            said.replies,
+            Vec::<Seq>::new(),
+            "no words of the owner's came before the answer"
+        );
+        spoken(&mut work, "write_words", 3, false);
+        let kept = kept_of(&flow, &on, &work, &item, &head);
+        words.catch_up(&kept, by);
+        assert_eq!(said_kept(&kept, &words), said_whole(&kept));
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        assert_eq!(said.replies, [Seq(5)]);
     }
 }

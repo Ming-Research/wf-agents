@@ -60,3 +60,7 @@ A part of a work's history is read back from its cut over its steps; it and one 
 ### decision a-page-reads-the-versions-of-the-blocks-it-can-show-alone
 A page of a block's versions or of a cell's words reads its own, and a history part and a run's page the versions of their writes, each with its meaning read back.
 - replaced: Reading the versions of every block of the work through a walk of its flow for each such page was on main; the owner changed it, because these pages are read at each change, and the versions of a work that never ends grow for as long as it runs.
+
+### decision what-a-page-is-told-of-a-cells-words-is-kept-as-they-are-written
+Which versions are a cell's replies, which are the messages of its words and which words its cell was told, a page reads from what the driver keeps of each words block as the work grows.
+- replaced: Reading every write, finish and start of the work's words blocks for each page was on main; the owner changed it, because these pages are read at each change, and the words of a work that never ends grow for as long as it runs.
