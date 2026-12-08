@@ -4549,9 +4549,10 @@ impl RunPage {
         for (block, versions) in &blocks {
             let mut of_run = Vec::new();
             count_versions_read(versions.len());
-            // Each version is numbered among the block's versions by halving them.
+            // Each version is numbered among the block's versions by halving them, as the first version at its place, as a
+            // page of the block's versions numbers it.
             let number = |at: Seq| {
-                (decide::version_number(&work.records, block, at))
+                (decide::first_version_number(&work.records, block, at))
                     .ok_or_else(|| Broken(format!("the work has no version of {block} at {}", at.0)))
             };
             for version in versions {

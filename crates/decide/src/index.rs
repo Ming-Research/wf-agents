@@ -1610,12 +1610,18 @@ impl<'a> Indexed<'a> {
     }
 
     /// The positions among the block's versions (`versions`) of those the run wrote, in order: the version its finish
-    /// wrote of the block, named by its write, not only by its place, and, where `answers` says the block's versions
-    /// answer the questions of a cell's run, each version written from outside in the window of a question the run's own
-    /// agent asked ([`Indexed::asked_windows`]). Read of the records as they stand: the run's finish and questions as the
-    /// index keeps them, and, by halving, the block's versions at the finish's place and in each window, each version
+    /// wrote of the block, named by its write, not only by its place, and, where the block's versions answer the
+    /// questions of a cell's run, each version written from outside in one of `windows`, those of the questions the
+    /// run's own agent asked ([`Indexed::asked_windows`]). Read of the records as they stand: the run's finish as the
+    /// index keeps it, and, by halving, the block's versions at the finish's place and in each window, each version
     /// looked at counted.
-    pub(crate) fn wrote_of(&self, block: &BlockId, versions: Versions<'a>, run: RunId, answers: bool) -> Vec<usize> {
+    pub(crate) fn wrote_of(
+        &self,
+        block: &BlockId,
+        versions: Versions<'a>,
+        run: RunId,
+        windows: Option<&[(Seq, Option<Seq>)]>,
+    ) -> Vec<usize> {
         let r = self.records;
         let list = versions.list;
         let mut out = Vec::new();
@@ -1630,8 +1636,8 @@ impl<'a> Indexed<'a> {
                 k += 1;
             }
         }
-        if answers {
-            for (asked, next) in self.asked_windows(run) {
+        if let Some(windows) = windows {
+            for &(asked, next) in windows {
                 let from = list.partition_point(|v| v.at <= asked);
                 // default: the window of a question no question or answer followed reaches to the block's last version.
                 let to = next.map_or(list.len(), |next| list.partition_point(|v| v.at <= next));

@@ -178,12 +178,14 @@ impl Placed {
         });
     }
 
-    /// The run's agent asks a question, or the engine asks it as the run where `engine` says.
+    /// The run's agent asks a question, or the engine asks it as the run where `engine` says: a question of the cell the
+    /// run started as.
     fn asks(&mut self, run: u64, name: &str, engine: bool) -> Seq {
         let at = self.next();
+        let cell = (self.records.started.iter().find(|s| s.run == RunId(run))).map(|s| s.cell.clone());
         self.records.questions.push(decide::Questioned {
             name: name.to_string(),
-            cell: "a".into(),
+            cell: cell.expect("the run started"),
             run: RunId(run),
             engine,
             waits: true,
@@ -236,8 +238,10 @@ fn asking_run(records: &decide::Records, at: Seq) -> Option<RunId> {
 // one rule of who wrote a version gives it among every version: its questions written from outside while each stood
 // unanswered, two in one window, and not the version of a question the engine asked as it, nor the owner's answer kept
 // as a write from outside, nor a person's write in a window; and the version its finish wrote, though a person wrote
-// the same block at the same place, which the index puts first. Fails where a version is found by its place alone,
-// where a window runs past an answer or another question, or where the engine's question is taken for the run's.
+// the same block at the same place, which the index puts first and which is the first version at that place. Read
+// from the records alone and as the walk of a flow reads them, each as every version is read so. Fails where a version
+// is found by its place alone, where a window runs past an answer or another question, or where the engine's question
+// is taken for the run's.
 #[test]
 fn a_runs_own_versions_are_those_the_rule_of_who_wrote_a_version_gives_it() {
     use decide::Outsider::{Outside, Person};
@@ -273,23 +277,41 @@ fn a_runs_own_versions_are_those_the_rule_of_who_wrote_a_version_gives_it() {
     p.writes("asks", Outside);
     let records = &p.records;
     let answers = [BlockId::from("asks")];
-    let all = decide::versions(records);
-    for run in [RunId(1), RunId(2)] {
-        let expected: std::collections::BTreeMap<BlockId, Vec<VersionView>> = (all.iter())
-            .filter_map(|(block, versions)| {
-                let own: Vec<VersionView> = (versions.iter())
-                    .filter(|v| match v.by {
-                        Writer::Run(by) => by == run,
-                        Writer::Outside => answers.contains(block) && asking_run(records, v.at) == Some(run),
-                        Writer::Person => false,
-                    })
-                    .cloned()
-                    .collect();
-                (!own.is_empty()).then(|| (block.clone(), own))
-            })
-            .collect();
-        assert_eq!(decide::run_versions(None, records, run, &answers), expected, "{run:?}");
+    let mut w = World::new(vec![cell("a", &["main"], &["notes"]), cell("b", &["main"], &["other"])]);
+    w.answering("asks");
+    let flow = w.flow.clone();
+    for (flow, all) in [
+        (None, decide::versions(records)),
+        (Some(&flow), decide::ruled_versions(&flow, records)),
+    ] {
+        for run in [RunId(1), RunId(2)] {
+            let expected: std::collections::BTreeMap<BlockId, Vec<VersionView>> = (all.iter())
+                .filter_map(|(block, versions)| {
+                    let own: Vec<VersionView> = (versions.iter())
+                        .filter(|v| match v.by {
+                            Writer::Run(by) => by == run,
+                            Writer::Outside => answers.contains(block) && asking_run(records, v.at) == Some(run),
+                            Writer::Person => false,
+                        })
+                        .cloned()
+                        .collect();
+                    (!own.is_empty()).then(|| (block.clone(), own))
+                })
+                .collect();
+            assert_eq!(
+                decide::run_versions(flow, records, run, &answers),
+                expected,
+                "{run:?}, by a flow: {}",
+                flow.is_some()
+            );
+        }
     }
+    let notes = BlockId::from("notes");
+    assert_eq!(
+        decide::first_version_number(records, &notes, finish),
+        Some(1),
+        "the person's version first at the finish's place"
+    );
     let places = |run: u64, block: &str| -> Vec<Seq> {
         let wrote = decide::run_versions(None, records, RunId(run), &answers);
         // default: a block the run wrote nothing of has no places.
