@@ -391,7 +391,10 @@ is given are in the data's table above; the page's are in part 2.
 
 - The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
   by the entries added since and checks for those alone (decision
-  the-deciding-code-reads-the-records-through-a-kept-index). The same index reads them as they stood before a place,
+  the-deciding-code-reads-the-records-through-a-kept-index). The copy of the records each round, ping, call or fork is
+  handed out with shares the index, which keeps what grows with the work in structures a copy shares whole and a
+  change copies only in part (crate `decide`, module `shared`): the next change of the held work's index copies the
+  nodes on the paths it changes, each of at most 32 entries, and not the index. The same index reads them as they stood before a place,
   as what a round was told as it began and the versions a round is given are read (`decide::told`, crate `carry`, the
   context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
   (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
@@ -523,11 +526,14 @@ a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Start all after th
 of its own, and starts no count anew.
 
 The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
-for the guard in the last 24 hours, the card draws a mark beside the spend, in the warning colour, with how many such
-runs. Pointing at it says when, which cell, and that what the run was given is new to its cell again, and names the
-round the guard stopped last as copyable text (`W12 run 340 round 2`); clicking it opens that round in the item
-window. The mark is explained in the legend. It is not built yet (step 6 of "The order of building"): until it is,
-such a run shows only on the work's page, as abandoned, having written nothing.
+for the guard in the last 24 hours, the card draws a mark left of the spend, a triangle in the warning colour, with how
+many such runs. Pointing at it says once why such a run is abandoned, in the words `[abandoned]` of the waits file
+gives, then the time and the cell of each of the latest three, how many more there are, and the round a click opens, by
+its name (`W12 run 340 round 2`): the last round of the latest run, the second the guard stopped. A click selects the
+item and opens that round on the item window's Step, the run read by its number whatever part of the work's history the
+window has read, with the round's name above it as a link that can be selected and copied. The mark is explained in the
+legend. The run's page, beside the run's end, and the tool `look`, in its line of the run, say why the run was
+abandoned.
 
 ### The other items' windows
 
@@ -565,5 +571,4 @@ The architect is built in the owner's session, beside a test installation, and t
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
 6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
-   abandonment on the run's page. Left: it is built after the change that reads a work's history for the page in
-   bounded parts, as it reads that history where that change rewrites it.
+   abandonment on the run's page. Built.

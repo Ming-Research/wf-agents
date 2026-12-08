@@ -31,6 +31,7 @@ pub mod reading;
 pub mod records;
 pub mod room;
 pub mod run;
+pub mod shared;
 pub mod view;
 pub mod walk;
 
@@ -46,6 +47,7 @@ pub use records::{
     Written, holds_nothing,
 };
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
+pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{
     CellView, InputView, OpenRun, Seen, VersionView, View, Writer, latest_version, latest_written, ruled_versions,
     ruled_versions_of_blocks, seen_by, version_count, version_number, version_places, version_view, versions,

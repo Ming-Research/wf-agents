@@ -611,4 +611,37 @@ describe("a run's Step", () => {
     await settle();
     expect(reads).toHaveLength(2);
   });
+
+  // A run asked for by its number, such as one the run guard abandoned, is read by that number and drawn though the
+  // part of the work's history read holds no row of it, and what it handed in says why the engine abandoned it. Fails
+  // where the Step shows a run only through a row, or leaves out why the run was abandoned.
+  it('draws a run asked for by its number with no row of it read, and says why it was abandoned', async () => {
+    const whole: WorkPage = structuredClone(fixtureWork(42));
+    const asked = whole.steps[2];
+    if (asked.kind !== 'run') throw new Error('step 2 is no run');
+    const why = 'The run guard stopped the run\'s round twice.';
+    asked.end = { kind: 'abandoned', at: 99, time: asked.rounds[0].began + 30_000, why };
+    const page: WorkPage = { ...structuredClone(whole), steps: whole.steps.filter((s) => s !== asked) };
+    const reads: number[] = [];
+    const reader = {
+      ...readerOf(sourceOf(), 42),
+      run: async (run: number) => {
+        reads.push(run);
+        return runPageOf(whole, run);
+      },
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    unmounts.push(() => act(() => root.unmount()));
+    act(() => root.render(<StepTab page={page} row={undefined} run={asked.run} reader={reader} shown />));
+    await settle();
+    expect(reads).toEqual([asked.run]);
+    expect(container.textContent).not.toContain('Nothing has run yet');
+    expect(roundPart(container, 1)).toBeDefined();
+    const handedIn = [...container.querySelectorAll('section.cw-fold')].find(
+      (p) => p.querySelector('.cw-fold-head')?.textContent?.startsWith('Handed in'),
+    );
+    expect(handedIn?.textContent).toContain(`it wrote nothing. ${why}`);
+  });
 });

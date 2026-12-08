@@ -7,8 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
+import { hashOf } from '../route';
 import { keyed, outlineOf } from '../testing';
+import { fixtureDoing, fixtureWork } from '../works/fixtures';
 import { cellNowWords } from '../works/marks';
+import { runPageOf } from '../works/pages';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
@@ -23,6 +26,7 @@ import {
   TALK_WORDS,
   UNREAD_WORD,
   WINDOW_SECTIONS,
+  roundName,
   stateOf,
   stoppedAt,
   waitsItsTurn,
@@ -50,7 +54,7 @@ import type {
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
 import { age } from './items';
-import { ItemPanel, type PageState } from './ItemWindow';
+import { ItemPanel, type ItemPanelProps, type PageState } from './ItemWindow';
 import { talkOf, talkPageOf } from './talk';
 
 let root: Root | undefined;
@@ -2527,5 +2531,144 @@ describe('the window of a cancelled item', () => {
     draw(16, answered([]), read([], before));
     expect(reason(el)).toBeNull();
     expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+  });
+});
+
+describe('a round asked for from outside the window', () => {
+  // A round asked for from outside, as a click on a root card's mark of runs abandoned for the run guard asks, opens
+  // Step on that round's run, read by its number though the part of the work's history the window holds has no row of
+  // it, and names the round above it as a link that can be selected and copied. Fails where the window looks for the run
+  // among the rows it read, or names the round only where it cannot be copied.
+  it('opens Step on the run read by its number, and names the round as a link', async () => {
+    const whole = fixtureWork(42);
+    const run = whole.steps.find((s) => s.kind === 'run');
+    if (run?.kind !== 'run') throw new Error('the work has no run');
+    const asked: number[] = [];
+    const source: Source = {
+      ...INTERFACE,
+      loadRun: async (_work, n) => {
+        asked.push(n);
+        return runPageOf(whole, n);
+      },
+      // The round asked for is drawn open, and what its agent did read or followed.
+      loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
+      followDoing: () => () => undefined,
+    };
+    const item = ITEMS.items.find((i) => i.work != null);
+    if (item?.work == null) throw new Error('no item has a work');
+    // The history the window holds has no row of any run.
+    const page = pageOf(item);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={page}
+              act={answered([])}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
+              round={{ run: run.run, round: 1, seq: 1 }}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Step');
+    // Read by its number alone: once, or again where it may still change as the page draws again.
+    expect([...new Set(asked)]).toEqual([run.run]);
+    const number = item.work.number;
+    const link = container.querySelector<HTMLAnchorElement>(
+      `a[href="${hashOf({ view: 'work', work: number, run: run.run, round: 1 })}"]`,
+    );
+    expect(link?.textContent).toBe(roundName(number, run.run, 1));
+    expect(link?.className).toBe('link mono');
+    expect(container.textContent).not.toContain('Nothing has run yet');
+  });
+
+  // An ask the window took is not taken again by the window drawn anew for its item, as one is when another item is
+  // selected and then this one again, since the page keeps the asks taken: the round asked opens Step once, and the
+  // window drawn anew stays on the tab the owner chose since, naming no round on Step; the stop asked is brought into
+  // view once, and not again. Fails where the window keeps the asks it took for itself, so that one drawn anew takes
+  // the same ask again.
+  it('takes each ask once, though the window is drawn anew for another item and then this one again', async () => {
+    const whole = fixtureWork(42);
+    const run = whole.steps.find((s) => s.kind === 'run');
+    if (run?.kind !== 'run') throw new Error('the work has no run');
+    const source: Source = {
+      ...INTERFACE,
+      loadRun: async (_work, n) => runPageOf(whole, n),
+      loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
+      followDoing: () => () => undefined,
+    };
+    // Item 12, waiting for the owner's answer to its question, whose card is its one stop; and item 2, another.
+    const i = itemOf(12);
+    const asking: Item = { ...i, work: keyed({ ...i.work, waits: [answering('scope')] }) };
+    const p = pageOf(asking);
+    if (p === null || !('page' in p)) throw new Error('no page');
+    const asksPage: PageState = { page: { ...p.page, questions: [question('scope', { waits: true })] } };
+    const other = itemOf(2);
+    const taken = { current: { stop: 0, round: 0, area: 0 } };
+    const scrolled = vi.fn();
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled(this);
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    const show = async (item: Item, page: PageState, asks: Pick<ItemPanelProps, 'round' | 'stop'>) => {
+      act(() =>
+        r.render(
+          <SourceContext.Provider value={source}>
+            <ItemTitlesProvider items={null}>
+              <ItemPanel
+                item={item}
+                page={page}
+                act={answered([])}
+                loadTalk={SILENT.loadTalk}
+                sayInTalk={SILENT.sayInTalk}
+                taken={taken}
+                {...asks}
+              />
+            </ItemTitlesProvider>
+          </SourceContext.Provider>,
+        ),
+      );
+      for (let k = 0; k < 3; k += 1) await act(async () => undefined);
+    };
+    const tab = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    const choose = async (name: string) => {
+      const chosen = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === name);
+      if (chosen === undefined) throw new Error(`no tab ${name}`);
+      act(() => chosen.click());
+      for (let k = 0; k < 3; k += 1) await act(async () => undefined);
+    };
+    const named = () => container.querySelector('a.link.mono[href*="/runs/"]');
+    const round = { run: run.run, round: 1, seq: 1 };
+    await show(asking, asksPage, { round });
+    expect(tab()).toBe('Step');
+    expect(named()).not.toBeNull();
+    await show(other, pageOf(other), {});
+    await choose('Item');
+    await show(asking, asksPage, { round });
+    expect(tab()).toBe('Item');
+    await choose('Step');
+    expect(named()).toBeNull();
+    await choose('Item');
+    // The stop asked, beside the round taken before.
+    const stop = { at: 0, seq: 1 };
+    const atCard = () => scrolled.mock.calls.filter(([el]) => (el as Element).matches('[data-wait="answer-scope"]'));
+    await show(asking, asksPage, { round, stop });
+    expect(atCard()).toHaveLength(1);
+    await show(other, pageOf(other), {});
+    await show(asking, asksPage, { round, stop });
+    expect(atCard()).toHaveLength(1);
+    expect(tab()).toBe('Item');
   });
 });
