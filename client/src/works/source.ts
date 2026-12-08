@@ -539,8 +539,10 @@ export interface EarlierRuns {
 
 /// A work's page as the parts of its history read make it (`history-parts.ts`): its latest part, read at once and
 /// again on `read`, as `useReading` reads; and the parts before it the owner asked for at the row of earlier runs
-/// (`more`), each read again once a run it held open has ended, joined with it. `more` is none while nothing comes
-/// before the parts read. The parts asked for are dropped where another work is read.
+/// (`more`), each read again once a run it held open has ended, joined with it, with no gap between them: as the latest
+/// part moves on, the part right before it is read where it reaches the parts held, and they are dropped where it does
+/// not. `more` is none while nothing comes before the parts read. The parts asked for are dropped where another work is
+/// read.
 export function useWorkParts(work: number): {
   value: WorkPage | null;
   failed: string | null;
@@ -595,6 +597,26 @@ export function useWorkParts(work: number): {
       (e: unknown) => setAsked({ work, reading: false, failed: message(e) }),
     );
   }, [loadSteps, work, before, take]);
+  // As the work goes on, its latest part moves on, and leaves a gap above the parts held: the part right before the
+  // latest is read, and put above them where it reaches them; where it does not, more ran meanwhile than a part holds,
+  // and the parts held are dropped, the owner reading them again at a press.
+  useEffect(() => {
+    if (latest.value === null || loadSteps === undefined || parts.length === 0) return;
+    // default: a latest part nothing comes before holds every step, and leaves no gap.
+    const from = latest.value.earlier?.before ?? null;
+    const top = parts[0].before;
+    if (from === null || from <= top) return;
+    // default: a part that cannot be read keeps the parts held as they were; the next change tries again.
+    loadSteps(work, from).then((part) => {
+      if (reading.current !== work) return;
+      const reaches = part.earlier === null || part.earlier.before <= top;
+      setHeld((h) => {
+        if (h.work !== work) return h;
+        const kept = h.parts.filter((p) => p.before !== from);
+        return { work, parts: reaches ? [{ before: from, part }, ...kept] : [] };
+      });
+    }, () => undefined);
+  }, [latest.value, parts, loadSteps, work]);
   // A part that held a run still open as it was read, which has ended since, is read again.
   useEffect(() => {
     if (latest.value === null || loadSteps === undefined) return;

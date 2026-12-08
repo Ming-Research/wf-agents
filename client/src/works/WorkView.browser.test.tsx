@@ -253,9 +253,13 @@ describe("a work's history read a part at a time", () => {
     // Every part of the view that listens to the stream of changes, each told of a change.
     const listening = new Set<(c: Changed) => void>();
     const changed = (c: Changed) => listening.forEach((l) => l(c));
+    const read = { latest: 0 };
     const parts: Source = {
       ...source,
-      loadWork: async () => latestPartOf(whole.page),
+      loadWork: async () => {
+        read.latest += 1;
+        return latestPartOf(whole.page);
+      },
       loadSteps: async (_work, before) => partOf(whole.page, before),
       loadRun: async (_work, run) => runPageOf(whole.page, run),
       changes: (onChanged) => {
@@ -311,8 +315,10 @@ describe("a work's history read a part at a time", () => {
     frame.scrollTop = frame.scrollHeight;
     await frames();
     whole.page = manyRuns(131, start + 30 * 60_000);
+    const reads = read.latest;
     changed({ works: [900], items: false, copies: false, accounts: false, observations: false });
-    await expect.poll(() => steps().length).toBe(101);
+    await expect.poll(() => read.latest, 'the latest part read again').toBe(reads + 1);
+    await expect.poll(() => steps().length, 'no run missing between the part read and the latest').toBe(101);
     await frames();
     expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
   });

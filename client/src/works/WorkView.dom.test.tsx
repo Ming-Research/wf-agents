@@ -1159,31 +1159,45 @@ describe("a work's history read a part at a time", () => {
   const chosenKey = (page: HTMLElement) => page.querySelector('tr.step-row.chosen th')?.getAttribute('data-key');
   const quiet = { works: [900], items: false, copies: false, accounts: false, observations: false };
 
-  // The chart draws the latest 50 runs and, above them, how many came before, which a press reads 50 at a time and puts
-  // above, saying on pointing at it how many it reads; the row chosen stays chosen as rows come above it, and once every
-  // run is read the row is gone. Fails where the chart draws every run at first, where a press reads anything but the
-  // part before those read, or where a part read above moves the choice to another row.
-  it('draws the latest 50 runs and the runs before them as a row that reads 50 more at a press, keeping the row chosen', async () => {
-    const whole = { page: manyRuns(130) };
+  // The chart draws the latest 50 runs and, above them, how many came before, which a press reads and puts above,
+  // saying on pointing at it how many it reads; the row chosen stays chosen as rows come above it, and once every run is
+  // read the row is gone. As the work goes on a run, the part right before the latest fills the gap the latest leaves
+  // above the parts read; as it goes on past a part's runs, the parts read are dropped. The parts read 50 runs at a time
+  // are the placing's and the browser's tests'. Fails where the chart draws every run at first, where a press reads
+  // anything but the part before those read, where a part read above moves the choice to another row, or where a run
+  // goes missing between the parts read and the latest.
+  it('draws the latest 50 runs and the runs before them as a row that reads them at a press, keeping the row chosen', async () => {
+    const now = Date.now();
+    const whole = { page: manyRuns(70, now) };
     const all = runsOf(whole.page).length;
     const { source, before } = partsSource(whole);
     const page = draw(<WorkView work={900} />, source);
     await settle();
     expect(runRows(page)).toHaveLength(50);
     expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(all - 50));
-    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(50));
+    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(all - 50));
     await chooseRun(page, 0);
     const chosen = chosenKey(page);
     expect(chosen).toBeTruthy();
     await click(earlierRow(page));
-    expect(runRows(page)).toHaveLength(100);
-    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(all - 100));
-    expect(earlierRow(page)?.title).toBe(EARLIER_RUNS_WORDS.press(all - 100));
-    expect(chosenKey(page), 'the same step stays chosen').toBe(chosen);
-    await click(earlierRow(page));
     expect(runRows(page)).toHaveLength(all);
     expect(earlierRow(page)).toBeNull();
-    expect(before).toHaveLength(2);
+    expect(chosenKey(page), 'the same step stays chosen').toBe(chosen);
+    expect(before).toHaveLength(1);
+    // The work goes on a run: no run goes missing between the parts read and the latest.
+    whole.page = manyRuns(71, now + 30 * 60_000);
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(runRows(page)).toHaveLength(all + 1);
+    expect(before, 'the part right before the latest').toHaveLength(2);
+    // The work goes on past a part's runs: the parts read are dropped, and the latest 50 drawn.
+    whole.page = manyRuns(140, now + 70 * 30 * 60_000);
+    act(() => source.changed(quiet));
+    await settle();
+    await settle();
+    expect(runRows(page)).toHaveLength(50);
+    expect(earlierRow(page)?.textContent).toBe(EARLIER_RUNS_WORDS.row(runsOf(whole.page).length - 50));
   });
 
   // A change of the work reads its latest part again and no part before it, but a part that held a run still open as
@@ -1191,7 +1205,7 @@ describe("a work's history read a part at a time", () => {
   // drawn as it ended. Fails where a change reads every part, or where a run of a part read before is drawn open after
   // it ended.
   it('reads the latest part again as the work changes, and a part read before again once a run it held open has ended', async () => {
-    const ended = manyRuns(130);
+    const ended = manyRuns(70);
     const open = structuredClone(ended);
     const run = runsOf(open)[10];
     if (run.kind !== 'run') throw new Error('a run');
@@ -1203,21 +1217,20 @@ describe("a work's history read a part at a time", () => {
     // The run still open is held by the latest part, above its 50.
     expect(runRows(page)).toHaveLength(51);
     await click(earlierRow(page));
-    await click(earlierRow(page));
-    expect(before).toHaveLength(2);
+    expect(before).toHaveLength(1);
     const mark = () => page.querySelector(`th[data-key="step:${run.at}"]`)?.closest('tr')?.querySelector('.spot.ran');
     expect(mark()?.getAttribute('title')).not.toContain(markName('handedIn'));
     const reads = source.reads.work;
     act(() => source.changed(quiet));
     await settle();
     expect(source.reads.work).toBe(reads + 1);
-    expect(before, 'nothing ended: no part is read again').toHaveLength(2);
+    expect(before, 'nothing ended: no part is read again').toHaveLength(1);
     whole.page = ended;
     act(() => source.changed(quiet));
     await settle();
     await settle();
-    expect(before, 'the part that held the run is read again').toHaveLength(3);
-    expect(before[2]).toBe(before[1]);
+    expect(before, 'the part that held the run is read again').toHaveLength(2);
+    expect(before[1]).toBe(before[0]);
     expect(mark()?.getAttribute('title')).toContain(markName('handedIn'));
   });
 
