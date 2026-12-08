@@ -630,17 +630,18 @@ fn a_dependency_that_would_draw_another_projects_item_under_the_projects_is_refu
 #[test]
 fn a_dependency_on_another_projects_cancelled_item_under_a_cancelled_item_of_its_own_is_made() {
     let mut h = harness();
+    // The calls that make the items are checked by other tests: the batch checks all the store holds, once.
+    h.checking = false;
     let (root, keeper) = root(&mut h);
     let (own, _) = under(&mut h, "Greet the user", root);
     let (other, _) = of_another_project(&mut h, "Say goodbye");
     let home = h.homes[&other];
     let cancels = vec![(other, driver::Asked::Cancel), (home, driver::Asked::Cancel)];
-    let (_, todos) = h
-        .changes(cancels)
+    h.changes(cancels)
         .expect("the item of the other project and its home are cancelled");
-    h.released(todos);
-    assert_eq!(h.d().main_dependent(other), Some(home));
     let call = asks(&mut h, keeper);
+    h.checking = true;
+    assert_eq!(h.d().main_dependent(other), Some(home));
     let acts = vec![BatchAct::Change {
         item: Named::Item(own),
         change: Changing::DependsOn(Named::Item(other)),
