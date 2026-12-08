@@ -492,6 +492,15 @@ is given are in the data's table above; the page's are in part 2.
   page reads them, and the owner's words its talks' entries name, once for the whole page. Every text an agent wrote is
   cut, a block gives at most ten batches and thirty acts across them, and so a block at every bound takes about 80 KB
   and a first page of a hundred and three about 8 MB, which a test holds under 9 MB; a page is a few KB as a rule.
+- A part of the work's history (`GET /api/v1/works/{work}/steps`): the latest 50 runs, or the 50 before a place, read
+  back from the cut over the steps alone, with the versions its steps name (the version each run started from and the
+  one its meaning is from, and each write's), each read through the records' index by its place. Each block's count of
+  versions and of those that hold something is read through the index, and the one cell that wrote those is kept by the
+  tally (`history::Detail::writers`). What the rows of the part read from before it comes with it: when each of its
+  cells ran before it, found among the cell's starts the tally keeps in order (`history::Detail::cell_starts`), and the
+  calls made before it whose results started a run of it. The work's page still gives the whole history; and the walk's
+  view of a work still holds every version of every block (`decide::View::blocks`), which each read of the work's page
+  builds whole, a leftover with no work named.
 - The item's record: its changes are kept by the store's item in the order of their times as each is made
   (`store::Item::changes_by_time`), and the entries its work holds, what a person did to it and the owner's words and
   answers, by the tally as the records grow (`history::Detail::record`), with the pauses the engine made beside them. A

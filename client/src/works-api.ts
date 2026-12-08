@@ -22,7 +22,8 @@
 //   the latest `count` (ten) before the place `before`, or at `since` and after (`DidPart`, read by the part `@did`).
 // - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
 //   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
-//   before a place; with what comes before the part. The command line reads it; the page will.
+//   before a place; the versions its steps name; and what comes before the part, with what its rows read from before
+//   it. The command line reads it; the page will.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
 // - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
@@ -1282,17 +1283,25 @@ export interface WorkPage {
 /// What comes before a part of a work's history: the place where it begins, of the oldest of its 50 runs, or of its
 /// oldest step where it holds 200 steps first, never of a run still open the latest part holds from before them, before
 /// which the part before it is read; how many runs started before it, the runs still open the latest part holds from
-/// before it among them; and how many new sessions of a line began before it.
+/// before it among them; and how many new sessions of a line began before it. With what the rows of the part read from
+/// before it, as the whole history gives it: `began`, of each cell with a run in the part, when the cell's latest run
+/// before its first run in the part began, by the cell's name, where it has one; and `halts`, the calls the results
+/// that started the part's runs came from that runs before the part made, in the order of their names, with no time or
+/// size against their lines.
 export interface Earlier {
   before: number;
   runs: number;
   sessions: number;
+  began: Record<string, number>;
+  halts: HaltRow[];
 }
 
 /// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
-/// the latest part; and what comes before it, where anything does.
+/// the latest part; of each block a step names, the versions they name, with what the block counts; and what comes
+/// before it, where anything does.
 export interface StepsPart {
   steps: Step[];
+  blocks: Block[];
   earlier: Earlier | null;
 }
 
