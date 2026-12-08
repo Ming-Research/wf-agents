@@ -245,6 +245,10 @@ const frames = async (n = 2) => {
 };
 
 describe("a work's history read a part at a time", () => {
+  /// How often a poll of these tests looks again: what it waits for is read from the stand-in in a few milliseconds, and
+  /// a poll's own interval of 50 would add most of a test's time.
+  const SOON = { interval: 5 };
+
   /// Draws the work's page of a work of a few runs more than a part holds, as the view reads it a part at a time, the
   /// stream of changes telling every part that listens; gives the page drawn, its chart's frame, its row of earlier
   /// runs, its runs' rows, how many runs the work has, and how to have the work go on a run and say so.
@@ -283,7 +287,7 @@ describe("a work's history read a part at a time", () => {
     );
     unmount = () => flushSync(() => root.unmount());
     const row = () => host.querySelector<HTMLButtonElement>('tr.earlier-row button');
-    await expect.poll(row).not.toBeNull();
+    await expect.poll(row, SOON).not.toBeNull();
     // The same work one run on, its runs before alike, and the stream saying it changed.
     const goOn = () => {
       whole.page = manyRuns(53, start + 30 * 60_000);
@@ -325,7 +329,7 @@ describe("a work's history read a part at a time", () => {
     const oldest = steps()[0];
     const stood = oldest.getBoundingClientRect().top;
     await userEvent.keyboard('{Enter}');
-    await expect.poll(() => steps().length).toBe(all);
+    await expect.poll(() => steps().length, SOON).toBe(all);
     expect(oldest.isConnected).toBe(true);
     expect(Math.abs(oldest.getBoundingClientRect().top - stood), 'the oldest run read before stays where it stood').toBeLessThanOrEqual(1);
     expect(frame.scrollTop).toBeGreaterThan(0);
@@ -333,15 +337,15 @@ describe("a work's history read a part at a time", () => {
 
   it('follows a run that comes while the chart stands at its end', async () => {
     const { frame, steps, read, goOn } = await drawn();
-    await expect.poll(() => steps().length).toBe(50);
+    await expect.poll(() => steps().length, SOON).toBe(50);
     expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
     const reads = read.latest;
     const last = () => steps().at(-1)?.querySelector('th')?.dataset.key;
     const was = last();
     goOn();
     // The latest part is read again, and its new run drawn last and followed.
-    await expect.poll(() => read.latest).toBe(reads + 1);
-    await expect.poll(last).not.toBe(was);
+    await expect.poll(() => read.latest, SOON).toBe(reads + 1);
+    await expect.poll(last, SOON).not.toBe(was);
     await frames(1);
     expect(frame.scrollTop + frame.clientHeight).toBeGreaterThanOrEqual(frame.scrollHeight - 4);
   });
