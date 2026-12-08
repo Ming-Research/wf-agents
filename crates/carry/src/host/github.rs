@@ -1,11 +1,12 @@
 //! GitHub as the host: main is the repository's main branch on GitHub, fetched into the local repository; the verdict
-//! on a commit is the project's full workflows run by hand on it, once, and judged by the JUnit they upload and by
-//! their jobs' conclusions, never by the pull request's checks or a log, where only tests failed the fast workflow
-//! running them again, on the commit and on main's head; the work's pull request, which the check
-//! pushes the commit to and opens where the branch has none, as a draft whose title it keeps to the name of the work's
-//! merge and whose body to what the work says of itself, is what is merged: by a commit of that name the engine makes
-//! by the installation's identity and pushes to main itself (`merging`). A work that has ended has, where it did not
-//! merge, its pull request closed.
+//! on a commit is the project's full workflows run by hand on it, each once, or twice where a job of its run did not
+//! pass with no failed test of its own to explain it (the run again is judged in place of the first), and judged by the
+//! JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a log, where only tests
+//! failed the fast workflow running them again, on the commit and on main's head; the work's pull request, which the
+//! check pushes the commit to and opens where the branch has none, as a draft whose title it keeps to the name of the
+//! work's merge and whose body to what the work says of itself, is what is merged: by a commit of that name the engine
+//! makes by the installation's identity and pushes to main itself (`merging`). A work that has ended has, where it did
+//! not merge, its pull request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
 //! run of a workflow by the value its name holds, worked out from what asked for it. A check given again after the
@@ -991,8 +992,8 @@ impl<A: Api> GitHub<A> {
         let ci = given.ci.as_ref();
         let fast = match named.tests.is_empty() && named.checks.is_empty() {
             true => None,
-            false => match self.role(ci, named)? {
-                Ok(role) => Some(role),
+            false => match self.fast_role(ci, named)? {
+                Ok(fast) => Some(fast),
                 Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
             },
         };
@@ -1045,8 +1046,8 @@ impl<A: Api> GitHub<A> {
             // change began from where its declaration says: the newest commit main and the work's commit have in
             // common, a commit of main's, so that what is measured against it is the change alone and not what other
             // works merged into main since.
-            if let Some(role) = fast {
-                match self.run_role(role, request, named, stop).await? {
+            if let Some(fast) = fast {
+                match self.run_role(fast, request, named, stop).await? {
                     Some(one) => said.push(one),
                     None => return Ok(None),
                 }

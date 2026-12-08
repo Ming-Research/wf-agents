@@ -23,7 +23,7 @@ The check merges main's head into the work's branch in a commit of the engine's 
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check before the merge runs the project's full workflows together, each once, by hand, on the exact commit to merge, and judges them all by their JUnit and their jobs' conclusions.
+The check before the merge runs the project's full workflows together by hand on the exact commit, each once or twice where a job is red with no failed test, and judges them by JUnit and jobs.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 
@@ -34,7 +34,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A round of the check tried again reads the runs the check's earlier rounds asked for on the commit and asks only for workflows with none; a run is named by its work, check run, workflow and commit.
+A round of the check tried again reads the runs earlier rounds asked for, a run again too, and asks only for workflows with none; a run is named by work, check run, workflow, commit and run again.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
@@ -48,6 +48,12 @@ Where only tests and checks run by name failed, or new tests ran over the limit,
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.
 - rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
+
+### decision a-workflow-red-with-no-failed-test-to-explain-it-runs-again-once
+Where a full workflow's job is red with no failed test of its own to explain it, the check runs that workflow again once on the commit when its run ends, and judges the new run in its place.
+- replaced: A job red with no failed test of its own failing the commit at once was on main; the owner changed it, because reds no work made, such as a time budget just passed or a toolchain that failed to install, sent works back, and one such red holds a whole batch a round.
+- rejected: the owner proposed rerunning the red jobs in the same GitHub run; the owner rejected it, because GitHub keeps each attempt's results under one name, and gh and the merge step take the highest id, not the newest, so only jobs were judged (data: `research/rerun-in-the-same-run-read.md`).
+- rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
 A merge is kept with the commit the check judged where the commit it landed has the same tree, and main's new head then has the passes of the judged commit's full run, which end a red of main.

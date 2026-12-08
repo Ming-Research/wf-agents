@@ -3,7 +3,7 @@
 //! many wait; and a run is looked at often only near the time its workflow's runs usually take.
 
 use super::super::api::Run;
-use super::super::fast::{Request, Role, usual};
+use super::super::fast::{Request, usual};
 use super::fast::{junit_green, named};
 use super::*;
 
@@ -78,7 +78,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 given: no_given(),
             };
             let stop = Stop::never();
-            host.run_role(Role::Fast(fast), request, asked, &stop).await
+            host.run_role(fast, request, asked, &stop).await
         }
     };
     let poll = hub.host.config.fast_poll;

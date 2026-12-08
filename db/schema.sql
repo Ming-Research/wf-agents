@@ -863,13 +863,16 @@ CREATE TABLE machines (
 -- of a project may share one workflow; it is empty for every other run. The same asking of the same source on the same
 -- commit, workflow and measurement is kept once; the check before a merge asks for each of the project's full workflows
 -- under one asking, so it has a run for each. The check asks for the same tests of one commit again where a test it is
--- judging for its time took longer than the project's limit, and each such run is told from the one before it by `again`:
--- none for the run first asked for, and one more for each run again; a call that names the same measurement more than
--- once has `again` count its entries, so that each is a run of its own. A measurement runs in slices, each a run of its
--- own: `slice` says which slice of the measurement's runs a run is, from 0, and is 0 for every other run. So the same
--- asking, source, commit, workflow, measurement, `again` and `slice` is kept once. A run of the fast workflow
--- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
--- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
+-- judging for its time took longer than the project's limit, and it asks for a full workflow of the commit again, once,
+-- as soon as the workflow's own run has ended, where a job of that run did not pass with no failed test of its own to
+-- explain it (so that a workflow may have two runs under one asking, and the check is judged by the later); each such
+-- run is told from the one before it by `again`: none for the run first asked for, and one more for each run again; a
+-- call that names the same measurement more than once has `again` count its entries, so that each is a run of its own.
+-- A measurement runs in slices, each a run of its own: `slice` says which slice of the measurement's runs a run is, from
+-- 0, and is 0 for every other run. So the same asking, source, commit, workflow, measurement, `again` and `slice` is kept
+-- once. A run of the fast workflow says the commit of main its commit stood on: the newest commit of main its commit
+-- contains, `base_commit`, when that commit was made, `base_time`, and the work whose merge made it, `base_work`, from
+-- the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
 -- no work. A run is a work's (`work` and `at`, its place among the work's records, are set and `project` is null) or a
 -- reading of main that no work asked for (`source` is `nightly`, `project` is the project whose nightly workflow made

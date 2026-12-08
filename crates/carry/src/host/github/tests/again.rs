@@ -147,12 +147,22 @@ async fn the_check_asks_for_six_full_workflows_before_any_ends_and_says_each_fai
             .of_workflow(name, &head, vec![check(job, red)], green.clone());
     }
     hub.github().runs_go_on();
-    let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), hub.finished_after_a_while(6));
+    // Each job is red with no failed test of its own, so each workflow is run again once as its own run ends.
+    let finishing = async {
+        hub.finished_after_a_while(6).await;
+        asked_for(&hub, 12).await;
+        hub.github().finish_runs();
+    };
+    let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), finishing);
     let failed = verdict.unwrap().expect("nothing stopped it").failed.expect("it failed");
     let at: Vec<Option<usize>> = jobs.iter().map(|job| failed.find(job)).collect();
     assert!(at.iter().all(Option::is_some), "{failed}");
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{at:?}: {failed}");
-    assert_eq!(hub.dispatched().len(), 6);
+    assert_eq!(
+        hub.dispatched().len(),
+        12,
+        "the six asked for first, and each run again"
+    );
 }
 
 // The engine stopped while both full workflows ran: the check, given again as the same round, asks for no other run,

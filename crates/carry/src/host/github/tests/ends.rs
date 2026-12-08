@@ -462,9 +462,13 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let finishing = async {
         super::again::asked_for(&hub, 2).await;
         passed_and_looked_again(&hub, Duration::ZERO).await;
+        // The job `proof` is red with no failed test of its own, so slow.yml is run again at once, which ends last.
         hub.github().finish_workflow("slow.yml");
+        super::again::asked_for(&hub, 3).await;
         passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("ci.yml");
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("slow.yml");
     };
     let (verdict, ()) = tokio::join!(
         hub.host
@@ -476,12 +480,13 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let (lint, proof) = (failed.find("lint"), failed.find("proof"));
     assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
     let by = verdict.by.expect("the runs are said");
-    let run = |workflow: &str| by.find(&format!("runs/{}", hub.run_of(workflow)));
-    let (first, second) = (run("ci.yml"), run("slow.yml"));
+    // The run again of slow.yml, the third asked for, is the run it is judged by.
+    let run = |id: u64| by.find(&format!("runs/{id}"));
+    let (first, second) = (run(hub.run_of("ci.yml")), run(1002));
     assert!(first.is_some() && second.is_some() && first < second, "{by}");
     let readings = timed(&mut said);
     let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
-    assert_eq!(of, ["ci.yml", "slow.yml"]);
+    assert_eq!(of, ["ci.yml", "slow.yml", "slow.yml"]);
 }
 
 // A refusal keeps its kind through the check, and the first refused workflow, as they are declared, gives it: where the

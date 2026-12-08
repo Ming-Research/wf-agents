@@ -3038,6 +3038,18 @@ pub struct Check {
     /// A check that failed and then passed on the commit, in place of `flaky`: `{check}` its name, `{commit}`, `{failed}`
     /// and `{again}` as in `flaky`.
     pub flaky_check: String,
+    /// A job of a full workflow that did not pass with no failed test of its own to explain it, and passed when the check
+    /// ran the workflow again on the commit, in place of `flaky`: `{job}` its name, `{workflow}` the workflow's, `{commit}`,
+    /// `{failed}` the link of the run it did not pass in and `{again}` of the run again, and `{step}`, what `step_named`
+    /// says of the step of the job GitHub lists as the first that failed where it lists one, none where it lists none.
+    pub flaky_job: String,
+    /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
+    pub step_named: String,
+    /// A full workflow that was run again on the commit, once, and has a job that did not pass again with no failed test of
+    /// its own to explain it: `{workflow}`, `{commit}`, `{jobs}` the jobs of the first run that did not pass so, each as
+    /// `check_named` says it, joined by `tests_between`, `{failed}` the link of the first run and `{again}` of the run
+    /// again.
+    pub again_whole: String,
     pub only_here: String,
     pub on_main_too: String,
     pub test_named: String,

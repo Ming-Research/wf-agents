@@ -36,6 +36,17 @@ again_on_commit = "The fast workflow ran what failed again on the commit, togeth
 again_on_main = "What failed again was run on the head of {main}, {head}:\n\n{run}"
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+# Where a job of a full workflow did not pass with no failed test of its own to explain it, the check runs that workflow
+# again on the commit, once. A job that passed there is said as `flaky_job` among the check's notes, and kept as an
+# observation in the same words: `{job}` its name, `{workflow}` the workflow's, `{commit}` the commit checked, `{failed}`
+# the link of the run it did not pass in, `{again}` the link of the run again, `{step}` the step GitHub lists as the
+# first that failed, as `step_named` says it with `{step}` its name, and nothing where GitHub lists none. A workflow
+# that has such a job again in the run again fails the commit, and `again_whole` says it after what the full workflows
+# found, with `{jobs}` the jobs of the first run that did not pass so, each as `check_named` says it, joined by
+# `tests_between`, and the other words as above.
+flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran `{workflow}` again on that commit ({again}): it may be flaky."
+step_named = " at the step `{step}`"
+again_whole = "`{workflow}` was run again on the commit {commit}, once, as {jobs} did not pass with no failed test of its own ({failed}); it did not pass again ({again})."
 only_here = "These failed again on the commit, but not on the head of {main}: {tests}."
 on_main_too = "These failed on the commit, failed again when they were run again, and also failed on the head of {main}, {head}: {tests}."
 test_named = "`{test}`"

@@ -115,15 +115,24 @@ pub fn job_name(workflow: &str, job: &str) -> String {
 
 impl Merge {
     /// The check of a merged work: the runs of the full workflows that its latest check asked for, all of them, since
-    /// the check runs every full workflow of the project under one asking on one commit; none where it has none. A
-    /// check that failed, or was run again, was before the one that merged the work, which is the latest.
+    /// the check runs every full workflow of the project under one asking on one commit; none where it has none. Of a
+    /// workflow the check ran again on the commit, once its run had a job red that no failed test explained, only the
+    /// latest run stands, the one the check judged: the first run's times are not the merged check's. A check that
+    /// failed, or was run again, was before the one that merged the work, which is the latest.
     pub fn of(number: WorkNumber, work: &Work) -> Option<Merge> {
         let latest = (work.timed.iter().rev()).find(|t| t.reading.source == Source::Full)?;
         let check = &latest.reading;
-        let runs = (work.timed.iter())
+        let runs: Vec<&Reading> = (work.timed.iter())
             .map(|t| &t.reading)
-            .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit);
-        Some(Merge::of_runs(number, work.time_of(latest.at), runs))
+            .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit)
+            .collect();
+        let judged = (runs.iter().enumerate())
+            .filter(|(at, run)| {
+                !(runs.iter().enumerate())
+                    .any(|(later, other)| other.workflow == run.workflow && (other.again, later) > (run.again, *at))
+            })
+            .map(|(_, run)| *run);
+        Some(Merge::of_runs(number, work.time_of(latest.at), judged))
     }
 
     /// The check that these runs of the full workflows make, at this time: each job by its name under its workflow,
@@ -1791,6 +1800,56 @@ mod tests {
         fast.timed
             .push(ran(1, "call/1", "a", Source::Fast, "fast.yml", &[], &[("t1", true, 1)]));
         assert_eq!(Merge::of(WorkNumber(7), &fast), None, "a fast run is no check");
+    }
+
+    // A workflow the latest check ran again on the commit, once its run had a job red that no failed test explained, is in
+    // the merged check by the run again alone: the first run's job times and test times are not what the check merged,
+    // though the two readings are of one asking, one commit and one workflow, told apart by `again`. A workflow the check
+    // did not run again is as it was. Fails where the first run's slower test or its job time reaches the check.
+    #[test]
+    fn a_merged_works_check_holds_only_the_run_again_of_a_workflow_the_check_ran_again() {
+        let key = |name: &str| ("unit".to_string(), name.to_string());
+        let mut work = Work::default();
+        work.timed.push(ran(
+            1,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "ci.yml",
+            &[("test", 900), ("docs", 40)],
+            &[("t1", true, 800), ("t2", true, 5)],
+        ));
+        let mut again = ran(
+            2,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "ci.yml",
+            &[("test", 100)],
+            &[("t1", true, 10), ("t3", true, 7)],
+        );
+        again.reading.again = 1;
+        work.timed.push(again);
+        work.timed.push(ran(
+            3,
+            "run/1/round/1",
+            "a",
+            Source::Full,
+            "slow.yml",
+            &[("proof", 70)],
+            &[("t9", true, 50)],
+        ));
+        let check = Merge::of(WorkNumber(5), &work).expect("the work has a full check");
+        assert_eq!(
+            check.jobs.iter().map(|(n, m)| (n.as_str(), *m)).collect::<Vec<_>>(),
+            [("ci.yml:test", 100), ("slow.yml:proof", 70)],
+            "the run again's jobs, and the workflow that was not run again as it was"
+        );
+        assert_eq!(
+            check.tests,
+            BTreeMap::from([(key("t1"), 10), (key("t3"), 7), (key("t9"), 50)]),
+            "t1 at the run again's time, and no test only the first run had"
+        );
     }
 
     fn words() -> Texts {

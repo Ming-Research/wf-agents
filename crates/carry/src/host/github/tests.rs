@@ -7,6 +7,8 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `reran`: a check whose full workflow ended with a job red that no failed test of its own explains, which is run
+//!   again once on the commit, as soon as its run has ended.
 //! - `slow`: a check where a test new to the project passed and took longer than the limit the project declares for one
 //!   test, which is run again twice and fails the commit where it takes longer each time.
 //! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
@@ -51,6 +53,7 @@ mod picks;
 mod pushed;
 mod queued;
 mod red;
+mod reran;
 mod sliced;
 mod slow;
 mod slow_edges;
@@ -735,7 +738,9 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
         at < failed.find("- tools::tests::b: failed").expect("the test that failed"),
         "{failed}"
     );
-    assert_eq!(hub.github().logs_asked(), [2, 3]);
+    // The jobs that did not pass with no failed test of their own are read in the run again too, in which docs, a job
+    // that nothing explains, did not pass again.
+    assert_eq!(hub.github().logs_asked(), [2, 3, 2, 3]);
 }
 
 // A test that failed saying a million bytes is in the check before a merge whole, and the next test that failed is
@@ -973,7 +978,9 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
 // fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
-// when the cancel was asked), and no round of the check is failed for it. The time passes on the stopped clock.
+// when the cancel was asked), and no round of the check is failed for it. The job GitHub cancelled is red with no failed
+// test of its own, but the run is not run again: the engine cut it for taking longer than it may, and a second run
+// would take as long. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
@@ -995,6 +1002,7 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
         "{failed}"
     );
     assert_eq!(cancelled(&hub), [1000]);
+    assert_eq!(hub.dispatched().len(), 1, "the run the engine cut is not run again");
 }
 
 #[tokio::test]
