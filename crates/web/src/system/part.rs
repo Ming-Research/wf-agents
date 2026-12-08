@@ -87,6 +87,10 @@ pub(super) struct Part {
     pub(super) stops_reach: Vec<u64>,
     pub(super) taking_reach: Vec<u64>,
     pub(super) running_reach: Vec<u64>,
+    /// The latest time the part holds anything a span can show, of a work that ended; `u64::MAX` of a work going on,
+    /// which may wait in any span ([`latest_of`]): a span that begins after it reads nothing of the part, and a read
+    /// visits it no more ([`Parts::reaching`]).
+    pub(super) latest: u64,
 }
 
 /// What the runs of the project's CI a part read were read for ([`driver::time::Asked`]): those whose call or round has
@@ -258,6 +262,37 @@ pub(super) fn spans_reached(spans: Option<&[(u64, Option<u64>)]>) -> Vec<u64> {
     reach(Vec::new(), spans.into_iter().flatten().map(span_end))
 }
 
+/// The latest time the part holds anything a span can show ([`Part::latest`]): of a work going on, or one whose stops
+/// are read up to now, `u64::MAX`, as it may wait in any span; of one that ended, the latest of its item's adding, its
+/// end, and the last of each of its lists, each kept in the order of its times or with its reach.
+pub(super) fn latest_of(part: &Part) -> u64 {
+    let ended = match &part.ending {
+        Some(Ended::Merged { at, .. } | Ended::Cancelled { at, .. }) => Some(*at),
+        None => None,
+    };
+    let outside = part.merged_outside.as_ref().map(|(_, at, _)| *at);
+    if part.live || (ended.is_none() && outside.is_none()) {
+        return u64::MAX;
+    }
+    let lasts = [
+        Some(part.added),
+        Some(part.work_added),
+        ended,
+        outside,
+        part.beside.last().map(|e| e.0),
+        part.left_behind.last().map(|e| e.0),
+        part.short_of_time.last().map(|e| e.0),
+        part.queued.last().map(|e| e.0),
+        part.ci.last().map(|e| e.1),
+        part.stops_reach.last().copied(),
+        part.taking_reach.last().copied(),
+        part.running_reach.last().copied(),
+        part.by_time.latest(),
+    ];
+    // default: a part with nothing in it but its adding has that time; one with none holds nothing a span reads.
+    lasts.into_iter().flatten().max().unwrap_or(0)
+}
+
 /// The entries of a list kept with its reach ([`reach`]) that can reach a span from `at` on: from the first whose latest
 /// end up to it is at or after `at`, so that every entry before it ended before the span; the whole list where `at` is
 /// none.
@@ -331,6 +366,15 @@ impl ByTime {
                 }
             }
         }
+    }
+
+    /// The latest end of a round or result of a call; `u64::MAX` while one is under way or has none yet.
+    fn latest(&self) -> Option<u64> {
+        if !self.open.is_empty() || !self.waiting.is_empty() {
+            return Some(u64::MAX);
+        }
+        let (ended, done) = (self.ended.last().map(|e| e.0), self.done.last().map(|e| e.0));
+        ended.max(done)
     }
 
     /// The calls and rounds a span from `from` on can show, each by its run's position and itself, in the order the runs
@@ -739,7 +783,7 @@ impl Part {
             ci,
             askings,
         } = lists;
-        Ok(Part {
+        let mut part = Part {
             work: kept.head.number.0,
             item: kept.item.number.0,
             project: kept.item.project.clone(),
@@ -769,7 +813,10 @@ impl Part {
             stops_reach,
             taking_reach,
             running_reach,
-        })
+            latest: 0,
+        };
+        part.latest = latest_of(&part);
+        Ok(part)
     }
 }
 
@@ -1321,12 +1368,45 @@ pub struct Parts {
     was: Option<(u64, HeldAll)>,
     /// How many works' parts the latest read worked out again.
     pub(super) worked_out: usize,
+    /// Each work by the latest time its part holds anything ([`Part::latest`]), in the order of those times, each work
+    /// once: what a read finds the parts that reach its span by.
+    pub(super) by_latest: BTreeSet<(u64, WorkNumber)>,
 }
 
 impl Parts {
     /// How many works' parts the latest read worked out again, the others' being as they were kept.
     pub fn worked_out(&self) -> usize {
         self.worked_out
+    }
+
+    /// The works whose parts can reach a span from `since` on, in the order of their numbers: those whose latest time is
+    /// at or after it, the works going on among them; every work where the span has no start. A part that ends before
+    /// the span reads nothing of it, so a read visits it no more.
+    pub(super) fn reaching(&self, since: Option<u64>) -> Vec<WorkNumber> {
+        let mut works: Vec<WorkNumber> = match since {
+            Some(since) => (self.by_latest.range((since, WorkNumber(0))..))
+                // Each found as the part kept stands, which the read indexes.
+                .filter(|(latest, number)| (self.kept.get(number)).is_some_and(|(_, _, part)| part.latest == *latest))
+                .map(|(_, number)| *number)
+                .collect(),
+            None => self.kept.keys().copied().collect(),
+        };
+        works.sort_unstable();
+        count_detail_read(works.len());
+        works
+    }
+
+    /// Keeps the part of the work in place of the one it had, if any, with the revision and generation it was worked out
+    /// at, among `kept`, and finds it by its latest time.
+    fn keep(
+        &mut self,
+        kept: &mut BTreeMap<WorkNumber, (u64, u64, Part)>,
+        number: WorkNumber,
+        (revision, generation): (u64, u64),
+        part: Part,
+    ) {
+        self.by_latest.insert((part.latest, number));
+        kept.insert(number, (revision, generation, part));
     }
 
     /// Brings the parts to every work the driver shows as it holds them now: a part kept of a work whose revision is
@@ -1352,6 +1432,13 @@ impl Parts {
                 self.generation += 1;
             }
         }
+        // The times the parts are found by stand for the parts kept: where a read that failed left them apart, they are
+        // found again from the parts.
+        if self.by_latest.len() != self.kept.len() {
+            self.by_latest = (self.kept.iter())
+                .map(|(number, (_, _, part))| (part.latest, *number))
+                .collect();
+        }
         let mut kept = BTreeMap::new();
         let mut at_once = None;
         self.worked_out = 0;
@@ -1364,6 +1451,9 @@ impl Parts {
                     kept.insert(number, (was, generation, part));
                 }
                 before => {
+                    if let Some((_, _, part)) = &before {
+                        self.by_latest.remove(&(part.latest, number));
+                    }
                     let at_once = at_once.get_or_insert_with(|| driver.at_once());
                     let held = self
                         .held
@@ -1390,9 +1480,14 @@ impl Parts {
                     // A work with no revision is worked out again at every read: no revision given is nought.
                     // default: a work with no revision is worked out again at every read, so no revision given is
                     // nought.
-                    kept.insert(number, (revision.unwrap_or_default(), self.generation, part));
+                    let revision = revision.unwrap_or_default();
+                    self.keep(&mut kept, number, (revision, self.generation), part);
                 }
             }
+        }
+        // The parts of works the driver no longer shows are dropped, and found no more.
+        for (number, (_, _, part)) in &self.kept {
+            self.by_latest.remove(&(part.latest, *number));
         }
         self.kept = kept;
         Ok(())
