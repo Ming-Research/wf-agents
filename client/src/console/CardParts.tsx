@@ -1,28 +1,45 @@
 // The parts the item's window draws of every work where its card names them, each as a section of the Item tab, in the
 // look of the window's other sections, and who did a thing to the item, as the item's record of changes says it
 // (`Changes.tsx`):
-// - Now (`@now`): the round under way, its cell, how long it has run and what woke its run; or, between rounds, when
-//   the last ended; and how many things wait on the owner, which the work's stops say one by one.
-// - Rounds (`@rounds`): the work's runs, newest first, one row each: when it began, its cell, which opens the run on
-//   the Step tab, what woke it, each batch of acts it asked for, each act with the item it reaches as a link, the
-//   batch's reason and the engine's answer, then the blocks it wrote and the other tools it asked for; the latest ten
-//   first, the earlier a press away.
+// - What it did (`@did`): the work's runs that did something, newest first, a block each, read from the engine a page
+//   at a time: when the run did its latest thing, which opens it on the Step tab, and whether it is under way; what
+//   woke it, the owner's words in a talk after the item, an entry as the engine wrote it, a datum in its block's words;
+//   every batch of acts it asked for, the latest first, each act's verb in the page's words with the item it reaches as
+//   a link and its title, and what it set beside the item, the big ones semibold, the batch's reason, and the engine's
+//   answer only where the batch was not made; and each version it wrote, in the words its block's file gives, a link to
+//   the section of the card that draws it. The runs new to the owner stand on the ground
+//   of what is new, the line of what the owner read under them, and the ten before the oldest are a press away. A text
+//   an agent wrote is cut at the engine's bound, and says so.
 // - Under a section of a datum, who wrote the version shown and when, and its earlier versions a press away, each with
 //   what changed from the one before it lit; in a section of the card, the version's line over the text
 //   (`VersionLine`) and the earlier versions after it, each in the words the block's file gives the page where it
 //   gives them (`[page]`).
 
-import { type ReactNode, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { Coded, Fold } from '../parts';
 import { hashOf } from '../route';
-import type { BlockPage, Version, VersionsPart } from '../works-api';
+import type {
+  BlockPage,
+  Cut,
+  DidAct,
+  DidBatch,
+  DidBlock,
+  DidSet,
+  DidWoke,
+  DidWrite,
+  Version,
+  VersionsPart,
+} from '../works-api';
 import { VERSIONS } from '../works/pages';
-import type { HistoryRow } from '../works/placing';
 import type { Reader } from '../works/source';
 import {
+  ACT_BIG,
+  ACT_PROSE,
+  ACT_WORDS,
   ACTOR_WORDS,
+  DID_WORDS,
   PART_WORDS,
   VERSION_WORDS,
   WINDOW_SECTIONS,
@@ -30,227 +47,304 @@ import {
   writerWords,
   workName,
 } from '../works/words';
-import { type AskedBatch, type ChangeDone, type NowDoing, type RunDone, SHOWN_FIRST } from './card';
+import type { ChangeDone } from './card';
+import { DID_PAGE, type DidHeld, readLineAt } from './did';
 import { age } from './items';
 import { changedSince, Markdown } from './markdown';
 
 const ago = (at: number) => PART_WORDS.ago(age(Date.now() - at).label);
 
-/// A cell by its id, muted in the monospace, and its title semibold, as the window names a cell everywhere.
-function Cell({ id, title }: { id: string; title: string | null }) {
+/// What the work did, as the card's part `@did` draws it: the runs that did something, newest first, as the window holds
+/// them (`did.ts`), the runs new to the owner on the ground of what is new, the line of what the owner read under them,
+/// and the button that reads the ten before the oldest held while any come before it.
+export function DidPart({ held, failed, isNew, open, show, more, shut, onTurn }: {
+  /// What the window holds of what the work did; none until the first page is read.
+  held: DidHeld | null;
+  /// Why the last read could not be made, where it could not.
+  failed: string | null;
+  /// Whether the engine counts the part new to the owner.
+  isNew: boolean;
+  /// Shows the run of this number on the Step tab.
+  open: (run: number) => void;
+  /// What brings into view the section of the card that draws this datum, with the section's title; none where the
+  /// card draws the datum in no section.
+  show: (block: string) => { title: string; go: () => void } | null;
+  /// Reads the page before the oldest run held.
+  more: () => void;
+  /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
+  shut: boolean;
+  onTurn: (open: boolean) => void;
+}) {
+  const titles = useItemTitles();
+  const line = held === null ? null : readLineAt(held);
+  const read = held === null ? null : held.read;
+  const blocks = held === null ? [] : held.blocks;
   return (
-    <>
-      <span className="cell-id">{id}</span>
-      {title !== null && (
-        <>
-          {' '}
-          <span className="cell-title">{title}</span>
-        </>
+    <Fold
+      title={WINDOW_SECTIONS.did}
+      isNew={isNew}
+      edits
+      note={held !== null && held.fresh > 0 ? DID_WORDS.fresh(held.fresh) : undefined}
+      shut={shut}
+      onTurn={onTurn}
+    >
+      {failed !== null && <p className="failed small">{DID_WORDS.unreadable(failed)}</p>}
+      {held === null
+        ? failed === null && <p className="muted small">{DID_WORDS.reading}</p>
+        : held.blocks.length === 0 && <p className="muted">{DID_WORDS.nothing}</p>}
+      {blocks.map((b, i) => (
+        <Fragment key={b.run}>
+          {i === line && read !== null && (
+            <div className="cw-did-read small">{DID_WORDS.readUpTo(age(Date.now() - read).label)}</div>
+          )}
+          <DidRun block={b} titles={titles} open={open} show={show} />
+        </Fragment>
+      ))}
+      {held !== null && held.earlier > 0 && (
+        <button type="button" className="link small cw-earlier-rows" onClick={more}>
+          {PART_WORDS.earlier(Math.min(DID_PAGE, held.earlier))}
+        </button>
       )}
-    </>
+    </Fold>
   );
 }
 
-/// What woke a run, as its row of the work's history names it: each name in the monospace, and the row's words on
-/// pointing at them.
-function Woken({ names, says }: { names: { name: string }[]; says: string }) {
-  if (names.length === 0) return null;
-  return (
-    <span className="cw-woken" title={says}>
-      {names.map((n, i) => (
-        <span key={i} className="mono">
-          {n.name}
-        </span>
-      ))}
+/// Where a text an agent or the owner wrote was cut at the engine's bound, a muted mark that says so on pointing at it.
+function CutMark({ cut }: { cut: Cut }) {
+  return cut.cut ? (
+    <span className="muted" title={DID_WORDS.cutTitle}>
+      {DID_WORDS.cut}
     </span>
-  );
+  ) : null;
 }
 
-/// What the work does now, as the card's part `@now` draws it.
-export function NowPart({ doing, title, waiting, words, shut, onTurn }: {
-  doing: NowDoing;
-  /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
-  shut: boolean;
-  onTurn: (open: boolean) => void;
-  /// A cell's title, or none where the version of the flow the work runs on does not name it.
-  title: (cell: string) => string | null;
-  /// How many things the work waits on the owner for, as the engine's one list says.
-  waiting: number;
-  /// What a history row says, for the names of what woke the run.
-  words: (row: HistoryRow) => string;
-}) {
-  return (
-    <Fold title={WINDOW_SECTIONS.now} shut={shut} onTurn={onTurn}>
-      <div className="status-line cw-now">
-        {doing.kind === 'round' ? (
-          <>
-            <span className="dot dot-running" aria-hidden="true" />
-            <span>
-              <Cell id={doing.cell} title={title(doing.cell)} />
-            </span>
-            <span className="muted">{PART_WORDS.round(doing.round)}</span>
-            <span className="mono muted">{PART_WORDS.forAge(age(Date.now() - doing.since).label)}</span>
-            {doing.row !== undefined && <Woken names={doing.row.names} says={words(doing.row)} />}
-          </>
-        ) : (
-          <>
-            <span className="dot" aria-hidden="true" />
-            <span className="muted">
-              {doing.ended === null ? PART_WORDS.noRound : PART_WORDS.between(age(Date.now() - doing.ended).label)}
-            </span>
-          </>
-        )}
-        {waiting > 0 && (
-          <span className="cw-now-waits">
-            <span className="dot dot-removed" aria-hidden="true" />
-            {PART_WORDS.waitsOnYou(waiting)}
-          </span>
-        )}
-      </div>
-    </Fold>
-  );
-}
-
-/// The rows of a list that grows for as long as the work runs: the first `SHOWN_FIRST` of them, the rest a press away.
-function Grows<T>({ rows, row }: { rows: T[]; row: (r: T) => ReactNode }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, SHOWN_FIRST);
+/// A text an agent or the owner wrote, cut at its bound, each item's number in it a link.
+function CutText({ cut, titles }: { cut: Cut; titles: ReadonlyMap<number, string> }) {
   return (
     <>
-      {shown.map(row)}
-      {!all && rows.length > SHOWN_FIRST && (
-        <button type="button" className="link small cw-earlier-rows" onClick={() => setAll(true)}>
-          {PART_WORDS.earlier(rows.length - SHOWN_FIRST)}
-        </button>
-      )}
+      {linkItemNumbers(cut.text, titles)}
+      <CutMark cut={cut} />
     </>
   );
 }
 
-/// The runs of the work, as the card's part `@rounds` draws them.
-export function RoundsPart({ runs, title, words, reader, open, shut, onTurn }: {
-  runs: RunDone[];
-  /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
-  shut: boolean;
-  onTurn: (open: boolean) => void;
-  title: (cell: string) => string | null;
-  words: (row: HistoryRow) => string;
-  reader: Reader;
-  /// Shows the run on the Step tab.
-  open: (run: RunDone) => void;
+/// A run that did something: when it did its latest thing, which opens it on the Step tab, and whether it is under way;
+/// what woke it; its batches of acts, the latest first; and what it wrote.
+function DidRun({ block, titles, open, show }: {
+  block: DidBlock;
+  titles: ReadonlyMap<number, string>;
+  open: (run: number) => void;
+  show: (block: string) => { title: string; go: () => void } | null;
 }) {
   return (
-    <Fold title={WINDOW_SECTIONS.rounds} count={runs.length} shut={shut} onTurn={onTurn}>
-      {runs.length === 0 && <p className="muted">{PART_WORDS.noRound}</p>}
-      <Grows
-        rows={runs}
-        row={(r) => <RunRow key={r.key} done={r} title={title} words={words} reader={reader} open={open} />}
-      />
-    </Fold>
-  );
-}
-
-/// A run's row: when it began, or that it is under way; its cell, which opens it on the Step tab; what woke it; then
-/// what it did.
-function RunRow({ done, title, words, reader, open }: {
-  done: RunDone;
-  title: (cell: string) => string | null;
-  words: (row: HistoryRow) => string;
-  reader: Reader;
-  open: (run: RunDone) => void;
-}) {
-  const cell = done.run.cell;
-  return (
-    <div className="cw-message cw-round" data-run={done.run.run}>
+    <div
+      className={block.new ? 'cw-message cw-did-run cw-did-new' : 'cw-message cw-did-run'}
+      data-did-run={block.run}
+      title={block.new ? DID_WORDS.newTitle : undefined}
+    >
       <div className="status-line">
-        <span className="mono muted">{done.ended === null ? PART_WORDS.underWay : ago(done.began)}</span>
-        <button type="button" className="link" title={PART_WORDS.open} onClick={() => open(done)}>
-          <Cell id={cell} title={title(cell)} />
+        <button type="button" className="link mono" title={PART_WORDS.open} onClick={() => open(block.run)}>
+          {ago(block.time)}
         </button>
-        {done.row !== undefined && <Woken names={done.row.names} says={words(done.row)} />}
+        {block.open && <span className="muted">{PART_WORDS.underWay}</span>}
       </div>
-      {done.batches.map((b) => (
-        <Batch key={b.halt} batch={b} reader={reader} />
-      ))}
-      {done.wrote.length > 0 && <Names label={PART_WORDS.wrote} names={done.wrote} />}
-      {done.asked.length > 0 && <Names label={PART_WORDS.asked} names={done.asked} />}
-      {done.failed !== null && (
-        <p className="failed small">
-          {PART_WORDS.failed}: <Coded text={done.failed} />
+      {block.woke.map((w) => (
+        <p key={`${w.block}/${w.version}`} className="small cw-round-line cw-did-woke">
+          <Woke woke={w} titles={titles} />
         </p>
+      ))}
+      {block.wokeMore > 0 && <p className="muted small cw-round-line">{DID_WORDS.more(block.wokeMore)}</p>}
+      {block.batches.map((b) => (
+        <Batch key={b.halt} batch={b} titles={titles} />
+      ))}
+      {block.batchesMore > 0 && (
+        <p className="muted small cw-round-line">{DID_WORDS.earlierBatches(block.batchesMore)}</p>
       )}
+      {block.wrote.map((w) => (
+        <p key={`${w.block}/${w.version}`} className="cw-round-line cw-did-wrote">
+          <Wrote write={w} show={show(w.block)} />
+        </p>
+      ))}
     </div>
   );
 }
 
-/// A line of names after what they are: the blocks a run wrote, or the tools it asked for.
-function Names({ label, names }: { label: string; names: string[] }) {
-  return (
-    <p className="small cw-round-line">
-      <span className="muted">{label}</span>{' '}
-      {names.map((n, i) => (
-        <span key={n}>
-          {i > 0 && ', '}
-          <span className="mono">{n}</span>
-        </span>
-      ))}
-    </p>
-  );
+/// A version that woke a run: the owner's words in an item's talk, after the item; an entry as the engine wrote it; or a
+/// new version of a datum, in the words its block's file gives the page, else by its name.
+function Woke({ woke, titles }: { woke: DidWoke; titles: ReadonlyMap<number, string> }) {
+  const said = woke.said;
+  switch (said.kind) {
+    case 'talk':
+      return (
+        <>
+          <span className="muted">{DID_WORDS.youSaid}</span> <ItemLink item={said.item} title={titles.get(said.item)} />
+          {said.text !== null && (
+            <>
+              : <CutText cut={said.text} titles={titles} />
+            </>
+          )}
+        </>
+      );
+    case 'entry':
+      return <CutText cut={said.text} titles={titles} />;
+    case 'datum':
+      return said.words !== null ? (
+        <>{said.words}</>
+      ) : (
+        <>
+          <span className="muted">{DID_WORDS.versionOf}</span> <span className="mono">{woke.block}</span>
+        </>
+      );
+  }
 }
 
-/// A batch of acts a round asked for: each act, the item it reaches a link where it names one by its number; the
-/// batch's reason; and the engine's answer, as it gave it, which says whether every act was made or none.
-function Batch({ batch, reader }: { batch: AskedBatch; reader: Reader }) {
-  const titles = useItemTitles();
-  const [answer, setAnswer] = useState<{ text: string | null } | { failed: string } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    // default: an answer that could not be read is said so, and nothing is drawn in its place.
-    reader.halt(batch.halt).then(
-      (text) => alive && setAnswer({ text }),
-      (e: unknown) => alive && setAnswer({ failed: e instanceof Error ? e.message : String(e) }),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [reader, batch.halt]);
+/// A batch of acts a run asked for: each act on a line, its verb in the page's words, semibold where it is a big thing,
+/// with the item it reaches as a link; the batch's reason; and the engine's answer where the batch was not made, as a
+/// refusal where the engine kept that it refused it.
+function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number, string> }) {
   return (
     <div className="cw-batch">
       <ul className="cw-did">
         {batch.acts.map((a, i) => (
           <li key={i}>
-            <span className="mono">{a.act}</span>{' '}
-            {a.item !== null ? (
-              <ItemLink item={a.item} title={titles.get(a.item)} />
-            ) : (
-              <span className="mono">{a.names}</span>
-            )}
-            {a.keys.length > 0 && <span className="mono muted"> {a.keys.join(' ')}</span>}
-            {a.own !== null && <span> · {linkItemNumbers(a.own, titles)}</span>}
+            <Act act={a} made={batch.made} titles={titles} />
           </li>
         ))}
+        {batch.actsMore > 0 && <li className="muted small">{DID_WORDS.more(batch.actsMore)}</li>}
       </ul>
       <p className="small cw-round-line">
-        <span className="muted">{PART_WORDS.why}</span> {linkItemNumbers(batch.why, titles)}
+        <span className="muted">{PART_WORDS.why}</span> <CutText cut={batch.why} titles={titles} />
       </p>
-      {answer === null ? (
-        <p className="muted small">{PART_WORDS.answerUnread}</p>
-      ) : 'failed' in answer ? (
-        <p className="failed small">{answer.failed}</p>
-      ) : answer.text !== null ? (
-        <div className="small cw-round-line">
-          <span className="muted">{PART_WORDS.answer}</span>
-          {answer.text
+      {batch.made !== true && batch.answer !== null && (
+        <div className={batch.made === false ? 'failed small cw-round-line' : 'muted small cw-round-line'}>
+          {batch.answer.text
             .split('\n')
-            .filter((line) => line.trim() !== '')
-            .map((line, i) => (
+            .filter((l) => l.trim() !== '')
+            .map((l, i) => (
               <div key={i}>
-                <Coded text={line} />
+                <Coded text={l} />
               </div>
             ))}
+          <CutMark cut={batch.answer} />
         </div>
-      ) : null}
+      )}
     </div>
+  );
+}
+
+/// An act of a batch: its verb, or its name where the page does not know it; the item it reaches as a link, with its
+/// title as the page holds it today, which pointing at it says, else an add's with the title the add gave it, but where
+/// the act set the title, which follows; what it names as written where it reaches none, in the page's font where that
+/// is words (`ACT_PROSE`), another project as its architect, and of an add of a batch made whose item's number was not
+/// kept, that it was not; what it set beside the item; and its own words, what a pause waits for after `until`, any
+/// other after a colon.
+function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
+  const name = act.act.text;
+  const verb = ACT_WORDS.get(name);
+  const add = name === 'add';
+  const titled = act.sets.some((set) => set.key === 'title');
+  // The item's title as the page holds it today, else the title an add gave it; none where the act set the title,
+  // which follows, or the page holds none.
+  const today = act.item === null || titled ? undefined : titles.get(act.item);
+  const given = act.item === null || titled || today !== undefined || !add ? undefined : act.names.text;
+  return (
+    <>
+      {verb === undefined ? (
+        <span className="mono">
+          {name}
+          <CutMark cut={act.act} />
+        </span>
+      ) : (
+        <span className={ACT_BIG.has(name) ? 'cw-did-big' : undefined}>{verb}</span>
+      )}{' '}
+      {act.item !== null ? (
+        <>
+          <ItemLink item={act.item} title={today} />
+          {today !== undefined && (
+            <>
+              {' '}
+              <span title={DID_WORDS.titleToday}>{today}</span>
+            </>
+          )}
+          {given !== undefined && (
+            <>
+              {' '}
+              <span title={DID_WORDS.titleGiven}>{given}</span>
+              <CutMark cut={act.names} />
+            </>
+          )}
+        </>
+      ) : name === 'tell' ? (
+        <>
+          {DID_WORDS.architectOf(act.names.text)}
+          <CutMark cut={act.names} />
+        </>
+      ) : (
+        <>
+          <span className={ACT_PROSE.has(name) ? undefined : 'mono'}>{act.names.text}</span>
+          <CutMark cut={act.names} />
+          {add && made === true && <span className="muted"> · {DID_WORDS.notKept}</span>}
+        </>
+      )}
+      {act.sets.map((set) => (
+        <Fragment key={set.key}>
+          , <ActSet set={set} titles={titles} />
+        </Fragment>
+      ))}
+      {act.own !== null &&
+        (act.own.key === 'until' ? (
+          <>
+            , <span className="muted">{DID_WORDS.until}</span> <CutText cut={act.own.text} titles={titles} />
+          </>
+        ) : (
+          <>
+            : <CutText cut={act.own.text} titles={titles} />
+          </>
+        ))}
+    </>
+  );
+}
+
+/// What an act set beside its item: in the page's words for its key, the items it names as links, and how many more; or
+/// the title it gave.
+function ActSet({ set, titles }: { set: DidSet; titles: ReadonlyMap<number, string> }) {
+  // default: a key the page has no words for is said by its name.
+  const words = DID_WORDS.sets.get(set.key) ?? set.key;
+  return (
+    <>
+      <span className="muted">{words}</span>{' '}
+      {set.text !== null ? (
+        <CutText cut={set.text} titles={titles} />
+      ) : (
+        set.items.map((item, i) => (
+          <Fragment key={item}>
+            {i > 0 && ', '}
+            <ItemLink item={item} title={titles.get(item)} />
+          </Fragment>
+        ))
+      )}
+      {set.more > 0 && <span className="muted"> {DID_WORDS.more(set.more)}</span>}
+    </>
+  );
+}
+
+/// A version a run wrote: in the words its block's file gives, all semibold where the write is big, or else as a write of
+/// the block by its name; a link to the section of the card that draws it, where one does.
+function Wrote({ write, show }: { write: DidWrite; show: { title: string; go: () => void } | null }) {
+  const words =
+    write.words === null ? (
+      <>
+        {DID_WORDS.wrote} <span className="mono">{write.block}</span>
+      </>
+    ) : (
+      <span className={write.big ? 'cw-did-big' : undefined}>{write.words}</span>
+    );
+  return show === null ? (
+    words
+  ) : (
+    <button type="button" className="link" title={DID_WORDS.showSection(show.title)} onClick={show.go}>
+      {words}
+    </button>
   );
 }
 

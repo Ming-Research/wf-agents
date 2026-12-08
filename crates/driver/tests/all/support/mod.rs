@@ -920,12 +920,21 @@ impl Storage for Failing {
         self.store.pull_closings()
     }
 
-    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), store::Fault> {
-        self.store.keep_adds(work, call, items)
+    fn keep_batch_outcome(
+        &mut self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        outcome: &store::BatchOutcome,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_batch_outcome(work, call, outcome)
     }
 
-    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
-        self.store.adds_of(work, call)
+    fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[decide::HaltId],
+    ) -> Result<std::collections::BTreeMap<decide::HaltId, store::BatchOutcome>, store::Fault> {
+        self.store.batch_outcomes(work, calls)
     }
 }
 
@@ -1660,7 +1669,7 @@ impl H {
             .filter(|pause| pause.paused);
         let batches = self.reader.pause_batches().expect("the batches are read").len();
         let kept = self.kept_by_number();
-        let pauses: BTreeMap<WorkNumber, Vec<decide::Pause>> = (kept.iter())
+        let pauses: BTreeMap<WorkNumber, decide::List<decide::Pause>> = (kept.iter())
             .map(|(number, (_, work))| (*number, work.records.pauses.clone()))
             .collect();
         let going_on: Vec<WorkNumber> = (kept.iter())
@@ -2578,6 +2587,26 @@ impl H {
         }
     }
 
+    /// The loop refuses the work's call of the tool `act` before reading a batch of it, answering it with `result`, which
+    /// the driver must take.
+    pub fn refuse_batch_call(&mut self, work: WorkNumber, call: HaltId, result: &str) {
+        let now = self.now();
+        match self.dm().refuse_batch_call(now, (work, call), result.to_string()) {
+            Ok(todos) => {
+                let done = Event::Done {
+                    halt: call,
+                    result: result.to_string(),
+                };
+                self.answered(work, &done);
+                self.given(&todos);
+                if self.checking {
+                    self.check();
+                }
+            }
+            Err(other) => panic!("the refusal of the call was refused: {other:?}"),
+        }
+    }
+
     /// The owner adds an account of this name, which the driver must take.
     pub fn add_account(&mut self, name: &str) {
         let now = self.now();
@@ -3152,7 +3181,7 @@ pub fn by_time(work: &Work) -> Work {
         }
     }
     Work {
-        moments,
+        moments: moments.into(),
         ..work.clone()
     }
 }
@@ -3180,7 +3209,7 @@ pub fn as_kept_by_time(work: &Work) -> String {
         .cloned()
         .collect();
     // What time each place belongs to is read from the moments of the work as it was kept; they are left out of the text.
-    kept.moments = Vec::new();
+    kept.moments = Vec::new().into();
     test_support::by_rank(&format!("{kept:?}"), |place| format!("{:?}", work.time_of(Seq(place))))
 }
 

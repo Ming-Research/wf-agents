@@ -17,6 +17,9 @@
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
+// - `GET  /api/v1/works/{work}/did[?before=…|?since=…][&count=…]`: what the work did, its runs that did something,
+//   newest first: the first page back to the oldest the owner has not read, at most a hundred, and three before them; or
+//   the latest `count` (ten) before the place `before`, or at `since` and after (`DidPart`, read by the part `@did`).
 // - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
 //   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
 //   before a place; with what comes before the part. The command line reads it; the page will.
@@ -329,7 +332,10 @@ export type Region =
   /// number among the block's versions (`version`).
   | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
-  | { kind: 'talk'; n: number };
+  | { kind: 'talk'; n: number }
+  /// A part the page shows of every work that the card names and that is new: what the work did, by the word the card
+  /// names the part by after its mark (`did`).
+  | { kind: 'part'; part: string };
 
 /// A message of an item's conversation, as an act names it.
 export type MessageOf = { kind: 'reply'; block: string; at: number } | { kind: 'talk'; n: number };
@@ -409,6 +415,10 @@ export interface Summary {
   /// The number of the latest message of the item's talk, which is how many it holds; none, 0. The item's window reads
   /// the talk again when it changes, and only then. Absent from made-up data, as none.
   talked?: number;
+  /// The place of the latest change of what the work did, where its card names the part `@did`: a run's doing, or the
+  /// end of a run that did something. The item's window reads what the work did again when it changes, and only then.
+  /// Absent where the card does not name the part, or nothing was done yet.
+  didChanged?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -836,6 +846,109 @@ export interface VersionsPart {
   versions: Version[];
   earlier: number;
 }
+
+/// A text an agent or the owner wrote, cut at the engine's bound for it, and whether it was cut: the whole is on the
+/// Step tab.
+export interface Cut {
+  text: string;
+  cut: boolean;
+}
+
+/// What a version that woke a run said: an entry of a record of entries, as the engine wrote it; the owner's words in an
+/// item's talk, by the item and the message, with what they said where the talk holds the message; or, of a block that
+/// is no record of entries, the words the page says of a write of it where its file gives them, none where it gives none.
+export type DidSaid =
+  | { kind: 'entry'; text: Cut }
+  | { kind: 'talk'; item: number; message: number; text: Cut | null }
+  | { kind: 'datum'; words: string | null };
+
+/// A version that woke a run, by its block and number, and what it said.
+export interface DidWoke {
+  block: string;
+  version: number;
+  said: DidSaid;
+}
+
+/// An act of a batch, as the run asked for it: its name; what it names, as written; the item it reaches, none where it
+/// names none, or is an add whose item's number was not kept or that was not made; its own words; and what it set beside
+/// its item. An add's words for the item it makes are left out.
+export interface DidAct {
+  act: Cut;
+  names: Cut;
+  item: number | null;
+  own: DidOwn | null;
+  sets: DidSet[];
+}
+
+/// An act's own words, by the key that holds them: what its pause waits for (`until`), the words said on a pull request
+/// as it is closed (`comment`), or what it says (`text`).
+export interface DidOwn {
+  key: string;
+  text: Cut;
+}
+
+/// What an act set beside its item, by its key (`under`, `depends_on`, `no_longer_depends_on`, `waits_for`, `title`):
+/// the first items it names, by their numbers, with how many more it names or names by no number; or the title it gives.
+export interface DidSet {
+  key: string;
+  items: number[];
+  more: number;
+  text: Cut | null;
+}
+
+/// A batch of the tool `act` a run asked for, by its call: its reason, its first acts and how many more there were, the
+/// engine's answer, none while the call has none, and whether it was made, as the engine kept it with the batch, none
+/// while the call has no answer or where it was answered before the engine kept it.
+export interface DidBatch {
+  halt: number;
+  why: Cut;
+  acts: DidAct[];
+  actsMore: number;
+  answer: Cut | null;
+  made: boolean | null;
+}
+
+/// A version a run wrote that holds something, by its block and number, with what the owner's page says of the write
+/// where the block's file says it (`[page.written]`), and whether the write is big.
+export interface DidWrite {
+  block: string;
+  version: number;
+  words: string | null;
+  big: boolean;
+}
+
+/// A run that did something: the place of its latest doing, by which a later read is asked; the run, its cell, when it
+/// began and when it last did something; whether it is still open and whether it is new to the owner; what woke it,
+/// its first versions and how many more; its latest batch of acts, and how many it asked for before it; and each
+/// version it wrote that holds something.
+export interface DidBlock {
+  at: number;
+  run: number;
+  cell: string;
+  began: number;
+  time: number;
+  open: boolean;
+  new: boolean;
+  woke: DidWoke[];
+  wokeMore: number;
+  batches: DidBatch[];
+  batchesMore: number;
+  wrote: DidWrite[];
+}
+
+/// A page of what a work did: its runs that did something, newest first; how many of all of them are new to the owner;
+/// when the owner last read the item, where they have; and how many runs that did something come before the oldest
+/// given.
+export interface DidPart {
+  blocks: DidBlock[];
+  fresh: number;
+  read: number | null;
+  earlier: number;
+}
+
+/// Which page of what a work did is asked for: the latest `count` before the place `before`, or those at `since` and
+/// after; with neither, the first page, which reaches back to the oldest run the owner has not read.
+export type DidAsked = { before?: number; since?: number; count?: number };
 
 /// A version of a cell's words that is a message of the item's conversation, with what it holds.
 export interface WordsVersion {
@@ -1633,6 +1746,14 @@ export const loadVersions = (work: number, block: string, before?: number, count
   return read<VersionsPart>(
     `/api/v1/works/${work}/blocks/${encodeURIComponent(block)}/versions${query === '' ? '' : `?${query}`}`,
   );
+};
+export const loadDid = (work: number, asked: DidAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.since === undefined ? [] : [`since=${asked.since}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<DidPart>(`/api/v1/works/${work}/did${query === '' ? '' : `?${query}`}`);
 };
 export const loadWords = (work: number, block: string, asked: WordsAsked = {}) => {
   const query = [

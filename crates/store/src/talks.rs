@@ -153,6 +153,9 @@ const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2
 /// The latest messages of the item numbered below this, at most so many, the latest first.
 const PAGE: &str = "SELECT n, at, who, after, text FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
 
+/// What the item's message of this number says.
+const MESSAGE: &str = "SELECT text FROM item_talk WHERE item = ?1 AND n = ?2";
+
 /// A number as SQLite takes it: one past the largest SQLite holds is taken as that largest, which no message's number
 /// reaches.
 fn sql(n: u64) -> i64 {
@@ -287,6 +290,24 @@ impl Talks {
         Ok(listed)
     }
 
+    /// What each of these messages says, by its item and its number in the item's talk, read in one transaction; a
+    /// message the talk does not hold is left out.
+    pub fn messages(&self, asked: &[(ItemNumber, u64)]) -> Result<BTreeMap<(ItemNumber, u64), String>, Fault> {
+        let mut db = self.connect()?;
+        let db = db.transaction()?;
+        let mut query = db.prepare(MESSAGE)?;
+        let mut found = BTreeMap::new();
+        for (item, n) in asked {
+            let text: Option<String> = query
+                .query_row(params![sql(item.0), sql(*n)], |row| row.get(0))
+                .optional()?;
+            if let Some(text) = text {
+                found.insert((*item, *n), text);
+            }
+        }
+        Ok(found)
+    }
+
     /// A page of an item's talk: its latest messages numbered below `before` (all where none), at most `count` of them,
     /// in the order they were said; none where there is no item of this number. An item with no message has a talk of
     /// none. It is read in one transaction, so that how far each side is answered and the page agree.
@@ -364,7 +385,7 @@ mod tests {
     // makes the furthest read of a side read all its messages.
     #[test]
     fn every_read_of_a_talk_searches_an_index_and_reads_no_table_through() {
-        for query in [TALKED_ITEMS, LATEST, FURTHEST, AFTER, PAGE] {
+        for query in [TALKED_ITEMS, LATEST, FURTHEST, AFTER, PAGE, MESSAGE] {
             let steps = plan(query);
             assert!(
                 steps.iter().any(|step| step.starts_with("SEARCH item_talk")),

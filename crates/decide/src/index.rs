@@ -53,9 +53,38 @@ pub fn entries_read() -> u64 {
     ENTRIES_READ.with(Cell::get)
 }
 
-/// Counts entries read through an index on this thread ([`ENTRIES_READ`]).
+/// Counts entries read through an index on this thread ([`ENTRIES_READ`]), but within [`uncounted`].
 pub(crate) fn count_entries(entries: u64) {
+    #[cfg(debug_assertions)]
+    if UNCOUNTED.with(Cell::get) > 0 {
+        return;
+    }
     ENTRIES_READ.with(|read| read.set(read.get() + entries));
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// How many readings that count nothing ([`uncounted`]) this thread is within.
+    static UNCOUNTED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// What `read` gives, counting nothing it reads ([`ENTRIES_READ`]): what holds the index brought up against the index
+/// built anew, a reading against a copy of the records, or a reading of the last entries against the whole lists, reads
+/// in it, so that a test counts what the engine's own path reads. It is built only with debug assertions, so that a
+/// build without them refuses any use of it outside a debug check.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn uncounted<T>(read: impl FnOnce() -> T) -> T {
+    /// Leaves the reading that counts nothing as it ends, whether it ends or panics.
+    struct Within;
+    impl Drop for Within {
+        fn drop(&mut self) {
+            UNCOUNTED.with(|depth| depth.set(depth.get() - 1));
+        }
+    }
+    UNCOUNTED.with(|depth| depth.set(depth.get() + 1));
+    let _within = Within;
+    read()
 }
 
 /// Where the entries of one work's records are. What grows with the work is kept in structures a copy shares whole and a
@@ -354,7 +383,7 @@ impl CellAt {
             }
         }
         if run.abandoned.is_none() {
-            let put_in = did.put_in.iter().map(|&i| &records.put_in[i].block);
+            let put_in = did.put_in.iter().map(|&i| &records.put_in.at(i).block);
             for block in start.basis.keys().chain(put_in) {
                 if let Some(version) = told(block) {
                     raise(&mut self.seen, block, finish.at, version);
@@ -371,7 +400,7 @@ impl CellAt {
                 }
                 let (left, paid): (Vec<usize>, Vec<usize>) = std::mem::take(&mut self.owed)
                     .into_iter()
-                    .partition(|&i| records.halted[i].halt != *halt);
+                    .partition(|&i| records.halted.at(i).halt != *halt);
                 self.owed = left;
                 (self.owing).extend(paid.into_iter().map(|halt| Owing {
                     at: finish.at,
@@ -380,11 +409,11 @@ impl CellAt {
                 }));
             }
         }
-        let ended = run.returns.iter().map(|&i| records.returned[i].at).max();
+        let ended = run.returns.iter().map(|&i| records.returned.at(i).at).max();
         for &i in did.halts.iter() {
-            let c = &records.halted[i];
+            let c = records.halted.at(i);
             if ended.is_none_or(|e| c.at > e) && c.at < finish.at && !self.given.contains_key(&c.halt) {
-                let k = self.owed.partition_point(|&j| records.halted[j].at < c.at);
+                let k = self.owed.partition_point(|&j| records.halted.at(j).at < c.at);
                 self.owed.insert(k, i);
                 self.owing.push(Owing {
                     at: finish.at,
@@ -404,8 +433,8 @@ impl CellAt {
             if o.owed {
                 owed.retain(|&i| i != o.halt);
             } else {
-                let at = records.halted[o.halt].at;
-                let k = owed.partition_point(|&j| records.halted[j].at < at);
+                let at = records.halted.at(o.halt).at;
+                let k = owed.partition_point(|&j| records.halted.at(j).at < at);
                 owed.insert(k, o.halt);
             }
         }
@@ -470,19 +499,19 @@ impl Runs {
     /// abandonings, and one over the runs they name.
     pub(crate) fn of(records: &Records) -> Runs {
         let mut runs: BTreeMap<RunId, RunAt> = BTreeMap::new();
-        for (i, s) in records.started.iter().enumerate() {
+        for (i, s) in records.started.tail_from(0).iter().enumerate() {
             runs.entry(s.run).or_default().start = Some(i);
         }
-        for r in &records.rounds {
+        for r in records.rounds.tail_from(0) {
             runs.entry(r.run).or_default().rounds.push(r.at);
         }
-        for (i, r) in records.returned.iter().enumerate() {
+        for (i, r) in records.returned.tail_from(0).iter().enumerate() {
             runs.entry(r.run).or_default().returns.push(i);
         }
-        for (i, f) in records.finished.iter().enumerate() {
+        for (i, f) in records.finished.tail_from(0).iter().enumerate() {
             runs.entry(f.run).or_default().finish.get_or_insert(i);
         }
-        for a in &records.abandoned {
+        for a in records.abandoned.tail_from(0) {
             let run = runs.entry(a.run).or_default();
             if run.abandoned.is_none() {
                 run.for_guard = a.guarded;
@@ -498,7 +527,7 @@ impl Runs {
             ended_here: bool,
         }
         let mut cells: BTreeMap<CellId, Found> = BTreeMap::new();
-        for s in &records.started {
+        for s in records.started.tail_from(0) {
             if runs.get(&s.run).is_some_and(|run| run.finish.is_some()) {
                 named(&mut cells, &s.cell).ended_here = true;
             }
@@ -511,7 +540,7 @@ impl Runs {
             let Some(start) = run.start else {
                 continue;
             };
-            let s = &records.started[start];
+            let s = records.started.at(start);
             let cell = named(&mut cells, &s.cell);
             cell.runs.push((s.at, id));
             match run.finish {
@@ -527,7 +556,7 @@ impl Runs {
         let cells = (cells.into_iter())
             .map(|(id, mut found)| {
                 found.runs.sort_by_key(|(at, _)| *at);
-                found.finished.sort_by_key(|f| records.finished[f.finish].at);
+                found.finished.sort_by_key(|f| records.finished.at(f.finish).at);
                 let mut highest: Option<Seq> = None;
                 for f in &mut found.finished {
                     if let Some(before) = highest {
@@ -563,23 +592,23 @@ impl Index {
         };
         let mut did: BTreeMap<RunId, RunDid> = BTreeMap::new();
         let mut halts: BTreeMap<HaltId, HaltAt> = BTreeMap::new();
-        for (i, c) in records.halted.iter().enumerate() {
+        for (i, c) in records.halted.tail_from(0).iter().enumerate() {
             did.entry(c.run).or_default().halts.push(i);
             halts.entry(c.halt).or_default().halted = true;
         }
-        for (i, d) in records.done.iter().enumerate() {
+        for (i, d) in records.done.tail_from(0).iter().enumerate() {
             halts.entry(d.halt).or_default().done.get_or_insert(i);
         }
-        for h in &records.held {
+        for h in records.held.tail_from(0) {
             halts.entry(h.wait).or_default().waited = true;
         }
-        for (i, p) in records.put_in.iter().enumerate() {
+        for (i, p) in records.put_in.tail_from(0).iter().enumerate() {
             did.entry(p.run).or_default().put_in.push(i);
         }
-        for (i, h) in records.hurried.iter().enumerate() {
+        for (i, h) in records.hurried.tail_from(0).iter().enumerate() {
             did.entry(h.run).or_default().hurried.push(i);
         }
-        for (i, q) in records.questions.iter().enumerate() {
+        for (i, q) in records.questions.tail_from(0).iter().enumerate() {
             did.entry(q.run).or_default().questions.push(i);
         }
         index.did = did.into();
@@ -587,7 +616,7 @@ impl Index {
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         let mut blocks: BTreeMap<BlockId, (Vec<VersionAt>, Vec<Seq>)> = BTreeMap::new();
-        for (i, w) in records.written.iter().enumerate() {
+        for (i, w) in records.written.tail_from(0).iter().enumerate() {
             let (versions, people) = named(&mut blocks, &w.block);
             versions.push(VersionAt {
                 at: w.at,
@@ -597,7 +626,7 @@ impl Index {
                 people.push(w.at);
             }
         }
-        for (i, f) in records.finished.iter().enumerate() {
+        for (i, f) in records.finished.tail_from(0).iter().enumerate() {
             for (j, w) in f.writes.iter().enumerate() {
                 named(&mut blocks, &w.block).0.push(VersionAt {
                     at: f.at,
@@ -626,7 +655,7 @@ impl Index {
         // cell is named by every run that started of it, finished or not.
         for run in index.runs.runs.values() {
             if let Some(start) = run.start {
-                named(&mut index.cells, &records.started[start].cell);
+                named(&mut index.cells, &records.started.at(start).cell);
             }
         }
         let no_did = RunDid::default();
@@ -639,11 +668,17 @@ impl Index {
                 };
                 // default: a run that no halt, version put in or telling names asked for and was given none.
                 let did = index.did.get(&f.run).unwrap_or(&no_did);
-                cell.took(records, &records.started[start], &records.finished[f.finish], run, did);
+                cell.took(
+                    records,
+                    records.started.at(start),
+                    records.finished.at(f.finish),
+                    run,
+                    did,
+                );
             }
         }
         let mut let_go: BTreeMap<CellId, Vec<Seq>> = BTreeMap::new();
-        for l in &records.let_go {
+        for l in records.let_go.tail_from(0) {
             named(&mut let_go, &l.cell).push(l.at);
         }
         for (id, mut places) in let_go {
@@ -662,7 +697,7 @@ impl Index {
         }
         index.questions = asked.into();
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
-        pauses.sort_by_key(|&i| records.pauses[i].at);
+        pauses.sort_by_key(|&i| records.pauses.at(i).at);
         index.pauses = pauses.into();
         index.own_letting_on = (0..index.pauses.len())
             .rev()
@@ -681,39 +716,39 @@ fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
 
 /// Whether the questions and the answers are each in the order of their places ([`Index::asked_in_order`]).
 fn asked_in_order(r: &Records) -> bool {
-    in_order(&r.questions, |e| e.at) && in_order(&r.answers, |e| e.at)
+    in_order(r.questions.tail_from(0), |e| e.at) && in_order(r.answers.tail_from(0), |e| e.at)
 }
 
 /// Whether the records can be read as they stood before a place through their index ([`Index::orderly`]).
 fn orderly(r: &Records, index: &Index) -> bool {
-    let lists = in_order(&r.started, |e| e.at)
-        && in_order(&r.rounds, |e| e.at)
-        && in_order(&r.returned, |e| e.at)
-        && in_order(&r.halted, |e| e.at)
-        && in_order(&r.done, |e| e.at)
-        && in_order(&r.held, |e| e.at)
-        && in_order(&r.finished, |e| e.at)
-        && in_order(&r.abandoned, |e| e.at)
-        && in_order(&r.put_in, |e| e.at)
-        && in_order(&r.hurried, |e| e.at)
-        && in_order(&r.written, |e| e.at)
-        && in_order(&r.questions, |e| e.at)
-        && in_order(&r.answers, |e| e.at)
-        && in_order(&r.let_go, |e| e.at)
-        && in_order(&r.pauses, |e| e.at)
-        && in_order(&r.cancels, |at| *at)
-        && in_order(&r.reopens, |at| *at)
-        && in_order(&r.outside_merges, |e| e.at);
+    let lists = in_order(r.started.tail_from(0), |e| e.at)
+        && in_order(r.rounds.tail_from(0), |e| e.at)
+        && in_order(r.returned.tail_from(0), |e| e.at)
+        && in_order(r.halted.tail_from(0), |e| e.at)
+        && in_order(r.done.tail_from(0), |e| e.at)
+        && in_order(r.held.tail_from(0), |e| e.at)
+        && in_order(r.finished.tail_from(0), |e| e.at)
+        && in_order(r.abandoned.tail_from(0), |e| e.at)
+        && in_order(r.put_in.tail_from(0), |e| e.at)
+        && in_order(r.hurried.tail_from(0), |e| e.at)
+        && in_order(r.written.tail_from(0), |e| e.at)
+        && in_order(r.questions.tail_from(0), |e| e.at)
+        && in_order(r.answers.tail_from(0), |e| e.at)
+        && in_order(r.let_go.tail_from(0), |e| e.at)
+        && in_order(r.pauses.tail_from(0), |e| e.at)
+        && in_order(r.cancels.tail_from(0), |at| *at)
+        && in_order(r.reopens.tail_from(0), |at| *at)
+        && in_order(r.outside_merges.tail_from(0), |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
 /// Whether the run finished after it started, and returned nothing after it finished.
 fn run_in_order(r: &Records, run: &RunAt) -> bool {
-    let Some(finish) = run.finish.map(|i| r.finished[i].at) else {
+    let Some(finish) = run.finish.map(|i| r.finished.at(i).at) else {
         return true;
     };
-    let started = run.start.is_some_and(|i| r.started[i].at < finish);
-    started && run.returns.iter().all(|&i| r.returned[i].at < finish)
+    let started = run.start.is_some_and(|i| r.started.at(i).at < finish);
+    started && run.returns.iter().all(|&i| r.returned.at(i).at < finish)
 }
 
 impl Index {
@@ -774,8 +809,8 @@ impl Index {
 /// paused). A letting on lifts the pause just before it, where that is one. Start all, or the owner's switch of a work
 /// paused in a batch, lets on a pause of every work going on, which is no letting on of this work as it stood.
 pub(crate) fn own_letting_on(records: &Records, in_order: Part<'_, usize>, k: usize) -> bool {
-    let pause = &records.pauses[in_order[k]];
-    let lifted = (k.checked_sub(1).map(|j| &records.pauses[in_order[j]])).filter(|p| p.paused);
+    let pause = records.pauses.at(in_order[k]);
+    let lifted = (k.checked_sub(1).map(|j| records.pauses.at(in_order[j]))).filter(|p| p.paused);
     !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none())
 }
 
@@ -855,7 +890,7 @@ fn told_of(
     block: &BlockId,
     before: Option<Seq>,
 ) -> Option<Seq> {
-    records::told_of(started, put_in.iter().map(|&i| &records.put_in[i]), block, before)
+    records::told_of(started, put_in.iter().map(|&i| records.put_in.at(i)), block, before)
 }
 
 /// A run, with what the records say became of it.
@@ -1027,20 +1062,20 @@ impl<'a> RunsRead<'a> {
     /// The run of this name that started.
     pub(crate) fn run(&self, id: RunId) -> Option<RunView<'a>> {
         let at = self.runs.runs.get(&id)?;
-        let started = &self.records.started[at.start?];
+        let started = self.records.started.at(at.start?);
         if !self.reads(started.at) {
             return None;
         }
         self.note();
         let supposed = (self.supposed).filter(|s| s.finish.run == id).map(|s| s.finish);
-        let finished = (at.finish.map(|i| &self.records.finished[i])).filter(|f| self.reads(f.at));
+        let finished = (at.finish.map(|i| self.records.finished.at(i))).filter(|f| self.reads(f.at));
         Some(RunView {
             started,
             finished: supposed.or(finished),
             abandoned: at.abandoned.is_some_and(|a| self.reads(a)),
             for_guard: at.for_guard && at.abandoned.is_some_and(|a| self.reads(a)),
             began: self.read_of(at.rounds.all(), |r| *r),
-            ended: self.read_of(at.returns.all(), |&i| self.records.returned[i].at),
+            ended: self.read_of(at.returns.all(), |&i| self.records.returned.at(i).at),
         })
     }
 
@@ -1058,8 +1093,8 @@ impl<'a> RunsRead<'a> {
         }
         self.open.get_or_init(|| {
             let r = self.records;
-            let finished = &r.finished[self.read_in(&r.finished, |f| f.at)..];
-            let abandoned = &r.abandoned[self.read_in(&r.abandoned, |a| a.at)..];
+            let finished = r.finished.tail_from(self.read_in(r.finished.tail_from(0), |f| f.at));
+            let abandoned = r.abandoned.tail_from(self.read_in(r.abandoned.tail_from(0), |a| a.at));
             let named = (self.runs.open.iter().copied())
                 .chain(finished.iter().map(|f| f.run))
                 .chain(abandoned.iter().map(|a| a.run));
@@ -1077,8 +1112,8 @@ impl<'a> RunsRead<'a> {
         };
         self.unended.get_or_init(|| {
             let r = self.records;
-            let rounds = &r.rounds[r.rounds.partition_point(|e| e.at < before)..];
-            let returned = &r.returned[r.returned.partition_point(|e| e.at < before)..];
+            let rounds = r.rounds.tail_from(r.rounds.partition_point(|e| e.at < before));
+            let returned = r.returned.tail_from(r.returned.partition_point(|e| e.at < before));
             self.noted(self.runs.unended.len() + rounds.len() + returned.len());
             let named = (self.runs.unended.iter().copied())
                 .chain(rounds.iter().map(|e| e.run))
@@ -1087,7 +1122,7 @@ impl<'a> RunsRead<'a> {
                 .filter(|id| {
                     (self.runs.runs.get(id)).is_some_and(|at| {
                         let began = self.read_of(at.rounds.all(), |r| *r);
-                        began > self.read_of(at.returns.all(), |&i| r.returned[i].at)
+                        began > self.read_of(at.returns.all(), |&i| r.returned.at(i).at)
                     })
                 })
                 .collect();
@@ -1120,7 +1155,7 @@ impl<'a> RunsRead<'a> {
     fn finished_read(&self, cell: &CellId) -> Part<'a, FinishAt> {
         // default: a cell no start names has no finishes.
         let all = self.cell_runs(cell).map_or(Part::none(), |c| c.finished.all());
-        all.take(self.read_of(all, |f| self.records.finished[f.finish].at))
+        all.take(self.read_of(all, |f| self.records.finished.at(f.finish).at))
     }
 
     /// The finish supposed, where it is of a run of the cell.
@@ -1152,7 +1187,7 @@ impl<'a> RunsRead<'a> {
         let read = finished.iter().filter_map(|f| {
             Some(Fin {
                 run: self.run(f.run)?,
-                finish: &self.records.finished[f.finish],
+                finish: self.records.finished.at(f.finish),
                 highest: f.highest,
             })
         });
@@ -1191,18 +1226,18 @@ impl<'a> RunsRead<'a> {
     pub(crate) fn last_return(&self, run: RunId) -> Option<&'a Returned> {
         self.note();
         let returns = self.run_at(run)?.returns.all();
-        let read = returns.take(self.read_of(returns, |&i| self.records.returned[i].at));
-        read.iter().map(|&i| &self.records.returned[i]).max_by_key(|r| r.at)
+        let read = returns.take(self.read_of(returns, |&i| self.records.returned.at(i).at));
+        read.iter().map(|&i| self.records.returned.at(i)).max_by_key(|r| r.at)
     }
 
     /// The run's returns, from the latest back, in the order of the list.
     pub(crate) fn returns_back(&self, run: RunId) -> impl Iterator<Item = &'a Returned> + '_ {
         // default: a run no return names has none to read back.
         let returns = self.run_at(run).map_or(Part::none(), |at| at.returns.all());
-        let read = returns.take(self.read_of(returns, |&i| self.records.returned[i].at));
+        let read = returns.take(self.read_of(returns, |&i| self.records.returned.at(i).at));
         read.iter().rev().map(|&i| {
             self.note();
-            &self.records.returned[i]
+            self.records.returned.at(i)
         })
     }
 }
@@ -1273,7 +1308,7 @@ impl<'a> Indexed<'a> {
     /// index built from them, which finds the run open: what a reading of a copy of the records with the finish added
     /// reads, with no copy. None where the run did not start.
     pub(crate) fn supposing(records: &'a Records, index: &'a Index, finish: &'a Finished) -> Option<Self> {
-        let start = &records.started[index.runs.runs.get(&finish.run)?.start?];
+        let start = records.started.at(index.runs.runs.get(&finish.run)?.start?);
         let mut indexed = Indexed::new(records, index);
         indexed.runs.supposed = Some(Supposed { finish, start });
         Some(indexed)
@@ -1347,7 +1382,7 @@ impl<'a> Indexed<'a> {
         let kept = self.cell(cell).and_then(|c| c.seen.get(block)?.before(self.before));
         let supposed = self.supposed_did(cell).and_then(|(s, put_in)| {
             let given =
-                s.start.basis.contains_key(block) || put_in.iter().any(|&i| &self.records.put_in[i].block == block);
+                s.start.basis.contains_key(block) || put_in.iter().any(|&i| &self.records.put_in.at(i).block == block);
             if !given {
                 return None;
             }
@@ -1361,7 +1396,7 @@ impl<'a> Indexed<'a> {
     pub(crate) fn owed(&self, cell: &CellId) -> Vec<&'a Halted> {
         let halted = |i: usize| {
             self.note();
-            &self.records.halted[i]
+            self.records.halted.at(i)
         };
         let Some(at) = self.cell(cell) else {
             return Vec::new();
@@ -1383,13 +1418,13 @@ impl<'a> Indexed<'a> {
                 })
                 .copied()
                 .collect();
-            owed.retain(|&i| !given.contains(&self.records.halted[i].halt));
+            owed.retain(|&i| !given.contains(&self.records.halted.at(i).halt));
             let ended = self.last_return(s.start.run).map(|r| r.at);
             for &i in self.of_run(s.start.run, |r| r.halts.all()).iter() {
-                let c = &self.records.halted[i];
+                let c = self.records.halted.at(i);
                 let asked = ended.is_none_or(|e| c.at > e) && c.at < s.finish.at;
                 if asked && !at.given.contains_key(&c.halt) && !given.contains(&c.halt) {
-                    let k = owed.partition_point(|&j| self.records.halted[j].at < c.at);
+                    let k = owed.partition_point(|&j| self.records.halted.at(j).at < c.at);
                     owed.insert(k, i);
                 }
             }
@@ -1402,8 +1437,8 @@ impl<'a> Indexed<'a> {
     fn questions_since(&self, before: Seq) -> &Since {
         self.questions_since.get_or_init(|| {
             let r = self.records;
-            let asked = &r.questions[r.questions.partition_point(|q| q.at < before)..];
-            let answered = &r.answers[r.answers.partition_point(|a| a.at < before)..];
+            let asked = r.questions.tail_from(r.questions.partition_point(|q| q.at < before));
+            let answered = r.answers.tail_from(r.answers.partition_point(|a| a.at < before));
             self.noted(asked.len() + answered.len());
             let named: BTreeSet<&str> = (asked.iter().map(|q| q.name.as_str()))
                 .chain(answered.iter().map(|a| a.question.as_str()))
@@ -1418,7 +1453,7 @@ impl<'a> Indexed<'a> {
                 };
                 if standing.holds() {
                     let latest =
-                        question.versions[question.versions.partition_point(|&i| r.questions[i].at < before) - 1];
+                        question.versions[question.versions.partition_point(|&i| r.questions.at(i).at < before) - 1];
                     let cell = holding.entry(standing.latest.cell.clone()).or_default();
                     cell.push((name.to_string(), latest));
                 }
@@ -1440,7 +1475,7 @@ impl<'a> Indexed<'a> {
             Some(before) => {
                 let since = self.questions_since(before);
                 let mut held: Vec<(&str, usize)> = (kept.iter())
-                    .map(|&i| (questions[i].name.as_str(), i))
+                    .map(|&i| (questions.at(i).name.as_str(), i))
                     .filter(|(name, _)| !since.named.contains(*name))
                     .collect();
                 let then = since.holding.get(cell).into_iter().flatten();
@@ -1452,7 +1487,7 @@ impl<'a> Indexed<'a> {
         (held.into_iter())
             .map(|i| {
                 self.note();
-                &questions[i]
+                questions.at(i)
             })
             .collect()
     }
@@ -1484,7 +1519,7 @@ impl<'a> Indexed<'a> {
         self.note();
         (self.index.halts.get(&halt))
             .and_then(|h| h.done)
-            .is_some_and(|i| self.reads(self.records.done[i].at))
+            .is_some_and(|i| self.reads(self.records.done.at(i).at))
     }
 
     /// One of the lists the index keeps of what the run asked and was given, as far as it is read.
@@ -1508,30 +1543,30 @@ impl<'a> Indexed<'a> {
     /// The halts of the run, in the order of the list.
     pub(crate) fn halts_of(&self, run: RunId) -> impl Iterator<Item = &'a Halted> + '_ {
         let r = self.records;
-        let read = self.did_read(run, |d| d.halts.all(), |i| r.halted[i].at);
+        let read = self.did_read(run, |d| d.halts.all(), |i| r.halted.at(i).at);
         read.iter().map(move |&i| {
             self.note();
-            &r.halted[i]
+            r.halted.at(i)
         })
     }
 
     /// The versions put in to the run, in the order of the list.
     pub(crate) fn put_in_of(&self, run: RunId) -> impl Iterator<Item = &'a PutIn> + '_ {
         let r = self.records;
-        let read = self.did_read(run, |d| d.put_in.all(), |i| r.put_in[i].at);
+        let read = self.did_read(run, |d| d.put_in.all(), |i| r.put_in.at(i).at);
         read.iter().map(move |&i| {
             self.note();
-            &r.put_in[i]
+            r.put_in.at(i)
         })
     }
 
     /// The tellings of the run to hand in what it has, in the order of the list.
     pub(crate) fn hurried_of(&self, run: RunId) -> impl Iterator<Item = &'a Hurried> + '_ {
         let r = self.records;
-        let read = self.did_read(run, |d| d.hurried.all(), |i| r.hurried[i].at);
+        let read = self.did_read(run, |d| d.hurried.all(), |i| r.hurried.at(i).at);
         read.iter().map(move |&i| {
             self.note();
-            &r.hurried[i]
+            r.hurried.at(i)
         })
     }
 
@@ -1546,7 +1581,7 @@ impl<'a> Indexed<'a> {
     /// to it before; none where the run did not start.
     pub(crate) fn told_before(&self, run: RunId, block: &BlockId, before: Seq) -> Option<Seq> {
         self.note();
-        let started = &self.records.started[self.run_at(run)?.start?];
+        let started = self.records.started.at(self.run_at(run)?.start?);
         let put_in = self.of_run(run, |r| r.put_in.all());
         // default: records read as they stand bound the place by nothing more.
         let before = self.before.map_or(before, |read| read.min(before));
@@ -1616,7 +1651,7 @@ impl<'a> Indexed<'a> {
         };
         match version.write {
             WriteAt::Written(i) => {
-                let w = &self.records.written[i];
+                let w = self.records.written.at(i);
                 Raw {
                     at: w.at,
                     by: None,
@@ -1627,7 +1662,7 @@ impl<'a> Indexed<'a> {
                 }
             }
             WriteAt::Run(i, j) => {
-                let f = &self.records.finished[i];
+                let f = self.records.finished.at(i);
                 let w = &f.writes[j];
                 Raw {
                     at: f.at,
@@ -1658,7 +1693,7 @@ impl<'a> Indexed<'a> {
         let list = versions.list;
         let mut out = Vec::new();
         if let Some(i) = self.index.runs.runs.get(&run).and_then(|at| at.finish) {
-            let finish = &r.finished[i];
+            let finish = r.finished.at(i);
             let mut k = list.partition_point(|v| v.at < finish.at);
             while let Some(v) = list.get(k).filter(|v| v.at == finish.at) {
                 self.note();
@@ -1676,7 +1711,7 @@ impl<'a> Indexed<'a> {
                 for k in from..to {
                     self.note();
                     let outside = (list.get(k)).is_some_and(
-                        |v| matches!(v.write, WriteAt::Written(w) if r.written[w].by == Outsider::Outside),
+                        |v| matches!(v.write, WriteAt::Written(w) if r.written.at(w).by == Outsider::Outside),
                     );
                     if outside {
                         out.push(k);
@@ -1777,19 +1812,19 @@ impl<'a> Indexed<'a> {
         let mut out = Vec::new();
         for &i in asked.iter() {
             self.note();
-            let q = &r.questions[i];
+            let q = r.questions.at(i);
             if q.engine {
                 continue;
             }
             let next = if in_order {
                 self.noted(2);
-                let question = r.questions.get(i + 1).map(|next| next.at);
-                let answer = (r.answers.get(r.answers.partition_point(|a| a.at <= q.at))).map(|a| a.at);
+                let question = r.questions.tail_from(i + 1).first().map(|next| next.at);
+                let answer = (r.answers.tail_from(r.answers.partition_point(|a| a.at <= q.at)).first()).map(|a| a.at);
                 [question, answer].into_iter().flatten().min()
             } else {
                 self.noted(r.questions.len() + r.answers.len());
-                let questions = r.questions.iter().map(|q| q.at);
-                let answers = r.answers.iter().map(|a| a.at);
+                let questions = r.questions.tail_from(0).iter().map(|q| q.at);
+                let answers = r.answers.tail_from(0).iter().map(|a| a.at);
                 questions.chain(answers).filter(|at| *at > q.at).min()
             };
             out.push((q.at, next));
@@ -1820,20 +1855,20 @@ impl<'a> Indexed<'a> {
     /// The pauses and lettings on that are read, by their positions, in the order of their places.
     fn pauses_read(&self) -> Part<'a, usize> {
         let all = self.index.pauses.all();
-        all.take(self.read_of(all, |&i| self.records.pauses[i].at))
+        all.take(self.read_of(all, |&i| self.records.pauses.at(i).at))
     }
 
     /// The pause or letting on at the latest place, the last of the list where two share it.
     pub(crate) fn latest_pause(&self) -> Option<&'a Pause> {
         self.note();
-        self.pauses_read().last().map(|&i| &self.records.pauses[i])
+        self.pauses_read().last().map(|&i| self.records.pauses.at(i))
     }
 
     /// The latest of the work's own lettings on that is read ([`own_letting_on`]): as the index keeps it, one entry,
     /// where the records are read whole; else read back from the latest pause read.
     pub(crate) fn latest_letting_on(&self) -> Option<&'a Pause> {
         if self.before.is_none() {
-            let latest = self.index.own_letting_on.map(|i| &self.records.pauses[i]);
+            let latest = self.index.own_letting_on.map(|i| self.records.pauses.at(i));
             self.noted(usize::from(latest.is_some()));
             return latest;
         }
@@ -1842,14 +1877,14 @@ impl<'a> Indexed<'a> {
             self.note();
             own_letting_on(self.records, read, k)
         })?;
-        Some(&self.records.pauses[read[k]])
+        Some(self.records.pauses.at(read[k]))
     }
 
     /// The pauses and lettings on, from the latest place back.
     pub(crate) fn pauses_back(&self) -> impl Iterator<Item = &'a Pause> + '_ {
         self.pauses_read().iter().rev().map(|&i| {
             self.note();
-            &self.records.pauses[i]
+            self.records.pauses.at(i)
         })
     }
 }
@@ -1858,26 +1893,26 @@ impl<'a> Indexed<'a> {
 /// one pass, with the index for what one entry says of others.
 pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault> {
     let mut runs = BTreeSet::new();
-    for s in &records.started {
+    for s in records.started.tail_from(0) {
         if !runs.insert(s.run) {
             return Err(RecordFault::RunTwice(s.run));
         }
     }
-    let named = (records.rounds.iter().map(|r| r.run))
-        .chain(records.returned.iter().map(|r| r.run))
-        .chain(records.halted.iter().map(|c| c.run))
-        .chain(records.finished.iter().map(|f| f.run))
-        .chain(records.abandoned.iter().map(|a| a.run))
-        .chain(records.put_in.iter().map(|d| d.run))
-        .chain(records.hurried.iter().map(|h| h.run))
-        .chain(records.questions.iter().map(|q| q.run));
+    let named = (records.rounds.tail_from(0).iter().map(|r| r.run))
+        .chain(records.returned.tail_from(0).iter().map(|r| r.run))
+        .chain(records.halted.tail_from(0).iter().map(|c| c.run))
+        .chain(records.finished.tail_from(0).iter().map(|f| f.run))
+        .chain(records.abandoned.tail_from(0).iter().map(|a| a.run))
+        .chain(records.put_in.tail_from(0).iter().map(|d| d.run))
+        .chain(records.hurried.tail_from(0).iter().map(|h| h.run))
+        .chain(records.questions.tail_from(0).iter().map(|q| q.run));
     for run in named {
         if !runs.contains(&run) {
             return Err(RecordFault::UnknownRun(run));
         }
     }
     let mut finished = BTreeSet::new();
-    for f in &records.finished {
+    for f in records.finished.tail_from(0) {
         if !finished.insert(f.run) {
             return Err(RecordFault::FinishedTwice(f.run));
         }
@@ -1886,7 +1921,12 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::WroteTwice(f.run));
         }
     }
-    if let Some(a) = records.abandoned.iter().find(|a| finished.contains(&a.run)) {
+    if let Some(a) = records
+        .abandoned
+        .tail_from(0)
+        .iter()
+        .find(|a| finished.contains(&a.run))
+    {
         return Err(RecordFault::FinishedAndAbandoned(a.run));
     }
     for run in &runs {
@@ -1897,7 +1937,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
     }
     let halted = |halt: &HaltId| index.halts.get(halt).is_some_and(|h| h.halted);
     let mut done = BTreeSet::new();
-    for d in &records.done {
+    for d in records.done.tail_from(0) {
         if !halted(&d.halt) {
             return Err(RecordFault::UnknownHalt(d.halt));
         }
@@ -1905,7 +1945,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::DoneTwice(d.halt));
         }
     }
-    for h in &records.held {
+    for h in records.held.tail_from(0) {
         for halt in [h.halt, h.wait] {
             if !halted(&halt) {
                 return Err(RecordFault::UnknownHalt(halt));
@@ -1919,25 +1959,25 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::PlaceTwice(at));
         }
     }
-    for p in &records.put_in {
+    for p in records.put_in.tail_from(0) {
         put_in_fault(records, index, p)?;
     }
-    for a in &records.answers {
+    for a in records.answers.tail_from(0) {
         let asked = (index.questions.get(a.question.as_str()))
             .into_iter()
             .flat_map(|q| q.versions.iter())
-            .map(|&i| &records.questions[i])
+            .map(|&i| records.questions.at(i))
             .any(|q| q.at == a.version && !q.withdrawn && q.at < a.at);
         if !asked {
             return Err(RecordFault::AnswerNoVersion(a.at));
         }
     }
     // A reopen and the cancel before it come in turn: each reopen has a cancel after the reopen before it.
-    let mut reopens = records.reopens.clone();
+    let mut reopens = records.reopens.tail_from(0).to_vec();
     reopens.sort();
-    let mut cancels = records.cancels.clone();
+    let mut cancels = records.cancels.tail_from(0).to_vec();
     cancels.sort();
-    for reopen in &records.reopens {
+    for reopen in records.reopens.tail_from(0) {
         let before = reopens[..reopens.partition_point(|at| at < reopen)].last();
         let cancel = cancels[..cancels.partition_point(|at| at < reopen)].last();
         let cancelled = cancel.is_some_and(|cancel| before.is_none_or(|before| cancel > before));
@@ -1945,23 +1985,23 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::ReopenedNotCancelled(*reopen));
         }
     }
-    for c in &records.halted {
+    for c in records.halted.tail_from(0) {
         // The engine's wait for a call held is made as the call is held, which is after the run that asked for it has
         // finished.
         let waits = index.halts.get(&c.halt).is_some_and(|h| h.waited);
         let run = &index.runs.runs[&c.run];
-        let finish = run.finish.map(|i| records.finished[i].at);
+        let finish = run.finish.map(|i| records.finished.at(i).at);
         let ended = finish.into_iter().chain(run.abandoned).any(|at| at < c.at);
         if ended && !waits {
             return Err(RecordFault::HaltedAfterEnd(c.halt));
         }
     }
-    for f in &records.finished {
+    for f in records.finished.tail_from(0) {
         let Some(dealt_with) = &f.dealt_with else {
             continue;
         };
         let run = &index.runs.runs[&f.run];
-        let basis = run.start.map(|i| &records.started[i].basis);
+        let basis = run.start.map(|i| &records.started.at(i).basis);
         // default: a run no version put in names was given none.
         let put_in = index.did.get(&f.run).map_or(Part::none(), |d| d.put_in.all());
         let mut named = BTreeSet::new();
@@ -1970,7 +2010,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
                 return Err(RecordFault::DealtWithTwice(f.run));
             }
             let began_with = basis.is_some_and(|b| b.contains_key(block));
-            let put_in = (put_in.iter()).any(|&i| &records.put_in[i].block == block);
+            let put_in = (put_in.iter()).any(|&i| &records.put_in.at(i).block == block);
             if !began_with && !put_in {
                 return Err(RecordFault::DealtWithUnknown(f.run));
             }
@@ -1996,11 +2036,11 @@ fn put_in_fault(records: &Records, index: &Index, p: &PutIn) -> Result<(), Recor
     }
     let run = &index.runs.runs[&p.run];
     let mut began: Vec<Seq> = run.rounds.iter().copied().collect();
-    let mut ended: Vec<Seq> = run.returns.iter().map(|&i| records.returned[i].at).collect();
+    let mut ended: Vec<Seq> = run.returns.iter().map(|&i| records.returned.at(i).at).collect();
     began.sort();
     ended.sort();
     let in_round = (began.iter().enumerate()).any(|(i, b)| *b < p.at && ended.get(i).is_none_or(|e| *e > p.at));
-    let gone = run.finish.is_some_and(|i| records.finished[i].at <= p.at);
+    let gone = run.finish.is_some_and(|i| records.finished.at(i).at <= p.at);
     if !in_round || gone {
         return Err(RecordFault::PutInNoRound(p.at));
     }

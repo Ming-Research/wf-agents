@@ -185,15 +185,35 @@ impl Serialize for CardEntry {
     }
 }
 
+/// A card as an outline keeps it, each name of a part the page shows no more ([`CardPart::RETIRED`]) left out.
+pub(crate) fn kept_card<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<CardEntry>, D::Error> {
+    let kept = Vec::<KeptEntry>::deserialize(deserializer)?;
+    let shown = kept.into_iter().filter(|entry| match entry {
+        KeptEntry::Name(name) => !CardPart::RETIRED.contains(&name.as_str()),
+        KeptEntry::Section(_) => true,
+    });
+    shown
+        .map(CardEntry::kept)
+        .collect::<Result<_, String>>()
+        .map_err(serde::de::Error::custom)
+}
+
+impl CardEntry {
+    /// The entry an outline kept, a name marked as a part that is none of [`CardPart`] refused, not read as a datum: it
+    /// was kept as a part.
+    fn kept(entry: KeptEntry) -> Result<CardEntry, String> {
+        match entry {
+            KeptEntry::Name(name) => CardEntry::named(&name)
+                .ok_or_else(|| format!("`{name}` on the card is marked as a part, and names no part")),
+            KeptEntry::Section(section) => Ok(CardEntry::Section(section)),
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for CardEntry {
     /// A name marked as a part that is none of [`CardPart`] is refused, not read as a datum: it was kept as a part.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match KeptEntry::deserialize(deserializer)? {
-            KeptEntry::Name(name) => CardEntry::named(&name).ok_or_else(|| {
-                serde::de::Error::custom(format!("`{name}` on the card is marked as a part, and names no part"))
-            }),
-            KeptEntry::Section(section) => Ok(CardEntry::Section(section)),
-        }
+        CardEntry::kept(KeptEntry::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
