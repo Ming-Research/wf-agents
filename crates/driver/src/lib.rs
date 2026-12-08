@@ -125,6 +125,8 @@ pub mod changes;
 
 pub mod entries;
 
+pub mod held;
+
 pub mod history;
 
 pub mod judged;
@@ -191,6 +193,7 @@ use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, Tur
 pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, Node, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
 pub use engine::{BETWEEN, TEXT};
+pub use held::{HeldAll, HeldChanged};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
@@ -790,17 +793,19 @@ fn stop_spans(stops: &[StopRecord]) -> Vec<StopSpan> {
 }
 
 /// Takes a stop or a start after one, kept after those the stretches are of, into the stretches the stops stood: a stop
-/// asked for again while one stands goes on from the first, and a start after none changes nothing.
-fn take_stop(spans: &mut Vec<StopSpan>, stop: &StopRecord) {
+/// asked for again while one stands goes on from the first, and a start after none changes nothing. Gives the time the
+/// stretches changed at, where they did.
+fn take_stop(spans: &mut Vec<StopSpan>, stop: &StopRecord) -> Option<Time> {
     let open = spans.last_mut().filter(|span| span.until.is_none());
     match (stop.what, open) {
         (StopAct::Over, Some(open)) => open.until = Some(stop.at),
-        (StopAct::Over, None) | (StopAct::Asked | StopAct::Now, Some(_)) => {}
+        (StopAct::Over, None) | (StopAct::Asked | StopAct::Now, Some(_)) => return None,
         (StopAct::Asked | StopAct::Now, None) => spans.push(StopSpan {
             from: stop.at,
             until: None,
         }),
     }
+    Some(stop.at)
 }
 
 /// When the driver is to be told the time again: where `check`, the outside of the agents' rounds is to be checked
@@ -952,11 +957,13 @@ impl Works {
     }
 }
 
-/// What holds every work at once that the works' records give, as the driver keeps it (its `every`).
+/// What holds every work at once that the works' records give, as the driver keeps it (its `every`), with the earliest
+/// time each part of what holds every work changed since that was last taken ([`Driver::take_held_changed`]).
 #[derive(Clone, Debug, Default)]
 struct Every {
     outside: outage::Outside,
     turns: Turns,
+    changed: HeldChanged,
 }
 
 /// A work as the driver holds it: what the store holds of it, read through its moves, with its item, the version of its
@@ -1646,6 +1653,7 @@ impl Driver {
                 driver.store.end_retired_pause(now).map_err(Fault::Store)?;
                 if let Some(open) = driver.spans.last_mut().filter(|span| span.until.is_none()) {
                     open.until = Some(now);
+                    driver.every.get_mut().changed.every_at(Some(now));
                 }
             } else {
                 driver.pause_going(now, now, Pauser::Engine, None, &mut paused)?;
@@ -2931,7 +2939,8 @@ impl Driver {
         if let Err(fault) = self.store.keep_stop(&record) {
             return Err(self.stop(Fault::Store(fault), false));
         }
-        take_stop(&mut self.stop_spans, &record);
+        let changed = take_stop(&mut self.stop_spans, &record);
+        self.every.get_mut().changed.every_at(changed);
         self.stops.push(record);
         Ok(())
     }
@@ -5104,46 +5113,66 @@ impl Driver {
 
     /// What holds every work at once that the works' records give, caught up with each work changed since it was last
     /// read: what each one's rounds took in since ([`outage::Outside::take`]), worked out again whole where a work's
-    /// rounds were read anew or a work is no longer held, and each one's stretches of the turn from the first changed.
-    /// What is read while nothing changes is read as it is.
+    /// rounds were read anew or a work is no longer held, and each one's stretches of the turn from the first changed;
+    /// the earliest time each part then differs is kept for [`Driver::take_held_changed`]. What is read while nothing
+    /// changes is read as it is.
     fn held_all(&self) -> Ref<'_, Every> {
-        let changed = std::mem::take(&mut *self.works.changed.borrow_mut());
-        if !changed.is_empty() {
+        let works = std::mem::take(&mut *self.works.changed.borrow_mut());
+        if !works.is_empty() {
             let mut every = self.every.borrow_mut();
+            let Every {
+                outside,
+                turns,
+                changed,
+            } = &mut *every;
             let mut anew = false;
-            for number in changed {
+            for number in works {
                 match self.works.get(&number) {
                     Some(held) => {
-                        anew |= every.outside.take(number, &held.rounds);
+                        anew |= outside.take(number, &held.rounds, changed);
                         let project = held.item.project.as_deref();
-                        every
-                            .turns
-                            .take(number, project, held.turn_spans(), held.turn_changed.take());
+                        turns.take(number, project, held.turn_spans(), held.turn_changed.take(), changed);
                     }
                     None => {
                         anew = true;
-                        every.turns.drop_work(number);
+                        turns.drop_work(number, changed);
                     }
                 }
             }
             if anew {
-                every.outside = outage::Outside::of(self.rounds());
+                let was = std::mem::replace(outside, outage::Outside::of(self.rounds()));
+                changed.every_at(held::outside_differ(was.spans(), outside.spans()));
             }
         }
         self.every.borrow()
     }
 
-    /// Works out what holds every work at once whole from the works held, as the driver opens.
+    /// What changed of what holds every work at once since this was last asked: of each part, the earliest time it
+    /// changed ([`HeldChanged`]), taken as what holds every work is caught up with the works ([`Driver::held_all`]);
+    /// asked, nothing has changed since. A driver that opens says everything changed, from the start of all. A part of a
+    /// work's waits read with what held every work before is read again from that time on. It has one reader only, the
+    /// System view as it brings its parts up to date (`Parts::bring_up`, crate `web`): a second reader would take what
+    /// that one is owed, and would need a time kept for it apart.
+    pub fn take_held_changed(&self) -> HeldChanged {
+        drop(self.held_all());
+        std::mem::take(&mut self.every.borrow_mut().changed)
+    }
+
+    /// Works out what holds every work at once whole from the works held, as the driver opens: everything has changed,
+    /// from the start of all, as what a reader held before is not known.
     fn held_all_anew(&mut self) {
         let every = self.every.get_mut();
         every.outside = outage::Outside::of(self.works.values().map(|held| &held.rounds));
         every.turns = Turns::default();
         for (number, held) in self.works.iter() {
             held.turn_changed.set(None);
-            every
-                .turns
-                .take(*number, held.item.project.as_deref(), held.turn_spans(), Some(0));
+            let project = held.item.project.as_deref();
+            (every.turns).take(*number, project, held.turn_spans(), Some(0), &mut every.changed);
         }
+        every.changed = HeldChanged {
+            every: Some(Time(0)),
+            ..HeldChanged::default()
+        };
         self.works.changed.get_mut().clear();
     }
 

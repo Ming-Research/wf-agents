@@ -26,6 +26,8 @@ use decide::{Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, pau
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
+use crate::held::{self, HeldChanged};
+
 /// How a work stands as to the turn of its project, from the stretches of its records.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turned {
@@ -289,8 +291,8 @@ pub(crate) struct Turns {
     /// Of each project, by its name, each stretch by its end, the latest time where it is open, its work and its place
     /// among the work's own.
     ends: BTreeMap<Option<String>, BTreeSet<(Time, WorkNumber, usize)>>,
-    /// Of each work, its project and the end of each of its stretches, as they were taken in.
-    of_work: BTreeMap<WorkNumber, (Option<String>, Vec<Time>)>,
+    /// Of each work, its project and its stretches, as they were taken in: what a change of them is compared with.
+    of_work: BTreeMap<WorkNumber, (Option<String>, Vec<TurnSpan>)>,
 }
 
 /// The end a stretch is kept by: its end, the latest time of all where it is open.
@@ -318,49 +320,56 @@ fn count_turns(_: usize) {}
 
 impl Turns {
     /// Takes in the stretches of the work of this number, of this project, as they are now, those from `changed` on
-    /// changed since they were last taken; all of them where the work is new to this or its project is another.
+    /// changed since they were last taken; all of them where the work is new to this or its project is another. The
+    /// earliest time the project's stretches then differ goes into `held_changed`, of each project the work's stretches left
+    /// or came to.
     pub(crate) fn take(
         &mut self,
         number: WorkNumber,
         project: Option<&str>,
         spans: &[TurnSpan],
         changed: Option<usize>,
+        held_changed: &mut HeldChanged,
     ) {
         let same = (self.of_work.get(&number)).is_some_and(|(of, _)| of.as_deref() == project);
         let from = match (same, changed) {
             (true, None) => return,
             (true, Some(from)) => from,
             (false, _) => {
-                self.drop_work(number);
+                self.drop_work(number, held_changed);
                 0
             }
         };
-        let (of, ends) = (self.of_work)
+        let (of, kept) = (self.of_work)
             .entry(number)
             .or_insert_with(|| (project.map(str::to_string), Vec::new()));
-        let kept = self.ends.entry(of.clone()).or_default();
-        for (i, end) in ends.iter().enumerate().skip(from) {
-            kept.remove(&(*end, number, i));
+        let ends = self.ends.entry(of.clone()).or_default();
+        let was = kept.split_off(from.min(kept.len()));
+        for (i, span) in was.iter().enumerate() {
+            ends.remove(&(end_of(span), number, from + i));
         }
-        ends.truncate(from);
-        for (i, span) in spans.iter().enumerate().skip(from) {
-            let end = end_of(span);
-            kept.insert((end, number, i));
-            ends.push(end);
+        // default: where the stretches changed from one past the last, the work has none from there on.
+        let now = spans.get(from..).unwrap_or_default();
+        held_changed.project_at(project, held::turns_differ(&was, now));
+        for (i, span) in now.iter().enumerate() {
+            ends.insert((end_of(span), number, from + i));
+            kept.push(*span);
         }
-        count_turns(spans.len().saturating_sub(from) + 1);
+        count_turns(was.len() + now.len() + 1);
     }
 
-    /// Takes out every stretch of the work of this number, as of a work the driver no longer holds.
-    pub(crate) fn drop_work(&mut self, number: WorkNumber) {
-        let Some((of, ends)) = self.of_work.remove(&number) else {
+    /// Takes out every stretch of the work of this number, as of a work the driver no longer holds or that is now of
+    /// another project: the project's stretches then differ from the first of them, which goes into `held_changed`.
+    pub(crate) fn drop_work(&mut self, number: WorkNumber, held_changed: &mut HeldChanged) {
+        let Some((of, spans)) = self.of_work.remove(&number) else {
             return;
         };
-        if let Some(kept) = self.ends.get_mut(&of) {
-            for (i, end) in ends.iter().enumerate() {
-                kept.remove(&(*end, number, i));
+        if let Some(ends) = self.ends.get_mut(&of) {
+            for (i, span) in spans.iter().enumerate() {
+                ends.remove(&(end_of(span), number, i));
             }
         }
+        held_changed.project_at(of.as_deref(), spans.iter().map(|span| span.from).min());
     }
 
     /// The works of the project with a stretch that ends at or after `since`, or is still open, in the order of their
@@ -670,7 +679,9 @@ mod tests {
     // Microseconds, nothing run: the works of a project whose stretches of the turn reach a time, kept as each work's
     // stretches change, a stretch added, the last one ended or opened again, every one worked out anew, as each moves to
     // another project and as one is no longer held, are those a scan of every work's stretches finds, at every time of
-    // the history. Fails where a changed stretch is kept as it was, or a work is kept under a project it left.
+    // the history; and the earliest time each project's stretches changed, taken as they change, is where a copy of
+    // them before and after first differs. Fails where a changed stretch is kept as it was, a work is kept under a
+    // project it left, or a change is said later or earlier than it is.
     #[test]
     fn the_works_whose_turns_reach_a_time_kept_as_they_change_are_those_a_scan_finds() {
         let mut turns = Turns::default();
@@ -722,14 +733,35 @@ mod tests {
             ("a work of no project", 3, None, vec![held(50, Some(150))], Some(0)),
             ("moved to the project", 3, Some("p"), vec![held(50, Some(150))], None),
         ];
+        // What holds every work as far as its turns go, whose comparing says when each project's turns changed.
+        let all = |works: &Stretches| crate::HeldAll {
+            turns: (works.iter())
+                .map(|(number, (project, spans))| (project.clone(), *number, spans.clone()))
+                .collect(),
+            ..crate::HeldAll::default()
+        };
         for (step, number, project, spans, changed) in steps {
-            turns.take(WorkNumber(number), project, &spans, changed);
+            let before = all(&works);
+            let mut taken = HeldChanged::default();
+            turns.take(WorkNumber(number), project, &spans, changed, &mut taken);
             works.insert(WorkNumber(number), (project.map(str::to_string), spans));
             check(&turns, &works, step);
+            assert_eq!(
+                taken,
+                all(&works).changed_from(&before),
+                "{step}: when the turns changed"
+            );
         }
-        turns.drop_work(WorkNumber(1));
+        let before = all(&works);
+        let mut taken = HeldChanged::default();
+        turns.drop_work(WorkNumber(1), &mut taken);
         works.remove(&WorkNumber(1));
         check(&turns, &works, "no longer held");
+        assert_eq!(
+            taken,
+            all(&works).changed_from(&before),
+            "no longer held: when the turns changed"
+        );
     }
 
     // Microseconds, nothing run: the works of a project whose stretches reach the latest days are found visiting the
@@ -740,9 +772,17 @@ mod tests {
         let visited = |works: u64| {
             let mut turns = Turns::default();
             for n in 0..works {
-                turns.take(WorkNumber(n), Some("p"), &[held(n * 10, Some(n * 10 + 5))], Some(0));
+                let spans = [held(n * 10, Some(n * 10 + 5))];
+                turns.take(WorkNumber(n), Some("p"), &spans, Some(0), &mut HeldChanged::default());
             }
-            turns.take(WorkNumber(works), Some("p"), &[held(works * 10, None)], Some(0));
+            let open = [held(works * 10, None)];
+            turns.take(
+                WorkNumber(works),
+                Some("p"),
+                &open,
+                Some(0),
+                &mut HeldChanged::default(),
+            );
             let before = TURNS_READ.with(std::cell::Cell::get);
             let reaching = turns.reaching(Some("p"), Time(works * 10));
             assert_eq!(reaching, BTreeSet::from([WorkNumber(works)]));

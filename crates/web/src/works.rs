@@ -3466,95 +3466,8 @@ fn levels_of(
     (level, round.map(|round| round.level), raise, held)
 }
 
-/// What holds every work at once, as the bar reads it at a moment: each stretch the retired pause of everything held,
-/// from the store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
-/// and each start after one; each stretch a cause every work shares held the rounds of a service, from the rounds that
-/// failed so and the next round of the service that began, the one that stands now included; and each stretch each
-/// work of a project held or wanted the turn to check and merge, by the project and the work, as the work kept it or as
-/// it is worked out.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct HeldAll {
-    pub(crate) retired: Vec<driver::Span>,
-    pub(crate) stops: Vec<driver::StopSpan>,
-    pub(crate) outside: Vec<driver::OutsideSpan>,
-    pub(crate) turns: Vec<(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)>,
-}
-
-impl HeldAll {
-    /// A copy of what holds every work at once as the driver keeps it ([`Holding::of`]), every work's turns among it:
-    /// what the System view keeps to tell what changed since it read a work's part.
-    pub(crate) fn of(driver: &Driver) -> HeldAll {
-        HeldAll {
-            retired: driver.retired_spans().to_vec(),
-            stops: driver.stop_spans().to_vec(),
-            outside: driver.outside_spans().to_vec(),
-            turns: driver.turn_spans(),
-        }
-    }
-
-    /// What this holds, lent as a bar reads it.
-    pub(crate) fn lent(&self) -> Holding<'_> {
-        Holding {
-            retired: &self.retired,
-            stops: &self.stops,
-            outside: Outside::Copied(&self.outside),
-            turns: Turns::Copied(&self.turns),
-        }
-    }
-
-    /// The earliest time at which what this holds a work of `project` by differs from what `other` holds it by, none
-    /// where the two are the same: before it, the two hold such a work alike. Of a stretch in one and not in the other,
-    /// its start; of a stretch in both that ends otherwise, the earlier of its two ends, an open one having none; of a
-    /// stretch a service was held in whose causes differ, the time of the first cause that differs; of a turn that
-    /// stands otherwise, its start. Of the turns, only those of the works of `project` are compared, as a work of it
-    /// reads only those. Each list is compared in one pass, in the order of the stretches' starts ([`first_difference`]).
-    pub(crate) fn differs_from(&self, other: &HeldAll, project: Option<&String>) -> Option<Time> {
-        if self == other {
-            return None;
-        }
-        let ended = |a: Option<Time>, b: Option<Time>| (a != b).then(|| a.into_iter().chain(b).min()).flatten();
-        let retired = first_difference(
-            &self.retired,
-            &other.retired,
-            |x| (x.from, 0),
-            |x, y| ended(x.until, y.until),
-        );
-        let stops = first_difference(
-            &self.stops,
-            &other.stops,
-            |x| (x.from, 0),
-            |x, y| ended(x.until, y.until),
-        );
-        let outside = first_difference(
-            &self.outside,
-            &other.outside,
-            |x| (x.from, u8::from(x.service == driver::Service::Host)),
-            |x, y| {
-                let (a, b) = (&x.failures, &y.failures);
-                let differing = (0..a.len().max(b.len()))
-                    .find(|&i| a.get(i) != b.get(i))
-                    .and_then(|i| [a.get(i), b.get(i)].into_iter().flatten().map(|(at, _, _)| *at).min());
-                [ended(x.until, y.until), differing].into_iter().flatten().min()
-            },
-        );
-        let turns_of = |all: &HeldAll| -> Vec<(store::WorkNumber, work::TurnSpan)> {
-            (all.turns.iter())
-                .filter(|(of, _, _)| of.as_ref() == project)
-                .flat_map(|(_, work, spans)| spans.iter().map(|span| (*work, *span)))
-                .collect()
-        };
-        let turns = first_difference(
-            &turns_of(self),
-            &turns_of(other),
-            |x| (x.1.from, x.0.0),
-            |x, y| (x.1.stand == y.1.stand).then(|| ended(x.1.until, y.1.until)).flatten(),
-        );
-        [retired, stops, outside, turns].into_iter().flatten().min()
-    }
-}
-
 /// What holds every work at once, lent as a bar reads it: the stretches the driver keeps as the works change, or those of
-/// a copy of them ([`HeldAll`]); and each work's stretches of the turn of its project, found by the times a reading
+/// a copy of them ([`driver::HeldAll`]); and each work's stretches of the turn of its project, found by the times a reading
 /// reaches.
 pub(crate) struct Holding<'d> {
     pub(crate) retired: &'d [driver::Span],
@@ -3590,6 +3503,16 @@ enum Turns<'d> {
 }
 
 impl<'d> Holding<'d> {
+    /// What a copy of what holds every work at once holds, lent as a bar reads it.
+    pub(crate) fn copied(all: &'d driver::HeldAll) -> Holding<'d> {
+        Holding {
+            retired: &all.retired,
+            stops: &all.stops,
+            outside: Outside::Copied(&all.outside),
+            turns: Turns::Copied(&all.turns),
+        }
+    }
+
     /// What holds every work at once as the driver keeps it, lent: the outside stretches as the works' rounds took them
     /// in, caught up as this is read ([`Driver::outside_spans`]).
     pub(crate) fn of(driver: &'d Driver) -> Holding<'d> {
@@ -3624,68 +3547,6 @@ impl<'d> Holding<'d> {
                 .collect(),
         }
     }
-}
-
-/// The earliest time at which the stretches `a` and `b` differ ([`HeldAll::differs_from`]), none where they are the same:
-/// each in the order of `key`, a stretch's start and what tells two stretches of one start apart, and compared in one
-/// pass, two of one key being the same stretch. Of the same stretch otherwise in each, the time `differ` gives, or else
-/// its start; of a stretch only one has, its start. The pass stops once every stretch left starts at or after the
-/// earliest time found, and counts each stretch it looks at ([`DIFFERS_READ`]).
-fn first_difference<T: PartialEq, K: Ord + Copy>(
-    a: &[T],
-    b: &[T],
-    key: impl Fn(&T) -> (Time, K),
-    differ: impl Fn(&T, &T) -> Option<Time>,
-) -> Option<Time> {
-    if a == b {
-        return None;
-    }
-    let ordered = |list: &[T]| -> Vec<usize> {
-        let mut order: Vec<usize> = (0..list.len()).collect();
-        if !list.is_sorted_by_key(&key) {
-            order.sort_by_key(|&i| key(&list[i]));
-        }
-        order
-    };
-    let (in_a, in_b) = (ordered(a), ordered(b));
-    let (mut i, mut j) = (0, 0);
-    let mut earliest: Option<Time> = None;
-    loop {
-        let (x, y) = (in_a.get(i).map(|&k| &a[k]), in_b.get(j).map(|&k| &b[k]));
-        let Some(next) = [x, y].into_iter().flatten().map(|s| key(s).0).min() else {
-            break;
-        };
-        if earliest.is_some_and(|at| next >= at) {
-            break;
-        }
-        count_differs_read(1);
-        let found = match (x, y) {
-            (Some(x), Some(y)) if key(x) == key(y) => {
-                i += 1;
-                j += 1;
-                // default: the same stretch that differs in no way `differ` reads differs from its start.
-                (x != y).then(|| differ(x, y).unwrap_or(key(x).0))
-            }
-            (Some(x), Some(y)) if key(x) < key(y) => {
-                i += 1;
-                Some(key(x).0)
-            }
-            (Some(x), None) => {
-                i += 1;
-                Some(key(x).0)
-            }
-            (_, Some(y)) => {
-                j += 1;
-                Some(key(y).0)
-            }
-            (None, None) => None,
-        };
-        if let Some(at) = found {
-            // default: the first difference found is the earliest so far.
-            earliest = Some(earliest.map_or(at, |was| was.min(at)));
-        }
-    }
-    earliest
 }
 
 /// What a work's bar is drawn from (decision `a-work-keeps-what-its-time-went-to`).
@@ -5071,20 +4932,7 @@ thread_local! {
     /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
     /// those the records' index gives as the run's own ([`decide::run_versions`]), what the tests of a run's page count.
     static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many stretches comparing what held every work at once looked at on this thread ([`HeldAll::differs_from`]):
-    /// what the test of that comparing counts.
-    pub(crate) static DIFFERS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-
-/// Counts stretches the comparing of what held every work looked at ([`DIFFERS_READ`]).
-#[cfg(test)]
-fn count_differs_read(stretches: usize) {
-    DIFFERS_READ.with(|read| read.set(read.get() + stretches));
-}
-
-/// Counts nothing outside the tests.
-#[cfg(not(test))]
-fn count_differs_read(_: usize) {}
 
 /// Counts versions a reading of one run looked through ([`VERSIONS_READ`]).
 #[cfg(test)]
@@ -6745,8 +6593,8 @@ pub(crate) mod tests {
     }
 
     /// The work's bar ([`bar`]), with what the driver keeps of it caught up with its records.
-    fn bar_of(kept: Kept<'_>, all: &HeldAll, now: Time) -> Bar {
-        bar(kept, &all.lent(), &tally_of(kept), now)
+    fn bar_of(kept: Kept<'_>, all: &driver::HeldAll, now: Time) -> Bar {
+        bar(kept, &Holding::copied(all), &tally_of(kept), now)
     }
 
     /// A work of the flow that never ends ([`endless`]) whose writer ran `rounds` rounds, each failing after a minute
@@ -9413,7 +9261,7 @@ pub(crate) mod tests {
         let stored = Stored::new(&flow.name);
         let on = driver::On::NotKept { end: End::Merged };
         let kept = stored.kept(&flow, &on, &work);
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
@@ -9470,13 +9318,13 @@ pub(crate) mod tests {
         let kept = stored.kept(&flow, &on, &work);
         let tally = tally_of(kept);
         assert!(!tally.ordered());
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
         };
-        let lent = all.lent();
+        let lent = Holding::copied(&all);
         let read = |since: Option<Time>| {
             let went = TimeOf::of(kept, &lent, &tally, Time(10_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
@@ -9534,13 +9382,13 @@ pub(crate) mod tests {
         let on = earlier(flow::Outline::of(&flow));
         let kept = stored.kept(&flow, &on, &work);
         let tally = tally_of(kept);
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
         };
-        let lent = all.lent();
+        let lent = Holding::copied(&all);
         let read = |since: Option<Time>| {
             let went = TimeOf::of(kept, &lent, &tally, Time(20_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
@@ -9628,7 +9476,7 @@ pub(crate) mod tests {
             })
             .to_vec()
             .into();
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
@@ -9713,7 +9561,7 @@ pub(crate) mod tests {
         engine::handle(&flow, &mut work, Time(24 * DAY).into(), failed(run)).expect("the round fails");
         let run = let_on(&mut work, 26 * DAY);
         engine::handle(&flow, &mut work, Time(27 * DAY).into(), failed(run)).expect("the round fails");
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: vec![driver::Span {
                 from: Time(2 * DAY),
                 until: Some(Time(20 * DAY)),
@@ -9818,7 +9666,7 @@ pub(crate) mod tests {
                 if on.iter().all(|waited| matches!(waited, decide::Waited::New { .. }))),
             "the work is idle at its last cell"
         );
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
@@ -10193,7 +10041,7 @@ pub(crate) mod tests {
             run = round(&effects).expect("the round begins again");
         }
         let now = Time(t + 500);
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired,
             stops: Vec::new(),
             outside: Vec::new(),
@@ -10279,7 +10127,7 @@ pub(crate) mod tests {
             until: Some(Time(until)),
             failures: vec![(Time(from), failure, "why".to_string())],
         };
-        let all = HeldAll {
+        let all = driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: vec![
@@ -10461,7 +10309,7 @@ pub(crate) mod tests {
         engine::handle_held(&flow, &mut work, Time(6000).into(), Event::Look, free, Gate::Open)
             .expect("it is looked at");
         engine::handle(&flow, &mut work, Time(7000).into(), failed()).expect("the round fails again");
-        let held = |turns| HeldAll {
+        let held = |turns| driver::HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
@@ -10500,7 +10348,14 @@ pub(crate) mod tests {
         let none = bar_of(stored.kept(&flow, &on, &work), &held(vec![elsewhere, own]), now).cells;
         assert_eq!(shape(none), "mosm");
         let kept = stored.kept(&flow, &on, &work);
-        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.lent().turns_of_project(&kept, None), now);
+        let stretches = driver::time::stretches(
+            &kept,
+            &[],
+            &[],
+            &[],
+            Holding::copied(&all).turns_of_project(&kept, None),
+            now,
+        );
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),

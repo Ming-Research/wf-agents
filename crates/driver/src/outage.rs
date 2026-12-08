@@ -57,6 +57,8 @@ use flow::Outline;
 use store::WorkNumber;
 use work::{Back, Time, Work};
 
+use crate::held::{self, HeldChanged};
+
 use crate::accounts::Accounts;
 use crate::history::ListRead;
 
@@ -1060,9 +1062,10 @@ impl Outside {
     }
 
     /// Takes in what the work of this number's rounds took in since it was last taken, working out again the stretches
-    /// it can reach. Gives whether the rounds were read anew since, when what was taken from them before is theirs no
-    /// longer, and every work's stretches are to be worked out again whole ([`Outside::of`]).
-    pub fn take(&mut self, number: WorkNumber, rounds: &Rounds) -> bool {
+    /// it can reach, and the earliest time they then differ into `held_changed`. Gives whether the rounds were read anew since,
+    /// when what was taken from them before is theirs no longer, and every work's stretches are to be worked out again
+    /// whole ([`Outside::of`]).
+    pub fn take(&mut self, number: WorkNumber, rounds: &Rounds, held_changed: &mut HeldChanged) -> bool {
         let fresh = rounds.take_fresh();
         if fresh.anew {
             return true;
@@ -1085,7 +1088,9 @@ impl Outside {
             }
             count_kept(fresh.begins[place].len() + fresh.failed[place].len());
             if let Some(from) = from {
-                changed |= kept.work_out(service, Some(from));
+                let differs = kept.work_out(service, Some(from));
+                held_changed.every_at(differs);
+                changed |= differs.is_some();
             }
         }
         if changed {
@@ -1114,9 +1119,10 @@ impl Outside {
 
 impl Kept {
     /// Works the stretches out again from the first one a change at `from` can reach, all of them where none is given:
-    /// those that ended before it stay, as no round that began or failed at or after it changes them. Gives whether any
-    /// stretch was worked out again. Each stretch is made as [`Failed::spans`] makes it.
-    fn work_out(&mut self, service: Service, from: Option<Time>) -> bool {
+    /// those that ended before it stay, as no round that began or failed at or after it changes them. Gives the earliest
+    /// time the stretches worked out again differ from those they replace, none where they are the same
+    /// ([`held::outside_differ`]). Each stretch is made as [`Failed::spans`] makes it.
+    fn work_out(&mut self, service: Service, from: Option<Time>) -> Option<Time> {
         let k = match from {
             Some(from) => (self.spans).partition_point(|span| span.until.is_some_and(|until| until < from)),
             None => 0,
@@ -1129,14 +1135,11 @@ impl Kept {
             (None, Some(from)) => from,
             (None, None) => Time(0),
         };
-        let was = self.spans.len();
-        self.spans.truncate(k);
+        let was = self.spans.split_off(k);
         let failures = (self.failed).range((Bound::Included((start, WorkNumber(0), 0, 0)), Bound::Unbounded));
-        let mut made = false;
         for ((time, ..), (failure, why)) in failures {
             count_kept(1);
             let until = (self.begins.range((Bound::Excluded(*time), Bound::Unbounded)).next()).copied();
-            made = true;
             match self.spans.last_mut() {
                 Some(last) if last.until.is_none_or(|over| *time <= over) => {
                     last.until = match (last.until, until) {
@@ -1153,7 +1156,8 @@ impl Kept {
                 }),
             }
         }
-        made || was > k
+        count_kept(was.len());
+        held::outside_differ(&was, &self.spans[k..])
     }
 }
 
@@ -2286,8 +2290,17 @@ mod tests {
                     let version = if i == 0 && place > last / 2 { "2" } else { "1" };
                     (kept[i].catch_up(*number, Some(version), on.as_ref(), &upto(work, Seq(place))))
                         .expect("the rounds are timed");
-                    if outside.take(*number, &kept[i]) {
+                    let before = outside.spans().to_vec();
+                    let mut changed = HeldChanged::default();
+                    if outside.take(*number, &kept[i], &mut changed) {
                         outside = Outside::of(kept.iter());
+                    } else {
+                        assert_eq!(
+                            changed.every,
+                            held::outside_differ(&before, outside.spans()),
+                            "seed {seed}, one work after another {by_work}, work {}, place {place}: when they changed",
+                            number.0
+                        );
                     }
                     assert_eq!(
                         outside.spans(),
@@ -2326,14 +2339,14 @@ mod tests {
             let on = outline();
             (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work)).expect("the rounds are timed");
             assert!(
-                !outside.take(WorkNumber(1), &rounds),
+                !outside.take(WorkNumber(1), &rounds, &mut HeldChanged::default()),
                 "the rounds were read for the first time"
             );
             assert_eq!(outside.spans().len(), days as usize);
             fail(&mut growing, 1_000 + days * 1_000);
             (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work)).expect("the rounds are timed");
             let before = KEPT_READ.with(std::cell::Cell::get);
-            assert!(!outside.take(WorkNumber(1), &rounds));
+            assert!(!outside.take(WorkNumber(1), &rounds, &mut HeldChanged::default()));
             assert_eq!(outside.spans(), outside_spans(std::iter::once(&rounds)).as_slice());
             KEPT_READ.with(std::cell::Cell::get) - before
         };
