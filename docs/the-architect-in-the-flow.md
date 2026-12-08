@@ -415,7 +415,13 @@ is given are in the data's table above; the page's are in part 2.
   - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
     of every run;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
-    and result as what is under way and what is to be done are worked out.
+    and result as what is under way and what is to be done are worked out;
+  - what is new in an item: the place up to which the owner has read (`Records::baseline`) reads every clear, and a
+    clear of the card's sections is added each time the owner clears; the follow that stands (`Records::follow`)
+    reads every follow, and a work's summary reads it three times. W2-6b3b is to bound both;
+  - the engine's taking of the owner's mark, which looks through every finish, or every message of the talk, for the
+    message marked, and of a clear, which reads every clear to see whether it was cleared already. W2-6b3b is to bound
+    both.
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round

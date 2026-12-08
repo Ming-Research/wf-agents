@@ -1573,13 +1573,20 @@ pub struct Version {
 /// page shows alone from what the driver keeps of the work's words blocks ([`driver::news::Words`]) and the owner's read
 /// marks.
 struct Told<'k> {
-    work: &'k Work,
     words: &'k driver::news::Words,
+    /// Whether the item is followed: of one that is not, no reply is unread.
+    followed: bool,
+    /// What reads whether a message is read, read once for the page ([`work::conversation::Reading`]).
+    reading: work::conversation::Reading<'k>,
 }
 
 impl<'k> Told<'k> {
     fn of(kept: &Kept<'k>, words: &'k driver::news::Words) -> Told<'k> {
-        Told { work: kept.work, words }
+        Told {
+            words,
+            followed: kept.work.records.followed(),
+            reading: work::conversation::Reading::of(kept.work),
+        }
     }
 
     /// Whether the block's version at this place is a cell's reply to the owner ([`driver::news::replies_of`]).
@@ -1601,7 +1608,7 @@ impl<'k> Told<'k> {
             block: block.clone(),
             at,
         };
-        self.work.records.followed() && !work::conversation::is_read(self.work, &heard)
+        self.followed && !self.reading.is_read(&heard)
     }
 }
 
@@ -3243,7 +3250,12 @@ impl Summary {
             .map(Wait::of)
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
-        let news = driver::news::of_work(&kept);
+        // What is new to the owner, read from what the driver keeps of the work's words and card.
+        let words = (driver.words(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
+        let card = (driver.card(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no card of it")))?;
+        let news = driver::news::of_work(&kept, words, card);
         let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
@@ -10697,7 +10709,7 @@ pub(crate) mod tests {
         let told = Told::of(&kept, &words);
         let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
         let taken: BTreeSet<(BlockId, Seq)> = driver::news::taken_of(&kept).into_iter().collect();
-        let unread = driver::news::of_work(&kept).unread;
+        let unread = driver::news::of_work_whole(&kept).unread;
         assert!(
             !replies.is_empty() && !taken.is_empty(),
             "the work has replies and words taken"
@@ -10856,6 +10868,97 @@ pub(crate) mod tests {
             (counted(None), counted(Some(ninth)))
         };
         assert_eq!(read(22), read(122));
+    }
+
+    /// A work whose owner spoke to the writer once, the writer then answering this many times, each answer a reply,
+    /// with the item followed: every reply unread.
+    fn replied_work(replies: u64) -> Work {
+        use decide::{Finished, Started, Write};
+
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.records.push_follows(decide::Follow {
+            at: Seq(1),
+            followed: true,
+            cause: decide::FollowCause::Asked { why: None },
+            baseline: None,
+        });
+        work.records.push_written(Written {
+            block: "write_words".into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(2),
+        });
+        work.contents.insert(("write_words".into(), Seq(2)), "Words.".into());
+        for n in 0..replies {
+            let place = 3 + 2 * n;
+            work.records.push_started(Started {
+                run: RunId(n + 1),
+                cell: "write".into(),
+                at: Seq(place),
+                because: Vec::new(),
+                basis: BTreeMap::from([("write_words".into(), Some(Seq(2)))]),
+            });
+            work.records.push_finished(Finished {
+                run: RunId(n + 1),
+                at: Seq(place + 1),
+                writes: vec![Write {
+                    block: "write_words".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                dealt_with: None,
+                waits_for: None,
+            });
+            work.contents
+                .insert(("write_words".into(), Seq(place + 1)), format!("Answer {n}.").into());
+        }
+        work
+    }
+
+    // A page of a cell's words, where the owner spoke once and the cell then answered many times, is told whether each
+    // reply is unread reading as many entries for the latest page, and for the first, of a work of 120 replies as of
+    // one of 20: each reply is read against the owner's latest words to the cell, which the records' index keeps, and
+    // its own marks. Fails where a reply is read against every later write of its block, or by walking back to the
+    // owner's last words.
+    #[test]
+    fn a_page_where_the_owner_spoke_once_reads_as_much_of_many_replies_as_of_few() {
+        let flow = asking();
+        let block = BlockId::from("write_words");
+        let read = |replies: u64| -> (u64, u64) {
+            let work = replied_work(replies);
+            let stored = Stored::new("asking");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let words = words_whole(kept);
+            assert!(work.records.orderly(), "the records' index is built");
+            let counted = |before: Option<u64>| -> u64 {
+                let start = decide::entries_read();
+                let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
+                let read = decide::entries_read() - start;
+                assert_eq!(part.versions.len(), 8);
+                let replies: Vec<&Version> = (part.versions.iter())
+                    .map(|words| &words.version)
+                    .filter(|version| version.reply)
+                    .collect();
+                assert!(
+                    replies.len() >= 7 && replies.iter().all(|version| !version.read),
+                    "every reply is unread"
+                );
+                read
+            };
+            // The first page: the owner's words and the first seven replies, numbered below the eighth reply.
+            (counted(None), counted(Some(9)))
+        };
+        assert_eq!(read(20), read(120));
     }
 
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,

@@ -20,7 +20,7 @@ use super::{
 };
 use crate::flow::{BlockId, CellId};
 use crate::questions::Entries;
-use crate::records::{HaltId, Outsider, Questioned, RecordFault, Records, RunId, Seq, Started};
+use crate::records::{Bearing, HaltId, Heard, Outsider, Questioned, Reach, RecordFault, Records, RunId, Seq, Started};
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
@@ -42,6 +42,8 @@ const QUESTIONS: usize = 11;
 const ANSWERS: usize = 12;
 const LET_GO: usize = 13;
 const PAUSES: usize = 14;
+const CLEARS: usize = 16;
+const READ_MARKS: usize = 17;
 const REOPENS: usize = 21;
 
 /// The index of a work's records kept with them between readings, in [`Records`]: no record of the work. Records
@@ -167,8 +169,8 @@ fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
         tail(r.let_go.tail_from(0), from(LET_GO), |e| e.at),
         tail(r.pauses.tail_from(0), from(PAUSES), |e| e.at),
         tail(r.follows.tail_from(0), from(15), |e| e.at),
-        tail(r.clears.tail_from(0), from(16), |e| e.at),
-        tail(r.read_marks.tail_from(0), from(17), |e| e.at),
+        tail(r.clears.tail_from(0), from(CLEARS), |e| e.at),
+        tail(r.read_marks.tail_from(0), from(READ_MARKS), |e| e.at),
         tail(r.merge_sent.tail_from(0), from(18), |e| e.at),
         tail(r.merge_settled.tail_from(0), from(19), |e| e.at),
         tail(r.cancels.tail_from(0), from(20), |at| *at),
@@ -258,6 +260,31 @@ impl Records {
             let put_in = index.did.get(&run).map_or(Part::none(), |d| d.put_in.all());
             told_of(self, started, put_in, block, None)
         })
+    }
+
+    /// What bears on whether the owner has read the message of the conversation at the place `at` ([`Bearing`]), as the
+    /// index kept of the records finds it: no more of the records read for a message of a long work than of a short
+    /// one, but the clears of everything, which the engine writes no more.
+    pub fn bearing_on(&self, of: &Heard, at: Seq) -> Bearing {
+        self.with_index(|index, _, _| index.bearing_on(self, of, at))
+    }
+
+    /// The furthest place the clears of everything read up to, which the engine writes no more: every message at or
+    /// before it is read by one of them, where nothing later says otherwise.
+    pub fn cleared_through(&self) -> Option<Seq> {
+        self.with_index(|index, _, _| index.cleared_through(self))
+    }
+
+    /// The latest place a person or the outside wrote the block with something in it: of a cell's words, the owner's
+    /// latest words to the cell, which read every reply of the cell before them.
+    pub fn spoken(&self, block: &BlockId) -> Option<Seq> {
+        self.with_index(|index, _, _| index.spoken(block))
+    }
+
+    /// The messages of the conversation whose latest mark says they are unread, in the order of the messages: those the
+    /// owner's mark makes unread, though what else bears on them may read them.
+    pub fn marked_unread(&self) -> Vec<Heard> {
+        self.with_index(|index, _, _| index.marked_unread())
     }
 
     /// Whether the records can be read in the order of their places list by list: each list the index reads, and the
@@ -524,6 +551,9 @@ impl Kept {
             if w.by == Outsider::Person {
                 block.people.push(w.at);
             }
+            if !w.empty {
+                block.spoken = block.spoken.max(Some(w.at));
+            }
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
@@ -611,6 +641,16 @@ impl Kept {
             if super::own_letting_on(r, index.pauses.all(), k) {
                 index.own_letting_on = Some(index.pauses[k]);
             }
+        }
+
+        // The clears of everything and the owner's marks on the messages of the conversation.
+        for (i, c) in r.clears.tail_from(0).iter().enumerate().skip(from[CLEARS]) {
+            if c.reach == Reach::Everything {
+                index.everything.push(i);
+            }
+        }
+        for (i, mark) in r.read_marks.tail_from(0).iter().enumerate().skip(from[READ_MARKS]) {
+            index.mark(r, i, mark);
         }
 
         // The new entries checked as the whole check checks them, against the index brought up: any fault sends the
