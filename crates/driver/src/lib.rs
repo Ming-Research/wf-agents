@@ -2137,9 +2137,10 @@ impl Driver {
                 held.on = installed.on();
             }
             let (number, item, policy) = (work, &held.item, self.policy.as_ref());
-            let (tally, on) = (&mut held.tally, &held.on);
-            let mut then =
-                |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on), number, item, policy, None);
+            let (tally, on, passed) = (&mut held.tally, &held.on, &held.passed);
+            let mut then = |flow: &Compiled, work: &Work| {
+                follows(flow, work, (&mut *tally, on, passed), number, item, policy, None)
+            };
             let before = held.work.tick();
             let done = handle_then(
                 &held.flow,
@@ -5483,7 +5484,13 @@ impl Held {
     /// not change under a tally. The words of its words blocks and what is new on its card are caught up with it
     /// ([`news::Words`], [`news::Card`]).
     fn tally_up(&mut self, policy: Option<&Policy>) {
-        tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
+        tally_up(
+            &mut self.tally,
+            &self.flow,
+            (&self.on, &self.passed),
+            &self.work,
+            policy,
+        );
         let kept = Kept {
             head: &self.head,
             item: &self.item,
@@ -5658,8 +5665,9 @@ fn step(
         Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
         _ => None,
     };
-    let tally = &mut held.tally;
-    let mut then = |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on), number, item, policy, ended);
+    let (tally, passed) = (&mut held.tally, &held.passed);
+    let mut then =
+        |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on, passed), number, item, policy, ended);
     let taken = Taken {
         at: now,
         launch: held.launch,
@@ -5993,7 +6001,13 @@ fn release(released: &mut BTreeMap<(ItemNumber, Option<String>), Time>, item: &I
 /// none for a work on no version kept, whose rounds are history of the flow's alone; its model by the name the policy
 /// gives it. The policy is set only as the driver opens, so the names it gives do not change under a tally. Called as a
 /// step reads the work, before the walk, and after it.
-fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, policy: Option<&Policy>) {
+fn tally_up(
+    tally: &mut history::Tally,
+    flow: &Compiled,
+    (on, passed): (&On, &[Arc<flow::Outline>]),
+    work: &Work,
+    policy: Option<&Policy>,
+) {
     let version = match on {
         On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
         On::NotKept { .. } => None,
@@ -6002,16 +6016,22 @@ fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, p
     let now = |cell: &CellId| cell_now(flow, on, cell);
     // The source each block is written from outside by, as the version the work is on has it ([`Kept::from`]).
     let from = |block: &BlockId| on.outline().and_then(|outline| outline.from.get(block).cloned());
+    // A cell's line at a place, as the version the work was on there has it (principle the-past-as-it-ran): what the
+    // usage's sessions read.
+    let was_on = versions::WasOn::of(work, on.outline(), passed);
+    let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at).and_then(|c| c.line.clone());
     match on {
         On::Installed { .. } => {
             let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, (&line_of, &from), &now, model_of(policy));
+            tally.catch_up(by, work, (&line_of, &from, &line_was), &now, model_of(policy));
         }
         On::Earlier { outline, .. } => {
             let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, (&line_of, &from), &now, model_of(policy));
+            tally.catch_up(by, work, (&line_of, &from, &line_was), &now, model_of(policy));
         }
-        On::NotKept { .. } => tally.catch_up(by, work, (&|_| None, &from), &|_| None, model_of(policy)),
+        On::NotKept { .. } => {
+            tally.catch_up(by, work, (&|_| None, &from, &|_, _| None), &|_| None, model_of(policy));
+        }
     }
 }
 
@@ -6025,13 +6045,13 @@ fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, p
 pub(crate) fn follows(
     flow: &Compiled,
     work: &Work,
-    (tally, on): (&mut history::Tally, &On),
+    (tally, on, passed): (&mut history::Tally, &On, &[Arc<flow::Outline>]),
     number: WorkNumber,
     item: &Item,
     policy: Option<&Policy>,
     ended: Option<decide::RunId>,
 ) -> Vec<Event> {
-    tally_up(tally, flow, on, work, policy);
+    tally_up(tally, flow, (on, passed), work, policy);
     let mut events = sessions::follow(flow, number, work, tally, item, policy);
     events.extend(start(flow, work));
     events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, on, policy, run)));
