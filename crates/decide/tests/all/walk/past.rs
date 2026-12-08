@@ -96,7 +96,12 @@ fn alike(flow: &Flow, records: &Records, before: Seq) -> bool {
 /// Each reading before every place of the records, and after the last, but inside a step that holds a call
 /// ([`alike`]).
 fn alike_at_every_place(flow: &Flow, records: &Records) {
-    for place in 0..=records.next_place().0 {
+    alike_at(flow, records, 0..=records.next_place().0);
+}
+
+/// Each reading before each of these places of the records, but inside a step that holds a call ([`alike`]).
+fn alike_at(flow: &Flow, records: &Records, places: impl IntoIterator<Item = u64>) {
+    for place in places {
         let read = alike(flow, records, Seq(place));
         assert!(read || inside_a_holding(records, Seq(place)).is_some());
     }
@@ -140,13 +145,18 @@ fn each_reading_before_a_place_of_a_work_that_takes_the_turn_is_the_reading_of_a
     alike_at_every_place(&w.flow, &w.records);
 }
 
-// The same of a work that went round twice, with every kind of entry the walk reads.
+// The same of a work that went round twice, with every kind of entry the walk reads: before every place of its first
+// round, which holds every kind, and on both sides of the end of each round, so that the second round's start and end
+// are read with the whole first round before them. The places inside the second round repeat the first round's kinds,
+// and reading them all took about twice the time (154 ms on CI, run 48000719286).
 #[test]
 fn each_reading_before_a_place_of_a_work_that_went_round_twice_is_the_reading_of_a_copy_before_it() {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
+    let first = w.records.next_place().0;
     super::bounded::time_round(&mut w);
-    alike_at_every_place(&w.flow, &w.records);
+    let last = w.records.next_place().0;
+    alike_at(&w.flow, &w.records, (0..=first + 2).chain(last - 2..=last));
 }
 
 // The same of records with an entry of every kind each list can hold, the lists kept whole among them.
