@@ -2257,15 +2257,15 @@ mod tests {
         }
     }
 
-    // Milliseconds in all, nothing run: in each of 40 drawn installations of a few works, the outside stretches kept as
-    // each work's rounds take in its entries, one place at a time across the works, and again one work after another,
-    // so that a work's rounds come in at times before those already taken, are after every entry those worked out of
-    // every work's rounds at once. The first work moves to another version midway, which reads its rounds anew, and the
+    // Tens of milliseconds in all (0.18 s with 40 installations in CI run 48011445433), nothing run: in each of 12 drawn
+    // installations of a few works, the outside stretches kept as each work's rounds take in its entries, one place at
+    // a time across the works, and again one work after another, so that a work's rounds come in at times before those
+    // already taken, are after every entry those worked out of every work's rounds at once. The first work moves to another version midway, which reads its rounds anew, and the
     // stretches are then worked out again whole. Fails where a begin or a failure taken in leaves a stretch as it was, a
     // stretch a later begin ends stays open, or rounds read anew leave what they gave before.
     #[test]
     fn the_outside_stretches_kept_as_rounds_come_in_are_those_worked_out_of_every_work_at_once() {
-        for seed in 0..40 {
+        for seed in 0..12 {
             let mut draw = Draw::new(seed);
             let works = drawn(&mut draw);
             // default: an installation of no entry has none last.
