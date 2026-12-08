@@ -937,14 +937,23 @@ pub(crate) fn gather(
         })
         .collect();
     let parentless = driver::parentless(&nodes);
-    // The changes made to each item, as the store keeps them, which the items the page reads do not carry.
-    let stored: BTreeMap<u64, &store::Item> = driver.works().map(|kept| (kept.item.number.0, kept.item)).collect();
+    let ends = (items.iter()).filter_map(|other| {
+        let at = *ended.get(&other.work.number)?;
+        Some((other.depends_on.as_slice(), other.project.as_deref(), at))
+    });
+    // Since when each item has stood at a root, read of one entry of the ends of the items that depend on it and one of
+    // what the driver keeps of the changes that stopped items depending on it.
+    let under = ended_under(ends);
     let roots: Vec<Rooted> = (items.iter())
         .filter(|item| parentless.contains(&item.number))
-        .map(|item| Rooted {
-            of: of_item(item),
-            ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
-            since: root_since(item, &items, &stored, &ended).0,
+        .map(|item| {
+            let project = item.project.as_deref();
+            let released = driver.released_since(store::ItemNumber(item.number), project);
+            Rooted {
+                of: of_item(item),
+                ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
+                since: root_since((item.number, project, Time(item.added)), &under, released).0,
+            }
         })
         .collect();
     if let Some((since, line)) = roots_line(roots) {
@@ -1186,25 +1195,52 @@ fn roots_line(mut roots: Vec<Rooted>) -> Option<(Time, Line)> {
     Some((Time(since), line))
 }
 
-/// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
-/// on it ended or stopped depending on it, those of other projects being no parent of it.
-fn root_since(item: &Item, items: &[Item], stored: &BTreeMap<u64, &store::Item>, ended: &BTreeMap<u64, Time>) -> Time {
-    let mut since = Time(item.added);
-    for other in items.iter().filter(|other| other.project == item.project) {
-        if other.depends_on.contains(&item.number)
-            && let Some(at) = ended.get(&other.work.number)
-        {
-            since = since.max(*at);
-        }
-        let changes = stored.get(&other.number).map(|other| other.changes.as_slice());
-        // default: an item the driver does not hold has no change it keeps.
-        for change in changes.unwrap_or_default() {
-            if change.what == store::ItemChange::NoLongerDependsOn(store::ItemNumber(item.number)) {
-                since = since.max(change.at);
-            }
+/// Of each item and each project, the latest time an item of that project that depends on the item ended, by the item
+/// depended on and the project: worked out once a read, in one pass over the items that ended, each given by what it
+/// depends on, its project and when it ended.
+type EndedUnder<'i> = BTreeMap<(u64, Option<&'i str>), Time>;
+
+/// What says since when each item has stood at a root, of the items that ended ([`EndedUnder`]).
+fn ended_under<'i>(ends: impl Iterator<Item = (&'i [u64], Option<&'i str>, Time)>) -> EndedUnder<'i> {
+    let mut under = EndedUnder::new();
+    for (depends_on, project, at) in ends {
+        for on in depends_on {
+            let latest = under.entry((*on, project)).or_insert(at);
+            *latest = (*latest).max(at);
         }
     }
-    since
+    under
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries a reading of since when an item has stood at a root read on this thread ([`root_since`]): what
+    /// the test of that reading counts.
+    static ROOT_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts entries a reading of since when an item has stood at a root read ([`ROOT_READ`]).
+#[cfg(test)]
+fn count_root_read(entries: usize) {
+    ROOT_READ.with(|read| read.set(read.get() + entries));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_root_read(_: usize) {}
+
+/// Since when the item of this number and project, added at this time, has stood at a root: since it was added, or
+/// since the last item of its own project that depended on it ended (`ended_under`) or stopped depending on it
+/// (`released`, as the driver keeps it, [`Driver::released_since`]), those of other projects being no parent of it.
+/// One entry of each is read, however many items and changes there are.
+fn root_since<'p>(
+    (item, project, added): (u64, Option<&'p str>, Time),
+    ended_under: &EndedUnder<'p>,
+    released: Option<Time>,
+) -> Time {
+    count_root_read(1);
+    let ended = ended_under.get(&(item, project)).copied();
+    [ended, released].into_iter().flatten().fold(added, Time::max)
 }
 
 /// Since when the item could be let on: the latest of when its work came to be paused, as it is now, and when each item
@@ -1867,6 +1903,78 @@ mod tests {
 
         drop(send);
         assert_eq!(woken(&mut changes, wait(600)).await, Woken::Gone);
+    }
+
+    // Since when an item has stood at a root is read from one entry of what the ends of the items depending on it leave
+    // and one of what the driver keeps of the changes that stopped items depending on it, not from every item and
+    // change: on projects where items depend on a root, end, and stop depending on it, of the item's own project and of
+    // another, it is the time a pass over every item and change gives, and it reads as many entries with 2,000 items as
+    // with 20. Fails where an end or a change of another project counts, or the reading passes over the items.
+    #[test]
+    fn since_when_an_item_has_stood_at_a_root_reads_one_entry_of_each_whatever_the_number_of_items() {
+        // An item: its project, what it depends on, when its work ended, and its changes that stopped it depending on
+        // an item, each with that item and its time.
+        struct Other {
+            project: &'static str,
+            depends_on: Vec<u64>,
+            ended: Option<Time>,
+            released: Vec<(u64, Time)>,
+        }
+        let made = |count: u64| -> Vec<Other> {
+            (3..count + 3)
+                .map(|n| Other {
+                    project: if n % 3 == 0 { "w" } else { "f" },
+                    depends_on: vec![n % 2 + 1],
+                    ended: (n % 4 == 0).then_some(Time(1_000 + n * 7 % 50)),
+                    released: match n % 5 {
+                        0 => vec![(1, Time(900 + n % 37)), (2, Time(1_100 + n % 41))],
+                        _ => Vec::new(),
+                    },
+                })
+                .collect()
+        };
+        // Today's pass over every item and change of the root's project.
+        let every = |others: &[Other], root: u64, project: &str, added: Time| -> Time {
+            let mut since = added;
+            for other in others.iter().filter(|other| other.project == project) {
+                if let (true, Some(at)) = (other.depends_on.contains(&root), other.ended) {
+                    since = since.max(at);
+                }
+                for &(on, at) in &other.released {
+                    if on == root {
+                        since = since.max(at);
+                    }
+                }
+            }
+            since
+        };
+        let read = |count: u64| -> usize {
+            let others = made(count);
+            let ends = (others.iter()).filter_map(|o| Some((o.depends_on.as_slice(), Some(o.project), o.ended?)));
+            let under = ended_under(ends);
+            // What the driver keeps of the changes, by its rule: the latest of each item and project.
+            let mut released: BTreeMap<(u64, &str), Time> = BTreeMap::new();
+            for other in &others {
+                for &(on, at) in &other.released {
+                    let latest = released.entry((on, other.project)).or_insert(at);
+                    *latest = (*latest).max(at);
+                }
+            }
+            let before = ROOT_READ.with(std::cell::Cell::get);
+            for (root, project) in [(1, "f"), (2, "f"), (1, "w"), (2, "w")] {
+                let added = Time(950);
+                let kept = released.get(&(root, project)).copied();
+                let since = root_since((root, Some(project), added), &under, kept);
+                assert_eq!(
+                    since,
+                    every(&others, root, project, added),
+                    "{root} of {project} with {count} items"
+                );
+            }
+            ROOT_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(read(20), read(2_000));
+        assert_eq!(read(20), 4, "one reading for each root");
     }
 
     /// An item that stands at a root since this time, its work having ended or not.

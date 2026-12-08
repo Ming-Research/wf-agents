@@ -1023,7 +1023,7 @@ impl Driver {
     fn reached_by(&self, item: ItemNumber, by: &Actor) -> bool {
         self.held_of(item).is_some_and(|held| {
             (held.work.acted.values()).any(|acted| &acted.by == by)
-                || (held.item.changes.iter()).any(|change| change.by.as_ref() == Some(by))
+                || (held.item.changes().iter()).any(|change| change.by.as_ref() == Some(by))
         })
     }
 

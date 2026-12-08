@@ -297,8 +297,10 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
 #[test]
 fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     let mut new = of_the_new_form();
-    let last = new.records.finished.last_mut().expect("a finished run");
-    last.waits_for = Some("main".into());
+    new.records.change_in_place(|r| {
+        let last = r.finished.last_mut().expect("a finished run");
+        last.waits_for = Some("main".into());
+    });
     let db = Db::new();
     let mut store = db.open();
     first_work(&mut store);
@@ -316,6 +318,39 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     let waits = loaded.records.finished.last().and_then(|f| f.waits_for.clone());
     assert_eq!(waits, Some("main".into()));
     assert_eq!(loaded, new);
+}
+
+// A work loaded from the store has its records built whole from its rows, with no index kept, whatever index the work
+// saved had: its first reading reads as records built whole from the same lists, building the whole index once and
+// reading every entry. Fails where the load leaves the loaded records an index kept, of these records or of others,
+// which their first reading would take again.
+#[test]
+fn a_work_loaded_is_read_first_as_records_with_no_index_kept() {
+    let new = of_the_new_form();
+    // The work saved is read, so that it has an index kept.
+    new.records.open_runs();
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            Dependents::default(),
+        )
+        .expect("the item is added");
+    store.save(work, &new).expect("the work is saved");
+    let loaded = db.open().load(work).expect("it loads");
+    let read_first = |records: &decide::Records| {
+        let (built, read) = (decide::indexes_built(), decide::entries_read());
+        let open = records.open_runs();
+        (open, decide::indexes_built() - built, decide::entries_read() - read)
+    };
+    let built_whole = read_first(&decide::Records::from((*new.records).clone()));
+    assert_eq!(built_whole.1, 1, "records built whole build their index once");
+    assert_eq!(read_first(&loaded.records), built_whole);
 }
 
 // The reasons a return gave for the files of the project's expected values, each with the change it was given for, are

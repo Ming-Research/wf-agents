@@ -131,8 +131,12 @@ pub struct Item {
     pub continues: Option<Continues>,
     /// What it was as it was added.
     pub first: First,
-    /// Each change made to it since it was added, in the order they were made.
-    pub changes: Vec<Change>,
+    /// Each change made to it since it was added, in the order they were made, read by [`Item::changes()`]. Only
+    /// [`Item::changed`] adds to it, so that the order of their times is kept with it.
+    changes: Vec<Change>,
+    /// The position of each of its changes in [`Item::changes()`], in the order of their times and then of their
+    /// positions ([`Item::changes_by_time`]).
+    by_time: Vec<usize>,
 }
 
 /// An item as it was added.
@@ -207,6 +211,7 @@ impl Item {
             continues: first.continues.clone(),
             first,
             changes: Vec::new(),
+            by_time: Vec::new(),
         };
         for change in changes {
             item.changed(change);
@@ -214,10 +219,28 @@ impl Item {
         item
     }
 
-    /// Makes this change to the item, after those made before it.
+    /// Makes this change to the item, after those made before it. Its position is put among the others' in the order
+    /// of their times by halving: at the end where the clock went on, as it does, and where it went back, after the
+    /// positions of the changes made at or before its time.
     pub fn changed(&mut self, change: Change) {
         self.is(&change.what);
+        let at = change.at;
+        let i = (self.by_time).partition_point(|&j| self.changes[j].at <= at);
+        self.by_time.insert(i, self.changes.len());
         self.changes.push(change);
+    }
+
+    /// Each change made to it since it was added, in the order they were made: a change's number among them is its
+    /// position plus one.
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    /// The positions of its changes in [`Item::changes()`], in the order of their times and, of one time, of their
+    /// positions: what reads its changes by their times, such as a page of its record, finds a time in by halving, with
+    /// no sort of every change.
+    pub fn changes_by_time(&self) -> &[usize] {
+        &self.by_time
     }
 
     /// Makes what the change does to the item, keeping no change: what it would stand as, were the change made.

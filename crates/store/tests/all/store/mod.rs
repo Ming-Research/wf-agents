@@ -407,9 +407,11 @@ impl Driver {
             who: Who::Owner,
             question: "which way?".to_string(),
         };
-        let called = self.work.records.halted.last_mut().expect("a call");
-        called.on = Some(Who::Owner);
-        let (call, run) = (called.halt, called.run);
+        let (call, run) = self.work.records.change_in_place(|r| {
+            let called = r.halted.last_mut().expect("a call");
+            called.on = Some(Who::Owner);
+            (called.halt, called.run)
+        });
         // The call and what came back of the round, neither saved yet, are taken out and put in again as recorded: a key
         // is inserted once.
         self.work.halts.remove(&call);
@@ -733,9 +735,11 @@ fn history(d: &mut Driver) {
 /// it once it is migrated. For the tests that make a file before that and read it back.
 fn history_before_reaches(d: &mut Driver) {
     history(d);
-    for clear in &mut d.work.records.clears {
-        clear.reach = decide::Reach::Everything;
-    }
+    d.work.records.change_in_place(|r| {
+        for clear in r.clears.iter_mut() {
+            clear.reach = decide::Reach::Everything;
+        }
+    });
 }
 
 /// The [`history`], and then the work reopened, cancelled again and letting go again: what no store before items were
@@ -1006,11 +1010,13 @@ impl Building {
     /// The round of the run ends, the history having given the line of calls of its cell.
     fn returns_with_line(&mut self, run: RunId, allowed: u32, samples: u32, whole_flow: bool) {
         self.returns(run);
-        let latest = self.w.records.returned.last_mut().expect("a round ended");
-        latest.calls_line = Some(decide::CallsLine {
-            allowed,
-            samples,
-            whole_flow,
+        self.w.records.change_in_place(|r| {
+            let latest = r.returned.last_mut().expect("a round ended");
+            latest.calls_line = Some(decide::CallsLine {
+                allowed,
+                samples,
+                whole_flow,
+            });
         });
     }
 

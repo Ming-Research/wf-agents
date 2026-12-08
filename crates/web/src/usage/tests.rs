@@ -394,20 +394,20 @@ fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count
         because: Vec::new(),
         basis: BTreeMap::new(),
     };
-    work.records.started = vec![
+    work.records.extend_started([
         started(1, "write", 1),
         started(2, "write", 4),
         started(3, "merge", 9),
         started(4, "write", 11),
-    ]
-    .into();
-    work.records.rounds = [(1, 2), (2, 5), (2, 7), (3, 10), (4, 12)]
-        .into_iter()
-        .map(|(run, at)| Began {
-            run: RunId(run),
-            at: Seq(at),
-        })
-        .collect();
+    ]);
+    work.records.extend_rounds(
+        [(1, 2), (2, 5), (2, 7), (3, 10), (4, 12)]
+            .into_iter()
+            .map(|(run, at)| Began {
+                run: RunId(run),
+                at: Seq(at),
+            }),
+    );
     for (at, why) in [
         (3, work::Why::Owner),
         (6, work::Why::Compacted),
@@ -481,14 +481,12 @@ fn a_rounds_line_is_its_cells_on_the_version_the_work_was_on_as_the_round_began(
         because: Vec::new(),
         basis: BTreeMap::new(),
     };
-    work.records.started = vec![started(1, 1), started(2, 6)].into();
-    work.records.rounds = [(1, 2), (1, 7), (2, 8)]
-        .into_iter()
-        .map(|(run, at)| Began {
+    work.records.extend_started([started(1, 1), started(2, 6)]);
+    work.records
+        .extend_rounds([(1, 2), (1, 7), (2, 8)].into_iter().map(|(run, at)| Began {
             run: RunId(run),
             at: Seq(at),
-        })
-        .collect();
+        }));
     work.sessions.push(work::Session {
         at: Seq(3),
         line: "main".to_string(),

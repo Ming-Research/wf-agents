@@ -135,7 +135,7 @@ fn happened(driver: &Driver, said: &Said<'_>) -> Vec<Line> {
         .collect();
     let mut under: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for kept in driver.works() {
-        for change in &kept.item.changes {
+        for change in kept.item.changes() {
             if let store::ItemChange::DependsOn(on) = &change.what
                 && change.why.as_deref() == Some(driver::ADDED_UNDER)
             {
@@ -163,7 +163,7 @@ fn happened(driver: &Driver, said: &Said<'_>) -> Vec<Line> {
         // default: an item no item was added over stands at the top of its project's tree.
         let parents = under.get(&kept.item.number.0).cloned().unwrap_or_default();
         found.added(&parents);
-        for change in kept.item.changes.iter().filter(|change| !added_under(change)) {
+        for change in kept.item.changes().iter().filter(|change| !added_under(change)) {
             let what = item::changed(said, &ItemChanged::of(&change.what));
             let what = said.text("recent_changed", &[("change", &what)]);
             let by = said.actor(change.by.as_ref());

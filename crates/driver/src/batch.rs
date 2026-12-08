@@ -73,9 +73,7 @@ use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::main_line;
 use crate::versions::{self, On};
-use crate::{
-    ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, next_revision,
-};
+use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
 
 /// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
 pub const ACT: &str = "act";
@@ -804,15 +802,15 @@ impl Driver {
                     continue;
                 };
                 dependencies.insert(of_parent);
-                if let Some(held) = self.works.get_mut(&of_parent) {
-                    held.item.changed(Change {
+                self.change_item(
+                    of_parent,
+                    Change {
                         at: now,
                         what: ItemChange::DependsOn(item),
                         why: Some(ADDED_UNDER.to_string()),
                         by: Some(by.clone()),
-                    });
-                    held.revision = next_revision();
-                }
+                    },
+                );
             }
             self.works.insert(work, new.held);
             self.of_item.insert(item, work);
@@ -824,16 +822,17 @@ impl Driver {
             if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
                 dependencies.insert(work);
             }
-            if let Some(held) = self.works.get_mut(&work) {
-                held.item.changed(Change {
-                    at: now,
-                    what: change,
-                    why: Some(why.to_string()),
-                    by: Some(by.clone()),
-                });
-                // A level can give the line's rounds another model, which its session is not kept warm for.
+            let change = Change {
+                at: now,
+                what: change,
+                why: Some(why.to_string()),
+                by: Some(by.clone()),
+            };
+            // A level can give the line's rounds another model, which its session is not kept warm for.
+            if self.change_item(work, change)
+                && let Some(held) = self.works.get_mut(&work)
+            {
                 held.warm_again(self.policy.as_ref());
-                held.revision = next_revision();
             }
         }
         // The main dependencies as the store keeps them after the batch, which may have moved some.

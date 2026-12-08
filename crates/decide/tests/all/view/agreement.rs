@@ -148,7 +148,7 @@ fn noted() -> World {
     w.outside_writes("main");
     let shared = w.run("check", &[("notes", Matters)]);
     // Last, as the walk refuses records with two entries at one place.
-    w.records.written.push(decide::Written {
+    w.records.push_written(decide::Written {
         block: "notes".into(),
         by: decide::Outsider::Outside,
         matters: true,
@@ -209,7 +209,7 @@ fn a_page_of_a_blocks_versions_is_the_page_cut_from_every_version() {
 fn written_p(versions: u64) -> decide::Records {
     let mut records = decide::Records::default();
     for n in 0..versions {
-        records.written.push(decide::Written {
+        records.push_written(decide::Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
@@ -264,7 +264,7 @@ fn the_version_a_write_wrote_reads_as_many_entries_of_a_long_block_as_of_a_short
 fn emptied_p(empty: u64) -> decide::Records {
     let mut records = decide::Records::default();
     for n in 0..10 + empty {
-        records.written.push(decide::Written {
+        records.push_written(decide::Written {
             block: "p".into(),
             by: decide::Outsider::Person,
             matters: true,
@@ -295,4 +295,33 @@ fn a_page_passes_a_long_run_of_versions_that_hold_nothing_at_once() {
     };
     let (short, long) = (read(&emptied_p(40)), read(&emptied_p(4_990)));
     assert!(long <= short + 30, "{long} read past 4,990 against {short} past 40");
+}
+
+// A page is the page cut from every version where versions that hold nothing come in runs of many lengths: a run at the
+// block's start, a long run in its middle after an earlier one, so that the doubling back stops on a larger step, and
+// two runs one version apart; for every number below and size of page. Fails where a run's first is found wrong, so
+// that a page holds a version that holds nothing, skips one that holds something, or counts those before it wrongly.
+#[test]
+fn a_page_is_the_page_cut_where_versions_that_hold_nothing_come_in_runs_of_many_lengths() {
+    let empty = |n: u64| n < 4 || (7..14).contains(&n) || (15..17).contains(&n) || (18..20).contains(&n);
+    let mut records = decide::Records::default();
+    for n in 0..26 {
+        records.push_written(decide::Written {
+            block: "p".into(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: empty(n),
+            said_to: None,
+            at: Seq(n + 1),
+        });
+    }
+    let block = BlockId::from("p");
+    let all = &decide::versions(&records)[&block];
+    for below in std::iter::once(None).chain((0..=27).map(Some)) {
+        for count in [1, 2, 3, 5, 26] {
+            let page = decide::version_page(None, &records, &block, below, count);
+            assert_eq!(page, Some(page_cut(all, below, count)), "below {below:?}, {count}");
+        }
+    }
 }

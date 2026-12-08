@@ -488,7 +488,7 @@ impl Hits {
                     );
                 }
             }
-            for change in &kept.item.changes {
+            for change in kept.item.changes() {
                 if let Some(why) = &change.why {
                     place(2, Field::Why { time: change.at.0 }, why);
                 }
@@ -741,7 +741,7 @@ impl PlanChanges {
                 .filter(|written| kept.work.acted_for(written.at).is_some_and(|acted| acted.why.is_some()))
                 .map(|written| (written.at, written.block.as_str().to_string()))
                 .collect();
-            if read.0 > kept.item.changes.len()
+            if read.0 > kept.item.changes().len()
                 || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len()
                 || read.2 > written.len()
             {
@@ -772,7 +772,7 @@ impl PlanChanges {
                 let by = r.pauses.first().and_then(|pause| acted_by(pause.at));
                 adding.push_back((kept.item.added.0, line(kept.item.added.0, None, by, added)));
             }
-            let changes = (kept.item.changes.iter().skip(read.0))
+            let changes = (kept.item.changes().iter().skip(read.0))
                 .map(|change| {
                     let what = PlanChange::Changed {
                         change: ItemChanged::of(&change.what),
