@@ -6278,21 +6278,30 @@ pub(crate) mod tests {
     fn tally_of_work(work: &Work) -> Tally {
         let mut tally = Tally::default();
         let by = (None, work.readings.len());
-        tally.catch_up(by, work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        tally.catch_up(
+            by,
+            work,
+            (&|_| None, &|_| None),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line as the
-    /// version the work is on puts it.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
+    /// each block's source as the version the work is on puts them.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
         let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
-        tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        let from = |block: &BlockId| kept.from(block).map(str::to_string);
+        tally.catch_up(
+            by,
+            kept.work,
+            (&line_of, &from),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
