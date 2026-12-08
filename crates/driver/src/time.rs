@@ -1023,7 +1023,10 @@ impl<'a> Waits<'a> {
     /// waits only the times [`Waits::wents`] looks at are found and decided, by their positions among the times
     /// ([`Points`]). A run of many moments so costs the looks at its ends and middles, not a time for each moment.
     /// `distinct` says how many distinct times the work's moments came at, up to each ([`distinct_times`]); where the
-    /// moments do not keep the order of their times, or `distinct` is not of them all, every time is read.
+    /// moments do not keep the order of their times, or `distinct` is not of them all, every time is read. Of a reading
+    /// from a time on ([`Waits::since`]), what it gives is what the whole reading gives from that time only where the
+    /// time is where a run begins, or a stretch that ran or that the engine held back for the host: elsewhere the run
+    /// the time cuts is looked at from the time, not from where the run begins.
     pub fn wait_stretches(&mut self, distinct: &[u32]) -> Vec<Stretch> {
         let work: &'a Work = self.kept.work;
         if !self.ordered || distinct.len() != work.moments.len() {
@@ -1175,27 +1178,18 @@ impl<'a> Waits<'a> {
     }
 }
 
-/// Puts into `wents` what the waits from `first` to `last`, the two ends of a run looked at, were for: the one the two
-/// ends share where they are the same, else what looking at the middle, and at the middle of each half, gives, down to
-/// two neighbours. `look` says what the wait at a place is for.
+/// Puts into `wents` what the waits from `first` to `last`, the two ends of a run looked at, were for, place by place,
+/// as [`fill_ranges`] says them. `look` says what the wait at a place is for.
 fn fill(wents: &mut [Option<Went>], first: (usize, Went), last: (usize, Went), look: &mut impl FnMut(usize) -> Went) {
-    wents[first.0] = Some(first.1);
+    fill_ranges(first, last, look, &mut |from, to, went| {
+        wents[from..=to].fill(Some(went))
+    });
     wents[last.0] = Some(last.1);
-    if last.0 - first.0 <= 1 {
-        return;
-    }
-    if first.1 == last.1 {
-        wents[first.0 + 1..last.0].fill(Some(first.1));
-    } else {
-        let at = (first.0 + last.0) / 2;
-        let middle = (at, look(at));
-        fill(wents, first, middle, look);
-        fill(wents, middle, last, look);
-    }
 }
 
-/// What [`fill`] gives the places from `first` up to but not including `last`, said as ranges of places that wait for
-/// the same, in order, to `put`: the same places looked at, in the same order.
+/// What the waits from `first` up to but not including `last`, the two ends of a run looked at, were for, said to `put`
+/// as ranges of places that wait for the same, in order: the one the two ends share where they are the same, else what
+/// looking at the middle, and at the middle of each half, gives, down to two neighbours ([`fill`]).
 fn fill_ranges<T: Copy + PartialEq>(
     first: (usize, T),
     last: (usize, T),
@@ -2108,47 +2102,6 @@ mod tests {
         let (wents, _) = by_looking(&blip);
         assert_eq!(wents, alike.iter().map(|went| Some(*went)).collect::<Vec<_>>());
         assert_ne!(wents, blip.iter().map(|went| Some(*went)).collect::<Vec<_>>());
-    }
-
-    // The ranges of places `fill_ranges` gives are what `fill` puts place by place, and it looks at the same places in the
-    // same order: one wait all through, one change at several places, two changes, and a wait that began and ended between
-    // two places looked at. Fails where a range is put wrong, or a place is looked at that `fill` does not look at.
-    #[test]
-    fn the_ranges_of_a_run_are_what_filling_it_place_by_place_gives() {
-        let cases: [&[(usize, Went)]; 7] = [
-            &[],
-            &[(1, Went::Slot)],
-            &[(333, Went::Slot)],
-            &[(500, Went::Slot)],
-            &[(999, Went::Slot)],
-            &[(100, Went::Slot), (700, Went::Turn)],
-            &[(400, Went::Paused), (410, Went::Owner)],
-        ];
-        for changes in cases {
-            let mut truth = vec![Went::Owner; 1000];
-            for (at, went) in changes {
-                truth[*at..].fill(*went);
-            }
-            let end = truth.len() - 1;
-            let (mut by_place, mut looked_by_place) = (vec![None; truth.len()], Vec::new());
-            fill(&mut by_place, (0, truth[0]), (end, truth[end]), &mut |at| {
-                looked_by_place.push(at);
-                truth[at]
-            });
-            let (mut by_ranges, mut looked) = (vec![None; truth.len()], Vec::new());
-            fill_ranges(
-                (0, truth[0]),
-                (end, truth[end]),
-                &mut |at| {
-                    looked.push(at);
-                    truth[at]
-                },
-                &mut |first, last, went| by_ranges[first..=last].fill(Some(went)),
-            );
-            by_ranges[end] = Some(truth[end]);
-            assert_eq!(by_ranges, by_place, "{changes:?}");
-            assert_eq!(looked, looked_by_place, "{changes:?}");
-        }
     }
 
     // The retired pause of everything holds a work that would begin a round from the time it was set, and no longer from
