@@ -5,8 +5,9 @@
 
 use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, decide_in, entries_read,
-    indexes_built, latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
+    Answered, CellId, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, Writer, decide_in,
+    entries_read, indexes_built, latest_by_cell, latest_letting_on, latest_ruled, lettings_on, runs_on, seen_by,
+    streaks, told, told_before, version_from_end, version_places, versions, versions_from, view,
 };
 
 use super::*;
@@ -116,6 +117,55 @@ fn grows_alike(flow: &Flow, full: &Records) {
     }
 }
 
+/// Holds the readings an entry of a round reads the versions of a datum by, as the records stood before the place, to
+/// what the walk reads of the whole of each block's versions then (`seen`): the blocks that run the cell; each block's
+/// versions from its middle version on; the latest a run of the cell wrote; the latest point the owner ruled on; and
+/// the one two from the latest.
+fn read_from_alike(flow: &Flow, full: &Records, cell: &CellId, seen: &decide::Seen, before: Seq, what: &str) {
+    assert_eq!(
+        runs_on(flow, full, cell, Some(before)),
+        seen.runs_on,
+        "the blocks that run the cell {what}"
+    );
+    let middle = |versions: &[decide::VersionView]| versions.get(versions.len() / 2).map(|v| v.at);
+    let from: Vec<(&BlockId, Option<Seq>)> = (seen.blocks.iter()).map(|(block, all)| (block, middle(all))).collect();
+    let tails: std::collections::BTreeMap<BlockId, Vec<decide::VersionView>> = (from.iter())
+        .map(|(block, from)| {
+            let all = &seen.blocks[*block];
+            let tail = all
+                .iter()
+                .filter(|v| from.is_none_or(|from| v.at >= from))
+                .cloned()
+                .collect();
+            ((*block).clone(), tail)
+        })
+        .collect();
+    assert_eq!(
+        versions_from(flow, full, &from, Some(before)),
+        tails,
+        "the versions from a place {what}"
+    );
+    for (block, all) in &seen.blocks {
+        let by_cell = |run: RunId| full.started_of(run).is_some_and(|s| &s.cell == cell);
+        let of_cell = |v: &&decide::VersionView| matches!(v.by, Writer::Run(run) if by_cell(run));
+        assert_eq!(
+            latest_by_cell(flow, full, block, cell, Some(before)),
+            all.iter().rev().find(of_cell).map(|v| v.at),
+            "the latest of {block} the cell wrote {what}"
+        );
+        assert_eq!(
+            latest_ruled(flow, full, block, Some(before)),
+            all.iter().rev().find(|v| v.ruled).map(|v| v.at),
+            "the latest point of {block} ruled on {what}"
+        );
+        assert_eq!(
+            version_from_end(flow, full, block, 2, Some(before)),
+            all.len().checked_sub(2).map(|k| all[k].at),
+            "the version of {block} two from the latest {what}"
+        );
+    }
+}
+
 /// Reads the records as they stood before each of these places through their index: what each run open then was told,
 /// and what the walk reads of its cell and of the blocks the cell runs on or writes; and, before the last of them, the
 /// places of each block's versions. Built with debug assertions, as the tests are, each of these readings holds itself
@@ -149,6 +199,7 @@ fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item
                     "what the walk reads {what}"
                 );
             }
+            read_from_alike(flow, full, &started.cell, &seen, before, &what);
         }
         last = Some(before);
     }
