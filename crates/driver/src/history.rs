@@ -3936,17 +3936,23 @@ mod tests {
     impl Grown {
         /// The block written by a person or from outside the work, holding nothing where `empty` says: a clear.
         fn wrote_empty(&mut self, block: &str, by: decide::Outsider, empty: bool) {
-            self.wrote(block, by);
-            if let Some(last) = self.work.records.written.last_mut() {
-                last.empty = empty;
-            }
+            let at = self.next();
+            self.work.records.push_written(decide::Written {
+                block: block.into(),
+                by,
+                matters: true,
+                value: None,
+                empty,
+                said_to: None,
+                at,
+            });
         }
 
         /// A question asked by the run, or by the engine where `engine` says, then the version of the cell's questions
         /// written from outside the work in the same act.
         fn asked(&mut self, run: u64, engine: bool) {
             let at = self.next();
-            self.work.records.questions.push(decide::Questioned {
+            self.work.records.push_questions(decide::Questioned {
                 name: "scope".to_string(),
                 cell: CellId::from("plan"),
                 run: RunId(run),
@@ -3962,7 +3968,7 @@ mod tests {
         fn answered(&mut self) {
             let version = (self.work.records.questions.last()).map_or(decide::Seq(1), |asked| asked.at);
             let at = self.next();
-            self.work.records.answers.push(decide::Answered {
+            self.work.records.push_answers(decide::Answered {
                 question: "scope".to_string(),
                 version,
                 option: 1,
@@ -3975,7 +3981,7 @@ mod tests {
         /// A write of the block from outside the work at the next place, in the moment of the place before it.
         fn written_in_step(&mut self, block: &str) {
             let at = self.in_step();
-            self.work.records.written.push(decide::Written {
+            self.work.records.push_written(decide::Written {
                 block: block.into(),
                 by: decide::Outsider::Outside,
                 matters: true,
@@ -3989,7 +3995,7 @@ mod tests {
         /// The work paused, or let on, by a person or by the engine.
         fn paused(&mut self, paused: bool, by: decide::Pauser) {
             let at = self.next();
-            self.work.records.pauses.push(decide::Pause {
+            self.work.records.push_pauses(decide::Pause {
                 paused,
                 at,
                 by,
@@ -4002,9 +4008,9 @@ mod tests {
         /// The work reopened, with the pause the reopen makes in the moment of it, one place after it.
         fn reopened(&mut self) {
             let at = self.next();
-            self.work.records.reopens.push(at);
+            self.work.records.push_reopens(at);
             let pause = self.in_step();
-            self.work.records.pauses.push(decide::Pause {
+            self.work.records.push_pauses(decide::Pause {
                 paused: true,
                 at: pause,
                 by: decide::Pauser::Person,
@@ -4017,7 +4023,7 @@ mod tests {
         /// The work cancelled.
         fn cancelled(&mut self) {
             let at = self.next();
-            self.work.records.cancels.push(at);
+            self.work.records.push_cancels(at);
         }
 
         /// The work ended as merged outside the engine.
@@ -4025,8 +4031,7 @@ mod tests {
             let at = self.next();
             self.work
                 .records
-                .outside_merges
-                .push(decide::OutsideMerge { at, pull: 7, why: None });
+                .push_outside_merges(decide::OutsideMerge { at, pull: 7, why: None });
         }
 
         /// A person's write at the next place, in a moment whose time is `time`: of a clock that went back where it is
@@ -4039,7 +4044,7 @@ mod tests {
                 at: work::Time(time),
                 launch: None,
             });
-            self.work.records.written.push(decide::Written {
+            self.work.records.push_written(decide::Written {
                 block: block.into(),
                 by: decide::Outsider::Person,
                 matters: true,
@@ -4175,7 +4180,7 @@ mod tests {
         // An entry before the first moment has no time.
         let mut untimed = Grown::default();
         untimed.place += 1;
-        untimed.work.records.cancels.push(decide::Seq(untimed.place));
+        untimed.work.records.push_cancels(decide::Seq(untimed.place));
         untimed.wrote("request", decide::Outsider::Person);
         let mut tally = Tally::default();
         record_agrees(
