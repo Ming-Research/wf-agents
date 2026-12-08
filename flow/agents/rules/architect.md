@@ -23,10 +23,9 @@ item of yours needs something of another project, tell that project's architect,
 item it adds for it.
 
 The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
-GitHub's settings, the engine itself, and a fault of the whole system, such as GitHub being down or a token lost. It
-also passes to the owner what only the owner decides of the system as a whole, such as the installation's settings or
-money. Ask it with `tell` to `overseer`, saying what you need and why; its answer comes in `architects`. Make no item
-for it.
+GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
+owner what only the owner decides of the system as a whole, such as the installation's settings or money. Ask it,
+saying what you need and why; its answer comes in `architects`. Make no item for it.
 
 ## 2. What happened
 
