@@ -4379,28 +4379,14 @@ impl VersionsPart {
     }
 }
 
-/// The number of the block's version written at this place: its place among the block's versions as the walk reads them,
-/// in the order they were written, counted from one, as [`numbered_below`] numbers them, found by halving.
+/// The number of the block's version written at this place: the place of the first version there among the block's
+/// versions as the walk reads them, in the order they were written, counted from one, found by halving.
 fn number_among(versions: &[VersionView], block: &BlockId, at: Seq) -> Result<u64, Broken> {
     let i = versions.partition_point(|version| version.at < at);
     match versions.get(i) {
         Some(version) if version.at == at => Ok(i as u64 + 1),
         _ => Err(Broken(format!("the work has no version of {block} at {}", at.0))),
     }
-}
-
-/// The versions of the block numbered below `before`, or all where none is given, in the order they were written: a
-/// version's number is its place among the block's versions, counted from one.
-fn numbered_below<'v>(
-    blocks: &'v Versions,
-    block: &BlockId,
-    before: Option<u64>,
-) -> impl Iterator<Item = &'v VersionView> {
-    // default: a block with no version has none below any number.
-    let all = blocks.get(block).map_or(&[][..], Vec::as_slice);
-    (all.iter().enumerate())
-        .filter(move |(i, _)| before.is_none_or(|before| (*i as u64) + 1 < before))
-        .map(|(_, version)| version)
 }
 
 /// A version of a cell's words that is a message of the item's conversation, with what it holds.
@@ -10626,9 +10612,9 @@ pub(crate) mod tests {
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
-        let words = words_whole(kept);
+        let said = words_whole(kept);
         let block = BlockId::from("write_words");
-        let latest = WordsPart::in_work(kept, &words, &block, None, 8).expect("the page is read");
+        let latest = WordsPart::in_work(kept, &said, &block, None, 8).expect("the page is read");
         assert_eq!((latest.messages, latest.earlier), (180, 172));
         let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
         assert_eq!(
@@ -10651,7 +10637,7 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
+            let part = WordsPart::in_work(kept, &said, &block, before, 8).expect("the page is read");
             assert!(part.versions.len() <= 8);
             let numbers: Vec<u64> = part.versions.iter().map(|words| words.version.number).collect();
             read.splice(0..0, numbers.iter().copied());
@@ -10666,7 +10652,7 @@ pub(crate) mod tests {
             read.windows(2).all(|pair| pair[0] < pair[1]),
             "no message is read twice, and the pages join in order"
         );
-        let first = WordsPart::in_work(kept, &words, &block, Some(read[4]), 100).expect("the page is read");
+        let first = WordsPart::in_work(kept, &said, &block, Some(read[4]), 100).expect("the page is read");
         assert_eq!((first.versions.len(), first.earlier), (4, 0));
     }
 
