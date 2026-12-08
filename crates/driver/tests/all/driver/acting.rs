@@ -552,13 +552,17 @@ fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
 }
 
-/// The tests' root and an item under it whose work was let on and then paused by the engine, with the root's call for
-/// a batch: the harness, the item and the call. The calls that make them are checked after each by other tests: the
-/// root, the item under it and its letting on by the test of a work the engine paused let on by the owner alone, the
-/// engine's pause by the attention's test of a work the engine paused while it waits for a tool. The tests below check
-/// their batches.
-fn held_by_the_engine() -> (H, ItemNumber, WorkNumber, HaltId) {
+// A work the engine paused stays the owner's to let on whatever pause the architect makes over the engine's: a pause
+// and a letting on in one batch, a pause in one batch and a letting on in the next, and a cancel then a reopen, are
+// each refused at the letting on or at the reopen. Fails where only the latest pause is read, which let the architect
+// lift the engine's hold by pausing the work first, or by cancelling and reopening it.
+#[test]
+fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
     let mut h = harness();
+    // The calls that make the items and the engine's pause are checked after each by other tests: the root, the item
+    // under it and its letting on by the test of a work the engine paused let on by the owner alone, the engine's pause
+    // by the attention's test of a work the engine paused while it waits for a tool, and the root's call for a batch by
+    // every test of a batch. Here the batches are.
     h.checking = false;
     let (root, keeper) = root(&mut h);
     let (own, work) = under(&mut h, "Greet the user", root);
@@ -573,63 +577,38 @@ fn held_by_the_engine() -> (H, ItemNumber, WorkNumber, HaltId) {
         },
     );
     h.checking = true;
-    let call = asks(&mut h, keeper);
-    (h, own, keeper, call)
-}
-
-/// The architect's pause of the item.
-fn pausing(own: ItemNumber) -> BatchAct {
-    BatchAct::Pause {
+    let pause = || BatchAct::Pause {
         item: Named::Item(own),
         why: "Wait for the goodbye.".to_string(),
         waits_for: Vec::new(),
-    }
-}
-
-/// A change of the item.
-fn changing(own: ItemNumber, change: Changing) -> BatchAct {
-    BatchAct::Change {
+    };
+    let resume = || BatchAct::Resume { item: Named::Item(own) };
+    // The root's call for a batch, made with the checks off.
+    let call_for_a_batch = |h: &mut H| {
+        h.checking = false;
+        let call = asks(h, keeper);
+        h.checking = true;
+        call
+    };
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![pause(), resume()]);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause()]);
+    assert!(batched.made(), "{batched:?}");
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+    let change = |change: Changing| BatchAct::Change {
         item: Named::Item(own),
         change,
-    }
-}
-
-// A work the engine paused stays the owner's to let on whatever pause the architect makes over the engine's: a pause
-// and a letting on in one batch are refused at the letting on. Fails where only the latest pause is read, which let the
-// architect lift the engine's hold by pausing the work first.
-#[test]
-fn a_pause_and_a_letting_on_in_one_batch_over_the_engines_pause_do_not_let_the_work_on() {
-    let (mut h, own, keeper, call) = held_by_the_engine();
-    let resume = BatchAct::Resume { item: Named::Item(own) };
-    let batched = h.act_batch(keeper, call, "Go on.", vec![pausing(own), resume]);
-    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
-}
-
-// As above, a pause in one batch and a letting on in the next: the letting on is refused.
-#[test]
-fn a_pause_over_the_engines_pause_does_not_let_a_later_batch_let_the_work_on() {
-    let (mut h, own, keeper, call) = held_by_the_engine();
-    let batched = h.act_batch(keeper, call, "Wait.", vec![pausing(own)]);
+    };
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Drop it.", vec![change(Changing::Cancel)]);
     assert!(batched.made(), "{batched:?}");
-    let call = asks(&mut h, keeper);
-    let resume = BatchAct::Resume { item: Named::Item(own) };
-    let batched = h.act_batch(keeper, call, "Go on.", vec![resume]);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Take it up again.", vec![change(Changing::Reopen)]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
-}
-
-// As above, a pause and a cancel in one batch and a reopen in the next: the reopen is refused, and the engine's hold
-// stands with its reason. The pause comes first, so that a reading of the latest pause alone would miss the engine's.
-// Fails where cancelling and reopening the work lifts the engine's hold.
-#[test]
-fn a_cancel_over_the_engines_pause_does_not_let_a_reopen_let_the_work_on() {
-    let (mut h, own, keeper, call) = held_by_the_engine();
-    let acts = vec![pausing(own), changing(own, Changing::Cancel)];
-    let batched = h.act_batch(keeper, call, "Drop it.", acts);
-    assert!(batched.made(), "{batched:?}");
-    let call = asks(&mut h, keeper);
-    let batched = h.act_batch(keeper, call, "Take it up again.", vec![changing(own, Changing::Reopen)]);
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
-    let work = work_of(&h, own);
     let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");
     assert_eq!(held.why.as_deref(), Some("A round failed."));
 }

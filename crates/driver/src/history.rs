@@ -4143,24 +4143,24 @@ mod tests {
     }
 
     // A tally caught up after each entry the engine records gives what reading the whole records gives then, after each
-    // of the first 35 steps: fails where a round is worked out with something it lacks, or a later round is told the
+    // of the first 40 steps: fails where a round is worked out with something it lacks, or a later round is told the
     // wrong context before it.
     #[test]
     fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_first_steps() {
-        grown_comparing(0..35);
+        grown_comparing(0..40);
     }
 
-    // As the test above, after each of the steps from the 36th to the 50th.
+    // As the test above, after each of the steps from the 41st to the 55th.
     #[test]
     fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_middle_steps() {
-        grown_comparing(35..50);
+        grown_comparing(40..55);
     }
 
-    // As the test above, after each step from the 51st on, and on another version and through a reading after the
+    // As the test above, after each step from the 56th on, and on another version and through a reading after the
     // last.
     #[test]
     fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole_over_the_last_steps() {
-        let (mut grown, mut tally) = grown_comparing(50..usize::MAX);
+        let (mut grown, mut tally) = grown_comparing(55..usize::MAX);
         assert_eq!(grown_steps().len(), 61, "the steps the three tests deal out");
         // Where a call had its result, the try its result was given to and the run abandoned were compared at each step.
         let detail = tally.detail();
