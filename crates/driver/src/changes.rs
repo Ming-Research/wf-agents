@@ -27,9 +27,10 @@
 //! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`]); it is judged
 //! by what the whole act leaves, so that a dependency and the main dependency it makes right can be asked together. So
 //! is the main dependency an act asks for: it is the one the act leaves, or the act is refused ([`not_main`]). The
-//! store keeps the main dependency of a cancelled item only where every item that depends on the item is cancelled, and
-//! moves it from an item that no longer depends on it, so one asked for on such an item beside another that stands
-//! would be reported as made and not stand.
+//! store moves a main dependency from an item that no longer depends on it, and from one that fails the first rule of
+//! its order while another meets it: of an item not cancelled, from a cancelled item while one not cancelled depends on
+//! the item; of a cancelled item, from an item of another project while one of its own depends on it. So one asked for
+//! that way would be reported as made and not stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
@@ -161,8 +162,9 @@ pub struct NotMade {
 /// would leave them, so that every refusal is said at once. `items` gives every item as it stands. A change that leaves
 /// its item as it is, a title, a level or a tag it has, or an item it depends on already, is no change, and is not
 /// refused for that; a title of no words is refused, as it is when an item is added. A dependency made the main one is
-/// no change where it is the main one already and no change before it takes that away: its dependency taken away, or
-/// its item cancelled.
+/// no change where it is the main one already and no change before it can move the main one of that item: a
+/// dependency on the item made, or the main one taken away, or a cancel or a reopen of the item or of an item that
+/// depends on it.
 pub fn judge(
     items: &BTreeMap<ItemNumber, Planned>,
     changes: &[(ItemNumber, Asked)],
@@ -547,16 +549,19 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
 /// the items do not hold is refused, and the change made to the others before that is no part of an outcome: a refusal
 /// leaves no change made.
 fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<(), Refused> {
-    // Which dependency is the main one of an item is known while no change takes it away; a dependency made the main
-    // one is known to be. What the store makes of it otherwise is not judged here.
+    // Which dependency is the main one of an item is known while no change can move it, and a dependency made the main
+    // one is known to be. A dependency on the item made, the main one taken away, and a cancel or a reopen of the item
+    // or of an item that depends on it can move it: it is not known then, and what the store makes of it is judged by
+    // what the whole act leaves ([`not_main`]).
+    let depends_on = (items.get(&number)).map_or_else(Vec::new, |planned| planned.item.depends_on.clone());
     for other in items.values_mut() {
         let main = other.main_dependent == Some(number);
+        let of = other.item.number;
         match asked {
-            Asked::Item(ItemChange::Main(on)) if *on == other.item.number => other.main_dependent = Some(number),
-            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == other.item.number => {
-                other.main_dependent = None;
-            }
-            Asked::Cancel if main => other.main_dependent = None,
+            Asked::Item(ItemChange::Main(on)) if *on == of => other.main_dependent = Some(number),
+            Asked::Item(ItemChange::DependsOn(on)) if *on == of => other.main_dependent = None,
+            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == of => other.main_dependent = None,
+            Asked::Cancel | Asked::Reopen if of == number || depends_on.contains(&of) => other.main_dependent = None,
             _ => {}
         }
     }

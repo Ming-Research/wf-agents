@@ -235,9 +235,11 @@ fn a_dependency_taken_away_in_the_act_that_makes_the_main_one_leaves_nothing_goi
     }
 }
 
-// The rule of the mains (module `mains` of the store): a main dependency stays only while its item is not cancelled, or
-// every item that depends on the item is. A main dependency an act asks for is the one it leaves, or the act is refused
-// (principle `nothing-passes-for-normal`): a change reported as made that the driver then does not show is not one.
+// The rule of the mains (module `mains` of the store): of an item not cancelled, a main dependency stays only while its
+// item is not cancelled, or every item that depends on the item is; of a cancelled item, only while it is of the item's
+// own project, or no item of its own project depends on it. A main dependency an act asks for is the one it leaves, or
+// the act is refused (principle `nothing-passes-for-normal`): a change reported as made that the driver then does not
+// show is not one.
 #[test]
 fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_refused_naming_the_one_that_stands() {
     let mut h = H::new();
@@ -291,4 +293,75 @@ fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reope
         .expect("a is made the main one, every item that depends on x being cancelled");
     assert_eq!(changed, [true]);
     assert_eq!(h.d().main_dependent(x), Some(a));
+}
+
+// 2026-12-07: Whitefoot's cancelled #112 stood at Whitefoot's root, under Firn's open #118, though Whitefoot's
+// cancelled #115 depended on it: #115 was cancelled first, which moved #112 under #118, and the cancel of #112 left it
+// there. x, made with `leaf` so that no home stands over it and its reopen leaves it no parent it needs, is depended on
+// by a of its project and f of another. a cancelled, x stands under f; x cancelled, under a, cancelled too; reopened,
+// under f again. A main one asked of another project beside a of its own is refused while x is cancelled, also in the
+// act that cancels it. Fails where a cancelled item is left under another project's item while one of its own depends
+// on it, or the main one asked with the cancel is said to be the main one already.
+#[test]
+fn a_cancelled_item_stands_under_an_item_of_its_own_project_and_one_of_another_asked_beside_it_is_refused() {
+    let mut h = H::new();
+    let x = leaf(&mut h, "x");
+    let (a, _) = h.add(new_item("a", &[x], "short"));
+    let (f, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("f", &[x], "short")
+    });
+    assert_eq!(h.d().main_dependent(x), Some(a));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(f), "not cancelled first");
+    let main_f = (f, Asked::Item(ItemChange::Main(x)));
+    let not_main = || {
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked: f,
+            instead: Some(a),
+        }])
+    };
+    assert_eq!(refused(&mut h, vec![(x, Asked::Cancel), main_f.clone()]), not_main());
+    let (_, todos) = h.changes(vec![(x, Asked::Cancel)]).expect("x is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(a), "its own project first");
+    assert_eq!(refused(&mut h, vec![main_f]), not_main());
+    h.changes(vec![(x, Asked::Reopen)]).expect("x is reopened");
+    assert_eq!(h.d().main_dependent(x), Some(f), "not cancelled first again");
+}
+
+// A cancelled item that only an item of another project depends on stays under it, and an item of its own project that
+// comes to depend on it takes the place: the main one asked again, of the other project, in the act that makes the
+// dependency, is refused. Fails where the dependency made leaves the main one known, so that the act is taken and says
+// the main one asked is the main one already while the store moves it.
+#[test]
+fn a_dependency_on_a_cancelled_item_made_by_an_item_of_its_own_project_takes_the_place_of_one_of_another() {
+    let mut h = H::new();
+    let x = leaf(&mut h, "x");
+    let (f, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("f", &[x], "short")
+    });
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    let (_, todos) = h.changes(vec![(x, Asked::Cancel)]).expect("x is cancelled");
+    h.released(todos);
+    assert_eq!(
+        h.d().main_dependent(x),
+        Some(f),
+        "none of its own project depends on it"
+    );
+    let depends = (b, Asked::Item(ItemChange::DependsOn(x)));
+    let main_f = (f, Asked::Item(ItemChange::Main(x)));
+    assert_eq!(
+        refused(&mut h, vec![depends.clone(), main_f]),
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked: f,
+            instead: Some(b),
+        }])
+    );
+    h.changes(vec![depends]).expect("b depends on x");
+    assert_eq!(h.d().main_dependent(x), Some(b));
 }

@@ -1756,8 +1756,10 @@ impl OnCopies<'_> {
     /// The refusals of what the whole batch leaves for each item of another project, or of none, that it would draw
     /// under an item of the project: the item's main dependency, as the store chooses it from what the batch leaves
     /// ([`store::settled`]), made that of an item of the project, where it was no such item's before. The store takes a
-    /// dependent of another project as the main one where the item has no dependent of its own project that is not
-    /// cancelled, as a project's root or an item whose own parents are cancelled: depending on such an item is refused.
+    /// dependent of another project as the main one of an item not cancelled where the item has no dependent of its
+    /// own project that is not cancelled, as a project's root or an item whose own parents are cancelled, and of a
+    /// cancelled item where nothing depends on it: depending on such an item is refused. A cancelled item that an item
+    /// of its own project depends on, cancelled or not, stays under that one.
     fn drawn_under(&self, leaves: &[Leave]) -> Vec<Refusal> {
         let driver = self.driver;
         let mut items: Vec<Item> = driver.works.values().map(|held| held.item.clone()).collect();

@@ -368,7 +368,8 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
   may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
-  would make the main one, as on an item no item of its own project that is not cancelled depends on, is refused too.
+  would make the main one, as on an item not cancelled that no item of its own project that is not cancelled depends
+  on, or on a cancelled item nothing depends on, is refused too.
   It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split`, let a protected
   change merge, let on or reopen a work the engine held (after a restart or at a limit), whatever pause it made over
