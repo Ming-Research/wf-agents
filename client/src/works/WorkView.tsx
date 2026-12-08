@@ -10,7 +10,10 @@
 // a row replaces it with the row's, and the page follows it as it changes, so that a link to a round chooses it however
 // the owner chose before. Escape slides the window in while it has the keys, and else lets the row go. The work, and the items its
 // item is read from, are read again each time the interface says they changed and whenever the stream of changes opens
-// again, keeping what the owner chose and opened; a read that fails keeps what is shown and says so.
+// again, keeping what the owner chose and opened; a read that fails keeps what is shown and says so. The work is read
+// with the latest part of its history, and each part before it at the owner's press on the chart's row of earlier runs
+// (`useWorkParts`); a row is chosen by its step's place, which a part read above does not move. A link to a run in a
+// part not read opens its Step, and chooses no row.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -25,7 +28,7 @@ import type { Act, WorkPage } from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { HISTORY_MARKS, HistoryChart } from './History';
 import { placeSteps } from './placing';
-import { useChanges, useItems, useReading, useSource } from './source';
+import { type EarlierRuns, useChanges, useItems, useSource, useWorkParts } from './source';
 import { itemName, workName } from './words';
 
 export function WorkView({ work, run, round, active = true }: {
@@ -37,9 +40,7 @@ export function WorkView({ work, run, round, active = true }: {
   /// Whether the work's page is the view shown: kept while another is, it takes no keys.
   active?: boolean;
 }) {
-  const source = useSource();
-  const load = useCallback(() => source.loadWork(work), [source, work]);
-  const { value: page, failed, read } = useReading(load);
+  const { value: page, failed, read, more } = useWorkParts(work);
   useChanges((c) => {
     if (c.works.includes(work)) read();
   }, read);
@@ -50,23 +51,28 @@ export function WorkView({ work, run, round, active = true }: {
       <p className="message muted">Reading {workName(work)}</p>
     );
   }
-  return <WorkScreen page={page} failed={failed} onActed={read} run={run} round={round} active={active} />;
+  return (
+    <WorkScreen page={page} failed={failed} onActed={read} run={run} round={round} active={active} more={more} />
+  );
 }
 
-/// The run a step of the work's history is, none for a step that is no run.
-const runOf = (page: WorkPage, step: number | null): number | undefined => {
-  const s = step === null ? undefined : page.steps[step];
+/// The run the step of the work's history at the place `at` is, none for a step that is no run or that the parts read
+/// do not hold.
+const runOf = (page: WorkPage, at: number | null): number | undefined => {
+  const s = at === null ? undefined : page.steps.find((step) => step.at === at);
   return s?.kind === 'run' ? s.run : undefined;
 };
 
-/// The place among the steps of the run `run`, or none.
+/// The place of the run `run` in the order of what happened to the work, or none where the parts read do not hold it.
 const stepOfRun = (page: WorkPage, run: number | undefined): number | null => {
-  const at = run === undefined ? -1 : page.steps.findIndex((s) => s.kind === 'run' && s.run === run);
-  return at < 0 ? null : at;
+  const s = run === undefined ? undefined : page.steps.find((step) => step.kind === 'run' && step.run === run);
+  return s === undefined ? null : s.at;
 };
 
-export function WorkScreen({ page, failed = null, onActed, run, round, active = true }: {
+export function WorkScreen({ page, failed = null, onActed, run, round, active = true, more = null }: {
   page: WorkPage;
+  /// The runs before the parts of the history read, and the read of the part before them; none where none came before.
+  more?: EarlierRuns | null;
   /// Whether the work's page is the view shown: kept while another is, it takes no keys.
   active?: boolean;
   /// Why the last read of the work failed, where it did: what is shown is from before.
@@ -86,7 +92,8 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
   // What the owner marks read or unread in the window stands at once, before the items are read again.
   const { data: itemsShown, ask: askUnread } = useUnreadAsked(items.value);
   const item = itemsShown?.items.find((i) => i.work.number === work);
-  // The row chosen, by its step's place among the steps; and the choice of the window's switch.
+  // The row chosen, by its step's place in the order of what happened to the work; and the choice of the window's
+  // switch.
   const [chosen, setChosen] = useState<number | null>(() => stepOfRun(page, run));
   // The window's tab and whether the window is out, as the owner last left them, kept in this browser; a run the address
   // names opens on its Step.
@@ -192,7 +199,7 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
     },
     [source, onActed],
   );
-  const row = chosen === null ? undefined : rows.find((r) => r.index === chosen);
+  const row = chosen === null ? undefined : rows.find((r) => r.at === chosen);
   return (
     <>
       <div className="view-line">
@@ -222,7 +229,14 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
         </p>
       )}
       <main className="view-body with-window">
-        <HistoryChart page={page} rows={rows} chosen={chosen} onChoose={choose} covered={win.open ? windowWidth : 0} />
+        <HistoryChart
+          page={page}
+          rows={rows}
+          chosen={chosen}
+          onChoose={choose}
+          covered={win.open ? windowWidth : 0}
+          more={more}
+        />
         <Drawer
           open={win.open}
           onToggle={fold}

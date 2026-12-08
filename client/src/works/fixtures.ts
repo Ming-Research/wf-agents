@@ -1128,4 +1128,47 @@ export function longHistory(): WorkPage {
   return fixtureWork(41);
 }
 
+/// A work that has run a long time, for the tests of a history read a part at a time, and no item of the fixtures:
+/// the owner's request, then `runs` runs by turns of the plan, each after the owner's opinion for it, and of the
+/// implementation, which calls a tool and hands in, every third of them started for the results of the call of the one
+/// before it as well; the review runs after runs 3 and 120 alone; and the work is paused and let on again after every
+/// tenth run. It waits at the merge for the owner's approval.
+export function manyRuns(runs: number, now = Date.now()): WorkPage {
+  const h = new History(now - runs * 30 * MINUTE);
+  h.wrote('request', 'owner', REQUEST_TEXT('Keep the works page quick for a work that never ends.'));
+  let call: number | null = null;
+  for (let n = 1; n <= runs; n += 1) {
+    if (n % 2 === 1) {
+      h.wrote('opinions_plan', 'owner', `The plan must say what round ${n} changes.`, null, 2);
+      h.ran('plan', [
+        { block: 'plan', content: prose('Plan', [`Round ${n}`]) },
+        { block: 'needs_deep_research', content: '', value: 'no' },
+      ]);
+    } else {
+      const run = h.start('implement');
+      if (n % 6 === 0 && call !== null) run.because.push({ kind: 'results', halts: [call] });
+      h.round(run, { minutes: 3, asks: [{ kind: 'tool', name: 'shell', input: 'npm test', result: 'All passed.' }] });
+      // default: a round that asked for a call made one.
+      call = run.halts.at(-1)?.halt ?? call;
+      h.round(run, {
+        hands: [
+          { block: 'code', content: `commit ${(0x7a000 + n).toString(16)}` },
+          { block: 'answer_review', content: `Round ${n} answered.` },
+        ],
+      });
+      h.finish(run);
+    }
+    if (n === 3 || n === 120) h.ran('review', [{ block: 'content', content: '', value: 'yes' }]);
+    if (n % 10 === 0) {
+      h.did('paused');
+      h.did('resumed');
+    }
+  }
+  return h.page(900, 990, 'Keep the works page quick', {
+    kind: 'waits',
+    at: 'merge',
+    on: [{ kind: 'precondition', test: 'approved', words: 'The owner approved the merge', by: [{ kind: 'owner' }] }],
+  });
+}
+
 export type { Run };

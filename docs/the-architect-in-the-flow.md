@@ -520,9 +520,14 @@ is given are in the data's table above; the page's are in part 2.
   versions and of those that hold something is read through the index, and the one cell that wrote those is kept by the
   tally (`history::Detail::writers`). What the rows of the part read from before it comes with it: when each of its
   cells ran before it, found among the cell's starts the tally keeps in order (`history::Detail::cell_starts`), and the
-  calls made before it whose results started a run of it. The work's page still gives the whole history; and the walk's
-  view of a work still holds every version of every block (`decide::View::blocks`), which each read of the work's page
-  builds whole, a leftover with no work named.
+  calls made before it whose results started a run of it. The work's page gives its latest part, with of each block
+  the versions the part names and those the page reads beside them (each block's latest, its latest that holds
+  something, the version the owner read of a section new to them, and every version of a cell's words the card does
+  not name); and the page reads each part before at the owner's press on the history chart's row of earlier runs,
+  joining the parts read (`client/src/works/history-parts.ts`). It reads a part again only once a run it held open has
+  ended; and as the latest part moves on with the work, it reads the part right before it, which fills the gap above
+  the parts held, or drops them where that part does not reach them. The walk's view of a work still holds every version of every block (`decide::View::blocks`), which each read of
+  the work's page builds whole, a leftover with no work named.
 - The item's record: its changes are kept by the store's item in the order of their times as each is made
   (`store::Item::changes_by_time`), and the entries its work holds, what a person did to it and the owner's words and
   answers, by the tally as the records grow (`history::Detail::record`), with the pauses the engine made beside them. A
