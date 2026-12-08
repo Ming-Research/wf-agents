@@ -2074,7 +2074,8 @@ mod tests {
                 read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/1", 1, 100),
                 read_as(reading(Source::Fast, &[("a", 10)]), "run/1/round/2", 2, 100),
                 read_as(reading(Source::Fast, &[("a", 30)]), "run/1/round/3", 3, 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         assert_eq!(
@@ -2093,7 +2094,8 @@ mod tests {
                 read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/1", 1, 100),
                 read_as(reading(Source::Full, &[("fresh", 500)]), "run/1/round/2", 2, 100),
                 read_as(reading(Source::Full, &[("fresh", 700)]), "run/1/round/3", 3, 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let Facts::Read { new, .. } = facts(&work, &history, 3) else {
@@ -2121,7 +2123,8 @@ mod tests {
                 stepped_as("run/1/round/1", 100),
                 stepped_as("run/1/round/2", 100),
                 stepped_as("run/1/round/3", 500),
-            ],
+            ]
+            .into(),
             ..Work::default()
         };
         let on_main = stepped(("c000", 1, None), &[("compiling", "carry", 1_000)]);

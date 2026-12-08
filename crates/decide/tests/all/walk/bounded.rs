@@ -421,7 +421,7 @@ fn an_empty_text_written_a_thousand_times_is_read_as_cheaply_as_ten() {
         w.person_writes("request");
         for _ in 0..writes {
             let at = w.tick();
-            w.records.written.push(Written {
+            w.records.push_written(Written {
                 block: "request".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -476,7 +476,7 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
     for _ in 0..times {
         let run = RunId(w.id());
         let at = w.tick();
-        w.records.started.push(Started {
+        w.records.push_started(Started {
             run,
             cell: cell.into(),
             at,
@@ -484,16 +484,16 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
             basis: BTreeMap::new(),
         });
         let at = w.tick();
-        w.records.rounds.push(Round { run, at });
+        w.records.push_rounds(Round { run, at });
         let at = w.tick();
-        w.records.returned.push(Returned {
+        w.records.push_returned(Returned {
             run,
             at,
             calls_line: None,
             ended: decide::Ending::CameBack,
         });
         let at = w.tick();
-        w.records.finished.push(Finished {
+        w.records.push_finished(Finished {
             run,
             at,
             writes: vec![Write {

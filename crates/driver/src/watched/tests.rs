@@ -602,6 +602,7 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: (0..50)

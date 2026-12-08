@@ -1738,6 +1738,7 @@ mod tests {
                 machine: None,
                 runner: None,
                 created_at: None,
+                failed_step: None,
             };
             self.work.timed.push(work::Timed {
                 at,
@@ -1751,6 +1752,7 @@ mod tests {
                     measure: String::new(),
                     base: None,
                     steps: Vec::new(),
+                    run: None,
                     picked: None,
                     jobs: vec![job],
                     tests: Vec::new(),
@@ -2078,7 +2080,8 @@ mod tests {
             read(2, "run/1/round/1", 10, 4_000),
             read(6, "run/1/round/2", 10, 4_000),
             read(10, "run/1/round/3", 50, 7_000),
-        ];
+        ]
+        .into();
         assert_eq!(
             queued_in(&work, &work.timed, &mut BTreeSet::new()),
             [(1_000, 4_000), (3_000, 7_000)]

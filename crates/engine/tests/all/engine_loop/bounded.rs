@@ -77,6 +77,7 @@ fn reading(call: HaltId) -> Reading {
         tests: Vec::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
     }
 }

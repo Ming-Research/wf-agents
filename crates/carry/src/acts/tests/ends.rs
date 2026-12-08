@@ -378,7 +378,7 @@ async fn the_start_says_what_the_item_continues_and_the_start_of_one_that_contin
 fn checking(item: Item, mut kept: Work) -> Round {
     if work::sessions::began_at(&kept, RunId(4), 1).is_none() {
         let at = kept.tick();
-        kept.records.rounds.push(decide::Round { run: RunId(4), at });
+        kept.records.push_rounds(decide::Round { run: RunId(4), at });
         let moment = work::Moment {
             from: at,
             at: Time(1_765_000_000_000),
