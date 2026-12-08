@@ -320,6 +320,9 @@ pub struct Words {
     /// The latest place of the entries read: an entry added at or before it would change what was worked out before
     /// it, so the words are read again from the first.
     latest: Option<Seq>,
+    /// The runs a version was put in to before they started, as records at fault may hold: the start of each reads
+    /// what was put in to it before.
+    unstarted: BTreeSet<decide::RunId>,
     blocks: BTreeMap<BlockId, Said>,
 }
 
@@ -495,8 +498,7 @@ impl Words {
                 }
             }
         }
-        // What each words cell's runs were told: what each start began from, with what was put in to its run before
-        // it, and each version put in to a run since.
+        // What each words cell's runs were told: what each start began from, and each version put in to a run since.
         let of_cell = |cell: &CellId| {
             (key.declared.iter())
                 .filter(|(_, declared)| declared.cells.contains(cell))
@@ -504,18 +506,23 @@ impl Words {
                 .collect::<Vec<_>>()
         };
         for s in started {
+            let put_before = self.unstarted.remove(&s.run);
             for block in of_cell(&s.cell) {
                 let began = s.basis.get(block).copied().flatten();
-                let told = began.max(r.run_told(s.run, block));
+                // A run a version was put in to before it started is told that version as well.
+                let told = match put_before {
+                    true => began.max(r.run_told(s.run, block)),
+                    false => began,
+                };
                 if let Some(said) = self.blocks.get_mut(block) {
                     said.told = said.told.max(told);
                 }
             }
         }
         for p in put_in {
-            // default: a version put in to a run not started yet is read with the run's start, which reads what was
-            // put in to its run before it.
+            // A version put in to a run not started yet, as records at fault may hold, is read with the run's start.
             let Some(started) = r.started_of(p.run) else {
+                self.unstarted.insert(p.run);
                 continue;
             };
             if of_cell(&started.cell).contains(&&p.block)
@@ -1831,18 +1838,12 @@ mod tests {
         (head, Item::new(ItemNumber(1), Time(0), first, Vec::new()))
     }
 
-    /// One more of the owner's words to the writer, the `n`th, in five places: the words, a run of the writer begun from
-    /// them, its round, the words put into that round, and the run's finish with its answer, unless `answered` is false.
-    /// The records hold no fault, so that what is read of a run is read through their index.
+    /// The owner's words to the writer, the `n`th, and a run of the writer begun from them, in the first two of five
+    /// places; then, if `answered`, the run's finish with its answer, in the fifth.
     fn said_once_more(work: &mut Work, n: u64, answered: bool) {
         let place = 5 * n;
         spoken(work, "write_words", place + 1, false);
         began(work, place + 2, "write", "write_words", Some(place + 1));
-        work.records.rounds.push(decide::Round {
-            run: RunId(place + 2),
-            at: Seq(place + 3),
-        });
-        put_in(work, place + 2, "write_words", place + 1, place + 4);
         if answered {
             work.records.finished.push(Finished {
                 run: RunId(place + 2),
@@ -1863,7 +1864,8 @@ mod tests {
 
     /// How many entries of the work, its records and their index catching its words up reads, once one more of the
     /// owner's words, a run begun from them, its round and the words put into it come after this many words, each
-    /// answered, were read.
+    /// answered, were read. The records hold no fault, so that the run a version was put in to is found through their
+    /// index, which is built before.
     fn read_for_one_more_message(messages: u64) -> u64 {
         let flow = asking();
         let (head, item) = asking_head();
@@ -1874,18 +1876,25 @@ mod tests {
         }
         let by = (on.version(), 0);
         let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        assert!(work.records.orderly(), "the records' index is built");
         said_once_more(&mut work, messages, false);
+        let (run, place) = (RunId(5 * messages + 2), 5 * messages);
+        work.records.rounds.push(decide::Round {
+            run,
+            at: Seq(place + 3),
+        });
+        put_in(&mut work, run.0, "write_words", place + 1, place + 4);
         let kept = kept_of(&flow, &on, &work, &item, &head);
         let before = decide::entries_read();
         words.catch_up(&kept, by);
         let read = decide::entries_read() - before;
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(said.messages.len() as u64, 2 * messages + 1);
-        assert_eq!(said.told, Some(Seq(5 * messages + 1)), "the words put in are told");
+        assert_eq!(said.told, Some(Seq(place + 1)), "the words put in are told");
         read
     }
 
-    // One more of the owner's words, a run begun from them and the words put into its round are caught up reading as
+    // One more of the owner's words, a run begun from them, its round and the words put into it are caught up reading as
     // many entries of the work, its records and their index after 2,000 messages as after 20: the entries added alone.
     // Fails where the words are read again from the first, or what a run was told is read of every run or every version
     // put in.

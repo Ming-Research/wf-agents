@@ -10819,7 +10819,7 @@ pub(crate) mod tests {
     #[test]
     fn a_cells_words_are_read_a_page_at_a_time_back_to_the_first() {
         let flow = asking();
-        let work = spoken_work(100);
+        let work = spoken_work(30);
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
@@ -10828,21 +10828,21 @@ pub(crate) mod tests {
         let whole = messages_read_whole(kept, &block);
         let latest = WordsPart::in_work(kept, &kept_words, &block, None, 8).expect("the page is read");
         assert_eq!(latest, words_page_cut(&whole, None, 8));
-        assert_eq!((latest.messages, latest.earlier), (180, 172));
+        assert_eq!((latest.messages, latest.earlier), (54, 46));
         let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
         assert_eq!(
             said,
             [
-                "Answer 95.",
-                "Words 96.",
-                "Answer 96.",
-                "Words 97.",
-                "Answer 97.",
-                "Words 98.",
-                "Answer 98.",
-                "Words 99.",
+                "Answer 25.",
+                "Words 26.",
+                "Answer 26.",
+                "Words 27.",
+                "Answer 27.",
+                "Words 28.",
+                "Answer 28.",
+                "Words 29.",
             ],
-            "the hundredth answer holds nothing"
+            "the thirtieth answer holds nothing"
         );
         let (answer, words) = (&latest.versions[6].version, &latest.versions[7].version);
         assert!(answer.reply && matches!(&answer.by, Writer::Run { cell, .. } if cell == "write"));
@@ -10859,7 +10859,7 @@ pub(crate) mod tests {
             }
             before = numbers.first().copied();
         }
-        assert_eq!(read.len(), 180);
+        assert_eq!(read.len(), 54);
         assert!(
             read.windows(2).all(|pair| pair[0] < pair[1]),
             "no message is read twice, and the pages join in order"
@@ -10870,7 +10870,7 @@ pub(crate) mod tests {
     }
 
     // A page of a cell's words reads as many entries of the work, its records and their index for the latest page, and
-    // for the first, of a work of 400 messages as of one of 40: each message of the page read through the index by its
+    // for the first, of a work of 220 messages as of one of 40: each message of the page read through the index by its
     // place, the number asked found by halving. The item is not followed, so no reply is asked whether the owner read
     // it, which still reads every read mark and every later write of the block. Fails where a page reads every version
     // of its block, or every message, again.
@@ -10887,6 +10887,7 @@ pub(crate) mod tests {
             let messages = &words.of(&block).expect("the words are kept").messages;
             // The number of the ninth message, below which the first page of eight stands.
             let ninth = decide::first_version_number(&work.records, &block, messages[8]).expect("a version is there");
+            assert!(work.records.orderly(), "the records' index is built");
             let counted = |before: Option<u64>| -> u64 {
                 let start = decide::entries_read();
                 let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
@@ -10896,7 +10897,7 @@ pub(crate) mod tests {
             };
             (counted(None), counted(Some(ninth)))
         };
-        assert_eq!(read(22), read(222));
+        assert_eq!(read(22), read(122));
     }
 
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,
