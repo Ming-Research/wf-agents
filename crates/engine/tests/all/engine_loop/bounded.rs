@@ -208,17 +208,18 @@ fn calls(w: &mut W) -> Reads {
     reads
 }
 
-/// A turn of questions: the owner's request, whose round hands in and asks anew two questions the writer does not wait
-/// for, of two names; the owner's answers, the first taking the option it recommends, and the other the other option,
-/// which runs the writer, which hands in again. The names are the same in every turn: what a run is told of the questions
-/// reads every question asked (`decide::told`), which the design lists as still read whole.
+/// A turn of questions: the owner's request, whose round hands in and asks two questions the writer does not wait for,
+/// of two names no turn before asked; the owner's answers, the first taking the option it recommends, and the other the
+/// other option, which runs the writer, which hands in again. The names are new in every turn, so that the questions
+/// answered grow with the turns: what a run is told of them, and what its return is checked against, reads those not
+/// answered and those it names alone.
 fn questions(w: &mut W) -> Reads {
     let mut reads = Reads::new();
     let r = &mut reads;
     let run = requested(w, r);
-    let own = "aside".to_string();
+    let (scope, own) = (format!("scope {}", w.clock), format!("aside {}", w.clock));
     let mut came = hands_in(&[("text", None)]);
-    came.said.questions = vec![asked("scope", false), asked(&own, false)];
+    came.said.questions = vec![asked(&scope, false), asked(&own, false)];
     let asks = Event::Returned {
         run,
         came,
@@ -232,9 +233,9 @@ fn questions(w: &mut W) -> Reads {
         option: 1,
     };
     w.counted(r, "the owner's answer as recommended", answer);
-    let version = w.version("scope");
+    let version = w.version(&scope);
     let answer = Event::Answer {
-        question: "scope".to_string(),
+        question: scope,
         version,
         option: 2,
     };

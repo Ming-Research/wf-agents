@@ -16,14 +16,16 @@
 // - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
-// - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
+// - `GET  /api/v1/works/{work}`: one work, as it is now, with the latest part of its history (`WorkPage`): its latest
+//   50 runs and every other step from the oldest of them on, each run still open from before them, the versions its
+//   steps name and those the page reads beside them, and what comes before the part.
 // - `GET  /api/v1/works/{work}/did[?before=…|?since=…][&count=…]`: what the work did, its runs that did something,
 //   newest first: the first page back to the oldest the owner has not read, at most a hundred, and three before them; or
 //   the latest `count` (ten) before the place `before`, or at `since` and after (`DidPart`, read by the part `@did`).
 // - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
 //   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
 //   before a place; the versions its steps name; and what comes before the part, with what its rows read from before
-//   it. The command line reads it; the page will.
+//   it. The page reads the part before the parts it holds as the owner asks for it; the command line reads it too.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
 // - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
@@ -1265,12 +1267,14 @@ export interface WorkPage {
   flow: Flow | null;
   /// In the order of the walk; none for a work that ended.
   cells: CellDetail[];
-  /// Every block that has a version, by name.
+  /// Every block that has a version, by name: of the latest part, the versions its steps name and those the page reads
+  /// beside them (each block's latest, its latest that holds something, the one the owner read of a section new to them,
+  /// and every version of a cell's words the card does not name).
   blocks: Block[];
-  /// In the order it happened; a write from outside the work is no step, but a version of its block.
+  /// In the order it happened, of the latest part of its history, or of the parts the page joined
+  /// (`works/history-parts.ts`); a write from outside the work is no step, but a version of its block.
   steps: Step[];
-  /// What comes before the steps given, where they are a part of the work's history and anything does; none while the
-  /// whole history is given. Absent from made-up data, which gives the whole history.
+  /// What comes before the steps given, where anything does. Absent from made-up data that gives the whole history.
   earlier?: Earlier | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
   /// that stands; absent from an engine that does not give it.
@@ -1347,8 +1351,9 @@ export interface Question {
   ask: string | null;
   options: { does: string; follows: string }[];
   recommends: number | null;
-  /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said.
-  answer: { option: number; at: number; why: string | null } | null;
+  /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said; and the
+  /// place of the version of the cell's questions the engine wrote with it, none where the cell has none of its own.
+  answer: { option: number; at: number; why: string | null; wrote: number | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
@@ -1747,6 +1752,8 @@ export const loadCopies = () => read<Copies>('/api/v1/backup');
 export const loadItems = (since?: string) =>
   read<ItemsRead>(since === undefined ? '/api/v1/items' : `/api/v1/items?since=${encodeURIComponent(since)}`);
 export const loadWork = (work: number) => read<WorkPage>(`/api/v1/works/${work}`);
+export const loadSteps = (work: number, before: number) =>
+  read<StepsPart>(`/api/v1/works/${work}/steps?before=${before}`);
 export const loadVersions = (work: number, block: string, before?: number, count?: number) => {
   const query = [
     ...(before === undefined ? [] : [`before=${before}`]),

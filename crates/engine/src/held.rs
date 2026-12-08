@@ -70,6 +70,7 @@ fn with_run<R>(
     // As the loop asks it: a round the pause holds back is held whether the return before it was sent back for what it
     // left out of the blocks the work needs, or for any other fault.
     let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+    let asked = |name: &str| decide::questions::asked_of_run(records, run, name);
     let requires = requires(
         flow,
         &choices,
@@ -77,6 +78,7 @@ fn with_run<R>(
         &answers,
         &told,
         Some(run::Stuck(&stuck)),
+        run::AskedOf(&asked),
         work,
         run,
     )?;

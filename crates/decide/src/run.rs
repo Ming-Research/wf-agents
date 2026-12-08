@@ -287,7 +287,8 @@ pub struct Told {
     /// own, after it began: it may hand in none of what its cell must write, and nothing as dealt with (design document
     /// `data-and-context`, 35). Whatever it does hand in is judged as any return is.
     pub hurried: bool,
-    /// Each question of the work, by its name, as the round's cell stands to it.
+    /// Each question of the work that stands with no answer to its latest version, by its name, as the round's cell
+    /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
 }
 
@@ -370,6 +371,23 @@ pub struct Requires<'a> {
     /// could not go on with the return taken ([`crate::walk::stuck_blocks`]); none where the cell is not an agent's. It
     /// is given the blocks the run would finish having dealt with and the blocks it would write.
     pub stuck: Option<Stuck<'a>>,
+    /// Of a question a return writes, by its name, how the round's cell stands to it, where the round was not told of
+    /// it as one that stands unanswered ([`Told::questions`]): read through the index kept of the records, one question
+    /// at a time. None where no question is to be looked up, as where every question the return may name is told.
+    pub asked: Option<AskedOf<'a>>,
+}
+
+/// How the round's cell stands to the question of a name ([`Asked`]): none where no question has the name.
+#[derive(Clone, Copy)]
+pub struct AskedOf<'a>(pub &'a AskedBy<'a>);
+
+/// The function an [`AskedOf`] holds.
+pub type AskedBy<'a> = dyn Fn(&str) -> Option<Asked> + 'a;
+
+impl std::fmt::Debug for AskedOf<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AskedOf")
+    }
 }
 
 /// What a return that would otherwise be taken leaves the work unable to do: the blocks of its cell that would let the
@@ -1498,7 +1516,8 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         if found.contains(&taken) {
             continue;
         }
-        let asked = told.questions.get(&q.name);
+        // A question the round was not told of as unanswered is looked up by its name, where a lookup is given.
+        let asked = (told.questions.get(&q.name).copied()).or_else(|| requires.asked.and_then(|of| (of.0)(&q.name)));
         if questions[..i].iter().any(|before| before.name == q.name) {
             unmet.push(Unmet::QuestionTwice { name: name() });
         } else if asked.is_some_and(|a| !a.own) {

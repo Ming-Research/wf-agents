@@ -390,8 +390,7 @@ impl OfWork {
         };
         let questions = match end {
             Some(_) => Vec::new(),
-            None => (decide::questions::questions(records).into_iter())
-                .filter(|(_, standing)| standing.unanswered())
+            None => (decide::questions::unanswered(records, None).into_iter())
                 .map(|(name, standing)| {
                     let cell = cell_now(&held.flow, &held.on, &standing.latest.cell);
                     let spec = cell.and_then(|cell| held.flow.cells.iter().find(|spec| spec.id == cell));

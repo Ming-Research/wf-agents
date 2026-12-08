@@ -21,6 +21,7 @@ fn step_asking(rounds: Vec<Round>, spec: &Spec, blocks: &[&str]) -> (Step, Asks)
     };
     let requires = Requires {
         stuck: Some(Stuck(&stuck)),
+        asked: None,
         ..spec.requires()
     };
     let log = Log {
@@ -41,6 +42,7 @@ fn step_unless_written(rounds: Vec<Round>, spec: &Spec, block: &str) -> Step {
     };
     let requires = Requires {
         stuck: Some(Stuck(&stuck)),
+        asked: None,
         ..spec.requires()
     };
     let log = Log {

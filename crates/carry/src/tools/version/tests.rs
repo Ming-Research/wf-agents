@@ -141,7 +141,7 @@ async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
     };
     work.halts.insert(HaltId(900), Halt::Asked(ask));
     work.results.insert(HaltId(900), result.to_string().into());
-    let given = super::given(&sim.flow, &beside(), &work, dir)
+    let given = super::given(&sim.flow, &beside(), &work, dir, [HaltId(900)])
         .await
         .expect("the results are given");
     given[&HaltId(900)].clone()

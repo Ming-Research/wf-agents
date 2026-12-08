@@ -437,21 +437,36 @@ is given are in the data's table above; the page's are in part 2.
   place, with no copy, by `decide::decide_before` and the readings beside it; only where the turn keeps a run at rest
   from its next round in a room that keeps the work from the turn is the work read from a copy of what it recorded
   before the place, as the engine reads a whole work):
-  - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
-    cell is given or writes (`decide::seen_by`), which the kinds' picks, the test of what is new and the list of what
-    the session lacks then read whole (W2-6b5b's second part). The cell of a run, the latest finish of the round's cell
-    and that run's rounds, and the versions put in to a run (`Records::told`) are read through the kept index, and the
-    version the cell last worked from by reading the datum's versions back from the latest. What the session holds
-    (`held`) is read from the session's start on: the sessions back from the latest, and the rounds, fills, readings and
-    versions put in since, each run's rounds, returns and finish through the index; where the line recorded no session,
-    from the work's first entry. The number of a version among its datum's (`Records::number`, `place`, `next_number`)
-    is read through the kept index, and the questions as they stood before a place
-    (`decide::questions::questions_before`) by halving each question's versions and answers. The carrier works out only
-    what the round may be given (`context::needs`): the results of the calls its run's rounds are given, the cut of each
-    version of test results its kind may give, and what changed in each datum of the branch from the version the cell
-    last worked from. It still writes again, at each round, the file of every cut result and of every result of
-    `version` the work had, until the owner chooses how long a file a message names is kept (W2-6b5a);
-  - what a run was told of the questions (`decide::told`), which reads every question asked (W2-6b5);
+  - what the context manager reads as a round is entered: of each block the round's cell is given, the versions the kind
+    it is given in may give (`decide::versions_from`): those since the version the cell last worked from, the latest so
+    many of `latest_entries`, every version of `all`, and of `open_and_newly_answered` those from the earliest version a
+    question open, or answered since the version the cell last worked from, was written in, the questions open read
+    through the kept index and those answered since from the answers since
+    (`decide::questions::open_or_answered_since`); of a block it writes and is not given, the latest, or the version its
+    return would write over. A datum given its latest is read from the version the cell last worked from however far
+    back that is: the architect's P1 is given `notes` and `policy` as `latest`; K1 writes `notes` in its rounds, and P1
+    runs only when a change of the policy is asked for, so each round of P1 reads every version of `notes` since P1's
+    last finished run, a run of P1 having a round for each answer and each word of the owner. Bounding it is a piece of
+    its own: the index keeping each block's versions that change its meaning, so that the test of what is new is one
+    halving. The first version read has its meaning read back to the latest that gave one (the piece named below). The
+    version the cell last worked from is read through the kept index: the cell's latest finish and that run's rounds,
+    the block's version before that round, the latest a run of the cell wrote, read back from the latest, and the latest
+    point the owner ruled on, read back from the owner's ruling. The cell of a run and the versions put in to a run
+    (`Records::told`) are read through the kept index too. What the session holds (`held`) is read from the session's
+    start on: the sessions back from the latest, and the rounds, fills, readings and versions put in since, each run's
+    rounds, returns and finish through the index; where the line recorded no session, from the work's first entry. So a
+    line of a work that never ends must begin its sessions anew, as the architect's does at the limit of its session
+    (`anew_at_limit`): a line that only compacts records no session of its own after its first, and is read from that
+    one each time. A check that a flow that never ends begins each line's sessions anew belongs to the flow's compiler,
+    and is a piece of its own. The number of a version among its datum's (`Records::number`, `place`, `next_number`) is
+    read through the kept index, and a question as it stood before a place by halving its versions and answers. The
+    carrier works out only what the round may be given (`context::needs`): the results of the calls its run's rounds are
+    given, the cut of each version of test results its kind may give, and what changed in each datum of the branch from
+    the version the cell last worked from. It writes the file of each of those results that is cut, for that round
+    alone, and a fork of an old round writes again the files of that round's cut results from what the work holds: a cut
+    result's file is for the round it is given to (decision a-cut-results-file-is-for-the-round-it-is-given-to). A fork
+    lacks the file of a result whose text the work no longer holds, and of a result of `version`, whose file is made by
+    the compiled flow of the version the work is on, which a fork is not given;
   - whether every pause made after the engine's own was an architect's (`owner::waits`, `by_architects_alone`), which
     reads every pause of the work, as the records stand and before a place alike, at each reading of what a work waits
     on the owner for; a work that never ends gains pauses for good;
@@ -472,25 +487,25 @@ is given are in the data's table above; the page's are in part 2.
 
   The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
   one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
-  call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered and a
-  block's latest version, the runs under way and the calls with no result, by which what is pending, unwanted, let go
-  or at rest is worked out; and the next name from the last start and halt alone. A run of CI, the cut of a call's
-  tests and a call made again are each looked for among those kept since what they follow, and a clear is held to the
-  last clear, which reaches furthest. What is new in an item is read from the last clear and the clears of everything
-  the index keeps, and the follow that stands is the last; the message the owner marks is found by its number in the
-  talk, or as a run's write at its place through the index. A test holds what is read
-  to be the same before and after a turn of every kind, for each of these kinds: the owner's request, a round's try and
-  its measures, a return that hands in, a failure and the pause it makes, the owner's pause and letting on, a return
-  that asks for a call, the call held, its wait, its cut, its run of CI and its result, the host's question whether a
-  call waits, two questions asked anew, of the same two names in every turn (see what a run was told of the questions
-  above), and their answers, one of which takes the other option than the one recommended (see the meaning above), and
-  the owner's words and the answer in them, and the owner's and the architect's messages in the talk, the owner's
-  marks of a message and of a reply and the owner's clear (crate `engine`, test module `bounded`). The driver's part
-  of a step reads through the same index, the work's tally and what is caught up beside it as the work grows: whether
-  a round is under way on a line, where the work can come back to, the sessions it keeps warm by the latest round of
-  each session that called the model and the pings since, the prices the reports tell (`prices::Learned`), the turn's
-  stretches, and who acted on the work. A test of the driver holds what each step of one more request to a work that
-  never ends reads to be the same after three requests as after two (crate `driver`, test
+  call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered, which is
+  what a run is told of them, and of another a return names, that one by its name, and a block's latest version, the
+  runs under way and the calls with no result, by which what is pending, unwanted, let go or at rest is worked out; and
+  the next name from the last start and halt alone. A run of CI, the cut of a call's tests and a call made again are
+  each looked for among those kept since what they follow, and a clear is held to the last clear, which reaches
+  furthest. What is new in an item is read from the last clear and the clears of everything the index keeps, and the
+  follow that stands is the last; the message the owner marks is found by its number in the talk, or as a run's write at
+  its place through the index. A test holds what is read to be the same before and after a turn of every kind, for each
+  of these kinds: the owner's request, a round's try and its measures, a return that hands in, a failure and the pause
+  it makes, the owner's pause and letting on, a return that asks for a call, the call held, its wait, its cut, its run
+  of CI and its result, the host's question whether a call waits, two questions asked, of names new in every turn, and
+  their answers, one of which takes the other option than the one recommended (see the meaning above), and the owner's
+  words and the answer in them, and the owner's and the architect's messages in the talk, the owner's marks of a message
+  and of a reply and the owner's clear (crate `engine`, test module `bounded`). The driver's part of a step reads
+  through the same index, the work's tally and what is caught up beside it as the work grows: whether a round is under
+  way on a line, where the work can come back to, the sessions it keeps warm by the latest round of each session that
+  called the model and the pings since, the prices the reports tell (`prices::Learned`), the turn's stretches, and who
+  acted on the work. A test of the driver holds what each step of one more request to a work that never ends reads to be
+  the same after three requests as after two (crate `driver`, test
   `a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one`).
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
@@ -514,9 +529,14 @@ is given are in the data's table above; the page's are in part 2.
   versions and of those that hold something is read through the index, and the one cell that wrote those is kept by the
   tally (`history::Detail::writers`). What the rows of the part read from before it comes with it: when each of its
   cells ran before it, found among the cell's starts the tally keeps in order (`history::Detail::cell_starts`), and the
-  calls made before it whose results started a run of it. The work's page still gives the whole history; and the walk's
-  view of a work still holds every version of every block (`decide::View::blocks`), which each read of the work's page
-  builds whole, a leftover with no work named.
+  calls made before it whose results started a run of it. The work's page gives its latest part, with of each block
+  the versions the part names and those the page reads beside them (each block's latest, its latest that holds
+  something, the version the owner read of a section new to them, and every version of a cell's words the card does
+  not name); and the page reads each part before at the owner's press on the history chart's row of earlier runs,
+  joining the parts read (`client/src/works/history-parts.ts`). It reads a part again only once a run it held open has
+  ended; and as the latest part moves on with the work, it reads the part right before it, which fills the gap above
+  the parts held, or drops them where that part does not reach them. The walk's view of a work still holds every version of every block (`decide::View::blocks`), which each read of
+  the work's page builds whole, a leftover with no work named.
 - The item's record: its changes are kept by the store's item in the order of their times as each is made
   (`store::Item::changes_by_time`), and the entries its work holds, what a person did to it and the owner's words and
   answers, by the tally as the records grow (`history::Detail::record`), with the pauses the engine made beside them. A

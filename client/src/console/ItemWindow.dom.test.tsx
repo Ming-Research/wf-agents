@@ -977,7 +977,7 @@ describe('the questions put to the owner, in the panel of the item selected', ()
       ['measure', 'read-time'],
       [
         question('measure'),
-        question('old', { answer: { option: 1, at: 40, why: null } }),
+        question('old', { answer: { option: 1, at: 40, why: null, wrote: null } }),
         question('read-time', { cell: 'review_plan', version: 48 }),
         question('gone', { withdrawn: 'Settled in the plan', ask: null, options: [] }),
       ],
@@ -1128,7 +1128,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
       at: 'merge',
       on: [{ kind: 'precondition', test: 'asked', words: 'asked = answered', by: [{ kind: 'owner' }] }],
     };
-    const old = question('old', { answer: { option: 1, at: 40, why: null } });
+    const old = question('old', { answer: { option: 1, at: 40, why: null, wrote: null } });
     const el = drawQuestions(merge, [question('measure'), old], answered(sent), [answering('measure')]);
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
@@ -1296,7 +1296,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const remark = { version: 30, at: Date.now() - 60_000, text: 'Take 2.' };
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
-      [question('old', { answer: { option: 2, at: 40, why: null }, remark })],
+      [question('old', { answer: { option: 2, at: 40, why: null, wrote: null }, remark })],
       answered([]),
     );
     // A question is drawn once the texts that may point to it are read.
@@ -1312,7 +1312,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
       [
-        question('old', { answer: { option: 2, at: 40, why: null } }),
+        question('old', { answer: { option: 2, at: 40, why: null, wrote: null } }),
         question('gone', { withdrawn: 'Settled in the plan', ask: null, options: [] }),
       ],
       answered([]),
@@ -1338,7 +1338,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     ];
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
-      [question('old', { options: worded, answer: { option: 2, at: 40, why: null } }), question('new', { options: worded })],
+      [question('old', { options: worded, answer: { option: 2, at: 40, why: null, wrote: null } }), question('new', { options: worded })],
       answered([]),
       [],
       { items: [{ number: 46, title: 'Link the numbers' } as Item] },
