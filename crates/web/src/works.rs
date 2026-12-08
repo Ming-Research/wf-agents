@@ -4780,6 +4780,17 @@ fn history(
 ) -> Result<StepsPart, Broken> {
     let work = kept.work;
     let records = &work.records;
+    // Each write's version is read once, for whether the write is a step and for the step it is.
+    let read: std::cell::RefCell<BTreeMap<usize, VersionView>> = std::cell::RefCell::new(BTreeMap::new());
+    let once = |i: usize| -> Result<VersionView, Broken> {
+        if let Some(version) = read.borrow().get(&i) {
+            return Ok(version.clone());
+        }
+        let version = written(i)?;
+        read.borrow_mut().insert(i, version.clone());
+        Ok(version)
+    };
+    let written: &WrittenOf<'_> = &once;
     let (part, earlier) = match cut {
         Cut::Latest | Cut::Before(_) if records.orderly() => part_back_from_the_cut(kept, tally, written, cut)?,
         Cut::Whole | Cut::Latest | Cut::Before(_) => part_of_every_step(kept, written, cut)?,
@@ -10352,10 +10363,10 @@ pub(crate) mod tests {
         work
     }
 
-    // A part of a work's history reads the version each of its writes wrote through the records' index, by the write:
-    // the latest part reads as many entries of the index of a work of 240 versions of the owner's words and the answers
-    // to them as of one of 120, and gives what reading every version gives. Fails where a write's version is found among
-    // every version of its block, or another version is taken for it.
+    // A part of a work's history reads the version each of its writes wrote through the records' index, by the write,
+    // once: the latest part reads as many entries of the index of a work of 240 versions of the owner's words and the
+    // answers to them as of one of 120, and gives what reading every version gives. Fails where a write's version is
+    // found among every version of its block, read twice, or another version is taken for it.
     #[test]
     fn a_part_of_the_history_reads_the_versions_of_its_writes_by_their_writes() {
         let flow = asking();
@@ -10366,7 +10377,9 @@ pub(crate) mod tests {
             let kept = stored.kept(&flow, &on, &work);
             let tally = tally_of(kept);
             let judged = driver::judged::Judged::default();
+            let asked = std::cell::RefCell::new(Vec::new());
             let by_write = |i: usize| {
+                asked.borrow_mut().push(i);
                 (decide::written_version(Some(&flow.flow), &work.records, i))
                     .ok_or_else(|| Broken(format!("the write at {i} is no version")))
             };
@@ -10375,6 +10388,11 @@ pub(crate) mod tests {
             let part =
                 history(kept, &tally, &by_write, Cut::Latest, &|_| Vec::new(), &judged).expect("the part is read");
             let read = decide::entries_read() - before;
+            // Each write's version is read once.
+            let mut once = asked.borrow().clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), asked.borrow().len(), "a write's version read twice");
             assert!(part.earlier.is_some(), "a part before the latest");
             let view = decide::view(&flow.flow, &work.records);
             let every = written_among(kept, &view.blocks);

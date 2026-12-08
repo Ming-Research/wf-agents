@@ -259,3 +259,40 @@ fn the_version_a_write_wrote_reads_as_many_entries_of_a_long_block_as_of_a_short
     };
     assert_eq!(read(&written_p(50)), read(&written_p(5_000)));
 }
+
+/// Records of `p` written by a person: ten versions that hold something, then this many that hold nothing.
+fn emptied_p(empty: u64) -> decide::Records {
+    let mut records = decide::Records::default();
+    for n in 0..10 + empty {
+        records.written.push(decide::Written {
+            block: "p".into(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: n >= 10,
+            said_to: None,
+            at: Seq(n + 1),
+        });
+    }
+    records
+}
+
+// The latest page of a block whose latest versions hold nothing passes them at once: it reads as many entries where
+// 4,990 versions that hold nothing follow its ten as where 40 do, but for the few more halvings of the longer run, the
+// run of them found by halving the positions of those that hold nothing. Fails where the page walks back over each
+// version that holds nothing.
+#[test]
+fn a_page_passes_a_long_run_of_versions_that_hold_nothing_at_once() {
+    let block = BlockId::from("p");
+    let read = |records: &decide::Records| {
+        assert!(records.orderly(), "the records' index is built");
+        let before = decide::entries_read();
+        let page = decide::version_page(None, records, &block, None, 10).expect("the block has versions");
+        let numbers: Vec<u64> = page.versions.iter().map(|v| v.number).collect();
+        assert_eq!(numbers, (1..=10).collect::<Vec<u64>>());
+        assert_eq!(page.earlier, 0);
+        decide::entries_read() - before
+    };
+    let (short, long) = (read(&emptied_p(40)), read(&emptied_p(4_990)));
+    assert!(long <= short + 8, "{long} read past 4,990 against {short} past 40");
+}

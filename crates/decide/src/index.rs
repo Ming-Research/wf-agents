@@ -1710,7 +1710,22 @@ impl<'a> Indexed<'a> {
             k -= 1;
             self.note();
             if skipped > 0 && empty.get(skipped - 1) == Some(&k) {
-                skipped -= 1;
+                // A run of versions that hold nothing ends here: it is passed at once, its first found by halving the
+                // positions of those that hold nothing, along which a position less its place in the list is the same
+                // all through a run.
+                let run = k - (skipped - 1);
+                let (mut low, mut high) = (0, skipped - 1);
+                while low < high {
+                    let middle = low + (high - low) / 2;
+                    self.note();
+                    if empty.get(middle).is_some_and(|at| at - middle < run) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+                skipped = low;
+                k = run + low;
                 continue;
             }
             page.push(k);
