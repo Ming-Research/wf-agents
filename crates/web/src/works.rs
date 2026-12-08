@@ -8145,6 +8145,20 @@ pub(crate) mod tests {
             });
             self.wrote("write_questions", Outsider::Outside);
         }
+
+        /// The owner answers the question of `write` asked at `asked`, whose version is written from outside the work
+        /// in the same act.
+        fn answered(&mut self, asked: Seq) {
+            let at = self.next();
+            self.work.records.push_answers(decide::Answered {
+                question: format!("q{}", asked.0),
+                version: asked,
+                option: 1,
+                why: None,
+                at,
+            });
+            self.wrote("write_questions", Outsider::Outside);
+        }
     }
 
     /// A work of the flow `asking` ([`asking`]): run 1 of `write` began first and is still open; then `runs` runs of
@@ -8377,7 +8391,9 @@ pub(crate) mod tests {
     /// the owner's words to `write`. By turns a run of `write`, which starts from the latest request and `text` and writes
     /// `text`, every third handed in as changing nothing and every fourth holding nothing, and starts for the results
     /// of the call of the run of `write` before it every third time; and a run of `merge`, which starts from the latest
-    /// `text` and `main` and writes `merged`. Each run calls a tool that has its result, as [`Grow::run`] does.
+    /// `text` and `main` and writes `merged`. Each run calls a tool that has its result, as [`Grow::run`] does. The first
+    /// and the third run of `write` each ask a question, which the owner answers after run 100; and a cell `rare` runs
+    /// after runs 5 and 110 alone, its second run two parts after its first.
     fn named_work(runs: u64) -> Work {
         let mut grow = Grow::default();
         let changed = |block: &str| CauseOf::Changed {
@@ -8388,6 +8404,7 @@ pub(crate) mod tests {
         };
         grow.started(runs + 1, "side", CauseOf::NoRecord, &[]);
         let (mut text, mut main, mut write) = (None, None, None);
+        let mut asked = Vec::new();
         for n in 1..=runs {
             grow.wrote("request", Outsider::Person);
             let request = Some(Seq(grow.place));
@@ -8407,6 +8424,10 @@ pub(crate) mod tests {
                 };
                 grow.started(n, "write", because, &[("request", request), ("text", text)]);
                 grow.run(n, false);
+                if n == 1 || n == 3 {
+                    grow.asked(n, false);
+                    asked.push(Seq(grow.place - 1));
+                }
                 let same = n.is_multiple_of(3) && text.is_some();
                 text = Some(grow.finished_writing(n, "text", same, n % 4 == 1));
                 write = Some(n);
@@ -8414,6 +8435,16 @@ pub(crate) mod tests {
                 grow.started(n, "merge", changed("text"), &[("text", text), ("main", main)]);
                 grow.run(n, false);
                 grow.finished_writing(n, "merged", false, false);
+            }
+            if n == 100 {
+                for &question in &asked {
+                    grow.answered(question);
+                }
+            }
+            if n == 5 || n == 110 {
+                grow.started(10_000 + n, "rare", changed("request"), &[("request", request)]);
+                grow.run(10_000 + n, false);
+                grow.finish(10_000 + n);
             }
         }
         grow.work
@@ -8423,134 +8454,159 @@ pub(crate) mod tests {
     // each of its runs started from and the version that version's meaning is from, and the version each of its writes
     // wrote, each block counted as the whole counts it; of each cell with a run in the part, when the cell's run before
     // its first run in the part began; and the calls made before the part whose results started a run of it. Walked
-    // back over three parts of a work of 120 runs of two cells, with a run of a third still open from the first place.
-    // Fails where a part lacks a version, a start or a call its rows read, or gives one or a count otherwise than the
-    // whole does.
+    // back over the parts of a work of 120 runs of two cells, a third that runs twice two parts apart and a fourth still
+    // open from the first place, and of one of 60, whose questions are its runs' asks alone and of 120 the owner's
+    // answer too. Fails where a part lacks a version, a start or a call its rows read, or gives one or a count, the one
+    // writer of a block among them, otherwise than the whole does.
     #[test]
     fn a_part_holds_what_its_rows_read_from_before_it_as_the_whole_history_gives_it() {
         let flow = asking();
-        let work = named_work(120);
-        let stored = Stored::new(&flow.name);
-        let on = driver::On::installed_flow(&flow);
-        let kept = stored.kept(&flow, &on, &work);
-        let tally = tally_of(kept);
-        let words = words_whole(kept);
-        let told = Told::of(&kept, &words);
-        let view = decide::view(&flow.flow, &work.records);
-        let written = written_among(kept, &view.blocks);
-        let judged = driver::judged::Judged::default();
-        let read = |cut: Cut, versions: Option<(&Told<'_>, &Named)>| {
-            history(kept, &tally, &written, cut, &|_| Vec::new(), &judged, versions).expect("the history is read")
-        };
-        let whole = read(Cut::Whole, None);
-        let whole_runs: Vec<&Run> = (whole.steps.iter())
-            .filter_map(|step| match step {
-                Step::Run(run) => Some(run),
-                _ => None,
-            })
-            .collect();
-        // Every version of every block, as the page of the whole history gives it.
-        let every: BTreeMap<String, Block> = (view.blocks.iter())
-            .map(|(block, versions)| {
-                let shown = (versions.iter())
-                    .map(|version| version_of(kept, &told, block, versions, version))
-                    .collect::<Result<Vec<Version>, Broken>>()
-                    .expect("each version is shown");
-                (block.to_string(), Block::of(block, shown))
-            })
-            .collect();
-        let none = Named::new();
-        let (mut cut, mut parts, mut called_before, mut began_before) = (Cut::Latest, 0, 0, 0);
-        loop {
-            let part = read(cut, Some((&told, &none)));
-            let blocks: BTreeMap<&str, &Block> = part.blocks.iter().map(|block| (block.name.as_str(), block)).collect();
-            for block in &part.blocks {
-                let all = &every[&block.name];
-                assert_eq!(
-                    (block.count, block.held, &block.writer),
-                    (all.count, all.held, &all.writer),
-                    "the counts of {}, {cut:?}",
-                    block.name
-                );
-                for version in &block.versions {
-                    assert!(
-                        all.versions.contains(version),
-                        "{} v{}, {cut:?}",
-                        block.name,
-                        version.number
-                    );
-                }
-            }
-            let version = |block: &str, number: u64| {
-                (blocks.get(block)).and_then(|held| held.versions.iter().find(|version| version.number == number))
+        // The parts walked back, the calls and the cells' runs before a part read, and whom the questions are.
+        let walked = |runs: u64| {
+            let work = named_work(runs);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let words = words_whole(kept);
+            let told = Told::of(&kept, &words);
+            let view = decide::view(&flow.flow, &work.records);
+            let written = written_among(kept, &view.blocks);
+            let judged = driver::judged::Judged::default();
+            let read = |cut: Cut, versions: Option<(&Told<'_>, &Named)>| {
+                history(kept, &tally, &written, cut, &|_| Vec::new(), &judged, versions).expect("the history is read")
             };
-            let runs: Vec<&Run> = (part.steps.iter())
+            let whole = read(Cut::Whole, None);
+            let whole_runs: Vec<&Run> = (whole.steps.iter())
                 .filter_map(|step| match step {
                     Step::Run(run) => Some(run),
                     _ => None,
                 })
                 .collect();
-            let made: BTreeSet<u64> = runs
-                .iter()
-                .flat_map(|run| run.halts.iter().map(|halt| halt.halt))
+            // Every version of every block, as the page of the whole history gives it.
+            let every: BTreeMap<String, Block> = (view.blocks.iter())
+                .map(|(block, versions)| {
+                    let shown = (versions.iter())
+                        .map(|version| version_of(kept, &told, block, versions, version))
+                        .collect::<Result<Vec<Version>, Broken>>()
+                        .expect("each version is shown");
+                    (block.to_string(), Block::of(block, shown))
+                })
                 .collect();
-            let mut first: BTreeMap<&str, u64> = BTreeMap::new();
-            for run in &runs {
-                first.entry(run.cell.as_str()).or_insert(run.at);
-                for basis in &run.basis {
-                    let Some(number) = basis.version else { continue };
-                    let started = version(&basis.block, number)
-                        .unwrap_or_else(|| panic!("run {} started from {} v{number}, {cut:?}", run.run, basis.block));
-                    if let Some(meaning) = started.meaning {
+            let none = Named::new();
+            let (mut cut, mut parts, mut called_before, mut began_before) = (Cut::Latest, 0, 0, 0);
+            loop {
+                let part = read(cut, Some((&told, &none)));
+                let blocks: BTreeMap<&str, &Block> =
+                    part.blocks.iter().map(|block| (block.name.as_str(), block)).collect();
+                for block in &part.blocks {
+                    let all = &every[&block.name];
+                    assert_eq!(
+                        (block.count, block.held, &block.writer),
+                        (all.count, all.held, &all.writer),
+                        "the counts of {}, {cut:?}",
+                        block.name
+                    );
+                    for version in &block.versions {
                         assert!(
-                            version(&basis.block, meaning).is_some(),
-                            "the meaning of {} v{number}, {cut:?}",
-                            basis.block
+                            all.versions.contains(version),
+                            "{} v{}, {cut:?}",
+                            block.name,
+                            version.number
                         );
                     }
                 }
-                for cause in &run.because {
-                    let Cause::Results { halts } = cause else { continue };
-                    for halt in halts.iter().filter(|halt| !made.contains(halt)) {
-                        let given = (part.earlier.as_ref())
-                            .and_then(|earlier| earlier.halts.iter().find(|row| row.halt == *halt));
-                        let row = (whole_runs.iter()).find_map(|run| run.halts.iter().find(|row| row.halt == *halt));
-                        let said = |row: &HaltRow| (row.what.clone(), row.made, row.done);
-                        assert_eq!(given.map(said), row.map(said), "call {halt}, {cut:?}");
-                        called_before += 1;
+                let version = |block: &str, number: u64| {
+                    (blocks.get(block)).and_then(|held| held.versions.iter().find(|version| version.number == number))
+                };
+                let runs: Vec<&Run> = (part.steps.iter())
+                    .filter_map(|step| match step {
+                        Step::Run(run) => Some(run),
+                        _ => None,
+                    })
+                    .collect();
+                let made: BTreeSet<u64> = runs
+                    .iter()
+                    .flat_map(|run| run.halts.iter().map(|halt| halt.halt))
+                    .collect();
+                let mut first: BTreeMap<&str, u64> = BTreeMap::new();
+                for run in &runs {
+                    first.entry(run.cell.as_str()).or_insert(run.at);
+                    for basis in &run.basis {
+                        let Some(number) = basis.version else { continue };
+                        let started = version(&basis.block, number).unwrap_or_else(|| {
+                            panic!("run {} started from {} v{number}, {cut:?}", run.run, basis.block)
+                        });
+                        if let Some(meaning) = started.meaning {
+                            assert!(
+                                version(&basis.block, meaning).is_some(),
+                                "the meaning of {} v{number}, {cut:?}",
+                                basis.block
+                            );
+                        }
+                    }
+                    for cause in &run.because {
+                        let Cause::Results { halts } = cause else { continue };
+                        for halt in halts.iter().filter(|halt| !made.contains(halt)) {
+                            let given = (part.earlier.as_ref())
+                                .and_then(|earlier| earlier.halts.iter().find(|row| row.halt == *halt));
+                            let row =
+                                (whole_runs.iter()).find_map(|run| run.halts.iter().find(|row| row.halt == *halt));
+                            let said = |row: &HaltRow| (row.what.clone(), row.made, row.done);
+                            assert_eq!(given.map(said), row.map(said), "call {halt}, {cut:?}");
+                            called_before += 1;
+                        }
                     }
                 }
-            }
-            for step in &part.steps {
-                if let Step::Wrote { block, at, .. } = step {
-                    assert!(
-                        (blocks.get(block.as_str())).is_some_and(|held| held.versions.iter().any(|v| v.at == *at)),
-                        "the write of {block} at {at}, {cut:?}"
-                    );
+                for step in &part.steps {
+                    if let Step::Wrote { block, at, .. } = step {
+                        assert!(
+                            (blocks.get(block.as_str())).is_some_and(|held| held.versions.iter().any(|v| v.at == *at)),
+                            "the write of {block} at {at}, {cut:?}"
+                        );
+                    }
+                }
+                for (cell, at) in first {
+                    let before = (whole_runs.iter().rev())
+                        .find(|run| run.cell == cell && run.at < at)
+                        .map(|run| run.time);
+                    let given = (part.earlier.as_ref())
+                        .and_then(|earlier| earlier.began.get(cell))
+                        .copied();
+                    assert_eq!(given, before, "when {cell} ran before, {cut:?}");
+                    began_before += usize::from(given.is_some());
+                }
+                parts += 1;
+                match &part.earlier {
+                    Some(earlier) => cut = Cut::Before(earlier.before),
+                    None => break,
                 }
             }
-            for (cell, at) in first {
-                let before = (whole_runs.iter().rev())
-                    .find(|run| run.cell == cell && run.at < at)
-                    .map(|run| run.time);
-                let given = (part.earlier.as_ref())
-                    .and_then(|earlier| earlier.began.get(cell))
-                    .copied();
-                assert_eq!(given, before, "when {cell} ran before, {cut:?}");
-                began_before += usize::from(given.is_some());
-            }
-            parts += 1;
-            match &part.earlier {
-                Some(earlier) => cut = Cut::Before(earlier.before),
-                None => break,
-            }
-        }
-        assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
+            (
+                parts,
+                called_before,
+                began_before,
+                every["write_questions"].writer.clone(),
+            )
+        };
+        let (parts, called_before, began_before, questions) = walked(120);
+        assert_eq!(parts, 3, "122 runs and the open one, 50 a part");
         assert!(
             called_before > 0,
             "a run started for the results of a call made before its part"
         );
-        assert!(began_before > 0, "a cell ran before a part");
+        assert!(
+            began_before > 1,
+            "a cell ran before a part, and `rare` two parts before"
+        );
+        assert_eq!(questions, None, "the owner answered the questions of `write`");
+        let (parts, .., questions) = walked(60);
+        assert_eq!(parts, 2, "61 runs and the open one");
+        assert_eq!(
+            questions.as_deref(),
+            Some("write"),
+            "the questions of `write` are its runs' asks alone"
+        );
     }
 
     // The page of a work's latest part holds, beside the versions its steps name, those it reads of every block: the
