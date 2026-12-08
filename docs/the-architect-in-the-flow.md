@@ -8,19 +8,21 @@ tune as he uses it. Both parts are built but for what "The order of building" li
 part writes the decisions it makes true.
 
 The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
-assistant think designs through, build what the owner tunes by sight, and mend the system when it is down. Keeping the
-items is the architects' alone.
+assistant think designs through and build what the owner tunes by sight. The overseer, a session of its own outside the
+engine, does for the architects what they cannot, and mends the system when it is down (section "The overseer").
+Keeping the items is the architects' alone.
 
 ## Why the architect moves into the engine
 
 Each project is to have its own architect (decision one-architect-for-each-project). Run as sessions beside the engine,
 six architects would bring six faults:
 
-1. Each session's context is put together by `architect/assemble.py` in the repository it starts in, so each project
-   would need an architect directory of its own, and every copy would have to be put together again whenever the rules
-   or the settings change. A checkout not brought up to date gave a session old rules once already. The engine already
-   puts together each agent's context from the project's declaration (`flow/agents/session.toml`): the project's
-   guide, its constitution, the tree's rules and the line's rules. That is what each architect needs.
+1. Each session's context is put together by `architect/assemble.py` (now `overseer/assemble.py`) in the repository it
+   starts in, so each project would need an architect directory of its own, and every copy would have to be put together
+   again whenever the rules or the settings change. A checkout not brought up to date gave a session old rules once
+   already. The engine already puts together each agent's context from the project's declaration
+   (`flow/agents/session.toml`): the project's guide, its constitution, the tree's rules and the line's rules. That is
+   what each architect needs.
 2. The engine cannot count what a session outside it spends, stop it, or show it on the page (Article 1), and what the
    session does is no cell the owner can trace (Article 7).
 3. Each session keeps itself awake with a script around `wf-agents wait` that drops what it saw before; item #722 was
@@ -158,8 +160,9 @@ rules, and hand them in whole when you change them.
 
 Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
 wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the
-talk, and change the items where the answer needs it."; for `architects`, "Another project's architect wrote to you:
-read the items it names, then act, and answer with `tell` only where it asked you for something."; for `policy`, "The
+talk, and change the items where the answer needs it."; for `architects`, "Another project's architect or the overseer
+wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
+`policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
@@ -185,7 +188,7 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 | `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
-| `architects` | the engine | what other projects' architects said to this one | those new to K1, the earliest twenty |
+| `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
 
 A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
@@ -275,8 +278,9 @@ the line as a change of the guide does: the round that moves the work's director
 session, and after it the line begins a new session, since the system prompt a new one would begin with is not the one
 its session began with.
 
-The line's rules are `general` and `architect` (`flow/agents/rules/architect.md`): the architect's rules of
-`architect/rules.md`, with what only a session beside the engine needed taken out, the policy in place of the notebook,
+The line's rules are `general` and `architect` (`flow/agents/rules/architect.md`): the global architect's rules of
+`architect/rules.md` (which became the overseer's, `overseer/rules.md`), with what only a session beside the engine
+needed taken out, the policy in place of the notebook,
 the roots as deliver items under the project's root item, and the notes' rules added. The settings of the installation
 they name (`owner.language`, `items.children_warn`, `items.title_max`, `agents.levels` and `engine.project`) are given
 with their values beside them, as `flow/agents/installation.toml` names them. Four rules that hold for every agent
@@ -345,8 +349,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
-  names the question and its version; `talk` names the item and the latest message read; `tell` takes at most 4 KB
-  of words, since another project's architect is given twenty such entries in a round; `answer_split` answers only
+  names the question and its version; `talk` names the item and the latest message read; `tell` names a project, or
+  `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is given twenty
+  such entries in a round; `answer_split` answers only
   the engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
@@ -523,11 +528,31 @@ is given are in the data's table above; the page's are in part 2.
   in a run, a cell's runs in a row that only ask for calls, and three of K1's runs in a row that each ask P1 for a
   change of the policy with no run of P1 for the owner's answer or words between, the flow's one way round.
 
-### What is not the architect's
+### The overseer
 
-What is the whole system's, such as the engine or GitHub being down, an account's limit spent or a token lost, is not
-any architect's: the owner and the assistant see it on the page and mend it, since an architect in the engine stops
-when the engine does.
+What an act cannot do is no architect's: work on machines and software outside the system, such as installing a
+program on a CI machine; GitHub's settings; the engine itself, such as starting it again or installing a new build; and
+a fault of the whole system, such as the engine or GitHub being down, an account's limit spent or a token lost, which
+an architect in the engine cannot mend, since it stops when the engine does. The overseer does these: a session of its
+own outside the engine that the owner talks to, independent of every project's architect, with an AGENTS.md of its own
+(`overseer/AGENTS.md`, which `overseer/assemble.py` puts together from `overseer/rules.md`, the constitution, the
+principles, the tree's rules and the general rules). It also passes on to the owner what only the owner decides of the
+system as a whole, such as the installation's settings, money or accounts; a matter of a project's own items the
+architect asks the owner in the item's talk. It keeps no item, no policy and no notes.
+
+An architect asks the overseer with the act `tell`, naming `overseer` in place of a project (`work::OVERSEER`, a name
+the settings let no project take). The batch keeps the request among the overseer's messages with the project's
+architect (table `overseer_messages`), in the batch's scope, so that a batch keeps it with the rest or not at all.
+`wf-agents wait` gives a line for each project whose architect has requests the overseer has not answered, worked out
+of how far the overseer's words had read. The overseer reads them with `wf-agents overseer-messages <project>` and
+answers with `wf-agents tell <project> --after <n>`, `<n>` the latest message it read: its words are kept among the
+messages and written to the architect as an entry of `architects` ("The overseer:" and the words), in one scope, and
+reach K1's next round. It may tell an architect something unasked the same way. The page shows a request among the run
+that made it, as "Told the overseer", and the answer among what woke the next run.
+
+The overseer does the first four kinds itself and passes the fifth to the owner. Before any step that cannot be undone,
+costs money, sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
+project's own repository is not outward. Its rules say what it watches in `wait` and what it leaves to the architects.
 
 ## Part 2. The page
 
@@ -646,7 +671,8 @@ The architect is built in the owner's session, beside a test installation, and t
   item's talk and the architect reads the item first; a work merges and the architect narrows its item and lets the
   next one on when a slot comes free; a question comes and the architect writes a remark; an engineer asks how to split
   a work; one architect needs an item of the other project; the owner has the policy changed and the architect moves
-  items for it; the context reaches its limit and a new session goes through L1.
+  items for it; the context reaches its limit and a new session goes through L1; an architect needs something outside
+  the system, asks the overseer, and acts on its answer.
 
 ## The order of building
 
@@ -655,7 +681,10 @@ The architect is built in the owner's session, beside a test installation, and t
 3. The test installation, and the cases above.
 4. The page. Built, for the owner to tune as he uses it.
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
-   owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
-   Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
+   owner settled, and the architect session and its notebook taken away; the lines of the notebook move into each
+   project's first policy. The session beside the engine becomes the overseer's, started in `overseer/`; the untracked
+   `architect/.claude/` of the checkout is left there and taken away by hand. `wf-agents wait` then gives only what the
+   overseer handles. Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then
+   closed.
 6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
    abandonment on the run's page. Built.

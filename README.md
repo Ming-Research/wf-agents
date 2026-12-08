@@ -80,7 +80,12 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark
   that the owner reads on the question's card and no agent is given, with
   `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
-  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. They read the
+  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A project's
+  architect asks the overseer, the session outside the engine that does what no act can, with its act `tell`;
+  `wf-agents wait` names each project whose architect asked what the overseer has not answered,
+  `wf-agents overseer-messages <project>` reads the messages between the two, each cut at 2,000 characters unless given
+  `--whole`, and `wf-agents tell <project> --after <message> --text <words>` says the overseer's words to the
+  architect as having read up to that message. They read the
   plan with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on
   and down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which opens with how many items

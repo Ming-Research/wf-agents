@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Puts together `AGENTS.md` beside this script, which an architect session started in this directory reads: the
-architect's rules and what it reports, the installation's settings an architect works by, the project's constitution,
-the principles of its design tree and the tree's rules, and the rules every agent of the engine works by.
+"""Puts together `AGENTS.md` beside this script, which the overseer's session started in this directory reads: the
+overseer's rules, with the value of each setting of the installation they name beside its name, the project's
+constitution, the principles of its design tree and the tree's rules, and the rules every agent of the engine works by.
+The overseer is the session outside the engine that does for the projects' architects what they cannot; it has fixes
+built in the repository, so it is given what the engine's agents are given.
 
-The architect's own files are read as they stand beside this script. What the engine gives its agents is read as the
-project's main branch holds it, the branch the engine takes its flows from, so that the architect is given what the
+The overseer's rules are read as they stand beside this script. What the engine gives its agents is read as the
+project's main branch holds it, the branch the engine takes its flows from, so that the overseer is given what the
 engine's agents are given whatever this checkout is on. The settings are read from the engine serving on the loopback
 address, which must be running. Run it from any directory, again whenever one of these changes."""
 
@@ -18,11 +20,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "AGENTS.md"
-# The architect's own files, in the order they are given.
-OWN = [HERE / "rules.md", HERE / "notes.md"]
-# The settings an architect works by, as prefixes of their names; a project's are added as its own.
-SETTINGS = ["owner.", "agents.work_budget_usd", "agents.levels.", "items."]
-PROJECT_SETTINGS = ["main", "slots", "github.repository"]
+# The overseer's own files, in the order they are given.
+OWN = [HERE / "rules.md"]
+# The settings the overseer's rules name, as prefixes of their names: the value of each is written beside its name.
+SETTINGS = ["owner.", "engine.project", "items.title_max", "agents.subagents.most"]
 # The rules of the design tree, which the engine gives every agent as words of its own (`agents/session.toml`).
 TREE_RULES = "flow/agents/tree_rules.md"
 # The design tree's format, which names the directory of the principles within the tree (`agents/tree.toml`).
@@ -71,10 +72,6 @@ def on_main(root: Path, ref: str, path: str) -> str:
     return run(["git", "-C", str(root), "show", f"{ref}:{path}"])
 
 
-def toml_value(value) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
 def named(text: str, names: list[str], values: dict) -> str:
     # Each setting the text names between backticks has its value beside its name, as the engine gives it.
     for name in dict.fromkeys(names):
@@ -83,16 +80,9 @@ def named(text: str, names: list[str], values: dict) -> str:
     return text
 
 
-def architects(values: dict) -> list[str]:
-    # The settings an architect works by, by their names.
+def own_settings(values: dict) -> list[str]:
+    # The settings the overseer's rules name, by their names.
     return [name for name in values if any(name.startswith(prefix) for prefix in SETTINGS)]
-
-
-def installation(values: dict, project: str) -> str:
-    keys = architects(values)
-    keys += [f"projects.{project}.{key}" for key in PROJECT_SETTINGS if f"projects.{project}.{key}" in values]
-    lines = [f"{name} = {toml_value(values[name])}" for name in keys]
-    return "# The installation's settings\n\n```toml\n" + "\n".join(lines) + "\n```"
 
 
 def main() -> None:
@@ -122,10 +112,9 @@ def main() -> None:
     kinds = tomllib.loads(on_main(root, ref, TREE_FORMAT))["format"]["kinds"]
     principles = declaration["tree"] + next(k["dir"] for k in kinds if k["kind"] == "principle")
     listed = run(["git", "-C", str(root), "ls-tree", "-r", "--name-only", ref, principles]).split()
-    own_names = names + architects(values)
+    own_names = names + own_settings(values)
     parts = [
         *(part(str(own.relative_to(root)), named(own.read_text(), own_names, values)) for own in OWN),
-        installation(values, project),
         part(constitution, on_main(root, ref, constitution)),
         *(part(path, on_main(root, ref, path)) for path in sorted(listed) if path.endswith(".md")),
         part(TREE_RULES, on_main(root, ref, TREE_RULES)),

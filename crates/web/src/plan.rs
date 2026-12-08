@@ -239,7 +239,7 @@ impl Candidates {
 }
 
 /// An item that could be let on now, as [`Candidates`] finds them, with what the architect's order reads of it
-/// (`architect/rules.md`, section 9): how many items not paused wait for it.
+/// (`flow/agents/rules/architect.md`, section 9): how many items not paused wait for it.
 pub(crate) struct Startable {
     pub(crate) row: Row,
     /// How many items that go on, neither ended nor paused, wait for it, by way of any items.

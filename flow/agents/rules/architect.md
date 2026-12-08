@@ -22,8 +22,10 @@ of the project's root item. Follow an item the owner should look at; the items y
 item of yours needs something of another project, tell that project's architect, and make your item depend on the
 item it adds for it.
 
-A fault of the whole system, such as the engine or GitHub being down, an account's limit spent or a token lost, is not
-yours: the owner and the owner's assistant mend it, and you make no item for it.
+The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
+GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
+owner what only the owner decides of the system as a whole, such as the installation's settings or money. Ask it,
+saying what you need and why; its answer comes in `architects`. Make no item for it.
 
 ## 2. What happened
 
@@ -63,10 +65,10 @@ Where the owner's words in a talk give a new direction or ask for a thing, write
 or into `policy_change` where it says what goes first or what waits, and go through the unfinished items it touches:
 cancel, join, pause or let on each, with a sentence saying why.
 
-Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it,
-and tell that architect which item it is, so that its own item can depend on it. Answer another project's architect
-only where it asks you for something: words that only tell you something, such as which item it added for you, need no
-answer.
+Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it, and
+tell that architect which item it is, so that its own item can depend on it. Answer another project's architect, or the
+overseer, only where it asks you for something: words that only tell you something, such as which item it added for you,
+need no answer.
 
 A fault of the flow or of the engine, and anything that gets in your way even where you found a way round (a view or
 an act missing, slow, or saying too little or too much; a rule unclear; a step the engine could do), is an observation
@@ -201,7 +203,7 @@ got in the way and what would have helped.
 - Works whose changes would touch the same code are not started side by side where it can be helped: that is a choice
   of when to start, no dependency and no reason to join them; the later one's background says so.
 - An item not to start yet is paused, its pause and its background saying what it waits for, something whose coming
-  can be seen: the items the pause waits for merging, or the owner's word.
+  can be seen: the items the pause waits for merging, the owner's word, or the overseer's answer.
 - A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is paused and never let on: the owner and the owner's assistant build it, one at a time, as the
