@@ -419,25 +419,25 @@ impl Words {
         let r = &work.records;
         // The writes of the words blocks, a person's or the outside's and a run's, in the order of their places, a
         // person's or the outside's first at one place.
-        let mut writes: Vec<(Seq, Option<(usize, usize)>, usize)> = Vec::new();
+        let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
         for (i, w) in r.written.iter().enumerate().skip(self.written.len) {
             count_read(1);
             if key.declared.contains_key(&w.block) {
-                writes.push((w.at, None, i));
+                writes.push((w.at, WordsWrite::Written(i)));
             }
         }
         for (i, f) in r.finished.iter().enumerate().skip(self.finished.len) {
             count_read(1);
             for (j, w) in f.writes.iter().enumerate() {
                 if key.declared.contains_key(&w.block) {
-                    writes.push((f.at, Some((i, j)), 0));
+                    writes.push((f.at, WordsWrite::Run(i, j)));
                 }
             }
         }
-        writes.sort_by_key(|(at, by_run, _)| (*at, by_run.is_some()));
-        for (at, by_run, i) in writes {
-            match by_run {
-                None => {
+        writes.sort();
+        for (at, write) in writes {
+            match write {
+                WordsWrite::Written(i) => {
                     let w = &r.written[i];
                     let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
                     else {
@@ -453,7 +453,7 @@ impl Words {
                         said.messages.push(at);
                     }
                 }
-                Some((f, j)) => {
+                WordsWrite::Run(f, j) => {
                     let w = &r.finished[f].writes[j];
                     let (Some(said), Some(declared)) = (self.blocks.get_mut(&w.block), key.declared.get(&w.block))
                     else {
@@ -501,6 +501,15 @@ impl Words {
         self.started = ListRead::of(&r.started, |e| e.at);
         self.put_in = ListRead::of(&r.put_in, |e| e.at);
     }
+}
+
+/// A write of a words block, as a keeping of the words reads it: a person's or the outside's, by its position in the
+/// list of writes, or a run's, by its finish's position and the write's within it. At one place a person's or the
+/// outside's comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum WordsWrite {
+    Written(usize),
+    Run(usize, usize),
 }
 
 /// What the outlines the work kept was and is on declare of each words block ([`Declared`]).
@@ -1628,7 +1637,7 @@ mod tests {
             continues: None,
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
-        let passed = vec![Arc::new(flow::Outline::of(&with_words))];
+        let passed = [Arc::new(flow::Outline::of(&with_words))];
         let says = |text: &str| format!("An agent:\n\n{text}");
         type Step = Box<dyn Fn(&mut Work)>;
         let reply = |at: u64, content: String| -> Step {
