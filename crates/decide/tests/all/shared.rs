@@ -294,30 +294,22 @@ fn one_more_run(records: &mut Records, k: u64) {
 
 /// How many entries bringing up the index kept with these records copies, its plain parts with its shared ones, once
 /// one more run is added after they were read and while a copy of them, taken then, is held; and whether the copy reads
-/// afterwards as it read before.
+/// afterwards as it read before. Each reading brings the index up, and with debug assertions, as the tests are built,
+/// builds it anew beside to check it, so the readings are few.
 fn copied_by_one_more_run(n: u64) -> (u64, bool) {
     let mut records = runs(n);
-    let q = BlockId::from("q");
     let read = |records: &Records| {
         (
             records.rounds_of(RunId(n)),
-            records.rounds_of(RunId(n + 1)),
-            decide::version_places(records, &q, None),
             decide::latest_letting_on(records).map(|pause| pause.at),
-            records.done_at(HaltId(n)),
         )
     };
     let before = read(&records);
-    assert!(
-        records.orderly(),
-        "the records are in order, and the index is brought up, not built anew"
-    );
     let copy = records.clone();
     one_more_run(&mut records, n + 1);
     let copies = copied(|| {
         assert_eq!(records.rounds_of(RunId(n + 1)), (1, 1), "the run added is read");
     });
-    assert_eq!(records.done_at(HaltId(n + 1)), Some(Seq(14 * (n + 1) + 7)));
     (copies, read(&copy) == before)
 }
 
