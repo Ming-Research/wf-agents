@@ -94,7 +94,7 @@ fn what_an_item_continues_changes_with_its_why_and_back_to_nothing_until_its_bra
     assert!(h.change(a, ItemChange::Continues(Some(Continues::Pull(7)))).0);
     assert!(h.change(a, ItemChange::Continues(None)).0);
     assert_eq!(continues(&h, work), None);
-    let kept = h.d().work(work).expect("the work is there").item.changes.clone();
+    let kept = h.d().work(work).expect("the work is there").item.changes().to_vec();
     let whats: Vec<ItemChange> = kept.iter().map(|change| change.what.clone()).collect();
     assert_eq!(
         whats,

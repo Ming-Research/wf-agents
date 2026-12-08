@@ -17,6 +17,8 @@
 //!   with a run exactly when a round of that run is given to be done, and a work paused began no round after the
 //!   pause but of a run for what the owner said to its cell (a note a person wrote, or the owner's words or answer as the
 //!   engine writes them), and none given again after it failed;
+//! - the latest time the items of each project stopped depending on each item, as the driver keeps it, is what a pass
+//!   over every change of every item gives;
 //! - the dependencies block of every work that has not ended says whether the items its item depends on have all
 //!   merged or were cancelled, and its text names those still waited for; the block of a work that has ended was not
 //!   written after it ended; no work began a run while its block said it waited, where its flow holds it for them, nor
@@ -2029,6 +2031,28 @@ impl H {
             items,
             "the store holds other items"
         );
+        // What the driver keeps of when the items of each project last stopped depending on each item is what a pass
+        // over every change of every item gives.
+        let mut released: BTreeMap<(ItemNumber, Option<String>), Time> = BTreeMap::new();
+        for item in &items {
+            for change in item.changes() {
+                if let ItemChange::NoLongerDependsOn(on) = &change.what {
+                    let latest = released.entry((*on, item.project.clone())).or_insert(change.at);
+                    *latest = (*latest).max(change.at);
+                }
+            }
+        }
+        let projects: BTreeSet<Option<&str>> = items.iter().map(|item| item.project.as_deref()).collect();
+        for item in &items {
+            for &project in &projects {
+                assert_eq!(
+                    d.released_since(item.number, project),
+                    released.get(&(item.number, project.map(str::to_string))).copied(),
+                    "when the items of {project:?} last stopped depending on {}",
+                    item.number
+                );
+            }
+        }
         // How the work of each item ended, if it has.
         let ends: BTreeMap<ItemNumber, Option<End>> = (d.works())
             .map(|k| {

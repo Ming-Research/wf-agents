@@ -33,7 +33,7 @@ use decide::{
     BlockId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, HaltId, Holder, Maker as MakerOf,
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
-use driver::history::Tally;
+use driver::history::{ByAPerson, Tally};
 use driver::{Along, Driver, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
@@ -327,15 +327,6 @@ impl Continues {
             store::Continues::Pull(number) => Continues::Pull { number: *number },
         }
     }
-}
-
-/// An item as it was added, and each change made to it since, in the order they were made: its title, level and
-/// dependencies as they stand are those it was added with, with each change made in turn.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemHistory {
-    pub first: FirstItem,
-    pub changes: Vec<ItemChange>,
 }
 
 /// An item as it was added.
@@ -2967,27 +2958,29 @@ impl Item {
     }
 }
 
-impl ItemHistory {
-    /// What the item was as it was added, and each change made to it since.
-    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> ItemHistory {
+impl FirstItem {
+    /// What the item was as it was added, added by whom `added_by` says.
+    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> FirstItem {
         let first = &item.first;
-        ItemHistory {
-            first: FirstItem {
-                title: first.title.clone(),
-                level: first.level.clone(),
-                depends_on: first.depends_on.iter().map(|on| on.0).collect(),
-                tags: first.tags.clone(),
-                continues: first.continues.as_ref().map(Continues::of),
-                by: added_by,
-            },
-            changes: (item.changes.iter())
-                .map(|change| ItemChange {
-                    time: change.at.0,
-                    why: change.why.clone(),
-                    by: change.by.clone(),
-                    what: ItemChanged::of(&change.what),
-                })
-                .collect(),
+        FirstItem {
+            title: first.title.clone(),
+            level: first.level.clone(),
+            depends_on: first.depends_on.iter().map(|on| on.0).collect(),
+            tags: first.tags.clone(),
+            continues: first.continues.as_ref().map(Continues::of),
+            by: added_by,
+        }
+    }
+}
+
+impl ItemChange {
+    /// A change the store keeps of an item, as the pages read it.
+    pub fn of(change: &store::Change) -> ItemChange {
+        ItemChange {
+            time: change.at.0,
+            why: change.why.clone(),
+            by: change.by.clone(),
+            what: ItemChanged::of(&change.what),
         }
     }
 }
@@ -4412,7 +4405,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            record: crate::record::Record::of(kept, &view.blocks)?.count() as u64,
+            record: crate::record::Record::of(kept, tally)?.count() as u64,
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -5344,62 +5337,19 @@ impl Step {
     }
 }
 
-/// A step a person did to a work, before it is worked out: what its item's record holds of the work.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ByAPerson {
-    /// The place of the entry it is made of.
-    pub(crate) at: Seq,
-    entry: Entry,
-}
-
-impl ByAPerson {
-    /// When it was made.
-    pub(crate) fn time(self, work: &Work) -> Result<u64, Broken> {
-        time(work, self.at)
-    }
-
-    /// The step it is, worked out.
-    pub(crate) fn step(self, kept: Kept<'_>, blocks: &Versions) -> Result<Step, Broken> {
-        step_of(kept, &written_among(kept, blocks), self.entry, &mut BTreeMap::new())
-    }
-}
-
-/// The steps a person did to the work, in the order of their places, before they are worked out: each pause a person
-/// made, but the one a reopen makes in the moment of it, which is the reopen's; each letting on, which only a person
-/// makes; each text the owner wrote; each cell let go on past its limit; and each cancel, end outside the engine and
-/// reopen. What the engine or the outside did to the work is the work's history's, and no step of its item's record.
-pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPerson>, Broken> {
-    let records = &kept.work.records;
-    let from = |block: &BlockId| kept.from(block).map(str::to_string);
-    let mut found = Vec::new();
-    let version_of_write = written_among(kept, blocks);
-    for (i, written) in records.written.iter().enumerate() {
-        let version = version_of_write(i)?;
-        // Who wrote it is told apart without the run of a cell's, which is no person's write.
-        if context::author_from(&from, records, &written.block, &version) == Author::Owner {
-            found.push(ByAPerson {
-                at: written.at,
-                entry: Entry::Wrote(i),
-            });
-        }
-    }
-    let reopened: BTreeSet<Seq> = records.reopens.iter().copied().collect();
-    for (i, pause) in records.pauses.iter().enumerate() {
-        let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened.contains(&Seq(before)));
-        if !pause.paused || (pause.by == decide::Pauser::Person && !reopening) {
-            found.push(ByAPerson {
-                at: pause.at,
-                entry: Entry::Pause(i),
-            });
-        }
-    }
-    let at = |at: Seq, entry: Entry| ByAPerson { at, entry };
-    found.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| at(let_go.at, Entry::LetGo(i))));
-    found.extend((records.cancels.iter().enumerate()).map(|(i, cancel)| at(*cancel, Entry::Cancel(i))));
-    found.extend((records.outside_merges.iter().enumerate()).map(|(i, merge)| at(merge.at, Entry::MergedOutside(i))));
-    found.extend((records.reopens.iter().enumerate()).map(|(i, reopen)| at(*reopen, Entry::Reopen(i))));
-    found.sort_by_key(|step| step.at);
-    Ok(found)
+/// The step an entry of an item's record that its work holds is ([`ByAPerson`]), worked out from its record: of a
+/// write, from the version of its block `blocks` holds, which holds the versions of the blocks the entries worked out
+/// together write.
+pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson) -> Result<Step, Broken> {
+    let entry = match by {
+        ByAPerson::Wrote(i) => Entry::Wrote(i),
+        ByAPerson::Pause(i) => Entry::Pause(i),
+        ByAPerson::LetGo(i) => Entry::LetGo(i),
+        ByAPerson::Cancel(i) => Entry::Cancel(i),
+        ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
+        ByAPerson::Reopen(i) => Entry::Reopen(i),
+    };
+    step_of(kept, &written_among(kept, blocks), entry, &mut BTreeMap::new())
 }
 
 impl Cause {
@@ -6368,21 +6318,30 @@ pub(crate) mod tests {
     fn tally_of_work(work: &Work) -> Tally {
         let mut tally = Tally::default();
         let by = (None, work.readings.len());
-        tally.catch_up(by, work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        tally.catch_up(
+            by,
+            work,
+            (&|_| None, &|_| None),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line as the
-    /// version the work is on puts it.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
+    /// each block's source as the version the work is on puts them.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
         let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
-        tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
-            model.to_string()
-        });
+        let from = |block: &BlockId| kept.from(block).map(str::to_string);
+        tally.catch_up(
+            by,
+            kept.work,
+            (&line_of, &from),
+            &|cell| Some(cell.clone()),
+            &|_, model| model.to_string(),
+        );
         tally
     }
 

@@ -760,13 +760,7 @@ fn of_cell(records: &Records, run: RunId, cell: &CellSpec) -> bool {
     (records.started.iter()).any(|s| s.run == run && s.cell == cell.id)
 }
 
-/// Who wrote a version: a run, the owner, or nobody. A round is told the run's line, and the work's page the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Author {
-    Run(RunId),
-    Owner,
-    Nobody,
-}
+pub use engine::asked::Author;
 
 /// Who wrote a version, worked out from the records and the flow, never stored (design document `data-and-context`,
 /// 29): a run's version by its run; a person's by the owner. Of what the outside writes, the owner's words by the owner;
@@ -780,10 +774,8 @@ pub fn author(flow: &Compiled, records: &Records, block: &BlockId, version: &Ver
 }
 
 /// Who wrote a version, as [`author`] says, where each block written from outside the work comes from as `from` says:
-/// the flow of the version a work is on, read where that version is no longer installed. Of a version of a block of
-/// answers, the latest question and answer before it are found by halving where the records are in order
-/// ([`Records::asked_and_answered_before`]), so that who wrote one version reads no more of a long history than of a
-/// short one.
+/// the flow of the version a work is on, read where that version is no longer installed. Of a write from outside, the
+/// one rule the driver's tally reads too ([`engine::asked::outside_author`]).
 pub fn author_from(
     from: &dyn Fn(&BlockId) -> Option<String>,
     records: &Records,
@@ -793,24 +785,7 @@ pub fn author_from(
     match version.by {
         Writer::Run(run) => Author::Run(run),
         Writer::Person => Author::Owner,
-        Writer::Outside => {
-            let source = from(block);
-            match source.as_deref() {
-                Some(flow::WORDS) => Author::Owner,
-                Some(flow::ANSWER) => {
-                    let (asked, answered) = records.asked_and_answered_before(version.at);
-                    match asked {
-                        Some(q) if answered.is_none_or(|a| a < q.at) => match q.engine {
-                            true => Author::Nobody,
-                            false => Author::Run(q.run),
-                        },
-                        _ if answered.is_some() => Author::Owner,
-                        _ => Author::Nobody,
-                    }
-                }
-                _ => Author::Nobody,
-            }
-        }
+        Writer::Outside => engine::asked::outside_author(from(block).as_deref(), records, version.at),
     }
 }
 
