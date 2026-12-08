@@ -877,16 +877,18 @@ impl OutsideSpan {
         self.from <= at && self.until.is_none_or(|until| at < until)
     }
 
-    /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said. None where
-    /// the stretch does not hold the time.
+    /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said, found by
+    /// halving the failures, which are in the order of their times. None where the stretch does not hold the time.
     pub fn cause_at(&self, at: Time) -> Option<(Failure, &str)> {
         if !self.holds(at) {
             return None;
         }
-        (self.failures.iter())
-            .rev()
-            .find(|(time, _, _)| *time <= at)
-            .map(|(_, failure, why)| (*failure, why.as_str()))
+        let latest = self
+            .failures
+            .partition_point(|(time, _, _)| *time <= at)
+            .checked_sub(1)?;
+        let (_, failure, why) = &self.failures[latest];
+        Some((*failure, why.as_str()))
     }
 }
 

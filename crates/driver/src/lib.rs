@@ -2458,7 +2458,7 @@ impl Driver {
                 continue;
             };
             let turns = self.turns_of_project(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, time::lent(&turns), now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;

@@ -313,7 +313,7 @@ fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait
         driver.retired_spans(),
         &driver.stop_spans(),
         &driver.outside_spans(),
-        turns,
+        driver::time::lent(&turns),
         now,
         Some(now),
         &mut driver::time::Decided::default(),
@@ -389,7 +389,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
         driver.retired_spans(),
         &driver.stop_spans(),
         &driver.outside_spans(),
-        turns,
+        driver::time::lent(&turns),
         now,
         Some(now),
         &mut driver::time::Decided::default(),
@@ -687,7 +687,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
             driver.retired_spans(),
             &driver.stop_spans(),
             &driver.outside_spans(),
-            turns,
+            driver::time::lent(&turns),
             Time(h.clock),
         );
         (stretches.iter())
@@ -725,7 +725,7 @@ fn waits_from(h: &H, number: WorkNumber, from: Time, live: bool) -> Vec<(Time, T
             driver.retired_spans(),
             &driver.stop_spans(),
             &driver.outside_spans(),
-            turns,
+            driver::time::lent(&turns),
             now,
             Some(now),
             &mut driver::time::Decided::default(),
@@ -736,7 +736,7 @@ fn waits_from(h: &H, number: WorkNumber, from: Time, live: bool) -> Vec<(Time, T
             driver.retired_spans(),
             &driver.stop_spans(),
             &driver.outside_spans(),
-            turns,
+            driver::time::lent(&turns),
             now,
         )
     };
