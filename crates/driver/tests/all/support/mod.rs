@@ -2073,6 +2073,46 @@ impl H {
                 );
             }
         }
+        // What the driver keeps of every work at once as the works change is what reading every work whole gives: the
+        // stretches a cause every work shares held a service's rounds, as every work's rounds read whole give them; and
+        // the works of each project whose stretches of the turn reach a time, as a pass over every work's stretches
+        // finds them, at the start of all and at each start and end of a stretch.
+        let rounds: Vec<driver::outage::Rounds> = (d.works())
+            .map(|k| {
+                // default: a work whose rounds cannot be read is held with none, as the driver holds a work at fault.
+                driver::outage::Rounds::of(k.head.number, k.on.outline(), k.work).unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(
+            *d.outside_spans(),
+            *driver::outage::outside_spans(rounds.iter()),
+            "the driver keeps other stretches of a cause every work shares than its works' rounds give"
+        );
+        let turns = d.turn_spans();
+        let times: BTreeSet<Time> = (turns.iter())
+            .flat_map(|(_, _, spans)| spans.iter().flat_map(|span| [Some(span.from), span.until]))
+            .flatten()
+            .chain([Time(0)])
+            .collect();
+        let of_turns: BTreeSet<Option<&str>> = turns.iter().map(|(project, _, _)| project.as_deref()).collect();
+        for project in of_turns {
+            for &since in &times {
+                let reaching: Vec<WorkNumber> = (d.turns_reaching(project, since).into_iter())
+                    .map(|(work, _)| work)
+                    .collect();
+                let scanned: Vec<WorkNumber> = (turns.iter())
+                    .filter(|(of, _, spans)| {
+                        of.as_deref() == project
+                            && spans.iter().any(|span| span.until.is_none_or(|until| until >= since))
+                    })
+                    .map(|(_, work, _)| *work)
+                    .collect();
+                assert_eq!(
+                    reaching, scanned,
+                    "the works of {project:?} whose turns reach {since:?}"
+                );
+            }
+        }
         // How the work of each item ended, if it has.
         let ends: BTreeMap<ItemNumber, Option<End>> = (d.works())
             .map(|k| {

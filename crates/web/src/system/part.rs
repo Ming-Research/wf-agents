@@ -1182,7 +1182,7 @@ fn stops_of(
         &held.retired,
         &held.stops,
         &held.outside,
-        held.turns_of_project(&kept),
+        held.lent().turns_of_project(&kept, again),
         now,
         going.then_some(now),
         again,

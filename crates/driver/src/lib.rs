@@ -161,7 +161,7 @@ pub mod warm;
 
 pub mod watched;
 
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -183,7 +183,7 @@ use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
     ItemNumber, Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
-use turn::Turned;
+use turn::{Turned, Turns};
 use versions::Installed;
 pub use versions::{Misread, On};
 use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, TurnSpan, Work};
@@ -520,7 +520,7 @@ pub struct Driver {
     store: Box<dyn Storage + Send>,
     /// The version installed of each flow, by its name.
     flows: BTreeMap<String, Installed>,
-    works: BTreeMap<WorkNumber, Held>,
+    works: Works,
     /// The work of each item.
     of_item: BTreeMap<ItemNumber, WorkNumber>,
     /// Of each item some item stopped depending on, and the project of the item that stopped, the latest time an item
@@ -564,6 +564,13 @@ pub struct Driver {
     spans: Vec<Span>,
     /// Every stop of the engine asked for, and every start after one, in order, as the store keeps them.
     stops: Vec<StopRecord>,
+    /// Every stretch a stop of the engine stood, in order, the one that stands among them: kept as each stop and each
+    /// start after one is kept ([`take_stop`]).
+    stop_spans: Vec<StopSpan>,
+    /// What holds every work at once that the works' records give, kept as the works change and caught up at the first
+    /// read after a change ([`Driver::held_all`]): the stretches a cause every work shares held a service's rounds, and
+    /// each project's stretches of the turn by their ends.
+    every: RefCell<Every>,
     /// What stopped the driver, once something has.
     fault: Option<Fault>,
     /// When a line begins a new session; with none, only what others record of sessions is followed.
@@ -772,22 +779,28 @@ pub struct StopSpan {
     pub until: Option<Time>,
 }
 
-/// The stretches the stops of the engine stood, as the store keeps each stop and each start after one, in order: a stop
-/// asked for again while one stands goes on from the first, and a start after none changes nothing.
+/// The stretches the stops of the engine stood, as the store keeps each stop and each start after one, in order
+/// ([`take_stop`]).
 fn stop_spans(stops: &[StopRecord]) -> Vec<StopSpan> {
     let mut spans: Vec<StopSpan> = Vec::new();
     for stop in stops {
-        let open = spans.last_mut().filter(|span| span.until.is_none());
-        match (stop.what, open) {
-            (StopAct::Over, Some(open)) => open.until = Some(stop.at),
-            (StopAct::Over, None) | (StopAct::Asked | StopAct::Now, Some(_)) => {}
-            (StopAct::Asked | StopAct::Now, None) => spans.push(StopSpan {
-                from: stop.at,
-                until: None,
-            }),
-        }
+        take_stop(&mut spans, stop);
     }
     spans
+}
+
+/// Takes a stop or a start after one, kept after those the stretches are of, into the stretches the stops stood: a stop
+/// asked for again while one stands goes on from the first, and a start after none changes nothing.
+fn take_stop(spans: &mut Vec<StopSpan>, stop: &StopRecord) {
+    let open = spans.last_mut().filter(|span| span.until.is_none());
+    match (stop.what, open) {
+        (StopAct::Over, Some(open)) => open.until = Some(stop.at),
+        (StopAct::Over, None) | (StopAct::Asked | StopAct::Now, Some(_)) => {}
+        (StopAct::Asked | StopAct::Now, None) => spans.push(StopSpan {
+            from: stop.at,
+            until: None,
+        }),
+    }
 }
 
 /// When the driver is to be told the time again: where `check`, the outside of the agents' rounds is to be checked
@@ -892,6 +905,60 @@ impl AtOnce {
     }
 }
 
+/// The works the driver holds, by their numbers, with each one taken out of them to be changed since what holds every
+/// work at once was last caught up with them ([`Driver::held_all`]): a work is changed only through [`Works::get_mut`]
+/// and [`Works::insert`], which note it.
+#[derive(Default)]
+struct Works {
+    held: BTreeMap<WorkNumber, Held>,
+    changed: RefCell<BTreeSet<WorkNumber>>,
+}
+
+impl std::ops::Deref for Works {
+    type Target = BTreeMap<WorkNumber, Held>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.held
+    }
+}
+
+impl<'a> IntoIterator for &'a Works {
+    type Item = (&'a WorkNumber, &'a Held);
+    type IntoIter = std::collections::btree_map::Iter<'a, WorkNumber, Held>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.held.iter()
+    }
+}
+
+impl Works {
+    /// The work of this number, to be changed, noted as changed.
+    fn get_mut(&mut self, number: &WorkNumber) -> Option<&mut Held> {
+        self.changed.get_mut().insert(*number);
+        self.held.get_mut(number)
+    }
+
+    /// Holds the work under this number, in place of the one held under it, noted as changed.
+    fn insert(&mut self, number: WorkNumber, held: Held) -> Option<Held> {
+        self.changed.get_mut().insert(number);
+        self.held.insert(number, held)
+    }
+
+    /// Holds no work under this number, noted as changed.
+    #[cfg(test)]
+    fn remove(&mut self, number: &WorkNumber) -> Option<Held> {
+        self.changed.get_mut().insert(*number);
+        self.held.remove(number)
+    }
+}
+
+/// What holds every work at once that the works' records give, as the driver keeps it (its `every`).
+#[derive(Clone, Debug, Default)]
+struct Every {
+    outside: outage::Outside,
+    turns: Turns,
+}
+
 /// A work as the driver holds it: what the store holds of it, read through its moves, with its item, the version of its
 /// flow it is on and the flow installed of that name at hand.
 #[derive(Clone)]
@@ -927,6 +994,12 @@ struct Held {
     card: news::Card,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
+    /// The stretches the work held or wanted the turn, as it kept them as it ended, in order, with the place of the time
+    /// it kept: where it kept its time since it was last reopened ([`Held::turn_spans`]).
+    turn_kept: Option<(Seq, Vec<TurnSpan>)>,
+    /// The first of the work's stretches of the turn changed since what holds every work last took them
+    /// ([`Driver::held_all`]); none where none did.
+    turn_changed: Cell<Option<usize>>,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Caught
     /// up with the entries the work adds each time it grows.
     rounds: outage::Rounds,
@@ -1380,7 +1453,7 @@ impl Driver {
             launched,
             store,
             flows: by_name,
-            works: BTreeMap::new(),
+            works: Works::default(),
             of_item: BTreeMap::new(),
             released: BTreeMap::new(),
             mains: Mains::new(),
@@ -1393,7 +1466,9 @@ impl Driver {
             moving_on,
             accounts,
             spans,
+            stop_spans: stop_spans(&stops),
             stops,
+            every: RefCell::default(),
             fault: None,
             policy,
             tests_tool: tools.tests,
@@ -1554,6 +1629,7 @@ impl Driver {
                 driver.unreadable.extend(refused.map(|refused| (number, refused)));
                 driver.works.insert(held.head.number, held);
             }
+            driver.held_all_anew();
             driver.keep_times(now)?;
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
@@ -2451,14 +2527,14 @@ impl Driver {
         if numbers.is_empty() {
             return Ok(());
         }
-        let outside = self.outside_spans();
-        let stops = self.stop_spans();
+        let outside = self.outside_spans().to_vec();
+        let stops = self.stop_spans.clone();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
             let turns = self.turns_of_project(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, time::lent(&turns), now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -2855,6 +2931,7 @@ impl Driver {
         if let Err(fault) = self.store.keep_stop(&record) {
             return Err(self.stop(Fault::Store(fault), false));
         }
+        take_stop(&mut self.stop_spans, &record);
         self.stops.push(record);
         Ok(())
     }
@@ -2864,16 +2941,16 @@ impl Driver {
         let latest = self.stops.last().filter(|latest| latest.what != StopAct::Over)?;
         // default: the stop's own time stands in only if no span was found, which cannot happen while a stop that is
         // not over is kept.
-        let since = stop_spans(&self.stops).last().map_or(latest.at, |span| span.from);
+        let since = self.stop_spans.last().map_or(latest.at, |span| span.from);
         Some(Stopping {
             since,
             at_once: latest.what == StopAct::Now,
         })
     }
 
-    /// Every stretch a stop of the engine stood, in order, the one that stands among them.
-    pub fn stop_spans(&self) -> Vec<StopSpan> {
-        stop_spans(&self.stops)
+    /// Every stretch a stop of the engine stood, in order, the one that stands among them, as the driver keeps them.
+    pub fn stop_spans(&self) -> &[StopSpan] {
+        &self.stop_spans
     }
 
     /// Whether the engine may end as the stop that stands asks: it was asked to stop at once, or nothing is under way,
@@ -4987,30 +5064,87 @@ impl Driver {
     }
 
     /// Each stretch in which a cause every work shares held the rounds of a service, those that are over and the one of
-    /// each service that stands now, as a bar reads them: worked out from the rounds of every work once, and from
-    /// nothing the engine keeps in memory ([`outage::outside_spans`]).
-    pub fn outside_spans(&self) -> Vec<OutsideSpan> {
-        outage::outside_spans(self.rounds())
+    /// each service that stands now, as a bar reads them: the agents' and then the acts', as the driver keeps them as
+    /// the works' rounds grow ([`outage::Outside`]), the same that [`outage::outside_spans`] works out of the rounds of
+    /// every work at once, and from nothing the engine keeps in memory beside the records.
+    pub fn outside_spans(&self) -> Ref<'_, [OutsideSpan]> {
+        Ref::map(self.held_all(), |every| every.outside.spans())
     }
 
-    /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge,
-    /// which what the work waited for is read by: each as the work kept it as it ended, or as it is worked out.
-    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, Vec<TurnSpan>)> {
-        let Some(project) = self.works.get(&work).map(|held| held.item.project.as_deref()) else {
+    /// Each work of the project with a stretch that held or wanted the turn to check and merge that ends at or after
+    /// `since`, or is still open, with each of its stretches: found by halving the project's stretches by their ends
+    /// ([`Turns::reaching`]). A work none of whose stretches reaches `since` stands as to the turn at no time from it on,
+    /// so a reading from `since` on reads the same without it.
+    pub fn turns_reaching(&self, project: Option<&str>, since: Time) -> Vec<(WorkNumber, &[TurnSpan])> {
+        let works = self.held_all().turns.reaching(project, since);
+        (works.into_iter())
+            .filter_map(|number| self.works.get(&number).map(|held| (number, held.turn_spans())))
+            .collect()
+    }
+
+    /// The works of the project of the work of this number whose stretches of the turn reach its first moment, with
+    /// each of their stretches ([`Driver::turns_reaching`]): what the work waited for is read by those, as no other work
+    /// stood as to the turn in the work's time.
+    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, &[TurnSpan])> {
+        let Some(held) = self.works.get(&work) else {
             return Vec::new();
         };
+        // default: a work with no moment has no time, and is read from the start of all.
+        let first = held.work.moments.first().map_or(Time(0), |moment| moment.at);
+        self.turns_reaching(held.item.project.as_deref(), first)
+    }
+
+    /// The stretches each work held or wanted the turn of its project, with the project's name: a copy of every one,
+    /// for the tests that read them whole.
+    pub fn turn_spans(&self) -> Vec<(Option<String>, WorkNumber, Vec<TurnSpan>)> {
         (self.works.values())
-            .filter(|held| held.item.project.as_deref() == project)
-            .map(|held| (held.head.number, held.turn_spans()))
+            .map(|held| (held.item.project.clone(), held.head.number, held.turn_spans().to_vec()))
             .collect()
     }
 
-    /// The stretches each work held or wanted the turn of its project, with the project's name, for a reader of many
-    /// works, which reads the stretches of the works of each work's project ([`Driver::turns_of_project`]) from them.
-    pub fn turn_spans(&self) -> Vec<(Option<String>, WorkNumber, Vec<TurnSpan>)> {
-        (self.works.values())
-            .map(|held| (held.item.project.clone(), held.head.number, held.turn_spans()))
-            .collect()
+    /// What holds every work at once that the works' records give, caught up with each work changed since it was last
+    /// read: what each one's rounds took in since ([`outage::Outside::take`]), worked out again whole where a work's
+    /// rounds were read anew or a work is no longer held, and each one's stretches of the turn from the first changed.
+    /// What is read while nothing changes is read as it is.
+    fn held_all(&self) -> Ref<'_, Every> {
+        let changed = std::mem::take(&mut *self.works.changed.borrow_mut());
+        if !changed.is_empty() {
+            let mut every = self.every.borrow_mut();
+            let mut anew = false;
+            for number in changed {
+                match self.works.get(&number) {
+                    Some(held) => {
+                        anew |= every.outside.take(number, &held.rounds);
+                        let project = held.item.project.as_deref();
+                        every
+                            .turns
+                            .take(number, project, held.turn_spans(), held.turn_changed.take());
+                    }
+                    None => {
+                        anew = true;
+                        every.turns.drop_work(number);
+                    }
+                }
+            }
+            if anew {
+                every.outside = outage::Outside::of(self.rounds());
+            }
+        }
+        self.every.borrow()
+    }
+
+    /// Works out what holds every work at once whole from the works held, as the driver opens.
+    fn held_all_anew(&mut self) {
+        let every = self.every.get_mut();
+        every.outside = outage::Outside::of(self.works.values().map(|held| &held.rounds));
+        every.turns = Turns::default();
+        for (number, held) in self.works.iter() {
+            held.turn_changed.set(None);
+            every
+                .turns
+                .take(*number, held.item.project.as_deref(), held.turn_spans(), Some(0));
+        }
+        self.works.changed.get_mut().clear();
     }
 
     /// The items a pause waits for, as the pause keeps them, in the order of their numbers, each once: where it is made
@@ -5449,6 +5583,8 @@ impl Held {
             words: news::Words::default(),
             card: news::Card::default(),
             turned: Turned::default(),
+            turn_kept: None,
+            turn_changed: Cell::new(None),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
             part: OnceLock::new(),
@@ -5477,6 +5613,8 @@ impl Held {
         // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
         // it has none to wait on, and holding the work must not fail.
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
+        self.rounds.read_anew();
+        self.turn_up();
         self.warm.clear();
         self.learned = prices::Learned::default();
         self.actors = (decide::SharedMap::new(), None);
@@ -5585,6 +5723,7 @@ impl Held {
         } else {
             self.turned.clear();
         }
+        self.turn_up();
         self.warm_again(policy);
         self.actors_up();
         self.part = OnceLock::new();
@@ -5639,14 +5778,29 @@ impl Held {
     /// Each stretch the work held or wanted the turn of its project, in order: as it kept them as it ended, where it has
     /// kept its time since it was last reopened, none where it kept none, so that a work that ended before they were kept
     /// is read as one that never held it; else as they are worked out.
-    fn turn_spans(&self) -> Vec<TurnSpan> {
+    fn turn_spans(&self) -> &[TurnSpan] {
+        match &self.turn_kept {
+            Some((_, kept)) => kept,
+            None => &self.turned.spans,
+        }
+    }
+
+    /// Takes in how the work's stretches of the turn changed as it grew: those it kept as it ended put in order once,
+    /// where it kept its time anew, and the first of them changed since what holds every work last took them.
+    fn turn_up(&mut self) {
+        let mut changed = self.turned.take_changed();
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
-        match kept {
+        if self.turn_kept.as_ref().map(|(at, _)| *at) != kept.map(|kept| kept.at) {
             // default: a work whose kept time holds no turn stretches is read as never having held the turn, documented
             // for records kept before they were kept.
-            Some(kept) => turn::in_order(kept.turn.clone().unwrap_or_default()),
-            None => self.turned.spans.clone(),
+            self.turn_kept = kept.map(|kept| (kept.at, turn::in_order(kept.turn.clone().unwrap_or_default())));
+            changed = Some(0);
+        }
+        if let Some(from) = changed {
+            let was = self.turn_changed.get();
+            // default: where none changed before, the first changed is this one.
+            self.turn_changed.set(Some(was.map_or(from, |was| was.min(from))));
         }
     }
 
@@ -5785,8 +5939,10 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.actors = (decide::SharedMap::new(), None);
     held.words = news::Words::default();
     held.card = news::Card::default();
-    // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
+    // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy;
+    // what holds every work then takes its rounds anew.
     held.rounds = outage::Rounds::default();
+    held.rounds.read_anew();
     held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }

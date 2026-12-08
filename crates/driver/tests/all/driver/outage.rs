@@ -781,7 +781,7 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
         let read = |h: &H| {
             let d = h.d();
             let kept = d.work(a).expect("the work is there");
-            let spans = d.outside_spans();
+            let spans = d.outside_spans().to_vec();
             let stretches = driver::time::stretches(
                 &kept,
                 d.retired_spans(),

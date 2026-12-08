@@ -2965,7 +2965,7 @@ impl Item {
     /// says, its rounds at these levels, at this time; what git says of the work is not in it ([`Summary::saw`]). A work
     /// whose summary cannot be worked out is given with what is certain of it ([`Summary::broken`]), so that it keeps
     /// no other item from being given.
-    pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork, levels: &Levels, now: Time) -> Item {
+    pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
         // What waits on the owner is read from the work's view alone, so a work whose records cannot be read still says it.
         let waits_of = |view: &View| -> Vec<Wait> {
@@ -3186,7 +3186,7 @@ impl Summary {
         kept: Kept<'_>,
         view: &View,
         driver: &Driver,
-        every: &EveryWork,
+        every: &EveryWork<'_>,
         levels: &Levels,
         when: Time,
     ) -> Result<Summary, Broken> {
@@ -3481,12 +3481,24 @@ pub(crate) struct HeldAll {
 }
 
 impl HeldAll {
+    /// A copy of what holds every work at once as the driver keeps it ([`Holding::of`]), every work's turns among it:
+    /// what the System view keeps to tell what changed since it read a work's part.
     pub(crate) fn of(driver: &Driver) -> HeldAll {
         HeldAll {
             retired: driver.retired_spans().to_vec(),
-            stops: driver.stop_spans(),
-            outside: driver.outside_spans(),
+            stops: driver.stop_spans().to_vec(),
+            outside: driver.outside_spans().to_vec(),
             turns: driver.turn_spans(),
+        }
+    }
+
+    /// What this holds, lent as a bar reads it.
+    pub(crate) fn lent(&self) -> Holding<'_> {
+        Holding {
+            retired: &self.retired,
+            stops: &self.stops,
+            outside: Outside::Copied(&self.outside),
+            turns: Turns::Copied(&self.turns),
         }
     }
 
@@ -3539,15 +3551,78 @@ impl HeldAll {
         );
         [retired, stops, outside, turns].into_iter().flatten().min()
     }
+}
 
-    /// Each stretch each work of the work's project, its own among them, held or wanted the turn, which the work's own
-    /// bar is read by: lent, each work's as the part of what this holds, not a copy.
-    pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, &[work::TurnSpan])> {
-        let project = kept.item.project.as_ref();
-        (self.turns.iter())
-            .filter(|(of, _, _)| of.as_ref() == project)
-            .map(|(_, work, spans)| (*work, spans.as_slice()))
-            .collect()
+/// What holds every work at once, lent as a bar reads it: the stretches the driver keeps as the works change, or those of
+/// a copy of them ([`HeldAll`]); and each work's stretches of the turn of its project, found by the times a reading
+/// reaches.
+pub(crate) struct Holding<'d> {
+    pub(crate) retired: &'d [driver::Span],
+    pub(crate) stops: &'d [driver::StopSpan],
+    pub(crate) outside: Outside<'d>,
+    turns: Turns<'d>,
+}
+
+/// The stretches a cause every work shares held a service's rounds, as a bar reads them: lent by the driver, which keeps
+/// them as the works' rounds grow and catches them up as they are read, or by a copy of them.
+pub(crate) enum Outside<'d> {
+    Kept(std::cell::Ref<'d, [driver::OutsideSpan]>),
+    Copied(&'d [driver::OutsideSpan]),
+}
+
+impl std::ops::Deref for Outside<'_> {
+    type Target = [driver::OutsideSpan];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Outside::Kept(kept) => kept,
+            Outside::Copied(copied) => copied,
+        }
+    }
+}
+
+/// Where a bar reads the stretches of the turn from: the driver, which keeps them by project and end, or a copy of every
+/// work's.
+#[derive(Clone, Copy)]
+enum Turns<'d> {
+    Kept(&'d Driver),
+    Copied(&'d [(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)]),
+}
+
+impl<'d> Holding<'d> {
+    /// What holds every work at once as the driver keeps it, lent: the outside stretches as the works' rounds took them
+    /// in, caught up as this is read ([`Driver::outside_spans`]).
+    pub(crate) fn of(driver: &'d Driver) -> Holding<'d> {
+        Holding {
+            retired: driver.retired_spans(),
+            stops: driver.stop_spans(),
+            outside: Outside::Kept(driver.outside_spans()),
+            turns: Turns::Kept(driver),
+        }
+    }
+
+    /// Each work of the work's project, its own among them, with each stretch it held or wanted the turn, of those whose
+    /// stretches reach `since`, or the work's first moment where none is given: no other stood as to the turn in the
+    /// times a reading from then on reads. Lent, as the driver or the copy holds them.
+    pub(crate) fn turns_of_project(
+        &self,
+        kept: &Kept<'_>,
+        since: Option<Time>,
+    ) -> Vec<(store::WorkNumber, &'d [work::TurnSpan])> {
+        // default: a work with no moment has no time, and is read from the start of all.
+        let first = kept.work.moments.first().map_or(Time(0), |moment| moment.at);
+        // default: a reading of the work's whole time reads from its first moment.
+        let since = since.unwrap_or(first);
+        let project = kept.item.project.as_deref();
+        match self.turns {
+            Turns::Kept(driver) => driver.turns_reaching(project, since),
+            Turns::Copied(all) => (all.iter())
+                .filter(|(of, _, spans)| {
+                    of.as_deref() == project && spans.iter().any(|span| span.until.is_none_or(|until| until >= since))
+                })
+                .map(|(_, work, spans)| (*work, spans.as_slice()))
+                .collect(),
+        }
     }
 }
 
@@ -3633,19 +3708,19 @@ enum TimeOf<'a> {
 impl<'a> TimeOf<'a> {
     /// What the work's time went to as of `now`, what ran and what held it read from `since` on where one is given,
     /// through what the driver keeps of the work as its records grow (`tally`), and else read whole.
-    fn of(kept: Kept<'a>, all: &'a HeldAll, tally: &Tally, now: Time, since: Option<Time>) -> TimeOf<'a> {
+    fn of(kept: Kept<'a>, all: &'a Holding<'_>, tally: &Tally, now: Time, since: Option<Time>) -> TimeOf<'a> {
         let work = kept.work;
         let kept_time = (work.kept_time.last()).filter(|k| !work.records.reopens.iter().any(|reopen| *reopen > k.at));
         if let Some(kept_time) = kept_time {
             return TimeOf::Kept(&kept_time.stretches);
         }
         if kept.on.installed() {
-            let turns = all.turns_of_project(&kept);
+            let turns = all.turns_of_project(&kept, since);
             let waits = match since {
                 Some(since) => {
-                    driver::time::Waits::since(kept, tally, &all.retired, &all.stops, &all.outside, turns, now, since)
+                    driver::time::Waits::since(kept, tally, all.retired, all.stops, &all.outside, turns, now, since)
                 }
-                None => driver::time::Waits::new(kept, &all.retired, &all.stops, &all.outside, turns, now),
+                None => driver::time::Waits::new(kept, all.retired, all.stops, &all.outside, turns, now),
             };
             return TimeOf::Decided(Box::new(waits));
         }
@@ -3792,7 +3867,7 @@ pub(crate) fn recent_span(kept: Kept<'_>, from: u64, ran_until: u64, now: u64) -
 /// ends goes on to now: a work the flow installed decides is drawn there as waiting for what it waits for, so that a
 /// wait on the owner shows up to now and an idle work, which waits for no one, is `.`; one that ended is `.` there,
 /// and nothing is looked up for it. What is under way is counted to `now`, by the loop's clock.
-fn bar(kept: Kept<'_>, all: &HeldAll, tally: &Tally, now: Time) -> Bar {
+fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
     let none = Bar {
         cells: String::new(),
         span: None,
@@ -6529,22 +6604,23 @@ impl Outages {
 
 /// What every work's summary reads alike, worked out once for a read of many works or of one: what holds every work
 /// at once as the driver gives it ([`driver::AtOnce`]), and as the pages show it and the bar reads it.
-pub(crate) struct EveryWork {
+pub(crate) struct EveryWork<'d> {
     pub(crate) at_once: driver::AtOnce,
     pub(crate) outages: Outages,
-    held: HeldAll,
+    held: Holding<'d>,
 }
 
-impl EveryWork {
-    pub(crate) fn of(driver: &Driver) -> EveryWork {
+impl<'d> EveryWork<'d> {
+    pub(crate) fn of(driver: &'d Driver) -> EveryWork<'d> {
         EveryWork::with(driver, driver.at_once())
     }
 
-    /// What every work reads alike, given what holds every work at once as it was just worked out.
-    pub(crate) fn with(driver: &Driver, at_once: driver::AtOnce) -> EveryWork {
+    /// What every work reads alike, given what holds every work at once as it was just worked out: what holds every work
+    /// lent as the driver keeps it, built of nothing.
+    pub(crate) fn with(driver: &'d Driver, at_once: driver::AtOnce) -> EveryWork<'d> {
         EveryWork {
             outages: Outages::of(&at_once),
-            held: HeldAll::of(driver),
+            held: Holding::of(driver),
             at_once,
         }
     }
@@ -6670,7 +6746,7 @@ pub(crate) mod tests {
 
     /// The work's bar ([`bar`]), with what the driver keeps of it caught up with its records.
     fn bar_of(kept: Kept<'_>, all: &HeldAll, now: Time) -> Bar {
-        bar(kept, all, &tally_of(kept), now)
+        bar(kept, &all.lent(), &tally_of(kept), now)
     }
 
     /// A work of the flow that never ends ([`endless`]) whose writer ran `rounds` rounds, each failing after a minute
@@ -9401,7 +9477,7 @@ pub(crate) mod tests {
             turns: Vec::new(),
         };
         let read = |since: Option<Time>| {
-            let went = TimeOf::of(kept, &all, &tally, Time(10_000), since);
+            let went = TimeOf::of(kept, &all.lent(), &tally, Time(10_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
             (ran, went.from(), went.until())
         };
@@ -9464,7 +9540,7 @@ pub(crate) mod tests {
             turns: Vec::new(),
         };
         let read = |since: Option<Time>| {
-            let went = TimeOf::of(kept, &all, &tally, Time(20_000), since);
+            let went = TimeOf::of(kept, &all.lent(), &tally, Time(20_000), since);
             let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
             (ran, went.from(), went.until())
         };
@@ -10422,7 +10498,7 @@ pub(crate) mod tests {
         let none = bar_of(stored.kept(&flow, &on, &work), &held(vec![elsewhere, own]), now).cells;
         assert_eq!(shape(none), "mosm");
         let kept = stored.kept(&flow, &on, &work);
-        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.turns_of_project(&kept), now);
+        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.lent().turns_of_project(&kept, None), now);
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),

@@ -45,7 +45,9 @@
 //! every round that did not. The wait that stands is then worked out from what every work keeps so, without reading any
 //! work's records, and at a cost that does not grow with the rounds that came back.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 use std::sync::Arc;
 
 use decide::run::Failure;
@@ -430,6 +432,54 @@ pub struct Rounds {
     host: Served,
     /// How far the work's records were read, and what of them a later entry adds to.
     read: Read,
+    /// What the rounds took in that what holds every work has not yet taken from them ([`Outside::take`]).
+    fresh: RefCell<Fresh>,
+}
+
+/// What a work's rounds took in since what holds every work last took it from them ([`Outside`]): of each service, the
+/// agents' first, each round's begin and each round that failed for a cause every work shares, in the order they were
+/// read; and whether the rounds were read anew since, which leaves what was taken from them before theirs no longer.
+#[derive(Clone, Debug, Default)]
+struct Fresh {
+    begins: [Vec<Time>; 2],
+    failed: [Vec<Shared>; 2],
+    anew: bool,
+}
+
+/// A round that failed for a cause every work shares, as what holds every work keeps it: when it ended, the position of
+/// its run's start and its number in the run, the kind of its failure and what it said.
+#[derive(Clone, Debug)]
+struct Shared {
+    time: Time,
+    start: usize,
+    number: usize,
+    failure: Failure,
+    why: String,
+}
+
+/// The failure of a round that failed for a cause every work shares, as what came back says it: the kind and what it
+/// said; none of any other end.
+fn shared(back: Option<&Back>) -> Option<(Failure, &String)> {
+    match back {
+        Some(Back::Failed { why, failure, .. }) if failure.shared() => Some((*failure, why)),
+        _ => None,
+    }
+}
+
+/// The place of a service among what a work's rounds took in ([`Fresh`]): the agents' first.
+fn place_of(service: Service) -> usize {
+    match service {
+        Service::Agents => 0,
+        Service::Host => 1,
+    }
+}
+
+impl Fresh {
+    /// Takes in a round of the service at this place that began, and failed so where it did.
+    fn take(&mut self, place: usize, (began, failed): (Time, Option<Shared>)) {
+        self.begins[place].push(began);
+        self.failed[place].extend(failed);
+    }
 }
 
 impl PartialEq for Rounds {
@@ -546,17 +596,19 @@ impl Rounds {
         outline: Option<&Outline>,
         work: &Work,
     ) -> Result<(), Refused> {
+        // Rounds that had read something and are read anew leave what was taken from them before theirs no longer.
+        let had = self.read.by.is_some();
         let Some(outline) = outline else {
-            *self = Rounds::default();
+            self.anew(had);
             return Ok(());
         };
         let by = (version.map(str::to_string), work.readings.len());
         if self.read.by.as_ref() != Some(&by) || !self.goes_on(work) {
-            *self = Rounds::default();
+            self.anew(had);
         }
         let mut read = self.read_on(number, outline, work);
         if matches!(read, Ok(false)) {
-            *self = Rounds::default();
+            self.anew(had);
             read = self.read_on(number, outline, work);
             debug_assert!(
                 !matches!(read, Ok(false)),
@@ -572,10 +624,27 @@ impl Rounds {
             // again and come to none ([`crate::Held`]'s `hold_at_fault`): emptied at once, a wait reads none of them in
             // between either.
             Err(refused) => {
-                *self = Rounds::default();
+                self.anew(had);
                 Err(refused)
             }
         }
+    }
+
+    /// Starts the rounds over, saying they were read anew where they had read something (`had`).
+    fn anew(&mut self, had: bool) {
+        *self = Rounds::default();
+        self.fresh.get_mut().anew = had;
+    }
+
+    /// Says the rounds were read anew, as where they were replaced by rounds read whole: what holds every work then
+    /// takes them anew ([`Outside::take`]).
+    pub fn read_anew(&mut self) {
+        self.fresh.get_mut().anew = true;
+    }
+
+    /// What the rounds took in since this was last asked, which they no longer hold as fresh ([`Fresh`]).
+    fn take_fresh(&self) -> Fresh {
+        std::mem::take(&mut *self.fresh.borrow_mut())
     }
 
     /// Whether each list read goes on from where it was read.
@@ -593,7 +662,13 @@ impl Rounds {
     /// came back, whose account a wait has read already.
     fn read_on(&mut self, number: WorkNumber, outline: &Outline, work: &Work) -> Result<bool, Refused> {
         let r = &work.records;
-        let Rounds { agents, host, read } = self;
+        let Rounds {
+            agents,
+            host,
+            read,
+            fresh,
+        } = self;
+        let fresh = fresh.get_mut();
         let started = &r.started[read.started.len..];
         let rounds = &r.rounds[read.rounds.len..];
         let returned = &r.returned[read.returned.len..];
@@ -619,11 +694,13 @@ impl Rounds {
             let start = (first + k, cell.agent);
             run.starts.push(start);
             let served = if cell.agent { &mut *agents } else { &mut *host };
+            let took = usize::from(!cell.agent);
             // The rounds of the run read before its start, as they stand: none in records the engine wrote.
             for (i, began_at) in run.began.iter().enumerate() {
                 let account = read.accounts.get(&(s.run, i + 1)).cloned().flatten();
                 let round = (number, s.run, start.0, i + 1);
-                served.add(work, round, *began_at, account, run.ended.get(i).map(|(at, _)| *at))?;
+                let added = served.add(work, round, *began_at, account, run.ended.get(i).map(|(at, _)| *at))?;
+                fresh.take(took, added);
             }
         }
         for t in ran {
@@ -649,13 +726,14 @@ impl Rounds {
             let account = read.accounts.get(&(b.run, n)).cloned().flatten();
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
-                served.add(
+                let added = served.add(
                     work,
                     (number, b.run, start, n),
                     b.at,
                     account.clone(),
                     run.ended.get(n - 1).map(|(at, _)| *at),
                 )?;
+                fresh.take(usize::from(!agent), added);
             }
         }
         for e in returned {
@@ -668,7 +746,9 @@ impl Rounds {
             }
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
-                served.end(work, e.run, (start, n), e.at)?;
+                if let Some(failed) = served.end(work, e.run, (start, n), e.at)? {
+                    fresh.failed[usize::from(!agent)].push(failed);
+                }
             }
         }
         read.started = ListRead::of(&r.started, |e| e.at);
@@ -716,7 +796,7 @@ impl Served {
         began_at: Seq,
         account: Option<String>,
         ended: Option<Seq>,
-    ) -> Result<(), Refused> {
+    ) -> Result<(Time, Option<Shared>), Refused> {
         let began = time_of(work, run, began_at)?;
         let i = self.began.partition_point(|time| *time <= began);
         self.began.insert(i, began);
@@ -724,6 +804,15 @@ impl Served {
             Some(at) => Some((time_of(work, run, at)?, at, work.back.get(&(run, n)).cloned())),
             None => None,
         };
+        let failed = (ended.as_ref()).and_then(|(time, _, back)| {
+            shared(back.as_deref()).map(|(failure, why)| Shared {
+                time: *time,
+                start,
+                number: n,
+                failure,
+                why: why.clone(),
+            })
+        });
         match ended {
             Some((_, _, back)) if came_back(back.as_deref()) => self.came_back(account, began, began_at),
             ended => {
@@ -741,12 +830,13 @@ impl Served {
                 );
             }
         }
-        Ok(())
+        Ok((began, failed))
     }
 
     /// Ends the round placed by the position of its run's start and its number in the run, at this place, with what
-    /// came back as the work holds it: one that came back leaves the rounds that did not.
-    fn end(&mut self, work: &Work, run: RunId, (start, n): (usize, usize), at: Seq) -> Result<(), Refused> {
+    /// came back as the work holds it: one that came back leaves the rounds that did not. Gives the round where it failed
+    /// for a cause every work shares.
+    fn end(&mut self, work: &Work, run: RunId, (start, n): (usize, usize), at: Seq) -> Result<Option<Shared>, Refused> {
         let time = time_of(work, run, at)?;
         let back = work.back.get(&(run, n));
         if came_back(back.map(|back| &**back)) {
@@ -755,8 +845,16 @@ impl Served {
             }
         } else if let Some(taken) = self.open.get_mut(&(start, n)) {
             taken.ended = Some((time, at, back.cloned()));
+            let failed = shared(back.map(|back| &**back)).map(|(failure, why)| Shared {
+                time,
+                start,
+                number: n,
+                failure,
+                why: why.clone(),
+            });
+            return Ok(failed);
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Takes a round that came back, under this account, that began at this time and place.
@@ -889,6 +987,173 @@ impl OutsideSpan {
             .checked_sub(1)?;
         let (_, failure, why) = &self.failures[latest];
         Some((*failure, why.as_str()))
+    }
+}
+
+/// Each stretch in which a cause every work shares held the rounds of a service, of the agents' and then of the acts',
+/// kept as the works' rounds take in rounds that begin and rounds that fail ([`Outside::take`]): the stretches
+/// [`outside_spans`] works out of every work's rounds at once, which a reading of them then reads none of. Each round's
+/// begin and each round that failed for a cause every work shares is kept once, in the order of their times; where one
+/// comes in, the stretches are worked out again from the first one it can reach, which is most often the last.
+#[derive(Clone, Debug, Default)]
+pub struct Outside {
+    agents: Kept,
+    host: Kept,
+    /// The agents' stretches, then the acts'.
+    spans: Vec<OutsideSpan>,
+}
+
+/// Of one service, what [`Outside`] keeps: when each round of every work began; each round that failed for a cause
+/// every work shares, by when it ended, its work, the position of its run's start and its number in the run, which is
+/// the order [`outside_spans`] reads them in; and the stretches worked out of them.
+#[derive(Clone, Debug, Default)]
+struct Kept {
+    begins: BTreeSet<Time>,
+    failed: BTreeMap<(Time, WorkNumber, usize, usize), (Failure, String)>,
+    spans: Vec<OutsideSpan>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many begins, failures and stretches keeping the outside stretches looked at on this thread ([`Outside`]):
+    /// what a test of what one more round costs counts.
+    pub(crate) static KEPT_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts what keeping the outside stretches looked at ([`KEPT_READ`]).
+#[cfg(test)]
+fn count_kept(n: usize) {
+    KEPT_READ.with(|read| read.set(read.get() + n));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_kept(_: usize) {}
+
+impl Outside {
+    /// The stretches worked out of every one of these works' rounds at once, as [`outside_spans`] works them out: what
+    /// is kept where a work's rounds were read anew, and as the driver opens. What each work's rounds took in before is
+    /// in this, and taken from them.
+    pub fn of<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Outside {
+        let mut outside = Outside::default();
+        for service in [Service::Agents, Service::Host] {
+            let kept = outside.kept_mut(service);
+            for rounds in works.clone() {
+                let served = rounds.served(service);
+                kept.begins.extend(served.began.iter().copied());
+                for ((start, number), taken) in &served.open {
+                    if let Some((time, _, back)) = taken.end()
+                        && let Some((failure, why)) = shared(back)
+                    {
+                        kept.failed
+                            .insert((time, taken.work, *start, *number), (failure, why.clone()));
+                    }
+                }
+            }
+            kept.work_out(service, None);
+        }
+        for rounds in works {
+            rounds.take_fresh();
+        }
+        outside.join();
+        outside
+    }
+
+    /// Takes in what the work of this number's rounds took in since it was last taken, working out again the stretches
+    /// it can reach. Gives whether the rounds were read anew since, when what was taken from them before is theirs no
+    /// longer, and every work's stretches are to be worked out again whole ([`Outside::of`]).
+    pub fn take(&mut self, number: WorkNumber, rounds: &Rounds) -> bool {
+        let fresh = rounds.take_fresh();
+        if fresh.anew {
+            return true;
+        }
+        let mut changed = false;
+        for service in [Service::Agents, Service::Host] {
+            let place = place_of(service);
+            let kept = self.kept_mut(service);
+            let mut from: Option<Time> = None;
+            for began in &fresh.begins[place] {
+                kept.begins.insert(*began);
+                // default: the first begin taken is where the change begins.
+                from = Some(from.map_or(*began, |from| from.min(*began)));
+            }
+            for failed in &fresh.failed[place] {
+                let key = (failed.time, number, failed.start, failed.number);
+                kept.failed.insert(key, (failed.failure, failed.why.clone()));
+                // default: the first failure taken where no begin was is where the change begins.
+                from = Some(from.map_or(failed.time, |from| from.min(failed.time)));
+            }
+            count_kept(fresh.begins[place].len() + fresh.failed[place].len());
+            if let Some(from) = from {
+                changed |= kept.work_out(service, Some(from));
+            }
+        }
+        if changed {
+            self.join();
+        }
+        false
+    }
+
+    /// The stretches, the agents' and then the acts', each service's in the order of their starts.
+    pub fn spans(&self) -> &[OutsideSpan] {
+        &self.spans
+    }
+
+    fn kept_mut(&mut self, service: Service) -> &mut Kept {
+        match service {
+            Service::Agents => &mut self.agents,
+            Service::Host => &mut self.host,
+        }
+    }
+
+    /// Puts the agents' stretches and the acts' in one list again.
+    fn join(&mut self) {
+        self.spans = (self.agents.spans.iter().chain(&self.host.spans)).cloned().collect();
+    }
+}
+
+impl Kept {
+    /// Works the stretches out again from the first one a change at `from` can reach, all of them where none is given:
+    /// those that ended before it stay, as no round that began or failed at or after it changes them. Gives whether any
+    /// stretch was worked out again. Each stretch is made as [`Failed::spans`] makes it.
+    fn work_out(&mut self, service: Service, from: Option<Time>) -> bool {
+        let k = match from {
+            Some(from) => (self.spans).partition_point(|span| span.until.is_some_and(|until| until < from)),
+            None => 0,
+        };
+        count_kept(1);
+        // The failures read again: from the first stretch reached, or from the change where it reaches none.
+        let start = match (self.spans.get(k), from) {
+            (Some(span), Some(from)) => span.from.min(from),
+            (Some(span), None) => span.from,
+            (None, Some(from)) => from,
+            (None, None) => Time(0),
+        };
+        let was = self.spans.len();
+        self.spans.truncate(k);
+        let failures = (self.failed).range((Bound::Included((start, WorkNumber(0), 0, 0)), Bound::Unbounded));
+        let mut made = false;
+        for ((time, ..), (failure, why)) in failures {
+            count_kept(1);
+            let until = (self.begins.range((Bound::Excluded(*time), Bound::Unbounded)).next()).copied();
+            made = true;
+            match self.spans.last_mut() {
+                Some(last) if last.until.is_none_or(|over| *time <= over) => {
+                    last.until = match (last.until, until) {
+                        (Some(over), Some(until)) => Some(over.max(until)),
+                        _ => None,
+                    };
+                    last.failures.push((*time, *failure, why.clone()));
+                }
+                _ => self.spans.push(OutsideSpan {
+                    service,
+                    from: *time,
+                    until,
+                    failures: vec![(*time, *failure, why.clone())],
+                }),
+            }
+        }
+        made || was > k
     }
 }
 
@@ -1990,6 +2255,89 @@ mod tests {
                 }
             }
         }
+    }
+
+    // Milliseconds in all, nothing run: in each of 40 drawn installations of a few works, the outside stretches kept as
+    // each work's rounds take in its entries, one place at a time across the works, and again one work after another,
+    // so that a work's rounds come in at times before those already taken, are after every entry those worked out of
+    // every work's rounds at once. The first work moves to another version midway, which reads its rounds anew, and the
+    // stretches are then worked out again whole. Fails where a begin or a failure taken in leaves a stretch as it was, a
+    // stretch a later begin ends stays open, or rounds read anew leave what they gave before.
+    #[test]
+    fn the_outside_stretches_kept_as_rounds_come_in_are_those_worked_out_of_every_work_at_once() {
+        for seed in 0..40 {
+            let mut draw = Draw::new(seed);
+            let works = drawn(&mut draw);
+            // default: an installation of no entry has none last.
+            let last = works.iter().map(|(_, _, work)| last_place(work)).max().unwrap_or(0);
+            for by_work in [false, true] {
+                let steps: Vec<(usize, u64)> = match by_work {
+                    false => (0..=last)
+                        .flat_map(|place| (0..works.len()).map(move |i| (i, place)))
+                        .collect(),
+                    true => (0..works.len())
+                        .flat_map(|i| (0..=last).map(move |place| (i, place)))
+                        .collect(),
+                };
+                let mut kept: Vec<Rounds> = works.iter().map(|_| Rounds::default()).collect();
+                let mut outside = Outside::default();
+                for (i, place) in steps {
+                    let (number, on, work) = &works[i];
+                    let version = if i == 0 && place > last / 2 { "2" } else { "1" };
+                    (kept[i].catch_up(*number, Some(version), on.as_ref(), &upto(work, Seq(place))))
+                        .expect("the rounds are timed");
+                    if outside.take(*number, &kept[i]) {
+                        outside = Outside::of(kept.iter());
+                    }
+                    assert_eq!(
+                        outside.spans(),
+                        outside_spans(kept.iter()).as_slice(),
+                        "seed {seed}, one work after another {by_work}, work {}, place {place}",
+                        number.0
+                    );
+                }
+            }
+        }
+    }
+
+    // Microseconds, nothing run: one more round that fails for a cause every work shares, which ends the stretch the
+    // round before it opened and opens one of its own, is taken in visiting as many begins, failures and stretches after
+    // a year of such stretches, one a day, as after a week. Fails where taking a round in works every stretch out again.
+    #[test]
+    fn one_more_stretch_is_kept_visiting_as_much_of_a_year_as_of_a_week() {
+        let visited = |days: u64| {
+            let mut growing = Growing::default();
+            let fail = |growing: &mut Growing, at: u64| {
+                let run = growing.start("a", at);
+                let round = growing.begin(run, &[None], at);
+                let failed = Back::Failed {
+                    why: format!("no network at {at}"),
+                    failure: Failure::Offline,
+                    resets: None,
+                    hindrance: None,
+                };
+                growing.end(run, round, Some(failed), at + 10);
+            };
+            for day in 0..days {
+                fail(&mut growing, 1_000 + day * 1_000);
+            }
+            let mut rounds = Rounds::default();
+            let mut outside = Outside::default();
+            let on = outline();
+            (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work)).expect("the rounds are timed");
+            assert!(
+                !outside.take(WorkNumber(1), &rounds),
+                "the rounds were read for the first time"
+            );
+            assert_eq!(outside.spans().len(), days as usize);
+            fail(&mut growing, 1_000 + days * 1_000);
+            (rounds.catch_up(WorkNumber(1), Some("1"), Some(&on), &growing.work)).expect("the rounds are timed");
+            let before = KEPT_READ.with(std::cell::Cell::get);
+            assert!(!outside.take(WorkNumber(1), &rounds));
+            assert_eq!(outside.spans(), outside_spans(std::iter::once(&rounds)).as_slice());
+            KEPT_READ.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(visited(7), visited(365));
     }
 
     // Microseconds, nothing run: the rounds are read again whole where a try names a round that came back, whose
