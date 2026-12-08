@@ -417,7 +417,8 @@ impl Work {
     /// adds an entry to the records asks for it, and gives the entry this place. The engine adds each entry at the
     /// next place, at the end of its list, so the latest entry is the last of one of the lists: the last entry of each
     /// list is read alone, and a build with debug assertions holds the place to the one after the latest of every entry,
-    /// read without counting it.
+    /// read without counting it: of the records' lists, the latest the index kept of them read and the entries added
+    /// since ([`decide::Records::latest_place`]), and of the work's own lists, every entry.
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
         let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
@@ -425,8 +426,10 @@ impl Work {
         #[cfg(debug_assertions)]
         {
             if self.holds_every_entry() {
+                let latest =
+                    decide::uncounted(|| self.records.latest_place().max(self.own_places(Extent::Whole).max()));
                 // default: as above, a work with no entry has the first place next.
-                let whole = decide::uncounted(|| Seq(self.places(Extent::Whole).map(|at| at.0).max().unwrap_or(0) + 1));
+                let whole = Seq(latest.map_or(0, |at| at.0) + 1);
                 assert!(
                     whole == next,
                     "the latest entry of the work is the last of one of its lists, and the next place is {}",
@@ -450,6 +453,11 @@ impl Work {
     /// The place of each entry of the work, kind by kind, each list read as far as `read` says: whole, or its last
     /// entry alone.
     fn places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
+        self.record_places(read).chain(self.own_places(read))
+    }
+
+    /// The place of each entry of the work's records, kind by kind, each list read as far as `read` says.
+    fn record_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
         let r = &self.records;
         (read.of(&r.started).iter().map(|e| e.at))
             .chain(read.of(&r.rounds).iter().map(|e| e.at))
@@ -475,7 +483,12 @@ impl Work {
             .chain(read.of(&r.read_marks).iter().map(|e| e.at))
             .chain(read.of(&r.merge_sent).iter().map(|e| e.at))
             .chain(read.of(&r.merge_settled).iter().map(|e| e.at))
-            .chain(read.of(&self.sessions).iter().map(|s| s.at))
+    }
+
+    /// The place of each entry of the work's own lists, those beside its records, kind by kind, each list read as far as
+    /// `read` says.
+    fn own_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
+        (read.of(&self.sessions).iter().map(|s| s.at))
             .chain(read.of(&self.filled).iter().map(|f| f.at))
             .chain(read.of(&self.ran).iter().map(|r| r.at))
             .chain(read.of(&self.measured).iter().map(|m| m.at))

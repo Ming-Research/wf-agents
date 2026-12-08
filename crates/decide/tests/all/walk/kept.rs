@@ -332,6 +332,38 @@ fn the_kept_index_reads_as_one_built_anew_at_every_place_of_records_with_every_k
     grows_alike(&w.flow, &super::before::every_kind());
 }
 
+// The latest place of the records, read through their kept index and the entries added since, is the latest of every
+// entry, after each entry of a work that went round twice and of records with an entry of every kind: with the index
+// kept as the entry is added, kept from up to two entries back, and with none kept; and of records given an entry out of
+// order after their index was kept. Fails where the latest place misses an entry added since the index was read, or
+// reads the kept index past entries that do not go on in order from it.
+#[test]
+fn the_latest_place_read_through_the_kept_index_is_the_latest_of_every_entry() {
+    let next = |records: &Records| records.latest_place().map_or(Seq(0), |latest| Seq(latest.0 + 1));
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    super::bounded::time_round(&mut w);
+    let every = super::before::every_kind();
+    for full in [&w.records, &every] {
+        let mut grown = Records::default();
+        for (n, (list, i, at)) in entries(full).into_iter().enumerate() {
+            add(&mut grown, full, list, i);
+            // The index is kept as every third entry is added, and is behind by one or two entries between.
+            if n % 3 == 0 {
+                grown.open_runs();
+            }
+            assert_eq!(next(&grown), grown.next_place(), "with the entry at {at:?}");
+            let mut none = grown.clone();
+            none.forget_index();
+            assert_eq!(next(&none), grown.next_place(), "with no index kept, at {at:?}");
+        }
+    }
+    let mut records = every.clone();
+    records.open_runs();
+    records.push_cancels(Seq(0));
+    assert_eq!(next(&records), every.next_place(), "with an entry out of order");
+}
+
 /// A work whose cell `a` ran once, its round having come back and its run finished writing `q`: the run and the place
 /// of its finish.
 fn ran_once() -> (World, RunId) {

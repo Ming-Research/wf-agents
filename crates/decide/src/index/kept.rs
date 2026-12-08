@@ -101,6 +101,28 @@ struct Kept {
     checked: OnceLock<Result<(), RecordFault>>,
     /// The cell each question that holds the work holds it at, by the question's name.
     holding: BTreeMap<String, CellId>,
+    /// The records as they stood before each place the debug check of what a run was told asked for, a run's start, each
+    /// with its index built anew ([`Checked::copy_before`]): made once while this index lives, as entries added in order
+    /// come after its latest place, so that the entries before a place it holds do not change, and an entry added out of
+    /// order or a change in place builds or empties the index and drops them with it. Each is behind an `Arc`, so that a
+    /// copy of this index, made as a copy of the records catches up, shares them. Built with debug assertions only.
+    #[cfg(debug_assertions)]
+    befores: Befores,
+}
+
+/// The records as they stood before each of some places, each with its index built anew, by the place.
+#[cfg(debug_assertions)]
+type Befores = Mutex<BTreeMap<Seq, Arc<(Records, Index)>>>;
+
+/// The copies before places kept with an index ([`Kept::befores`]), whatever a check that panicked while it held them
+/// left there: each copy is put in whole or not at all.
+#[cfg(debug_assertions)]
+fn befores(kept: &Befores) -> MutexGuard<'_, BTreeMap<Seq, Arc<(Records, Index)>>> {
+    match kept.lock() {
+        Ok(befores) => befores,
+        // default: the map holds whole copies, whatever panicked, and a copy not there is made again.
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 /// A copy of the kept index, made where a copy of the records shares it and the records are read with entries it lacks
@@ -113,6 +135,8 @@ impl Clone for Kept {
             lists,
             checked,
             holding,
+            #[cfg(debug_assertions)]
+                befores: kept_befores,
         } = self;
         crate::shared::count_copied(index.copies() + holding.len());
         Kept {
@@ -120,6 +144,8 @@ impl Clone for Kept {
             lists: *lists,
             checked: checked.clone(),
             holding: holding.clone(),
+            #[cfg(debug_assertions)]
+            befores: Mutex::new(befores(kept_befores).clone()),
         }
     }
 }
@@ -194,6 +220,9 @@ pub(crate) struct Checked<'a> {
     kept: &'a OnceLock<Result<(), RecordFault>>,
     records: &'a Records,
     index: &'a Index,
+    /// The copies of the records before places kept with the index ([`Kept::befores`]).
+    #[cfg(debug_assertions)]
+    befores: &'a Befores,
 }
 
 impl Checked<'_> {
@@ -201,9 +230,41 @@ impl Checked<'_> {
     pub(crate) fn result(&self) -> &Result<(), RecordFault> {
         self.kept.get_or_init(|| check(self.records, self.index))
     }
+
+    /// The records as they stood before the place, with their index built anew: what [`Records::before`] gives, kept
+    /// with the index kept of the records the first time a check asks for it ([`Kept::befores`]). Built with debug
+    /// assertions only, for a check.
+    #[cfg(debug_assertions)]
+    pub(crate) fn copy_before(&self, at: Seq) -> Arc<(Records, Index)> {
+        let mut kept = befores(self.befores);
+        let copy = kept.entry(at).or_insert_with(|| {
+            let copy = self.records.before(at);
+            let index = Index::of(&copy);
+            Arc::new((copy, index))
+        });
+        Arc::clone(copy)
+    }
 }
 
 impl Records {
+    /// The place of the latest entry of the records: the latest the index kept of them read, and the latest of the
+    /// entries added since, where an index is kept and the records' lists go on in order from where it read them; the
+    /// latest of every entry otherwise. It takes the index as it is kept and brings it up to nothing, so it reads the
+    /// entries added since the index was last read and no more than every entry. What the index read is held to the
+    /// index built anew at each catch-up, built with debug assertions. It is for the debug check of a work's next place
+    /// (crate `work`) and its test.
+    #[doc(hidden)]
+    pub fn latest_place(&self) -> Option<Seq> {
+        let kept = self.kept_index().slot().clone();
+        let added = kept.and_then(|kept| {
+            let tails = tails(self, &kept.lists);
+            let (_, latest) = kept.added(&tails)?;
+            Some(kept.index.latest.max(latest))
+        });
+        // default: with no index kept, or lists that do not go on in order from where it read them, every entry is read.
+        added.unwrap_or_else(|| self.entry_places().max())
+    }
+
     /// Reads the records through their index, brought up to them first: `read` is given the index, what checking the
     /// records finds ([`Checked`]), and how many entries bringing the index up read, those added since it was last read,
     /// or every entry where it was built anew. The index is taken out while `read` runs, so a reading within it builds
@@ -216,6 +277,8 @@ impl Records {
             kept: &kept.checked,
             records: self,
             index: &kept.index,
+            #[cfg(debug_assertions)]
+            befores: &kept.befores,
         };
         let out = read(&kept.index, &checked, caught);
         *self.kept_index().slot() = Some(kept);
@@ -571,8 +634,9 @@ impl Records {
 /// ([`Records::change_in_place`]), so it is the index of the records as they stand. One built anew in this reading is
 /// that index already, and is not built a second time to be held to itself. Building it anew is refused of records
 /// held from a place on ([`Records::hold_from`]), which no longer hold every entry. The debug check of what a run was
-/// told ([`crate::walk::told_and_count`]) reads the records as they stand through the index kept, and rests on this
-/// check.
+/// told ([`crate::walk::told_and_count`]) reads the records as they stand through the index kept, and the debug check
+/// of the next place of a work reads the latest place of the records through it ([`Records::latest_place`]): both rest
+/// on this check.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
     // The index built anew, with how many entries it read and that it was not caught up: of every entry, so refused of
     // records that hold their lists from a place on.
@@ -648,6 +712,8 @@ impl Kept {
             lists,
             checked: OnceLock::new(),
             holding,
+            #[cfg(debug_assertions)]
+            befores: Mutex::default(),
         }
     }
 
