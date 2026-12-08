@@ -183,9 +183,15 @@ fn told_after(w: &World, last: fn(&mut World)) -> (bool, u64) {
     (told.is_some(), read)
 }
 
-/// The same last steps after two times round and after [`TIMES`]: what the run that started last was told is read of as
-/// many entries for both, with no copy of the records as they stood when it began, which would read every entry before
-/// it.
+/// How many times round the long history of what a run was told goes, against two for the short: twice as many, so that
+/// a read of a whole list reads more after it than after the short one, as for [`TIMES`]. Each of the five cases of the
+/// test reads both histories, and building them takes time in the square of the times round, so this test goes round
+/// fewer times than [`TIMES`] says.
+const TOLD_TIMES: usize = 4;
+
+/// The same last steps after two times round and after [`TOLD_TIMES`]: what the run that started last was told is read
+/// of as many entries for both, with no copy of the records as they stood when it began, which would read every entry
+/// before it.
 fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
     let (short, read_short) = told_after(short, last);
     let (long, read_long) = told_after(long, last);
@@ -193,7 +199,7 @@ fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
     assert!(read_short > 0, "nothing was read");
     assert_eq!(
         read_long, read_short,
-        "entries read to say what the run was told after {TIMES} times round and after two"
+        "entries read to say what the run was told after {TOLD_TIMES} times round and after two"
     );
 }
 
@@ -206,7 +212,7 @@ fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_shor
     time_round(&mut short);
     time_round(&mut short);
     let mut long = work();
-    for _ in 0..TIMES {
+    for _ in 0..TOLD_TIMES {
         time_round(&mut long);
     }
     let (short, long) = (&short, &long);
