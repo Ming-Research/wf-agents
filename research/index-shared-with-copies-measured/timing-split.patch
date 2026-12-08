@@ -1,0 +1,400 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a254fe859..b64086409 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -66,3 +66,27 @@ strip = "symbols"
+ 
+ [profile.ci.package."*"]
+ opt-level = 3
++
++# For a timing on a branch of its own, not to be merged: the crates the tally's catching up runs in, built as the
++# release profile builds them, with no debug assertions.
++[profile.ci.package.decide]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.driver]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.work]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.web]
++debug-assertions = false
++overflow-checks = false
+diff --git a/crates/web/src/works.rs b/crates/web/src/works.rs
+index b8106d7e2..028c41a1a 100644
+--- a/crates/web/src/works.rs
++++ b/crates/web/src/works.rs
+@@ -10070,4 +10070,363 @@ pub(crate) mod tests {
+         let none = Block::of(&block, vec![version(1, run("plan"), true)]);
+         assert_eq!((none.held, none.writer), (0, None));
+     }
++
++    /// Times catching the tally up by one round of a work of 1,000 rounds and of one of 10,000, built as the release
++    /// profile builds them, and fails on purpose to say what it read: for a reading of whether
++    /// `decide::streaks_after` grows with the work. Not kept in the tests.
++    #[allow(
++        clippy::useless_conversion,
++        reason = "the texts are converted so that the patch also applies where the work does not share them"
++    )]
++    mod tally_timed {
++        use std::time::Instant;
++
++        use super::*;
++
++        /// A text of this many bytes.
++        fn text(bytes: usize) -> String {
++            let mut text = String::new();
++            while text.len() < bytes {
++                text.push_str("the work's text, as a round writes it; ");
++            }
++            text.truncate(bytes);
++            text
++        }
++
++        /// A work of the flow that never ends ([`endless`]) grown round by round in the proportions of the largest work
++        /// of the owner's store, as research/work-copies-measured.md grows it: for each round a run's start from the
++        /// latest request, the round, a try and its measures, six rounds in ten a call made and its result, the return
++        /// with its spend and what it handed in, what the round was given, the finish writing the text, a version of
++        /// the request written from outside and a second in three rounds of ten, a keep-warm ping in one round of
++        /// eight, and a moment for each entry.
++        struct Growing {
++            work: Work,
++            place: u64,
++            rounds: u64,
++            request: Seq,
++            handed: String,
++            written: std::sync::Arc<str>,
++            result: std::sync::Arc<str>,
++        }
++
++        impl Growing {
++            fn new() -> Growing {
++                let mut growing = Growing {
++                    work: Work::default(),
++                    place: 0,
++                    rounds: 0,
++                    request: Seq(0),
++                    handed: text(3_062),
++                    written: text(2_427).into(),
++                    result: text(3_085).into(),
++                };
++                growing.request();
++                growing
++            }
++
++            /// The next place, with a moment a second after the one before.
++            fn next(&mut self) -> Seq {
++                self.place += 1;
++                self.work.moments.push(work::Moment {
++                    from: Seq(self.place),
++                    at: Time(1_800_000_000_000 + 1_000 * self.place),
++                    launch: None,
++                });
++                Seq(self.place)
++            }
++
++            /// A version of the request written from outside.
++            fn request(&mut self) {
++                let at = self.next();
++                self.work.records.written.push(Written {
++                    block: "request".into(),
++                    by: Outsider::Outside,
++                    matters: true,
++                    value: None,
++                    empty: false,
++                    said_to: None,
++                    at,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("request".into(), at), content);
++                self.request = at;
++            }
++
++            /// One more round, of a run of its own.
++            fn round(&mut self) {
++                let k = self.rounds;
++                self.rounds += 1;
++                let run = RunId(k + 1);
++                let at = self.next();
++                self.work.records.started.push(decide::Started {
++                    run,
++                    cell: "write".into(),
++                    at,
++                    because: Vec::new(),
++                    basis: BTreeMap::from([
++                        (BlockId::from("request"), Some(self.request)),
++                        (BlockId::from("text"), None),
++                    ]),
++                });
++                let at = self.next();
++                self.work.records.rounds.push(decide::Round { run, at });
++                self.work.ran.push(work::Ran {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    on: work::RanOn {
++                        program: "claude".to_string(),
++                        level: "2".to_string(),
++                        model: "opus".to_string(),
++                        effort: None,
++                        directory: None,
++                        account: None,
++                    },
++                });
++                self.work.measured.push(work::Measured {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    measures: work::Measures {
++                        model_calls: 3,
++                        added: 2_000,
++                        first_context: Some(40_000),
++                        given: 8_000,
++                        received: true,
++                        ..work::Measures::default()
++                    },
++                });
++                if k % 10 < 6 {
++                    let halt = HaltId(k + 1);
++                    let at = self.next();
++                    self.work.records.halted.push(decide::Halted {
++                        halt,
++                        run,
++                        on: None,
++                        at,
++                    });
++                    self.work.halts.insert(
++                        halt,
++                        HaltOf::Asked(work::Ask::Tool {
++                            name: "look".to_string(),
++                            input: "the items".to_string(),
++                        }),
++                    );
++                    let at = self.next();
++                    self.work.records.done.push(decide::Done { halt, at });
++                    let result = self.result.clone();
++                    self.work.results.insert(halt, result);
++                }
++                let at = self.next();
++                self.work.records.returned.push(decide::Returned {
++                    run,
++                    at,
++                    ended: decide::Ending::CameBack,
++                    calls_line: None,
++                });
++                self.work.spent.insert(
++                    (run, 1),
++                    work::Spent {
++                        took: work::Took {
++                            usd_micros: 50_000,
++                            uncached_tokens: 1_000,
++                            cache_written_tokens: Some(400),
++                            cached_tokens: 40_000,
++                            output_tokens: 2_000,
++                            ..work::Took::NOTHING
++                        },
++                        context_tokens: Some(42_000),
++                        ..work::Spent::NOTHING
++                    },
++                );
++                let back = BackOf::Returned {
++                    dealt_with: vec!["request".into()],
++                    handed: vec![work::Handed {
++                        block: "text".into(),
++                        content: self.handed.clone(),
++                        matters: true,
++                        value: None,
++                    }],
++                    asks: Vec::new(),
++                    found: Vec::new(),
++                    said: Default::default(),
++                    engine: Vec::new(),
++                    waits_for: None,
++                    read: Vec::new(),
++                    seen: Vec::new(),
++                    protected: Default::default(),
++                    expected: Default::default(),
++                };
++                self.work.back.insert((run, 1), back.into());
++                self.work.given.insert((run, 1), GivenOf::Task);
++                let at = self.next();
++                self.work.records.finished.push(decide::Finished {
++                    run,
++                    at,
++                    writes: vec![decide::Write {
++                        block: "text".into(),
++                        meaning_unchanged: false,
++                        value: None,
++                        empty: false,
++                    }],
++                    dealt_with: Some(vec!["request".into()]),
++                    waits_for: None,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("text".into(), at), content);
++                for _ in 0..(1 + u64::from(k % 10 < 3)) {
++                    self.request();
++                }
++                if k.is_multiple_of(8) {
++                    let at = self.next();
++                    self.work.pinged.push(work::Pinged {
++                        at,
++                        line: "main".to_string(),
++                        session: 0,
++                        spent: work::Spent::NOTHING,
++                        failed: None,
++                    });
++                }
++            }
++
++            /// How many entries the work's records hold.
++            fn entries(&self) -> usize {
++                let r = &self.work.records;
++                r.started.len()
++                    + r.rounds.len()
++                    + r.returned.len()
++                    + r.halted.len()
++                    + r.done.len()
++                    + r.finished.len()
++                    + r.written.len()
++            }
++        }
++
++        /// The milliseconds since this began.
++        fn ms(began: Instant) -> f64 {
++            began.elapsed().as_secs_f64() * 1_000.0
++        }
++
++        /// The median and the samples, in the order taken, of these times in milliseconds, in words.
++        fn said(times: &[f64]) -> String {
++            let mut sorted = times.to_vec();
++            sorted.sort_by(f64::total_cmp);
++            let samples: Vec<String> = times.iter().map(|ms| format!("{ms:.3}")).collect();
++            format!("median {:.3} ms ({})", sorted[sorted.len() / 2], samples.join(", "))
++        }
++
++        /// Catches the tally up with the work as it stands, as the driver does at each change, and says how long it took.
++        fn caught_up(tally: &mut Tally, kept: Kept<'_>) -> f64 {
++            let by = (kept.on.version(), kept.work.readings.len());
++            let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
++            let began = Instant::now();
++            tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
++                model.to_string()
++            });
++            ms(began)
++        }
++
++        #[test]
++        fn what_catching_the_tally_up_by_one_round_takes_is_timed() {
++            assert!(
++                !cfg!(debug_assertions),
++                "the test crate is built with no debug assertions"
++            );
++            let flow = endless();
++            let stored = Stored::new(&flow.name);
++            let on = driver::On::installed_flow(&flow);
++            let mut lines = Vec::new();
++            for rounds in [1_000, 10_000, 100_000] {
++                let mut growing = Growing::new();
++                for _ in 0..rounds {
++                    growing.round();
++                }
++                let mut tally = Tally::default();
++                let whole = caught_up(&mut tally, stored.kept(&flow, &on, &growing.work));
++                // The index built anew from the records, on copies of them that keep no index, and one decision of the
++                // walk with the index kept and brought up.
++                let mut built = Vec::new();
++                for _ in 0..3 {
++                    let fresh = growing.work.records.before(Seq(u64::MAX));
++                    let began = Instant::now();
++                    std::hint::black_box(fresh.rounds_of(RunId(1)));
++                    built.push(ms(began));
++                }
++                std::hint::black_box(decide::decide(&flow.flow, &growing.work.records));
++                let mut decided = Vec::new();
++                for _ in 0..7 {
++                    let began = Instant::now();
++                    std::hint::black_box(decide::decide(&flow.flow, &growing.work.records));
++                    decided.push(ms(began));
++                }
++                // One more round, caught up as the driver does at each change, and of it the rows of runs that only ask
++                // for calls read alone on the same records just after.
++                let (mut more, mut streaks) = (Vec::new(), Vec::new());
++                for _ in 0..7 {
++                    let finished = growing.work.records.finished.last().map(|f| f.at);
++                    growing.round();
++                    let kept = stored.kept(&flow, &on, &growing.work);
++                    more.push(caught_up(&mut tally, kept));
++                    let began = Instant::now();
++                    std::hint::black_box(decide::streaks_after(&kept.work.records, finished));
++                    streaks.push(ms(began));
++                }
++                // One more round while a copy of the work made before it is held, as a round handed out holds one: the
++                // copy shares the records' index until the records are read with entries it lacks.
++                let mut copied = Vec::new();
++                for _ in 0..7 {
++                    let copy = growing.work.clone();
++                    growing.round();
++                    copied.push(caught_up(&mut tally, stored.kept(&flow, &on, &growing.work)));
++                    drop(copy);
++                }
++                // The same, in two parts: the records' index brought up by the round while the copy is held, with the
++                // entries that copied, and then the tally on the index brought up.
++                let (mut index_alone, mut copies, mut tally_after) = (Vec::new(), Vec::new(), Vec::new());
++                for _ in 0..7 {
++                    let copy = growing.work.clone();
++                    growing.round();
++                    let before = decide::entries_copied();
++                    let began = Instant::now();
++                    std::hint::black_box(growing.work.records.rounds_of(RunId(1)));
++                    index_alone.push(ms(began));
++                    copies.push((decide::entries_copied() - before).to_string());
++                    tally_after.push(caught_up(&mut tally, stored.kept(&flow, &on, &growing.work)));
++                    drop(copy);
++                }
++                // The same with the copy made and let go before the round: nothing is shared, and what the making of
++                // the copy did to the processor's caches is as before.
++                let (mut index_let_go, mut tally_let_go) = (Vec::new(), Vec::new());
++                for _ in 0..7 {
++                    drop(std::hint::black_box(growing.work.clone()));
++                    growing.round();
++                    let began = Instant::now();
++                    std::hint::black_box(growing.work.records.rounds_of(RunId(1)));
++                    index_let_go.push(ms(began));
++                    tally_let_go.push(caught_up(&mut tally, stored.kept(&flow, &on, &growing.work)));
++                }
++                lines.push(format!(
++                    "{rounds} rounds, {} entries: tally caught up with one more round {}; the rows of runs that only ask \
++                     for calls alone {}; caught up with one more round while a copy of the work is held {}; tally read \
++                     from the first entry {whole:.3} ms; index built anew {}; one decision {}; while a copy is held, \
++                     the index alone {} copying {} entries, and the tally after it {}; with a copy made and let go \
++                     before the round, the index alone {} and the tally after it {}",
++                    growing.entries(),
++                    said(&more),
++                    said(&streaks),
++                    said(&copied),
++                    said(&built),
++                    said(&decided),
++                    said(&index_alone),
++                    copies.join(", "),
++                    said(&tally_after),
++                    said(&index_let_go),
++                    said(&tally_let_go),
++                ));
++            }
++            panic!("tally timing: {}", lines.join(" | "));
++        }
++    }
+ }

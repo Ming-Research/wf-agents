@@ -77,6 +77,12 @@ impl Work {
         if reading.is_empty() {
             return;
         }
+        self.rename(at, &reading);
+        self.readings.push(Read { at, reading });
+    }
+
+    /// Renames what the work recorded before this place as the reading reads it ([`Work::read`]).
+    fn rename(&mut self, at: Seq, reading: &Reading) {
         reading.read(&mut self.records, at);
         if !reading.blocks.is_empty() {
             let contents = std::mem::take(&mut self.contents);
@@ -87,13 +93,22 @@ impl Work {
                 })
                 .collect();
         }
-        self.readings.push(Read { at, reading });
     }
 
     /// Reads what the work recorded through each of these readings in turn.
     pub fn read_through(&mut self, readings: &[Read]) {
         for read in readings {
             self.read(read.at, read.reading.clone());
+        }
+    }
+
+    /// Reads what the work recorded through each of these readings in turn, as [`Work::read_through`] does, with no
+    /// copy of them and keeping none among its own: what the store holds where each of its tables ends is read so at
+    /// each save, as the work given was read. Its cost grows with the moves of the work's flow, each read once over
+    /// what is held, and not with the work's history.
+    pub fn read_as(&mut self, readings: &[Read]) {
+        for read in readings.iter().filter(|read| !read.reading.is_empty()) {
+            self.rename(read.at, &read.reading);
         }
     }
 

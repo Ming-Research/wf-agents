@@ -233,15 +233,18 @@ pull = "PR{number}"
 pull_request = "Pull request: PR{number}, {url}."
 no_pull = "Pull request: none."
 files = "Files changed: not known to this view, which does not read the work's repository."
-# The latest runs: `{run}`, `{cell}`, `{end}` as `run_open`, `run_finished` or `run_abandoned` says it, `{failed}` as
-# `run_failed` says it where its last round failed (`{why}` the first line of its cause), `{rounds}` how many rounds it
-# had, `{past}` as `run_past` says it where any of its rounds (`{rounds}`) or calls (`{calls}`) went past the engine's
-# lines, `{cost}` as `cost` says it, with `unpriced` where some cost is not known, and `{time}` how long its rounds ran.
+# The latest runs: `{run}`, `{cell}`, `{end}` as `run_open`, `run_finished` or `run_abandoned` says it, or
+# `run_abandoned_why` where the engine says why it abandoned the run (`{why}`, as `[abandoned]` of waits.toml says it),
+# `{failed}` as `run_failed` says it where its last round failed (`{why}` the first line of its cause), `{rounds}` how
+# many rounds it had, `{past}` as `run_past` says it where any of its rounds (`{rounds}`) or calls (`{calls}`) went past
+# the engine's lines, `{cost}` as `cost` says it, with `unpriced` where some cost is not known, and `{time}` how long its
+# rounds ran.
 runs = "Runs, {count}:"
 run = "- run {run}, {cell}: {end}{failed}; {rounds} rounds{past}; {cost}, {time}"
 run_open = "under way"
 run_finished = "finished at {at}"
 run_abandoned = "abandoned at {at}"
+run_abandoned_why = "abandoned at {at}: {why}"
 run_failed = ", its last round failed: {why}"
 run_past = ", past the engine's lines: {rounds} rounds and {calls} calls"
 cost = "${usd}"

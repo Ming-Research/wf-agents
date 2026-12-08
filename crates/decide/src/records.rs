@@ -862,7 +862,7 @@ pub(crate) fn told_of<'a>(
 /// Of one block, each version given is counted as read ([`crate::entries_read`]); a group's were counted as they were
 /// put together.
 enum Places<'a> {
-    One(&'a [crate::index::VersionAt]),
+    One(crate::shared::Part<'a, crate::index::VersionAt>),
     Group(Vec<Seq>),
 }
 

@@ -7,6 +7,7 @@ import type {
   Ends,
   HaltRow,
   Cause,
+  GuardedLately,
   Failure,
   Halt,
   HeldCall,
@@ -132,6 +133,24 @@ export function latelyWords(lately: Lately): string {
   }
   const how = lately.past ? 'Far above what it usually spends' : 'Within what it usually spends';
   return `${spent} ${how}: its line is ${dollars(lately.line.value)}, which ${lineWords(lately.line)}.`;
+}
+
+/// The name of a round, as the owner copies it: `W12 run 340 round 2`.
+export function roundName(work: number, run: number, round: number): string {
+  return `W${work} run ${run} round ${round}`;
+}
+
+/// What pointing at the mark of the runs of a project's architect abandoned for the run guard over the last 24 hours
+/// says: how many, the engine's words of why such a run is abandoned, once, then each of the latest given, its time and
+/// its cell, how many more there were, and what a click opens: the latest one's last round, by its name.
+export function guardedWords(work: number, guarded: GuardedLately): string {
+  const runs = guarded.runs.map((r) => `${clock(r.time)}, run ${r.run} of \`${r.cell}\``).join('; ');
+  const more = guarded.count - guarded.runs.length;
+  const rest = more > 0 ? `; and ${more} more` : '';
+  const latest = guarded.runs[0];
+  const opens = latest === undefined ? '' : ` A click opens ${roundName(work, latest.run, latest.round)}.`;
+  const how = guarded.count === 1 ? '1 run' : `${guarded.count} runs`;
+  return `${how} abandoned for the run guard over the last 24 hours. ${guarded.why} ${runs}${rest}.${opens}`;
 }
 
 /// A count in full, its thousands apart: `12,345`.
@@ -833,10 +852,11 @@ export const RECORD_WORDS = {
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the source outside the work, or else the cells, for a precondition only they make hold, any one of
-/// them as it writes a block the precondition reads, the source a work waits on, and the work that holds the project's
-/// turn. None for what waits on the owner, which the engine's list says, and for a new version of what runs the last
-/// cell, which a work waits for only where it is idle and waits for no one.
+/// work shares, the sources outside the work, or else the cells, for a precondition only they make hold, any one of
+/// them as it writes a block the precondition reads, so that they are said with "or", as the wait's own words say them;
+/// the source a work waits on, and the work that holds the project's turn. None for what waits on the owner, which the
+/// engine's list says, and for a new version of what runs the last cell, which a work waits for only where it is idle
+/// and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
@@ -845,7 +865,7 @@ function whoGives(w: Waited): string | null {
       const sources = w.by.flatMap((m) => (m.kind === 'outside' ? [m.source] : []));
       const cells = w.by.flatMap((m) => (m.kind === 'cell' ? [m.cell] : []));
       const who = sources.length > 0 ? sources : cells;
-      return who.length > 0 ? who.join(' and ') : null;
+      return who.length > 0 ? who.join(' or ') : null;
     }
     case 'slot':
     case 'agents':

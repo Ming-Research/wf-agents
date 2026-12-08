@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use decide::{CellId, End, Reading, Records};
+use decide::{CellId, End, Reading, Records, Seq};
+use flow::outline::OutlinedCell;
 use flow::{Compiled, Outline};
 use store::{KeptFlow, Storage, WorkNumber};
 use work::{Taken, Work};
@@ -147,6 +148,61 @@ pub(crate) fn outlines(store: &dyn Storage) -> Result<BTreeMap<String, Arc<Outli
         outlines.insert(kept.version, Arc::new(outline));
     }
     Ok(outlines)
+}
+
+/// The versions of its flow a work was on, each from the place of its entry (module `work::flows`), for reading what ran
+/// at a place by the version it ran on (principle the-past-as-it-ran). The records name a cell as the version the work is
+/// on now names it, so the cells of an earlier version are found by the names they read as now, through the
+/// renumberings since ([`flow::reading`]).
+pub struct WasOn<'a> {
+    /// The version the work is on, by its outline: none where it is on none kept.
+    now: Option<&'a Outline>,
+    /// The place of the entry that put the work on the version it is on; none where it has no entry, as a work the store
+    /// kept before versions were, which is read as on it throughout.
+    now_from: Option<Seq>,
+    /// Each earlier version kept, in order, from the place of its entry, with its cells by the names they read as now.
+    earlier: Vec<(Seq, BTreeMap<CellId, &'a OutlinedCell>)>,
+}
+
+impl<'a> WasOn<'a> {
+    /// The versions the work was on, of its entries and the outlines of the versions kept: `now`, of the version it is
+    /// on, and `passed`, of each entry before its last that names a version, in order, as the driver reads them. Where
+    /// the outlines passed are not one for each such entry, what ran before the version the work is on is read on none.
+    pub fn of(work: &'a Work, now: Option<&'a Outline>, passed: &'a [Arc<Outline>]) -> WasOn<'a> {
+        let before = work.flows.len().saturating_sub(1);
+        let entries: Vec<Seq> = (work.flows[..before].iter())
+            .filter(|on| on.version.is_some())
+            .map(|on| on.at)
+            .collect();
+        let earlier = match now {
+            Some(now) if entries.len() == passed.len() => (entries.into_iter().zip(passed))
+                .map(|(from, was)| {
+                    let reading = flow::reading(now, was.earlier_ids.len());
+                    let cells: BTreeMap<CellId, &OutlinedCell> =
+                        (was.cells.iter()).map(|cell| (reading.cell(&cell.id), cell)).collect();
+                    (from, cells)
+                })
+                .collect(),
+            // default: with no version kept now, or outlines that do not line up with the entries, no earlier version
+            // is read, and what ran before the version the work is on is read on none.
+            _ => Vec::new(),
+        };
+        WasOn {
+            now,
+            now_from: work.flows.last().map(|on| on.at),
+            earlier,
+        }
+    }
+
+    /// The cell of this id, as the records name it, as the version the work was on at this place had it: what a round
+    /// that began there ran as. None where that version is not kept or had no such cell.
+    pub fn cell(&self, id: &CellId, at: Seq) -> Option<&'a OutlinedCell> {
+        if self.now_from.is_none_or(|from| from < at) {
+            return self.now?.cell(id);
+        }
+        let latest = self.earlier.partition_point(|(from, _)| *from < at).checked_sub(1)?;
+        self.earlier[latest].1.get(id).copied()
+    }
 }
 
 /// The outline of each version kept that the work was on before the one it is on, in the order it was on them.

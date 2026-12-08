@@ -266,14 +266,14 @@ fn count_read(_: usize) {}
 
 /// How far a list was read: how many of its entries, and the place of the last of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListRead {
-    pub(crate) len: usize,
+pub struct ListRead {
+    pub len: usize,
     last: Option<decide::Seq>,
 }
 
 impl ListRead {
     /// The list read to its end as it is now.
-    pub(crate) fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
+    pub fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
         ListRead {
             len: list.len(),
             last: list.last().map(at),
@@ -282,7 +282,7 @@ impl ListRead {
 
     /// Whether the list goes on from where it was read: it is no shorter, and its entry at the last position read is
     /// still at the same place. An entry changed before that position, keeping its place, is not seen here.
-    pub(crate) fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
+    pub fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
         match self.len.checked_sub(1) {
             None => true,
             Some(last) => list.get(last).map(at) == self.last,
@@ -355,8 +355,21 @@ struct Spend {
     unpriced: bool,
 }
 
+/// A run of a work the walk abandoned because the run guard stopped its round twice, with no round coming back between
+/// ([`decide::Abandoned::guarded`]): when, the run, and its last round, the second the guard stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guarded {
+    /// When it was abandoned, in milliseconds since 1970.
+    pub at: u64,
+    pub run: RunId,
+    pub round: usize,
+}
+
+/// How many of the work's runs [`LATELY_GUARDED`] gives, the latest first: what the root card's mark says of each.
+pub const LATELY_GUARDED: usize = 3;
+
 /// What a work spent over the last 24 hours, against what it usually spends in 24 hours ([`Tally::lately`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Lately {
     /// In millionths of a dollar.
     pub usd_micros: u64,
@@ -369,9 +382,14 @@ pub struct Lately {
     pub days: usize,
     /// How many past days a line needs, as the policy says; none where no policy judges it.
     pub least: Option<usize>,
-    /// The next time at which what this says may change with nothing recorded: a spend leaves the last 24 hours or one
-    /// of the past days, or one more past day becomes whole. None where nothing of it will change so.
+    /// The next time at which what this says may change with nothing recorded: a spend or a run abandoned for the guard
+    /// leaves the last 24 hours or one of the past days, or one more past day becomes whole. None where nothing of it
+    /// will change so.
     pub until: Option<work::Time>,
+    /// How many of its runs were abandoned for the guard over the last 24 hours ([`Guarded`]).
+    pub guarded: usize,
+    /// The latest of them, at most [`LATELY_GUARDED`], the latest first.
+    pub latest_guarded: Vec<Guarded>,
 }
 
 impl Lately {
@@ -446,6 +464,10 @@ pub struct Tally {
     /// its cost is not known, in the order of those times: what it spent in a stretch of time is read from here
     /// ([`Tally::lately`]).
     spends: Vec<Spend>,
+    /// Its runs the walk abandoned because the run guard stopped their round twice ([`decide::Abandoned::guarded`]),
+    /// with when, in the order of those times: what the project's root card says of the last 24 hours is read from here
+    /// ([`Tally::lately`]).
+    guarded: Vec<Guarded>,
     /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
     /// gives of what it spent, read here rather than from every round.
     took: InAll,
@@ -599,6 +621,9 @@ pub(crate) struct Ran {
     /// The time of the latest moment read, and whether every moment read came at or after the one before it.
     last_moment: Option<work::Time>,
     moments_unordered: bool,
+    /// How many distinct times the moments read came at, up to and including each, in their order: what a reading of
+    /// the stretches of a work's waits finds a time by its position with, by halving (`time::distinct_times`).
+    pub(crate) distinct: Vec<u32>,
     /// The place of the latest pause read, and whether every pause read came after the one before it.
     last_pause: Option<decide::Seq>,
     pauses_unordered: bool,
@@ -794,6 +819,30 @@ impl Tally {
         self.ran.ordered()
     }
 
+    /// How many distinct times the work's moments came at, up to and including each, in their order, as they were read:
+    /// what a reading of the stretches of its waits is given ([`crate::time::Waits::wait_stretches`]).
+    pub fn moment_times(&self) -> &[u32] {
+        &self.ran.distinct
+    }
+
+    /// What the tally was read by: the version of the flow the work is on, none where none was kept, and how many readings
+    /// its records were read through. Another starts the tally over, as a reading renames the records' cells and a
+    /// reopen puts the work on the version installed: whoever keeps what it read of the work beside the tally starts
+    /// over with it.
+    pub fn by(&self) -> Option<&(Option<String>, usize)> {
+        self.by.as_ref()
+    }
+
+    /// The run that made the call, and where, as the records first say it.
+    pub fn made(&self, call: decide::HaltId) -> Option<(RunId, decide::Seq)> {
+        self.ran.made.get(&call).copied()
+    }
+
+    /// Where the call had its first result, where it has one.
+    pub fn done(&self, call: decide::HaltId) -> Option<decide::Seq> {
+        self.ran.done.get(&call).copied()
+    }
+
     /// The cell of the run, as its first start says.
     pub fn cell(&self, run: RunId) -> Option<&CellId> {
         self.cells.get(&run)
@@ -819,7 +868,7 @@ impl Tally {
     }
 
     /// Where the round of this number of the run came back.
-    pub(crate) fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+    pub fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
         self.returns.get(&run)?.get(number.checked_sub(1)?).copied()
     }
 
@@ -859,7 +908,12 @@ impl Tally {
         // The next time one more of its past days becomes whole, while fewer than [`PAST_DAYS`] are.
         let whole = ((past.len() as u64 + 2) * DAY_MS).checked_add(since.0);
         let whole = whole.filter(|at| *at > now.0 && past.len() < PAST_DAYS as usize);
-        let until = crossing.chain(whole).min().map(work::Time);
+        // The runs abandoned for the guard over the last 24 hours, by halving, and the next time the earliest leaves.
+        let first = self.guarded.partition_point(|g| g.at <= now.0.saturating_sub(DAY_MS));
+        let end = self.guarded.partition_point(|g| g.at <= now.0);
+        let guarded = &self.guarded[first..end];
+        let leaves = guarded.first().map(|g| g.at + DAY_MS);
+        let until = crossing.chain(whole).chain(leaves).min().map(work::Time);
         Lately {
             usd_micros,
             unpriced,
@@ -867,6 +921,8 @@ impl Tally {
             days: past.len(),
             least,
             until,
+            guarded: guarded.len(),
+            latest_guarded: guarded.iter().rev().take(LATELY_GUARDED).copied().collect(),
         }
     }
 
@@ -1063,6 +1119,18 @@ impl Tally {
         }
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
+            if let (true, Some(at)) = (a.guarded, work.time_of(a.at)) {
+                // default: a run abandoned with no round begun has none to name, and is named by its round nought.
+                let round = self.began.get(&a.run).map_or(0, Vec::len);
+                keep_guarded(
+                    &mut self.guarded,
+                    Guarded {
+                        at: at.0,
+                        run: a.run,
+                        round,
+                    },
+                );
+            }
         }
         let ends: Vec<(decide::Seq, RunId)> = (finished.iter().map(|f| (f.at, f.run)))
             .chain(abandoned.iter().map(|a| (a.at, a.run)))
@@ -1096,6 +1164,10 @@ impl Tally {
         }
         for moment in moments {
             self.ran.moments_unordered |= self.ran.last_moment.is_some_and(|last| moment.at < last);
+            // default: the first moment read is the first distinct time.
+            let before = self.ran.distinct.last().copied().unwrap_or(0);
+            let new = self.ran.last_moment != Some(moment.at);
+            self.ran.distinct.push(before + u32::from(new));
             self.ran.last_moment = Some(moment.at);
         }
         for pause in pauses {
@@ -1621,6 +1693,12 @@ fn no_time(at: decide::Seq) -> String {
 /// The page's words for a version of the block at this place that was never written.
 fn unwritten(block: &decide::BlockId, at: decide::Seq) -> String {
     format!("the work has no version of {block} at {}", at.0)
+}
+
+/// Keeps a run abandoned for the guard in the order of the times, after those of its time.
+fn keep_guarded(guarded: &mut Vec<Guarded>, one: Guarded) {
+    let at = guarded.partition_point(|was| was.at <= one.at);
+    guarded.insert(at, one);
 }
 
 /// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
@@ -2536,6 +2614,25 @@ mod tests {
         assert_eq!(build.added.expect("the flow's line").scope, Scope::Flow);
     }
 
+    /// The runs abandoned for the guard, as the tally keeps them, read from the whole of the records: each with its time,
+    /// in the order of the times, its last round the count of its rounds begun.
+    fn guarded_read(work: &Work) -> Vec<Guarded> {
+        let mut all: Vec<Guarded> = (work.records.abandoned.iter())
+            .filter(|a| a.guarded)
+            .filter_map(|a| {
+                let at = work.time_of(a.at)?;
+                let round = (work.records.rounds.iter()).filter(|r| r.run == a.run).count();
+                Some(Guarded {
+                    at: at.0,
+                    run: a.run,
+                    round,
+                })
+            })
+            .collect();
+        all.sort_by_key(|g| g.at);
+        all
+    }
+
     /// What each of the work's rounds that came back, keep-warm pings and forks cost, with when it ended, read from the
     /// whole of its records, in the order of their times and costs: what the tally's spends are held to.
     fn spends_read(work: &Work) -> Vec<Spend> {
@@ -2648,6 +2745,44 @@ mod tests {
             Some((2_000_000.0, Scope::Days))
         );
         assert!(rare.past());
+    }
+
+    // The runs abandoned for the guard over the last 24 hours are counted, the latest three given, the latest first, and
+    // the next time it changes with nothing recorded is when the earliest of them leaves the 24 hours: fails where one
+    // from before the 24 hours is counted, or the time it changes at misses one leaving.
+    #[test]
+    fn the_runs_abandoned_for_the_guard_over_the_last_24_hours_are_counted_and_the_latest_three_given() {
+        let now = work::Time(10 * DAY_MS);
+        let mut tally = Tally::default();
+        for (k, at) in [
+            now.0 - DAY_MS - 1,
+            now.0 - DAY_MS + 5,
+            now.0 - 300,
+            now.0 - 200,
+            now.0 - 100,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let one = Guarded {
+                at,
+                run: RunId(k as u64 + 1),
+                round: 2,
+            };
+            keep_guarded(&mut tally.guarded, one);
+        }
+        let lately = tally.lately(now, work::Time(0), None);
+        assert_eq!(lately.guarded, 4, "the one from before the 24 hours is not counted");
+        let runs: Vec<u64> = lately.latest_guarded.iter().map(|g| g.run.0).collect();
+        assert_eq!(runs, [5, 4, 3]);
+        assert_eq!(
+            lately.until,
+            Some(work::Time(now.0 + 5)),
+            "when run 2 leaves the 24 hours"
+        );
+        let later = tally.lately(work::Time(now.0 + 5), work::Time(0), None);
+        assert_eq!(later.guarded, 3);
+        assert_eq!(Tally::default().lately(now, work::Time(0), None).guarded, 0);
     }
 
     /// The line of each cell of the works the tally's tests build: `plan` and `build` run on the line `engineer`,
@@ -2796,11 +2931,16 @@ mod tests {
 
         /// The run is abandoned.
         fn abandon(&mut self, run: u64) {
+            self.abandon_for(run, false);
+        }
+
+        /// The run is abandoned, for the run guard where `guarded` says.
+        fn abandon_for(&mut self, run: u64, guarded: bool) {
             let at = self.next();
             self.work.records.abandoned.push(decide::Abandoned {
                 run: RunId(run),
                 at,
-                guarded: false,
+                guarded,
             });
         }
 
@@ -3036,6 +3176,11 @@ mod tests {
         let samples = samples_read(work, &line_of_cell, now, &as_named);
         assert_eq!(tally.samples(), samples.as_slice(), "the samples, {what}");
         assert_eq!(
+            tally.moment_times(),
+            crate::time::distinct_times(&work.moments).as_slice(),
+            "the distinct times of the moments, {what}"
+        );
+        assert_eq!(
             tally.act_rounds(),
             act_rounds_read(work, now).as_slice(),
             "the act rounds, {what}"
@@ -3054,6 +3199,11 @@ mod tests {
         let mut spends = tally.spends.clone();
         spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
+        assert_eq!(
+            tally.guarded,
+            guarded_read(work),
+            "the runs abandoned for the guard, {what}"
+        );
         // What the calls took in all is held to the page's reading of every run by the web's tests.
         assert_eq!(tally.sent_back(), sent_back_read(work), "the rounds sent back, {what}");
         assert_eq!(
@@ -3161,6 +3311,13 @@ mod tests {
             Box::new(|g: &mut Grown| g.filled_last(8)),
             Box::new(|g: &mut Grown| g.back(8, Some(spent_of(1_000, Some(1_500))), Some(back_of(true)))),
             Box::new(|g: &mut Grown| g.abandon(8)),
+            // A run whose round the guard stopped twice is abandoned for it, after its second round.
+            Box::new(|g: &mut Grown| g.start(9, "build")),
+            Box::new(|g: &mut Grown| g.round(9, "opus", Some(measures(2, 200, 1_000)))),
+            Box::new(move |g: &mut Grown| g.back(9, Some(spent_of(1_000, Some(1_200))), Some(guarded()))),
+            Box::new(|g: &mut Grown| g.round(9, "opus", Some(measures(2, 200, 1_100)))),
+            Box::new(move |g: &mut Grown| g.back(9, Some(spent_of(1_000, Some(1_300))), Some(guarded()))),
+            Box::new(|g: &mut Grown| g.abandon_for(9, true)),
         ]
     }
 
@@ -3529,7 +3686,10 @@ mod tests {
     }
 
     // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
-    // up reads the starts, rounds, returns, tries or pings of the work again.
+    // up reads the starts, rounds, returns, tries or pings of the work again through the tally. What it counts is what
+    // the tally counts it read; a plain scan of a list of the work, as of the tries or the measures in `work_out`, is
+    // counted by nothing, and this test does not see one until the lists of the work count what is read through them,
+    // as is planned, with a test of every kind of event the engine takes that covers `work_out`.
     #[test]
     fn one_more_round_reads_as_many_entries_on_a_long_history_as_on_a_short_one() {
         let read_for_one_more = |rounds: u64| {
