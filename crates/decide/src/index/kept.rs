@@ -243,11 +243,6 @@ impl Records {
         })
     }
 
-    /// Whether the run finished, whether or not it was abandoned as well.
-    pub fn run_finished(&self, run: RunId) -> bool {
-        self.with_index(|index, _, _| (index.runs.runs.get(&run)).is_some_and(|at| at.finish.is_some()))
-    }
-
     /// The number of the round of the run that began at this place, counting from one, as the index kept of the records
     /// finds it among the run's rounds; none where no round of the run began there.
     pub fn round_number(&self, run: RunId, at: Seq) -> Option<usize> {
