@@ -6549,7 +6549,7 @@ pub(crate) mod tests {
             let mut work = grown.clone();
             let run = work.records.started.last().expect("a run").run;
             let at = work.tick();
-            work.records.abandoned.push(decide::Abandoned { run, at, guarded });
+            work.records.push_abandoned(decide::Abandoned { run, at, guarded });
             (run, work)
         };
         let why = flow.waits.abandoned.guarded.clone();
@@ -6622,7 +6622,7 @@ pub(crate) mod tests {
                 at: Time(100 * 60_000),
                 launch: None,
             });
-            work.records.halted.push(decide::Halted {
+            work.records.push_halted(decide::Halted {
                 halt: decide::HaltId(99),
                 run: RunId(1),
                 on: None,
@@ -6643,7 +6643,7 @@ pub(crate) mod tests {
                 at: Time(100 * 60_000),
                 launch: None,
             });
-            work.records.finished.push(decide::Finished {
+            work.records.push_finished(decide::Finished {
                 run: RunId(1),
                 at,
                 writes: vec![decide::Write {
@@ -6896,7 +6896,7 @@ pub(crate) mod tests {
     fn a_reply_is_given_with_its_version_number_and_refused_where_the_records_hold_none() {
         let mut records = Records::default();
         for at in [3, 9] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "r1_words".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -7060,7 +7060,7 @@ pub(crate) mod tests {
                 obstacle: Obstacle::Fault,
             }))
         );
-        work.records.done.push(Done {
+        work.records.push_done(Done {
             halt: HaltId(3),
             at: Seq(5),
         });
@@ -7455,10 +7455,10 @@ pub(crate) mod tests {
             said_to: None,
             at: Seq(at),
         };
-        r.written.push(wrote("request", None, 1));
-        r.written.push(wrote("deep", Some("no"), 2));
+        r.push_written(wrote("request", None, 1));
+        r.push_written(wrote("deep", Some("no"), 2));
         for (run, cell, at) in [(1, "design", 3), (2, "write", 4)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(at),
@@ -7476,20 +7476,20 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         // Each run's first round returned, asking its question, before the question is recorded.
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(1),
             at: Seq(8),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(asked("how", "design", 1, 10));
-        r.questions.push(asked("which", "write", 2, 11));
+        r.push_questions(asked("how", "design", 1, 10));
+        r.push_questions(asked("which", "write", 2, 11));
         keeps_question(&mut work, 1, "how");
         keeps_question(&mut work, 2, "which");
         let said = |work: &Work| -> BTreeMap<String, Option<String>> {
@@ -7507,7 +7507,7 @@ pub(crate) mod tests {
         assert_eq!(skipped["which"], None);
         // Answered, its question says nothing of why its cell does not run.
         let mut answered = work.clone();
-        answered.records.answers.push(decide::Answered {
+        answered.records.push_answers(decide::Answered {
             question: "how".to_string(),
             version: Seq(10),
             option: 1,
@@ -7516,7 +7516,7 @@ pub(crate) mod tests {
         });
         assert_eq!(said(&answered)["how"], None);
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
-        work.records.written.push(wrote("deep", Some("yes"), 13));
+        work.records.push_written(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
     }
 
@@ -7530,7 +7530,7 @@ pub(crate) mod tests {
         let flow = skipping();
         let mut work = Work::default();
         let r = &mut work.records;
-        r.written.push(Written {
+        r.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -7539,20 +7539,20 @@ pub(crate) mod tests {
             said_to: None,
             at: Seq(1),
         });
-        r.started.push(Started {
+        r.push_started(Started {
             run: RunId(1),
             cell: "design".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.returned.push(decide::Returned {
+        r.push_returned(decide::Returned {
             run: RunId(1),
             at: Seq(3),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "how".to_string(),
             cell: "design".into(),
             run: RunId(1),
@@ -7596,25 +7596,25 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let run = RunId(1);
-        r.written.push(wrote("request", Outsider::Person, 1));
-        r.started.push(Started {
+        r.push_written(wrote("request", Outsider::Person, 1));
+        r.push_started(Started {
             run,
             cell: "write".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.rounds.push(Round { run, at: Seq(3) });
+        r.push_rounds(Round { run, at: Seq(3) });
         // The owner speaks to the cell while its round is under way; as main is taken in, main is put into the round.
-        r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.written.push(wrote("main", Outsider::Outside, 5));
-        r.put_in.push(PutIn {
+        r.push_written(wrote("write_words", Outsider::Outside, 4));
+        r.push_written(wrote("main", Outsider::Outside, 5));
+        r.push_put_in(PutIn {
             run,
             block: "main".into(),
             version: Seq(5),
             at: Seq(6),
         });
-        r.finished.push(Finished {
+        r.push_finished(Finished {
             run,
             at: Seq(7),
             writes: vec![Write {
@@ -7636,18 +7636,18 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(at),
         };
-        r.questions.push(asked("which", false, 8));
-        r.written.push(wrote("write_questions", Outsider::Outside, 9));
-        r.answers.push(Answered {
+        r.push_questions(asked("which", false, 8));
+        r.push_written(wrote("write_questions", Outsider::Outside, 9));
+        r.push_answers(Answered {
             question: "which".to_string(),
             version: Seq(8),
             option: 1,
             why: None,
             at: Seq(10),
         });
-        r.written.push(wrote("write_questions", Outsider::Outside, 11));
-        r.questions.push(asked("protected", true, 12));
-        r.written.push(wrote("write_questions", Outsider::Outside, 13));
+        r.push_written(wrote("write_questions", Outsider::Outside, 11));
+        r.push_questions(asked("protected", true, 12));
+        r.push_written(wrote("write_questions", Outsider::Outside, 13));
         let versions = decide::versions(&work.records);
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
@@ -7700,13 +7700,13 @@ pub(crate) mod tests {
             basis: BTreeMap::new(),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
-        work.records.started.push(started(1, 2));
+        work.records.push_started(started(1, 2));
         for n in 0..count {
             let at = 3 + 5 * n;
             written.push(wrote("main", Outsider::Outside, at));
             written.push(wrote("write_words", Outsider::Outside, at + 1));
-            work.records.started.push(started(n + 2, at + 2));
-            work.records.finished.push(Finished {
+            work.records.push_started(started(n + 2, at + 2));
+            work.records.push_finished(Finished {
                 run: RunId(n + 2),
                 at: Seq(at + 3),
                 writes: Vec::new(),
@@ -7751,7 +7751,7 @@ pub(crate) mod tests {
         /// The run of `write` starts.
         fn start(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at,
@@ -7763,7 +7763,7 @@ pub(crate) mod tests {
         /// The block is written by a person or from outside the work.
         fn wrote(&mut self, block: &str, by: Outsider) {
             let at = self.next();
-            self.work.records.written.push(Written {
+            self.work.records.push_written(Written {
                 block: block.into(),
                 by,
                 matters: true,
@@ -7784,7 +7784,7 @@ pub(crate) mod tests {
                 self.session("main");
             }
             let at = self.next();
-            self.work.records.rounds.push(decide::Round { run, at });
+            self.work.records.push_rounds(decide::Round { run, at });
             self.work.given.insert((run, 1), GivenOf::Task);
             let at = self.next();
             self.work.ran.push(work::Ran {
@@ -7811,7 +7811,7 @@ pub(crate) mod tests {
             });
             let halt = HaltId(1_000_000 + run.0);
             let at = self.next();
-            self.work.records.halted.push(decide::Halted {
+            self.work.records.push_halted(decide::Halted {
                 halt,
                 run,
                 on: None,
@@ -7825,9 +7825,9 @@ pub(crate) mod tests {
                 }),
             );
             let at = self.next();
-            self.work.records.done.push(decide::Done { halt, at });
+            self.work.records.push_done(decide::Done { halt, at });
             let at = self.next();
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at,
                 calls_line: None,
@@ -7839,7 +7839,7 @@ pub(crate) mod tests {
         /// The run of `write` finishes.
         fn finish(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.finished.push(decide::Finished {
+            self.work.records.push_finished(decide::Finished {
                 run: RunId(run),
                 at,
                 writes: Vec::new(),
@@ -7861,7 +7861,7 @@ pub(crate) mod tests {
         /// A person pauses the work, or lets it on.
         fn pause(&mut self, paused: bool) {
             let at = self.next();
-            self.work.records.pauses.push(decide::Pause {
+            self.work.records.push_pauses(decide::Pause {
                 paused,
                 at,
                 by: decide::Pauser::Person,
@@ -7874,7 +7874,7 @@ pub(crate) mod tests {
         /// The owner lets `write` go on.
         fn let_go(&mut self) {
             let at = self.next();
-            self.work.records.let_go.push(decide::LetGo {
+            self.work.records.push_let_go(decide::LetGo {
                 cell: "write".into(),
                 at,
             });
@@ -7884,7 +7884,7 @@ pub(crate) mod tests {
         /// outside the work in the same act.
         fn asked(&mut self, run: u64, engine: bool) {
             let at = self.next();
-            self.work.records.questions.push(decide::Questioned {
+            self.work.records.push_questions(decide::Questioned {
                 name: format!("q{}", at.0),
                 cell: "write".into(),
                 run: RunId(run),
@@ -8072,9 +8072,9 @@ pub(crate) mod tests {
             }
             if n.is_multiple_of(17) {
                 let at = grow.next();
-                grow.work.records.cancels.push(at);
+                grow.work.records.push_cancels(at);
                 let at = grow.next();
-                grow.work.records.reopens.push(at);
+                grow.work.records.push_reopens(at);
             }
             if n.is_multiple_of(19) {
                 let at = grow.next();
@@ -8256,7 +8256,7 @@ pub(crate) mod tests {
         for round in [(1, 1), (2, 1), (2, 2)] {
             work.given.insert((RunId(round.0), round.1), GivenOf::Task);
         }
-        work.records.finished.push(Finished {
+        work.records.push_finished(Finished {
             run: RunId(1),
             at: Seq(3),
             writes: vec![Write {
@@ -8396,14 +8396,14 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RunId(1),
             cell: "write".into(),
             at: Seq(1),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.records.questions.push(Questioned {
+        work.records.push_questions(Questioned {
             name: "name".to_string(),
             cell: "write".into(),
             run: RunId(1),
@@ -8412,7 +8412,7 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(2),
         });
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "write_questions".into(),
             by: Outsider::Outside,
             matters: true,
@@ -8527,14 +8527,14 @@ pub(crate) mod tests {
                 written.push(wrote("write_words", Outsider::Outside, place));
             }
             if n < runs {
-                work.records.started.push(Started {
+                work.records.push_started(Started {
                     run: RunId(n + 1),
                     cell: "write".into(),
                     at: Seq(place + 1),
                     because: Vec::new(),
                     basis: BTreeMap::new(),
                 });
-                work.records.finished.push(Finished {
+                work.records.push_finished(Finished {
                     run: RunId(n + 1),
                     at: Seq(place + 2),
                     writes: Vec::new(),
@@ -8620,7 +8620,7 @@ pub(crate) mod tests {
     fn a_return_sent_back_is_given_by_its_key_and_the_values_recorded() {
         let mut records = Records::default();
         for at in [3, 5] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "plan".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -8670,18 +8670,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let r = &mut work.records;
         for (run, cell, begun) in [(1, "write", 1), (2, "merge", 3)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
@@ -8738,18 +8738,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let r = &mut work.records;
         for (run, cell, begun) in [(1, "write", 1), (2, "merge", 3)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 calls_line: None,
@@ -8808,7 +8808,7 @@ pub(crate) mod tests {
         };
         let r = &mut work.records;
         for (run, started) in [(1, 1), (2, 2)] {
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at: Seq(started),
@@ -8817,11 +8817,11 @@ pub(crate) mod tests {
             });
         }
         for (run, began, returned) in [(1, 8), (2, 3)].map(|(run, began)| (run, began, began + 1)) {
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(began),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(returned),
                 calls_line: None,
@@ -8885,18 +8885,18 @@ pub(crate) mod tests {
         let mut work = Work::default();
         for (run, begun) in [(1, 1), (2, 3)] {
             let r = &mut work.records;
-            r.started.push(Started {
+            r.push_started(Started {
                 run: RunId(run),
                 cell: "write".into(),
                 at: Seq(begun),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            r.rounds.push(Round {
+            r.push_rounds(Round {
                 run: RunId(run),
                 at: Seq(begun),
             });
-            r.returned.push(Returned {
+            r.push_returned(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
@@ -9163,23 +9163,23 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let run = RunId(1);
-        r.written.push(wrote("request", Outsider::Person, 1));
-        r.started.push(Started {
+        r.push_written(wrote("request", Outsider::Person, 1));
+        r.push_started(Started {
             run,
             cell: "write".into(),
             at: Seq(2),
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        r.rounds.push(Round { run, at: Seq(3) });
-        r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.returned.push(Returned {
+        r.push_rounds(Round { run, at: Seq(3) });
+        r.push_written(wrote("write_words", Outsider::Outside, 4));
+        r.push_returned(Returned {
             run,
             at: Seq(5),
             ended: decide::Ending::CameBack,
             calls_line: None,
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "which".to_string(),
             cell: "write".into(),
             run,
@@ -9188,7 +9188,7 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(6),
         });
-        r.written.push(wrote("write_questions", Outsider::Outside, 7));
+        r.push_written(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
         keeps_question(&mut work, 1, "which");
         work.spent.insert((run, 1), work::Spent::NOTHING);
@@ -9819,7 +9819,7 @@ pub(crate) mod tests {
     {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -9920,7 +9920,7 @@ pub(crate) mod tests {
     fn a_state_that_cannot_be_worked_out_is_said_broken_and_a_summary_that_cannot_be_read_holds_only_what_is_certain() {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "request".into(),
             by: Outsider::Person,
             matters: true,
@@ -10323,7 +10323,7 @@ pub(crate) mod tests {
     fn the_page_names_the_version_a_cell_last_worked_from_and_the_one_it_consumed_where_none_was_recorded() {
         let mut records = Records::default();
         for at in [1, 2, 4] {
-            records.written.push(Written {
+            records.push_written(Written {
                 block: "plan".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -10488,7 +10488,7 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
-        work.records.started.push(Started {
+        work.records.push_started(Started {
             run: RunId(2),
             cell: "write".into(),
             at: Seq(1),
@@ -10497,13 +10497,13 @@ pub(crate) mod tests {
         });
         for (halt, at) in [(1, 2), (3, 3)] {
             let halt = HaltId(halt);
-            work.records.halted.push(Halted {
+            work.records.push_halted(Halted {
                 halt,
                 run: RunId(2),
                 on: None,
                 at: Seq(at),
             });
-            work.records.done.push(Done { halt, at: Seq(at + 2) });
+            work.records.push_done(Done { halt, at: Seq(at + 2) });
         }
         for (at, attempt) in [(6, 1), (7, 2)] {
             work.filled.push(work::Filled {
@@ -10563,14 +10563,14 @@ pub(crate) mod tests {
             work.contents
                 .insert(("write_words".into(), Seq(place)), format!("Words {n}.").into());
             let empty = n % 5 == 4;
-            work.records.started.push(Started {
+            work.records.push_started(Started {
                 run: RunId(n + 1),
                 cell: "write".into(),
                 at: Seq(place + 1),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            work.records.finished.push(Finished {
+            work.records.push_finished(Finished {
                 run: RunId(n + 1),
                 at: Seq(place + 2),
                 writes: vec![Write {

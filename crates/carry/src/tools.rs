@@ -2013,7 +2013,7 @@ pub(crate) mod tests {
         call.run = decide::RunId(2);
         let id = call.flow.cells[0].id.clone();
         let mut work = work::Work::default();
-        work.records.started.push(decide::records::Started {
+        work.records.push_started(decide::records::Started {
             run: decide::RunId(1),
             cell: id.clone(),
             at: decide::Seq(1),
@@ -2043,7 +2043,7 @@ pub(crate) mod tests {
         flow.cells[0].reads_only = reads_only;
         flow.cells[0].tests_only = tests_only;
         let mut work = work::Work::default();
-        work.records.started.push(decide::records::Started {
+        work.records.push_started(decide::records::Started {
             run: call.run,
             cell: flow.cells[0].id.clone(),
             at: decide::Seq(1),

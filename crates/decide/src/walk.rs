@@ -550,7 +550,7 @@ pub fn stuck_blocks(
             {
                 crate::index::uncounted(|| {
                     let mut with = records.clone();
-                    with.finished.push(finish);
+                    with.push_finished(finish);
                     assert!(
                         matches!(decide_in(flow, &with, Room::FREE), Decision::Fault(_)),
                         "records found at fault with the finish supposed are not at fault with the finish added"
@@ -575,7 +575,7 @@ pub fn stuck_blocks(
             {
                 crate::index::uncounted(|| {
                     let mut with = records.clone();
-                    with.finished.push(finish.clone());
+                    with.push_finished(finish.clone());
                     assert!(
                         decision == decide_in(flow, &with, Room::FREE),
                         "the walk with a finish supposed differs from the walk on the records with the finish added"

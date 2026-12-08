@@ -110,11 +110,78 @@ pub struct Records {
     #[serde(default)]
     pub merge_settled: List<MergeSettled>,
     /// The index of these records, kept with them between readings and brought up to them by the entries added since
-    /// ([`KeptIndex`]): no record. Records compare, print and serialize as though it were not there. Whatever changes
-    /// an entry of the records in place, but for adding entries, puts a new one here, as a reading of the records
+    /// ([`KeptIndex`]): no record. Records compare, print and serialize as though it were not there. Entries are added
+    /// by the methods that add them, one entry or many to one list ([`Records::push_started`] and the rest); an entry is
+    /// changed in place only through [`Records::change_in_place`], which empties this, as a reading of the records
     /// through a later version of the flow does ([`crate::Reading::read`]).
     #[serde(skip)]
     pub index: KeptIndex,
+}
+
+/// For each list of the records, the method that adds one entry at its end and the one that adds many, in order. A list
+/// of places alone (`cancels`, `reopens`, `releases`) has methods of its own like any other, since the entry's type
+/// could not say which list it goes to.
+macro_rules! adding {
+    ($($list:ident: $entry:ty => $one:ident, $many:ident;)*) => {
+        impl Records {
+            $(
+                #[doc = concat!("Adds the entry at the end of the list `", stringify!($list), "`.")]
+                pub fn $one(&mut self, entry: $entry) {
+                    self.$list.push(entry);
+                }
+
+                #[doc = concat!("Adds the entries, in their order, at the end of the list `", stringify!($list), "`.")]
+                pub fn $many<E>(&mut self, entries: impl IntoIterator<Item = E>)
+                where
+                    List<$entry>: Extend<E>,
+                {
+                    self.$list.extend(entries);
+                }
+            )*
+        }
+    };
+}
+
+adding! {
+    started: Started => push_started, extend_started;
+    rounds: Round => push_rounds, extend_rounds;
+    returned: Returned => push_returned, extend_returned;
+    halted: Halted => push_halted, extend_halted;
+    done: Done => push_done, extend_done;
+    held: Held => push_held, extend_held;
+    finished: Finished => push_finished, extend_finished;
+    abandoned: Abandoned => push_abandoned, extend_abandoned;
+    put_in: PutIn => push_put_in, extend_put_in;
+    hurried: Hurried => push_hurried, extend_hurried;
+    written: Written => push_written, extend_written;
+    questions: Questioned => push_questions, extend_questions;
+    answers: Answered => push_answers, extend_answers;
+    let_go: LetGo => push_let_go, extend_let_go;
+    pauses: Pause => push_pauses, extend_pauses;
+    cancels: Seq => push_cancels, extend_cancels;
+    reopens: Seq => push_reopens, extend_reopens;
+    outside_merges: OutsideMerge => push_outside_merges, extend_outside_merges;
+    releases: Seq => push_releases, extend_releases;
+    follows: Follow => push_follows, extend_follows;
+    clears: Cleared => push_clears, extend_clears;
+    read_marks: ReadMark => push_read_marks, extend_read_marks;
+    merge_sent: MergeSent => push_merge_sent, extend_merge_sent;
+    merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
+}
+
+impl Records {
+    /// Empties the index kept of the records, so that the next reading builds it anew from them.
+    pub fn forget_index(&mut self) {
+        self.index = KeptIndex::default();
+    }
+
+    /// Changes entries of the records in place, as `change` does, and then empties the index kept of them, so that the
+    /// next reading builds it anew from the records as they then stand: the one way to change an entry once added.
+    pub fn change_in_place<T>(&mut self, change: impl FnOnce(&mut Records) -> T) -> T {
+        let changed = change(self);
+        self.forget_index();
+        changed
+    }
 }
 
 impl Records {

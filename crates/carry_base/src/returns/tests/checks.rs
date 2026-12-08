@@ -323,7 +323,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     }
     // The plan has a version before the run, which a return may leave unchanged in meaning; the choice has none.
     let at = work.tick();
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: "plan".into(),
         by: Outsider::Outside,
         matters: true,
@@ -335,7 +335,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     if spoken {
         // The owner's words, as the engine writes them as the owner speaks to the cell: a version of its words.
         let at = work.tick();
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: "write_words".into(),
             by: Outsider::Outside,
             matters: true,

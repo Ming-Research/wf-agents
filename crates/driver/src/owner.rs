@@ -501,7 +501,7 @@ mod tests {
     /// `Which way for NAME?`; the owner answered those named.
     fn asking(asked: &[(&str, bool)], answered: &[&str]) -> Work {
         let mut work = Work::default();
-        work.records.returned.push(Returned {
+        work.records.push_returned(Returned {
             run: RunId(1),
             at: Seq(2),
             ended: decide::Ending::CameBack,
@@ -540,7 +540,7 @@ mod tests {
             .into(),
         );
         for (i, (name, waits)) in asked.iter().enumerate() {
-            work.records.questions.push(Questioned {
+            work.records.push_questions(Questioned {
                 name: name.to_string(),
                 cell: "write".into(),
                 run: RunId(1),
@@ -552,7 +552,7 @@ mod tests {
         }
         for name in answered {
             let version = (work.records.questions.iter()).find(|q| q.name == *name).map(|q| q.at);
-            work.records.answers.push(decide::Answered {
+            work.records.push_answers(decide::Answered {
                 question: name.to_string(),
                 version: version.expect("asked"),
                 option: 1,
@@ -565,7 +565,7 @@ mod tests {
 
     /// A version of the block, written from outside the cells with this value.
     fn written(work: &mut Work, block: &str, by: Outsider, value: &str, at: u64) {
-        work.records.written.push(Written {
+        work.records.push_written(Written {
             block: block.into(),
             by,
             matters: true,
@@ -577,7 +577,7 @@ mod tests {
     }
 
     fn paused(work: &mut Work, by: Pauser, why: Option<&str>) {
-        work.records.pauses.push(Pause {
+        work.records.push_pauses(Pause {
             paused: true,
             at: Seq(30),
             by,
@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn batch_paused(work: &mut Work, by: Pauser, why: &str) {
-        work.records.pauses.push(Pause {
+        work.records.push_pauses(Pause {
             paused: true,
             at: Seq(30),
             by,
@@ -779,14 +779,14 @@ mod tests {
     fn a_limit_of_calls_says_whose_history_gave_the_line_it_stands_at() {
         let kept_with = |whole_flow| {
             let mut work = Work::default();
-            work.records.started.push(decide::Started {
+            work.records.push_started(decide::Started {
                 run: RunId(1),
                 cell: "write".into(),
                 at: Seq(1),
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            work.records.returned.push(Returned {
+            work.records.push_returned(Returned {
                 run: RunId(1),
                 at: Seq(2),
                 ended: decide::Ending::CameBack,
@@ -796,7 +796,7 @@ mod tests {
                     whole_flow,
                 }),
             });
-            work.records.finished.push(decide::Finished {
+            work.records.push_finished(decide::Finished {
                 run: RunId(1),
                 at: Seq(3),
                 writes: Vec::new(),
@@ -849,7 +849,7 @@ mod tests {
         let over = |by: Option<Actor>| {
             let mut work = Work::default();
             paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
-            work.records.pauses.push(Pause {
+            work.records.push_pauses(Pause {
                 paused: true,
                 at: Seq(31),
                 by: Pauser::Person,

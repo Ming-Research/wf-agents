@@ -35,7 +35,7 @@ fn a_write_that_changes_nothing_says_nothing_over_the_version_its_round_was_told
     // The return is sent back for writing over it, and the version is put in to the round: the retry says what it says
     // over that version, so a write that changes nothing says nothing.
     let at = w.tick();
-    w.records.put_in.push(PutIn {
+    w.records.push_put_in(PutIn {
         run,
         block: "b0".into(),
         version,
@@ -62,7 +62,7 @@ fn a_write_that_changes_nothing_keeps_the_meaning_of_the_version_put_in_to_its_r
     let run = w.start("first");
     let version = w.person_writes("b0");
     let at = w.tick();
-    w.records.put_in.push(PutIn {
+    w.records.push_put_in(PutIn {
         run,
         block: "b0".into(),
         version,

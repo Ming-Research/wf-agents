@@ -132,7 +132,7 @@ pub(crate) fn follow_by_words(work: &mut Work, cause: FollowCause) {
         return;
     }
     let at = work.tick();
-    work.records.follows.push(Follow {
+    work.records.push_follows(Follow {
         at,
         followed: true,
         cause,
@@ -184,7 +184,7 @@ pub(crate) fn said(
 /// ([`Effect::Tell`]). The round is put the version only once its carrier says it was given it ([`heard`]).
 pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, effects: &mut Vec<Effect>) {
     let at = work.tick();
-    work.records.hurried.push(Hurried {
+    work.records.push_hurried(Hurried {
         run,
         block: block.clone(),
         version,
@@ -241,7 +241,7 @@ pub(crate) fn heard(
             continue;
         }
         let at = work.tick();
-        work.records.put_in.push(PutIn {
+        work.records.push_put_in(PutIn {
             run,
             block,
             version,
@@ -256,7 +256,7 @@ fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
     work.contents.insert((block.clone(), at), content.into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters: true,

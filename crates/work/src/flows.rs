@@ -213,15 +213,15 @@ mod tests {
     fn work() -> Work {
         let mut work = Work::default();
         let r = &mut work.records;
-        r.started.push(started(1, "T2", "t2_words"));
-        r.finished.push(finished(2, 1, "t2_words"));
-        r.put_in.push(PutIn {
+        r.push_started(started(1, "T2", "t2_words"));
+        r.push_finished(finished(2, 1, "t2_words"));
+        r.push_put_in(PutIn {
             run: RunId(1),
             block: "t2_words".into(),
             version: Seq(2),
             at: Seq(3),
         });
-        r.written.push(Written {
+        r.push_written(Written {
             block: "t2_words".into(),
             by: Outsider::Person,
             matters: true,
@@ -230,7 +230,7 @@ mod tests {
             said_to: Some("T2".into()),
             at: Seq(4),
         });
-        r.questions.push(Questioned {
+        r.push_questions(Questioned {
             name: "q".into(),
             cell: "T2".into(),
             run: RunId(1),
@@ -239,7 +239,7 @@ mod tests {
             withdrawn: false,
             at: Seq(5),
         });
-        r.let_go.push(LetGo {
+        r.push_let_go(LetGo {
             cell: "T2".into(),
             at: Seq(6),
         });
@@ -267,7 +267,7 @@ mod tests {
             }]
         );
         // Recorded after the first move: a new T2's run.
-        work.records.started.push(started(8, "T2", "t2_words"));
+        work.records.push_started(started(8, "T2", "t2_words"));
         work.onto(
             Time(20).into(),
             Some("c".into()),
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(work.given.get(&(RunId(1), 1)), Some(&crate::Given::Task));
         // Read from the records as recorded, through the readings kept, the same.
         let mut recorded = self::work();
-        recorded.records.started.push(started(8, "T2", "t2_words"));
+        recorded.records.push_started(started(8, "T2", "t2_words"));
         recorded.read_through(&work.readings);
         assert_eq!(names(&recorded), read);
         assert_eq!(work.version().and_then(|on| on.version.as_deref()), Some("c"));

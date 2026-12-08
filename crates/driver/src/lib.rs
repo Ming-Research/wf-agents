@@ -1148,8 +1148,9 @@ pub enum Failed {
     /// dependencies going round, which they did not before. Nothing was changed.
     Detour(Vec<Detour>),
     /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
-    /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
-    /// item that no longer depends on the item. Nothing was changed.
+    /// in its place: the store keeps none on an item that no longer depends on the item; of an item not cancelled,
+    /// none on a cancelled item beside another that is not; and of a cancelled item, none on an item of another
+    /// project beside one of its own. Nothing was changed.
     NotMain(Vec<NotMain>),
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
     /// no parent of its own project, which they had before. Nothing was changed.
@@ -6905,7 +6906,7 @@ mod tests {
         }
         held.work.brought.insert(HaltId(903), ());
         held.stored.insert(HaltId(904));
-        held.work.records.started.push(decide::Started {
+        held.work.records.push_started(decide::Started {
             run: decide::RunId(77),
             cell: "write".into(),
             at: Seq(9_000),
@@ -6919,7 +6920,7 @@ mod tests {
         held.drop_given(&not_kept);
         let results = |held: &Held| held.work.results.keys().copied().collect::<BTreeSet<_>>();
         assert_eq!(results(&held), all, "a result a run still open is given was dropped");
-        held.work.records.finished.push(decide::Finished {
+        held.work.records.push_finished(decide::Finished {
             run: decide::RunId(77),
             at: Seq(9_001),
             writes: Vec::new(),

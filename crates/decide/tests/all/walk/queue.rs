@@ -94,7 +94,7 @@ fn a_run_abandoned_after_being_told_of_the_earliest_entries_consumes_none_and_th
     );
     w.stopped(run);
     let at = w.tick();
-    w.records.abandoned.push(Abandoned {
+    w.records.push_abandoned(Abandoned {
         run,
         at,
         guarded: false,

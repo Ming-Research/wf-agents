@@ -107,7 +107,7 @@ mod tests {
     fn work(fills: Vec<Fill>) -> Work {
         let mut w = Work::default();
         for at in [1, 2] {
-            w.records.written.push(Written {
+            w.records.push_written(Written {
                 block: "p".into(),
                 by: Outsider::Person,
                 matters: true,
@@ -118,14 +118,14 @@ mod tests {
             });
         }
         let run = RunId(1);
-        w.records.started.push(Started {
+        w.records.push_started(Started {
             run,
             cell: "a".into(),
             at: Seq(3),
             because: vec![],
             basis: [("p".into(), Some(Seq(2)))].into(),
         });
-        w.records.rounds.push(Round { run, at: Seq(4) });
+        w.records.push_rounds(Round { run, at: Seq(4) });
         w.ran.push(Ran {
             at: Seq(5),
             run,
