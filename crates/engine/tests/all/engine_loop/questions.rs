@@ -51,7 +51,7 @@ pub(super) fn own(cell: &str) -> [(String, String); 2] {
 }
 
 /// The block that says whether every question that stands has the owner's answer, written by the engine.
-const ASKED: (&str, &str) = (
+pub(super) const ASKED: (&str, &str) = (
     "blocks/asked.toml",
     "values = [\"waiting\", \"answered\"]\ndefault = \"answered\"\nfrom = \"asked\"\nshown = true\n\n\
      [writes]\nanswered = \"Every question has the owner's answer.\"\n\
@@ -60,7 +60,7 @@ const ASKED: (&str, &str) = (
 
 /// A cell of an agent on the line `main` that watches what it is given besides its own questions and words, and writes
 /// what it writes besides them.
-fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[&str], id: &str) -> String {
+pub(super) fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[&str], id: &str) -> String {
     let list = |names: &[&str]| names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
     let kinds: String = watches.iter().map(|n| format!("{n} = \"latest\"\n")).collect();
     format!(

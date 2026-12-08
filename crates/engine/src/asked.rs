@@ -24,7 +24,6 @@
 
 use std::collections::BTreeMap;
 
-use decide::questions::questions;
 use decide::{Answered, BlockId, CellId, Outsider, Questioned, Records, RunId, Seq, Written};
 use flow::Compiled;
 use flow::agents::fill;
@@ -162,10 +161,9 @@ pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId
 
 /// Records the question as a version of it in the questions of this cell, as [`record`] does: its place.
 fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: bool, question: &Question) -> Seq {
-    // The version it replaces, or withdraws: its latest before this one, by its number.
-    let was = (work.records.questions.iter().rev())
-        .find(|q| q.name == question.name())
-        .and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
+    // The version it replaces, or withdraws: its latest before this one, by its number, as the index kept of the
+    // records finds it.
+    let was = (work.records.latest_asked(question.name())).and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
     let at = work.tick();
     work.records.push_questions(Questioned {
         name: question.name().to_string(),
@@ -310,14 +308,19 @@ pub(crate) fn answer(
     option: u64,
 ) -> Result<(), Refused> {
     let r = &work.records;
-    if !r.questions.iter().any(|q| q.name == question) {
+    let Some(latest) = r.latest_asked(&question) else {
         return Err(Refused::NoSuchQuestion(question));
-    }
+    };
     // The latest version of the question of that number: one the engine asks in the cell of the round it asks it with,
     // where the flow names no cell for it, has versions in the questions of more than one cell, each numbered among its
-    // own cell's, and the owner answers its latest.
-    let numbered = |q: &&Questioned| q.name == question && number_of(flow, r, &q.cell, q.at) == Some(version);
-    let Some(asked) = (r.questions.iter()).rfind(numbered).filter(|q| !q.withdrawn) else {
+    // own cell's, and the owner answers its latest. The latest version of the question is read first, as an answer is
+    // to it; the versions before it only where it is not of that number, as for an answer to be refused.
+    let numbered = |q: &&Questioned| number_of(flow, r, &q.cell, q.at) == Some(version);
+    let asked = match Some(latest).filter(numbered) {
+        Some(latest) => Some(latest),
+        None => r.asked_versions(&question).into_iter().rfind(numbered),
+    };
+    let Some(asked) = asked.filter(|q| !q.withdrawn) else {
         return Err(Refused::NoSuchVersion { question, version });
     };
     // The place of the version answered, which the records name it by.
@@ -331,7 +334,7 @@ pub(crate) fn answer(
     };
     // An answer to a version that is not the latest answers no question that stands, and one that repeats the option
     // the latest version is answered with changes nothing: both are refused, and nothing is kept.
-    let current = questions(r).get(question.as_str()).copied();
+    let current = r.standing_of(&question);
     let Some(standing) = current.filter(|s| s.latest.at == place) else {
         let latest = (current.map(|s| s.latest))
             .filter(|q| !q.withdrawn)
@@ -408,10 +411,8 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
     else {
         return;
     };
-    let waiting: Vec<&str> = (questions(&work.records).into_iter())
-        .filter(|(_, q)| q.unanswered())
-        .map(|(name, _)| name)
-        .collect();
+    // The questions that stand unanswered, as the index kept of the records keeps them.
+    let waiting: Vec<&str> = work.records.unanswered();
     let writes = &declared.writes;
     let (value, content) = if waiting.is_empty() {
         (ANSWERED, writes.must(ANSWERED).to_string())
@@ -420,9 +421,8 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
         let text = writes.must(WAITING);
         (WAITING, fill(text, &[("questions", &waiting.join(between))]))
     };
-    let latest = (work.records.written.iter())
-        .filter(|w| &w.block == block)
-        .max_by_key(|w| w.at);
+    // The block's latest version, which only the engine writes, as the index kept of the records finds it.
+    let latest = work.records.latest_write(block);
     let says = match latest {
         Some(w) => {
             w.value.as_deref() == Some(value)
