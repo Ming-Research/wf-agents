@@ -24,6 +24,10 @@
 //! ([`told_before`], [`seen_by`]), and with the finish of a run supposed, as a return is tried ([`stuck_blocks`]),
 //! with no copy of them.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod flow;
 mod index;
 mod list;
