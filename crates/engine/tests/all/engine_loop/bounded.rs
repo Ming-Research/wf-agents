@@ -208,14 +208,15 @@ fn calls(w: &mut W) -> Reads {
     reads
 }
 
-/// A turn of questions: the owner's request, whose round hands in and asks two questions the writer does not wait for,
-/// one asked anew in each turn and one under a name of its own; the owner's answers, the one under its own name taking
-/// the option it recommends, and the other the other option, which runs the writer, which hands in again.
+/// A turn of questions: the owner's request, whose round hands in and asks anew two questions the writer does not wait
+/// for, of two names; the owner's answers, the first taking the option it recommends, and the other the other option,
+/// which runs the writer, which hands in again. The names are the same in every turn: what a run is told of the questions
+/// reads every question asked (`decide::told`), which the design lists as still read whole.
 fn questions(w: &mut W) -> Reads {
     let mut reads = Reads::new();
     let r = &mut reads;
     let run = requested(w, r);
-    let own = format!("aside{}", w.work.records.questions.len());
+    let own = "aside".to_string();
     let mut came = hands_in(&[("text", None)]);
     came.said.questions = vec![asked("scope", false), asked(&own, false)];
     let asks = Event::Returned {
@@ -323,8 +324,8 @@ fn a_call_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
     assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
-// Two questions asked, one anew and one under a name of its own, and the owner's answers, one of which runs the writer.
-// Fails where the questions that stand unanswered, or a question's latest version, are found by a scan of every
+// Two questions asked anew, of two names, and the owner's answers, one of which runs the writer. Fails where the
+// questions that stand unanswered, or a question's latest version, are found by a scan of every version of every
 // question. The last answer takes the option the question does not recommend, which changes the meaning of the writer's
 // questions: were it the one recommended, the walk would read each version of them back to the first as it looks for
 // the meaning they have, which is to be bounded on its own.

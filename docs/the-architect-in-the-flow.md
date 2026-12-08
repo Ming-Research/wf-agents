@@ -432,8 +432,9 @@ is given are in the data's table above; the page's are in part 2.
   to be the same before and after a turn of every kind, for each of these kinds: the owner's request, a round's try and
   its measures, a return that hands in, a failure and the pause it makes, the owner's pause and letting on, a return
   that asks for a call, the call held, its wait, its cut, its run of CI and its result, the host's question whether a
-  call waits, two questions asked and their answers, one of which takes the other option than the one recommended (see
-  the meaning above), and the owner's words and the answer in them (crate `engine`, test module `bounded`). The driver's
+  call waits, two questions asked anew, of the same two names in every turn (see what a run was told of the questions
+  above), and their answers, one of which takes the other option than the one recommended (see the meaning above), and
+  the owner's words and the answer in them (crate `engine`, test module `bounded`). The driver's
   part of a step (the judgments, the turn's stretches, the warm sessions) is not held so yet.
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
