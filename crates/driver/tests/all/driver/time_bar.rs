@@ -280,7 +280,14 @@ impl Case {
     /// The waits of the work with this case's holds, read as of the time the bar goes on to.
     fn waits<'a>(&'a self, kept: Kept<'a>) -> Waits<'a> {
         let now = Time(20_000);
-        let mut waits = Waits::new(kept, &self.spans, &self.stops, &self.outside, self.turns.clone(), now);
+        let mut waits = Waits::new(
+            kept,
+            &self.spans,
+            &self.stops,
+            &self.outside,
+            driver::time::lent(&self.turns),
+            now,
+        );
         waits.until = waits.until.map(|until| until.max(now));
         waits.held = self.held.clone();
         waits

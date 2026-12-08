@@ -3547,12 +3547,12 @@ impl HeldAll {
     }
 
     /// Each stretch each work of the work's project, its own among them, held or wanted the turn, which the work's own
-    /// bar is read by.
-    pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, Vec<work::TurnSpan>)> {
+    /// bar is read by: lent, each work's as the part of what this holds, not a copy.
+    pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, &[work::TurnSpan])> {
         let project = kept.item.project.as_ref();
         (self.turns.iter())
             .filter(|(of, _, _)| of.as_ref() == project)
-            .map(|(_, work, spans)| (*work, spans.clone()))
+            .map(|(_, work, spans)| (*work, spans.as_slice()))
             .collect()
     }
 }
