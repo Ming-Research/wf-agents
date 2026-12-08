@@ -569,6 +569,9 @@ pub(crate) struct Ran {
     /// The time of the latest moment read, and whether every moment read came at or after the one before it.
     last_moment: Option<work::Time>,
     moments_unordered: bool,
+    /// How many distinct times the moments read came at, up to and including each, in their order: what a reading of
+    /// the stretches of a work's waits finds a time by its position with, by halving (`time::distinct_times`).
+    pub(crate) distinct: Vec<u32>,
     /// The place of the latest pause read, and whether every pause read came after the one before it.
     last_pause: Option<decide::Seq>,
     pauses_unordered: bool,
@@ -762,6 +765,12 @@ impl Tally {
     /// reading of a stretch of its time by halving needs ([`Ran::ordered`]).
     pub fn ordered(&self) -> bool {
         self.ran.ordered()
+    }
+
+    /// How many distinct times the work's moments came at, up to and including each, in their order, as they were read:
+    /// what a reading of the stretches of its waits is given ([`crate::time::Waits::wait_stretches`]).
+    pub fn moment_times(&self) -> &[u32] {
+        &self.ran.distinct
     }
 
     /// What the tally was read by: the version of the flow the work is on, none where none was kept, and how many readings
@@ -1099,6 +1108,10 @@ impl Tally {
         }
         for moment in moments {
             self.ran.moments_unordered |= self.ran.last_moment.is_some_and(|last| moment.at < last);
+            // default: the first moment read is the first distinct time.
+            let before = self.ran.distinct.last().copied().unwrap_or(0);
+            let new = self.ran.last_moment != Some(moment.at);
+            self.ran.distinct.push(before + u32::from(new));
             self.ran.last_moment = Some(moment.at);
         }
         for pause in pauses {
@@ -3102,6 +3115,11 @@ mod tests {
         );
         let samples = samples_read(work, &line_of_cell, now, &as_named);
         assert_eq!(tally.samples(), samples.as_slice(), "the samples, {what}");
+        assert_eq!(
+            tally.moment_times(),
+            crate::time::distinct_times(&work.moments).as_slice(),
+            "the distinct times of the moments, {what}"
+        );
         assert_eq!(
             tally.act_rounds(),
             act_rounds_read(work, now).as_slice(),
