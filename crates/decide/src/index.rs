@@ -68,6 +68,9 @@ pub(crate) struct Index {
     /// returned after it finished. The engine writes records so; records that are not are read before a place by a copy
     /// of them.
     orderly: bool,
+    /// Whether the questions and the answers are each in the order of their places, whatever the other lists are: what
+    /// finds the latest question and answer before a place by halving ([`Records::asked_and_answered_before`]).
+    asked_in_order: bool,
     /// Where the runs are, and what became of each.
     runs: Runs,
     /// What each run any of the halts, the versions put in and the tellings names was given or asked, by its name.
@@ -495,15 +498,23 @@ impl Index {
             .find(|&k| own_letting_on(records, &index.pauses, k))
             .map(|k| index.pauses[k]);
         index.orderly = orderly(records, &index);
+        index.asked_in_order = asked_in_order(records);
         index
     }
 }
 
+/// Whether the entries of a list are in the order of their places, each after the one before it.
+fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
+    list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
+}
+
+/// Whether the questions and the answers are each in the order of their places ([`Index::asked_in_order`]).
+fn asked_in_order(r: &Records) -> bool {
+    in_order(&r.questions, |e| e.at) && in_order(&r.answers, |e| e.at)
+}
+
 /// Whether the records can be read as they stood before a place through their index ([`Index::orderly`]).
 fn orderly(r: &Records, index: &Index) -> bool {
-    fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
-        list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
-    }
     let lists = in_order(&r.started, |e| e.at)
         && in_order(&r.rounds, |e| e.at)
         && in_order(&r.returned, |e| e.at)
@@ -570,6 +581,11 @@ impl Index {
         self.orderly
     }
 
+    /// Whether the questions and the answers are each in the order of their places ([`Index::asked_in_order`]).
+    pub(crate) fn asked_in_order(&self) -> bool {
+        self.asked_in_order
+    }
+
     /// The places of the block's versions written before the place `before`, or of all of them where none is given,
     /// in the order of the places.
     pub(crate) fn version_places(&self, block: &BlockId, before: Option<Seq>) -> &[VersionAt] {
@@ -605,6 +621,7 @@ impl PartialEq for Index {
         };
         self.latest == other.latest
             && self.orderly == other.orderly
+            && self.asked_in_order == other.asked_in_order
             && self.runs == other.runs
             && self.did == other.did
             && named(&self.cells) == named(&other.cells)

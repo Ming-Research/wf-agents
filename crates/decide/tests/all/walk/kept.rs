@@ -571,25 +571,33 @@ fn asked_and_answered(questions: u64) -> Records {
 }
 
 // The latest question before each place, and the latest answer's place before it, read by halving the questions and
-// the answers of records in order, are those the records read entry by entry give; and so are they of records whose
+// the answers where both are in order, are those the records read entry by entry give: of records in order, and of
+// records whose cancels alone are out of order, which are halved all the same; and so are they of records whose
 // questions and answers are out of order, which are read whole. Fails where the halving gives another question or
-// answer than the whole reading, or halves lists that are not in order.
+// answer than the whole reading, halves lists that are not in order, or reads whole questions and answers in order
+// because another list is not.
 #[test]
 fn the_question_and_answer_before_a_place_read_as_the_records_entry_by_entry_in_order_or_not() {
     let in_order = asked_and_answered(4);
     assert!(in_order.orderly());
-    // Built anew, so that no index was read of them in order.
+    // Each built anew, so that no index was read of them in order.
+    let mut cancels_out_of_order = asked_and_answered(4);
+    cancels_out_of_order.cancels = vec![Seq(14), Seq(13)];
+    assert!(!cancels_out_of_order.orderly());
     let mut out_of_order = asked_and_answered(4);
     out_of_order.questions.reverse();
     out_of_order.answers.reverse();
     assert!(!out_of_order.orderly());
-    for records in [&in_order, &out_of_order] {
+    for (records, halved) in [(&in_order, true), (&cancels_out_of_order, true), (&out_of_order, false)] {
         for at in 0..=14 {
-            assert_eq!(
-                records.asked_and_answered_before(Seq(at)),
-                asked_and_answered_read(records, Seq(at)),
-                "before {at}"
-            );
+            let before = decide::entries_read();
+            let read = records.asked_and_answered_before(Seq(at));
+            let counted = decide::entries_read() - before;
+            assert_eq!(read, asked_and_answered_read(records, Seq(at)), "before {at}");
+            // Halved, the question and the answer found are what is read, besides the index built at the first reading.
+            if halved && at > 0 {
+                assert!(counted <= 2, "{counted} read before {at}");
+            }
         }
     }
 }

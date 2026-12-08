@@ -243,10 +243,11 @@ impl Records {
 
     /// The latest question asked before the place `at`, and the place of the latest answer before it: what says who
     /// wrote a version of a block of answers written from outside at `at` (`context::author_from`). Found by halving the
-    /// questions and the answers, each in the order of its places where the records are orderly ([`Records::orderly`]),
-    /// each found counted as read ([`crate::entries_read`]); and else by reading both lists whole, every entry counted.
+    /// questions and the answers where each is in the order of its places, as the index kept of the records says,
+    /// whatever the other lists are, each found counted as read ([`crate::entries_read`]); and else by reading both
+    /// lists whole, every entry counted.
     pub fn asked_and_answered_before(&self, at: Seq) -> (Option<&Questioned>, Option<Seq>) {
-        if self.orderly() {
+        if self.with_index(|index, _, _| index.asked_in_order()) {
             let asked = (self.questions.partition_point(|q| q.at < at).checked_sub(1)).map(|i| &self.questions[i]);
             let answered = (self.answers.partition_point(|a| a.at < at).checked_sub(1)).map(|i| self.answers[i].at);
             super::count_entries(u64::from(asked.is_some()) + u64::from(answered.is_some()));
