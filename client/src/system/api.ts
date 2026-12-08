@@ -145,7 +145,7 @@ export interface Waited {
   unseparated: Stopped;
   ci: CiWaited;
   occupancy: Occupancy;
-  /// How many works the waits and the slots are not known of.
+  /// How many of the works the span reaches the waits and the slots are not known of.
   uncounted: number;
 }
 

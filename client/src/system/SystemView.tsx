@@ -4,7 +4,9 @@
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
 // for how long, how long CI took them and how many slots they held, Spent where the money and the time went, by project
 // too, Gone wrong what was wasted or failed, and Load how the engine itself ran, each over the span the owner picks in
-// the view's line, as links: the week under way, the four weeks to its end, or all time. Each part sums up first, in numbers that
+// the view's line, as links: the week under way, the four weeks to its end, or all time. All time is read once, as the
+// owner picks it, and again only as the owner picks it again, and the line says when it was read; meanwhile what the
+// Now part needs is read of the week under way. Each part sums up first, in numbers that
 // stand alone, over every project; a number that counts a list unfolds it under the numbers. Each thing is said once:
 // the engine's pause and each project's slots in Now, and the rounds under way in their list, not among the numbers of
 // the works.
@@ -21,6 +23,7 @@ import { waitingCount } from '../works/waiting';
 import {
   CANCELLED_WHY,
   allTokens,
+  asOf,
   clock,
   costWords,
   dollars,
@@ -29,6 +32,7 @@ import {
   fullTime,
   lineWords,
   outageWords,
+  READ_ALL_TIME_AGAIN,
   tokens,
   tokensWords,
   waitCounted,
@@ -112,23 +116,37 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   const engine = useReading(loadEngine);
   const loadCopies = useCallback(() => works.loadCopies(), [works]);
   const copies = useReading(loadCopies);
-  // All time is counted from the week the earliest item was added in, once the items are read. The weeks are cut anew
-  // from the time each read is made, so that a week begins at its Monday's midnight however long the view is open,
-  // and the span is read again then.
+  // All time is counted from the week the earliest item was added in, once the items are read, and from the week under
+  // way where there is no item. The earliest stays the same number as the items are read again, so that a read of them
+  // does not read All time again. The weeks are cut anew from the time each read is made, so that a week begins at its
+  // Monday's midnight however long the view is open, and the week and the four weeks are read again then.
+  const all = period === 'all';
   const earliest = useMemo(
     () =>
-      period !== 'all' || items.value === null
+      !all || items.value === null
         ? null
-        : Math.min(Date.now(), ...items.value.items.map((item) => item.added)),
-    [period, items.value],
+        : items.value.items.reduce<number | null>(
+            (first, item) => (first === null || item.added < first ? item.added : first),
+            null,
+          ),
+    [all, items.value],
   );
-  const waiting = period === 'all' && earliest === null;
+  const waiting = all && items.value === null;
   const loadSpan = useCallback(
     () =>
       waiting ? new Promise<System>(() => undefined) : system.loadSystem(weekStarts(period, Date.now(), earliest)),
     [system, period, earliest, waiting],
   );
   const span = useReading(loadSpan);
+  // While All time is shown, what the Now part says is read of the week under way: what stands now does not depend on
+  // the span, and a read of the week takes only what the week shows. For the other spans the span's reading serves the
+  // Now part, and this reads nothing.
+  const loadWeek = useCallback(
+    () => (all ? system.loadSystem(weekStarts('week', Date.now())) : new Promise<System>(() => undefined)),
+    [system, all],
+  );
+  const week = useReading(loadWeek);
+  const forNow = all ? week : span;
   // What the calls of the rounds under way have come to, read again each time the engine says it changed while the view
   // is shown, and once more when it is shown again, having been told nothing while hidden.
   const loadGoing = useCallback(() => system.loadUnderWay(), [system]);
@@ -136,16 +154,16 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   useGoings(going.read, active);
   // The span the view is over is the one the owner last picked, kept in the browser for an address that names none.
   useEffect(() => write(CHOICE_KEYS.systemPeriod, period), [period]);
-  // The span is read again at most once a minute as changes come (paced.ts); at once as the view is shown again, the page
-  // is seen again or the stream of changes opens again, at a week's start, and where what the Now part says may have
-  // changed: a nightly workflow was read, a main turned red or could not be read or came right, a stop stands or ends,
-  // or a round began or ended. While the view or the page is hidden it reads nothing, and reads once as both are shown
-  // where something changed meanwhile.
-  const spanPaced = usePaced(span.read, SPAN_EVERY_MS, active);
+  // The span, or the week under way while All time is shown, is read again at most once a minute as changes come
+  // (paced.ts); at once as the view is shown again, the page is seen again or the stream of changes opens again, at a
+  // week's start, and where what the Now part says may have changed: a nightly workflow was read, a main turned red or
+  // could not be read or came right, a stop stands or ends, or a round began or ended. While the view or the page is
+  // hidden it reads nothing, and reads once as both are shown where something changed meanwhile.
+  const paced = usePaced(forNow.read, SPAN_EVERY_MS, active);
   useOnChange(
     // default: an engine read that says no stop has none.
     engine.value === null ? null : JSON.stringify(engine.value.stopping ?? null),
-    () => spanPaced.runNow(),
+    () => paced.runNow(),
   );
   useOnChange(
     items.value === null
@@ -155,28 +173,28 @@ export function SystemView({ period, active = true }: { period: Period; active?:
           .map((item) => item.work.number)
           .sort((a, b) => a - b)
           .join(' '),
-    () => spanPaced.runNow(),
+    () => paced.runNow(),
   );
   useEffect(() => {
     const now = Date.now();
-    const timer = window.setTimeout(() => spanPaced.runNow(), nextWeekStart(now) - now);
+    const timer = window.setTimeout(() => paced.runNow(), nextWeekStart(now) - now);
     return () => window.clearTimeout(timer);
-  }, [spanPaced, span.value]);
+  }, [paced, forNow.value]);
   const readAll = useCallback(() => {
     engine.read();
     copies.read();
-    spanPaced.runNow();
-  }, [engine, copies, spanPaced]);
+    paced.runNow();
+  }, [engine, copies, paced]);
   useChanges((changed) => {
     if (changed.copies) copies.read();
     // What the Now part says of the nightly workflows and the mains is read at once.
     const now = changed.nightly === true || changed.main === true;
     if (changed.items || changed.works.length > 0) {
       engine.read();
-      if (now) spanPaced.runNow();
-      else spanPaced.ask();
+      if (now) paced.runNow();
+      else paced.ask();
     } else if (now) {
-      spanPaced.runNow();
+      paced.runNow();
     }
   }, readAll);
 
@@ -191,15 +209,26 @@ export function SystemView({ period, active = true }: { period: Period; active?:
       <div className="view-line">
         <span className="view-name">System</span>
         <span className="view-end">
-          <SpanLinks<Period> label="The span the numbers count over" value={period} choices={SPANS} />
+          {all && span.value !== null && (
+            <span className="muted small" title={fullTime(span.value.now)}>
+              {asOf(span.value.now, Date.now())}
+            </span>
+          )}
+          <SpanLinks<Period>
+            label="The span the numbers count over"
+            value={period}
+            choices={all ? SPANS.map((c) => (c.value === 'all' ? { ...c, title: READ_ALL_TIME_AGAIN } : c)) : SPANS}
+            again={all ? span.read : undefined}
+          />
         </span>
       </div>
-      {[items.failed, engine.failed, span.failed, going.failed].some((f) => f !== null) && (
+      {[items.failed, engine.failed, span.failed, all ? week.failed : null, going.failed].some((f) => f !== null) && (
         <p className="read-failed" role="alert">
           {[
             items.failed && `The works could not be read: ${items.failed}.`,
             engine.failed && `The engine could not be read: ${engine.failed}.`,
             span.failed && `The span could not be read: ${span.failed}.`,
+            all && week.failed && `The week under way could not be read: ${week.failed}.`,
             going.failed && `What the rounds under way have come to could not be read: ${going.failed}.`,
           ]
             .filter(Boolean)
@@ -216,7 +245,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
             engine={engine.value}
             copies={copies.value}
             copiesFailed={copies.failed}
-            system={span.value}
+            system={forNow.value}
             going={going.value}
           />
         )}

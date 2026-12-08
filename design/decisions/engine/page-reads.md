@@ -34,7 +34,7 @@ The page reads the runs of a work that did something a page at a time, the lates
 - replaced: The Rounds section drawing every run from the work's whole page, and reading each batch's answer by a request of its own, was on main; the owner changed it, because the architect's work never ends.
 
 ### decision a-works-usage-is-worked-out-by-the-engine
-The engine works out a work's usage: its totals and rows over its life kept as its rounds end, its time and context read over the recent span alone, and its sessions a page at a time.
+The engine works out a work's usage: its totals and rows over its life kept as its rounds begin and end, its time and context read over the recent span alone, and its sessions a page at a time.
 - replaced: Working the usage out from every run, round, try, ping and fork of the work at each read was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
 - replaced: The page working the usage out from every round the work's page sent was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs, and its line of time would draw its whole life.
 
@@ -53,6 +53,11 @@ A read of the System view takes of each work's part only what its span can show,
 ### decision a-read-of-the-system-view-visits-no-work-that-ended-before-its-span
 A read of the System view visits the parts of works going on and of works whose part reaches its span, and no other; works whose waits are not known are counted among those.
 - replaced: Visiting the part of every work the driver holds, every merged and cancelled work of the installation's life among them, at each read was on main; the owner changed it, because the root's work never ends, and nothing read again and again may grow with its life.
+
+### decision the-system-views-all-time-is-read-as-the-owner-picks-it
+The System view reads "All time" once as the owner picks it, and again only as the owner picks it again; its line says when it was read, and the Now part reads the week under way as changes come.
+- replaced: Reading "All time" again as changes came, at most once a minute, was on main; the owner changed it, because each refresh reads the installation's whole life and grows slower over the years.
+- rejected: an agent proposed keeping each work's totals per week as weeks close, by the page's own week starts; the owner rejected it, because it is a new kind of record kept per work.
 
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.

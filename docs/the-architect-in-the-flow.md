@@ -511,8 +511,11 @@ is given are in the data's table above; the page's are in part 2.
   first whose latest end up to it reaches the span. A read visits the parts of works going on and of works whose part
   holds something at or after the span's start, and no other, the works whose waits are not known counted among those;
   the list of a project's works that the commits of its main are compared with still names every work
-  (`outside::read`). The span of every week since the first thing recorded still reads each part whole, waiting for
-  the owner's choice.
+  (`outside::read`), and the parts are brought up to date by looking at the revision of every work the driver holds at
+  each read (`Parts::bring_up`), each still growing with the installation's life. All time, the span of every week
+  since the first thing recorded, still reads each part whole; it is read once as the owner picks it and again only as
+  the owner picks it again, the view's line saying when, and meanwhile the Now part reads the week under way as changes
+  come (decision the-system-views-all-time-is-read-as-the-owner-picks-it).
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
