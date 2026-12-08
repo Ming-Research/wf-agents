@@ -3442,7 +3442,7 @@ fn first_difference<T: PartialEq, K: Ord + Copy>(
     }
     let ordered = |list: &[T]| -> Vec<usize> {
         let mut order: Vec<usize> = (0..list.len()).collect();
-        if !list.is_sorted_by_key(|x| key(x)) {
+        if !list.is_sorted_by_key(&key) {
             order.sort_by_key(|&i| key(&list[i]));
         }
         order
@@ -3481,6 +3481,7 @@ fn first_difference<T: PartialEq, K: Ord + Copy>(
             (None, None) => None,
         };
         if let Some(at) = found {
+            // default: the first difference found is the earliest so far.
             earliest = Some(earliest.map_or(at, |was| was.min(at)));
         }
     }
