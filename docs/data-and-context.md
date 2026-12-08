@@ -147,6 +147,12 @@ new session lacks it.
     is given the same way, with the file that holds the whole result. The records hold every version whole, and each
     test's output whole.
 
+    The results of tools a round is given are bounded together too (`agents/message/results.toml`): counted from the
+    latest, each is given whole as long as the whole given so far is within `bytes`, and the latest always is; the
+    first that would pass it and every older one is given under its own heading as one sentence that says how many
+    bytes its whole is and which file holds it. Every result of a tool is kept whole in such a file. A result left out
+    counts as given: the session holds it, and a later round of it is not given it again.
+
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.

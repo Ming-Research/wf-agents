@@ -11,7 +11,7 @@ use context::text::as_written;
 use context::{Entered, Main, Stands, Values};
 use decide::Outsider;
 use decide::run::Unmet;
-use decide::{BlockId, Seq};
+use decide::{BlockId, HaltId, Seq};
 use engine::{Ask, Came, Event, Fill, Why};
 use flow::agents::{Agents, MessagePart, Part, fill};
 use support::{FOR, Sim, carry, changed};
@@ -750,6 +750,205 @@ fn a_run_entered_for_the_result_of_a_halt_the_work_does_not_hold_is_headed_by_it
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
+}
+
+/// The review asks for `n` calls of the tool `query` in one return, each on an input of its own, and is given each its
+/// result (`sizes`, in the order asked, a result of that many bytes each), so that it is entered for the results.
+fn asked_calls(sizes: &[usize]) -> (Sim, support::Given, Vec<HaltId>) {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let asks = (0..sizes.len())
+        .map(|n| Ask::Tool {
+            name: "query".to_string(),
+            input: format!("{{\"sql\": \"select {n}\"}}"),
+        })
+        .collect();
+    sim.returns(&round, Came::asks(asks), 0);
+    let calls = sim.calls();
+    assert_eq!(calls.len(), sizes.len());
+    for (call, size) in calls.iter().zip(sizes) {
+        sim.done(*call, &"r".repeat(*size));
+    }
+    let round = sim.round().expect("the review is entered for the results");
+    (sim, round, calls)
+}
+
+/// What the carrier gives of the result of each call: the result as it is, and the sentence that stands in its place,
+/// which names the call.
+fn given_results(calls: &[HaltId], sizes: &[usize]) -> BTreeMap<HaltId, context::GivenResult> {
+    (calls.iter().zip(sizes))
+        .map(|(call, size)| {
+            let given = context::GivenResult {
+                full: "r".repeat(*size),
+                left_out: format!("(Left out: call {}.)", call.0),
+            };
+            (*call, given)
+        })
+        .collect()
+}
+
+/// What the round is sent, its results given as `given` says.
+fn entered_with_results(sim: &Sim, round: &support::Given, given: &BTreeMap<HaltId, context::GivenResult>) -> Entered {
+    let changes = sim.changes(round);
+    let carried = context::Carried {
+        about: context::sim::FOR,
+        main: None,
+        compared: &sim.compared,
+        changes: &changes,
+        given_as: &BTreeMap::new(),
+        added: &BTreeMap::new(),
+        named: &sim.named,
+        results: given,
+    };
+    context::enter(
+        &sim.flow,
+        &sim.words,
+        &sim.work,
+        round.run,
+        round.number,
+        &carried,
+        false,
+    )
+    .expect("the round is entered")
+}
+
+/// What a round is told of the results of the calls `asked_calls` made, the results of the first `left` of them given as
+/// `given` says they are left out, the others as they are.
+fn told_results(calls: &[HaltId], sizes: &[usize], left: usize) -> String {
+    let given = given_results(calls, sizes);
+    let said: Vec<(String, String, String)> = (calls.iter().enumerate())
+        .map(|(n, call)| {
+            let result = match n < left {
+                true => given[call].left_out.clone(),
+                false => given[call].full.clone(),
+            };
+            ("query".to_string(), format!("{{\"sql\": \"select {n}\"}}"), result)
+        })
+        .collect();
+    results(
+        &said
+            .iter()
+            .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
+            .collect::<Vec<_>>(),
+    )
+}
+
+// The results a round is given are given whole within `bytes` of `results.toml`, counted from the latest call, and each
+// older one is given under its heading as the sentence the carrier made of it, which says where its whole is. Fails
+// where the round is given every result whole, gives the oldest ones whole and the latest left out, or leaves a heading
+// out.
+#[test]
+fn the_results_a_round_is_given_are_whole_within_the_bytes_counted_from_the_latest_and_the_older_stand_as_their_sentences()
+ {
+    let bytes = told().results.bytes;
+    let size = bytes / 4 + 1;
+    let sizes = [size; 6];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let given = given_results(&calls, &sizes);
+    let entered = entered_with_results(&sim, &round, &given);
+    // Three of them are within `bytes`, and the fourth from the latest would pass it.
+    let expected = told_results(&calls, &sizes, 3);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    assert_eq!(
+        entered.fills.last(),
+        Some(&Fill::Results(calls)),
+        "the session holds all six as given, the sentences among them"
+    );
+}
+
+// A round whose results together are within `bytes` is given every one whole, as it was before there was a bound.
+#[test]
+fn the_results_a_round_is_given_within_the_bytes_are_all_given_whole() {
+    let bytes = told().results.bytes;
+    let sizes = [bytes / 4; 4];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 0);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// The latest result is given whole though it alone passes `bytes`, and each older one is left out.
+#[test]
+fn the_latest_result_is_given_whole_though_it_alone_passes_the_bytes() {
+    let bytes = told().results.bytes;
+    let sizes = [bytes / 2, bytes + 10];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 1);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// Once a result would pass `bytes`, it and every older one is left out, however small the older one is: a later, smaller
+// result is not taken into the room the one left out would have taken.
+#[test]
+fn once_a_result_is_left_out_every_older_one_is_left_out_though_it_would_fit() {
+    let bytes = told().results.bytes;
+    // Oldest first: one byte, then a result that does not fit beside the latest, then the latest.
+    let sizes = [1, bytes / 2 + 10, bytes / 2];
+    let (sim, round, calls) = asked_calls(&sizes);
+    let entered = entered_with_results(&sim, &round, &given_results(&calls, &sizes));
+    let expected = told_results(&calls, &sizes, 2);
+    assert!(
+        entered.text.contains(&expected),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+}
+
+// Forty-four results of 20 KB are given in the bytes the words allow and the sentences of the rest, and the owner's word
+// or a call the work does not hold, which has no result of the carrier's, is given whole and counted by its text.
+#[test]
+fn forty_four_results_are_given_within_the_bytes_and_a_call_the_carrier_gave_nothing_of_is_given_whole() {
+    let bytes = told().results.bytes;
+    let sizes = vec![20_000; 44];
+    let (mut sim, round, calls) = asked_calls(&sizes);
+    // The first call is one the work does not hold: its result is the records' own, and the carrier gives none.
+    sim.work.halts.remove(&calls[0]);
+    let mut given = given_results(&calls, &sizes);
+    given.remove(&calls[0]);
+    let entered = entered_with_results(&sim, &round, &given);
+    let heading = told().results.heading.clone();
+    let after = told().results.after.clone();
+    let part = under_results(&entered.text, &heading, &after);
+    let whole = bytes / 20_000;
+    assert_eq!(
+        part.matches(&"r".repeat(20_000)).count(),
+        whole + 1,
+        "{whole} whole and the one the work does not hold"
+    );
+    let sentences = part.matches("(Left out: call ").count();
+    assert_eq!(sentences, 44 - whole - 1);
+    assert!(
+        part.len() <= bytes + 20_000 + 44 * 300,
+        "{} bytes for {bytes} allowed",
+        part.len()
+    );
+}
+
+/// What a message holds of the results, from their heading to what follows them.
+fn under_results<'a>(text: &'a str, heading: &str, after: &str) -> &'a str {
+    let from = text
+        .find(heading)
+        .unwrap_or_else(|| panic!("{heading} is in {}", test_support::cut(text, 2_000)));
+    let rest = &text[from..];
+    let to = rest.rfind(after).expect("the words after the results are in it");
+    &rest[..to]
 }
 
 #[test]

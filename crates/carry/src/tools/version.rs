@@ -95,17 +95,17 @@ fn text<'a>(beside: &'a Agents, name: &str) -> &'a str {
     (beside.tools.get(VERSION)).map_or("", |tool| tool.texts.get(name).map_or("", String::as_str))
 }
 
-/// What a round is given of each call of the tool the work holds a result of, and the whole of each it is given cut,
-/// written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as far as a message
-/// gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said it. The files
-/// are written each time, so that those of a work going on are as young as its last round, as the other tools' are
-/// ([`super::keep_wholes`]).
+/// What a round is given of each call of the tool the work holds a result of, and the whole of each, written to the
+/// file in `dir` the sentence in its place names (`left_out`, the words of `results.toml`): a version as a message
+/// gives a datum given `latest`, whole as far as a message gives a version whole and past that cut, with the tool's
+/// `cut` words; what the tool said, as it said it. The files are written each time, so that those of a work going on
+/// are as young as its last round, as the other tools' are ([`super::keep_wholes`]).
 pub async fn given(
     flow: &Compiled,
     beside: &Agents,
     work: &work::Work,
     dir: &Path,
-) -> Result<BTreeMap<HaltId, String>, String> {
+) -> Result<BTreeMap<HaltId, context::GivenResult>, String> {
     let content_bytes = beside.given.bound.content_bytes;
     let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
@@ -145,16 +145,16 @@ pub async fn given(
             cut_each: String::new(),
         };
         let file = super::file_of(dir, *call);
-        if whole.len() > bound.bound {
-            tokio::fs::create_dir_all(dir)
-                .await
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
-            tokio::fs::write(&file, &whole)
-                .await
-                .map_err(|e| format!("{}: {e}", file.display()))?;
-        }
-        let shown = super::cut(&whole, whole.len(), false, Some(&bound), &file.display().to_string());
-        out.insert(*call, shown);
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        tokio::fs::write(&file, &whole)
+            .await
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        let file = file.display().to_string();
+        let full = super::cut(&whole, whole.len(), false, Some(&bound), &file);
+        let left_out = super::left_out_of(&beside.results.left_out, whole.len(), &file);
+        out.insert(*call, context::GivenResult { full, left_out });
     }
     Ok(out)
 }

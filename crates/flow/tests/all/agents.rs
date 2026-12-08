@@ -281,6 +281,14 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         assert_eq!(said, message[key].as_str().unwrap(), "{key}");
     }
     assert_eq!(read.results.none, raw("message/results.toml")["none"].as_str().unwrap());
+    assert_eq!(
+        read.results.left_out,
+        raw("message/results.toml")["left_out"].as_str().unwrap()
+    );
+    assert_eq!(
+        read.results.bytes as i64,
+        raw("message/results.toml")["bytes"].as_integer().unwrap()
+    );
     let given = raw("message/given.toml");
     assert_eq!(read.given.choice, given["choice"].as_str().unwrap());
     assert_eq!(
@@ -560,6 +568,43 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ),
     ] {
         let (path, refused) = wrong(file, from, to);
+        assert!(refused.contains(&path), "{refused}");
+        assert!(refused.contains(said), "{refused}");
+    }
+}
+
+// The words of the results say how many bytes of tool results a round is given whole and the sentence that stands in
+// place of one that is not; a file without either, or with a key the words do not have, is refused with its path.
+// Reference: the shape of the words (`Results`). Milliseconds.
+#[test]
+fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or_with_a_key_they_do_not_have() {
+    let wrong = |from: &str, to: &str| {
+        let dir = copy("results");
+        let path = dir.join("agents").join("message").join("results.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "results.toml has no {from:?}");
+        fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let refused = agents::read(&dir).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        (path.display().to_string(), refused)
+    };
+    let file = raw("message/results.toml");
+    let (bytes, left_out) = (file["bytes"].as_integer().unwrap(), file["left_out"].as_str().unwrap());
+    for (from, to, said) in [
+        (format!("bytes = {bytes}\n"), String::new(), "missing field `bytes`"),
+        (
+            format!("left_out = {left_out:?}\n"),
+            String::new(),
+            "missing field `left_out`",
+        ),
+        (format!("bytes = {bytes}"), "bytes = \"many\"".to_string(), "bytes"),
+        (
+            format!("bytes = {bytes}"),
+            format!("colour = 1\nbytes = {bytes}"),
+            "colour",
+        ),
+    ] {
+        let (path, refused) = wrong(&from, &to);
         assert!(refused.contains(&path), "{refused}");
         assert!(refused.contains(said), "{refused}");
     }

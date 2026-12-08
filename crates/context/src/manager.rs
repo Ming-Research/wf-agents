@@ -64,7 +64,7 @@ pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
 /// what came of taking main in as the run started, where the cell takes main in and the branch did not hold it
 /// already; what changed in the data whose versions the carrier compares itself; what a version is given as in place
 /// of its own content; the settings the flow's words may name, with their values; and each result given otherwise than
-/// the records hold it, as a result of the tool `query` is given cut.
+/// the records hold it, as a result of the tool `query` is given cut ([`GivenResult`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Carried<'a> {
     pub about: For<'a>,
@@ -83,7 +83,16 @@ pub struct Carried<'a> {
     /// version given there that is not here is given in place of content the records do not hold.
     pub added: &'a Added,
     pub named: &'a flow::system::Settings,
-    pub results: &'a BTreeMap<HaltId, String>,
+    pub results: &'a BTreeMap<HaltId, GivenResult>,
+}
+
+/// What a round is given of the result of one call of a tool, which the carrier makes: the result as a round is given
+/// it, cut at its tool's bound, and the sentence that stands in its place where the round's results together would pass
+/// the bytes the words allow (`results.toml`), saying where the whole is. The records hold the result whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenResult {
+    pub full: String,
+    pub left_out: String,
 }
 
 /// What a round is sent as its cell is entered, and what that fills into its session.
@@ -424,7 +433,7 @@ fn entered(
             _ => {}
         }
     }
-    values.results = results.iter().map(|c| result(work, *c, carried.results)).collect();
+    values.results = results_within(work, &results, carried.results, &words.results);
     situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
@@ -695,7 +704,7 @@ fn last_worked_from(
 
 /// A halt whose result the round is given, as the carrier gives it, or else as the work reads it
 /// ([`Work::result_text`]).
-fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> message::Result {
+fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, GivenResult>) -> message::Result {
     let head = match work.halts.get(&halt) {
         Some(Halt::Asked(Ask::Tool { name, input })) => HaltHead::Tool {
             name: name.clone(),
@@ -708,8 +717,41 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
     };
     message::Result {
         halt: head,
-        result: (given.get(&halt).cloned()).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
+        result: (given.get(&halt).map(|g| g.full.clone())).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
     }
+}
+
+/// The results of these calls, oldest first, as a round is given them within `words.bytes`: counted from the latest, each
+/// is given whole as long as the whole given so far is within `words.bytes`, and the latest always is; the first that would pass
+/// it and every older one stands as the sentence the carrier made of it, where the carrier made one. A call the carrier
+/// gave no result of (the owner's word at a limit, a call the work does not hold) is always given and counts by its
+/// text.
+fn results_within(
+    work: &Work,
+    halts: &[HaltId],
+    given: &BTreeMap<HaltId, GivenResult>,
+    words: &flow::agents::Results,
+) -> Vec<message::Result> {
+    let (mut total, mut over) = (0usize, false);
+    let mut latest_first: Vec<message::Result> = Vec::with_capacity(halts.len());
+    for (n, halt) in halts.iter().rev().enumerate() {
+        let mut whole = result(work, *halt, given);
+        // What is given of a call with no result is the words that say it has none.
+        let size = match &whole.result {
+            Some(text) => text.len(),
+            None => words.none.len(),
+        };
+        match given.get(halt) {
+            Some(g) if over || (n > 0 && total + size > words.bytes) => {
+                over = true;
+                whole.result = Some(g.left_out.clone());
+            }
+            _ => total += size,
+        }
+        latest_first.push(whole);
+    }
+    latest_first.reverse();
+    latest_first
 }
 
 /// What a session holds as a round of it begins.

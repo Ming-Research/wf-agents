@@ -2864,6 +2864,11 @@ pub struct Results {
     pub unknown: String,
     /// What stands in place of a result where a call has none.
     pub none: String,
+    /// The most bytes of tool results a round is given whole, counted from the latest, which is always given whole.
+    pub bytes: usize,
+    /// What stands in place of the result of a tool that would pass `bytes`: `{size}` the bytes it is whole, `{file}` the
+    /// file that holds it whole.
+    pub left_out: String,
     /// What follows the results.
     pub after: String,
 }

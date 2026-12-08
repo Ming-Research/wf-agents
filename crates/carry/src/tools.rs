@@ -9,9 +9,10 @@
 //! running it for now, GitHub's limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is
 //! no result: the call is said to be held, the engine waits, and the same call is given again. Withdrawn, what runs it
 //! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
-//! conflict (the module `conflict`). The result is kept whole in the records, and a result too long for a message in a
-//! file of the temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the
-//! tool's words say ([`given`]), and of `version`, as [`given_versions`] says.
+//! conflict (the module `conflict`). The result is kept whole in the records, and every result in a file of the
+//! temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words
+//! say ([`given`]), and of `version`, as [`given_versions`] says, and where a round's results together pass what its
+//! words allow, a result is given as the sentence that says where its whole is.
 
 mod conflict;
 pub(crate) mod lock;
@@ -279,9 +280,16 @@ impl<H> Tools<H> {
 /// result of the tool `query` longer than its file says a message gives, cut as the tool cuts it; one of a tool whose
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
-/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). A result of `version` is
-/// not among them: [`given_versions`] gives it.
-pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> BTreeMap<HaltId, String> {
+/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). Each is given with the
+/// sentence a round is given in its place where its results together pass the bytes the words allow (`left_out`, the
+/// words of `results.toml`), saying how many bytes the whole is and which file of `dir` holds it. A result of `version`
+/// is not among them: [`given_versions`] gives it.
+pub fn given(
+    work: &work::Work,
+    tools: &BTreeMap<String, Tool>,
+    left_out: &str,
+    dir: &Path,
+) -> BTreeMap<HaltId, context::GivenResult> {
     (work.halts.iter())
         .filter_map(|(call, asked)| {
             let work::Halt::Asked(work::Ask::Tool { name, input }) = asked else {
@@ -307,9 +315,16 @@ pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> B
                     )
                 }
             };
-            Some((*call, given))
+            let left_out = left_out_of(left_out, result.len(), &file);
+            Some((*call, context::GivenResult { full: given, left_out }))
         })
         .collect()
+}
+
+/// The sentence a round is given in place of a result it is not given whole: how many bytes the whole is, and the `file`
+/// that holds it.
+fn left_out_of(words: &str, size: usize, file: &str) -> String {
+    fill(words, &[("size", &size.to_string()), ("file", file)])
 }
 
 /// How many days a file of a cut result is kept after it was last written ([`sweep`]).
@@ -327,20 +342,6 @@ fn file_of(dir: &Path, call: HaltId) -> PathBuf {
     dir.join(format!("{}.txt", call.0))
 }
 
-/// Whether a message gives this result of the tool cut: at its bound, or, of a tool whose file says what a test said,
-/// with what some test said cut, so that the whole is in a file either way.
-fn is_cut(name: &str, result: &str, tool: Option<&Tool>) -> bool {
-    let Some(tool) = tool else { return false };
-    match (name == QUERY, tool.given_bytes, &tool.given) {
-        (true, Some(bytes), _) => result.trim_end().len() > bytes,
-        (_, _, Some(given)) => {
-            let shown = shortened(result, Some(tool));
-            shown != result || shown.len() > given.bound
-        }
-        _ => false,
-    }
-}
-
 /// A result of a tool whose file says what a test said, with what each test said cut as those words say, which a
 /// message gives in place of the whole the records hold; any other as it is.
 fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, str> {
@@ -350,23 +351,24 @@ fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, s
     }
 }
 
-/// The results a message gives cut, each with the file of `dir` that [`given`] says holds its whole.
-pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> Vec<(PathBuf, &'a str)> {
+/// The results of the tools a round may be given, each with the file of `dir` that [`given`] says holds its whole: every
+/// one, whether a message gives it whole, cut, or as the sentence that says where the whole is.
+pub fn wholes<'a>(work: &'a work::Work, dir: &Path) -> Vec<(PathBuf, &'a str)> {
     (work.halts.iter())
         .filter_map(|(call, asked)| {
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
             let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
-            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result.as_str()))
+            Some((file_of(dir, *call), result.as_str()))
         })
         .collect()
 }
 
 /// Writes each whole result [`wholes`] names, each time a round is made ready, so that the files of a work going on are
 /// as young as its last round.
-pub async fn keep_wholes(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> Result<(), String> {
-    let wholes = wholes(work, tools, dir);
+pub async fn keep_wholes(work: &work::Work, dir: &Path) -> Result<(), String> {
+    let wholes = wholes(work, dir);
     if wholes.is_empty() {
         return Ok(());
     }
@@ -804,8 +806,8 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked"),
         );
         let work = work_with(&one, "{}");
-        let shown = given(&work, &tools, &dir);
-        let text = &shown[&HaltId(1)];
+        let shown = given(&work, &tools, LEFT_OUT, &dir);
+        let text = &shown[&HaltId(1)].full;
         let file = dir.join("1.txt");
         let each = format!(
             "(What some tests said is cut above. The whole result, {} bytes, is in the file {}.)",
@@ -819,10 +821,10 @@ pub(crate) mod tests {
             text.len()
         );
         assert!(!text.contains("The result is cut here"), "{text}");
-        let held = wholes(&work, &tools, &dir);
-        assert_eq!(held.len(), 1, "what a test said is cut, so a file holds the whole");
-        assert_eq!(held[0].1, one);
-        keep_wholes(&work, &tools, &dir).await.unwrap();
+        let held = wholes(&work, &dir);
+        assert_eq!(held.len(), 2, "each result of a tool has a file that holds the whole");
+        assert_eq!(held[0], (file.clone(), one.as_str()));
+        keep_wholes(&work, &dir).await.unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             one,
@@ -833,23 +835,23 @@ pub(crate) mod tests {
             one,
             "the records hold what each test said whole"
         );
-        // A result in which no test said more than the words allow is given as it is, and has no file.
+        // A result in which no test said more than the words allow is given as it is, and has its file all the same.
         let small = format!(
             "{}\n{}",
             failed_saying(&tool, "tests::a", "a panicked"),
             failed_saying(&tool, "tests::c", "c panicked")
         );
         let work = work_with(&small, "{}");
-        assert_eq!(given(&work, &tools, &dir)[&HaltId(1)], small.trim_end());
-        assert!(wholes(&work, &tools, &dir).is_empty());
+        assert_eq!(given(&work, &tools, LEFT_OUT, &dir)[&HaltId(1)].full, small.trim_end());
+        assert_eq!(wholes(&work, &dir)[0], (file.clone(), small.as_str()));
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
             .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long.trim_end()))
             .collect::<Vec<_>>()
             .join("\n");
         let work = work_with(&many, "{}");
-        let shown = given(&work, &tools, &dir);
-        let text = &shown[&HaltId(1)];
+        let shown = given(&work, &tools, LEFT_OUT, &dir);
+        let text = &shown[&HaltId(1)].full;
         let size = many.len();
         assert!(
             text.ends_with(&format!(
@@ -863,10 +865,12 @@ pub(crate) mod tests {
             "{} bytes",
             text.len()
         );
-        let wholes = wholes(&work, &tools, &dir);
-        assert_eq!(wholes.len(), 1);
+        let wholes = wholes(&work, &dir);
         assert_eq!(wholes[0].1, many);
     }
+
+    /// What stands in place of a result a round is not given whole, in words of the shape `results.toml` gives them.
+    const LEFT_OUT: &str = "(Not given: {size} bytes; the whole is in {file}.)";
 
     /// A work that asked `run_tests` and `query` once each, with these results.
     fn work_with(tests: &str, query: &str) -> work::Work {
@@ -910,7 +914,7 @@ pub(crate) mod tests {
         let query = format!("{{\"rows\": [{}{{\"n\": 1}}]}}", "{\"n\": 1},".repeat(8));
         let work = work_with(&whole, &query);
         let tools = bounded();
-        keep_wholes(&work, &tools, &dir).await.unwrap();
+        keep_wholes(&work, &dir).await.unwrap();
         let file = dir.join("1.txt");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -918,27 +922,35 @@ pub(crate) mod tests {
             "the file holds the whole result"
         );
         assert!(dir.join("2.txt").is_file(), "a cut query result has its file too");
-        let given = given(&work, &tools, &dir);
+        let given = given(&work, &tools, LEFT_OUT, &dir);
         assert!(
-            given[&HaltId(1)].contains(&file.display().to_string()),
+            given[&HaltId(1)].full.contains(&file.display().to_string()),
             "{}",
-            given[&HaltId(1)]
+            given[&HaltId(1)].full
         );
-        assert!(!given[&HaltId(1)].contains("the last line"), "the message is cut");
-        let cut: serde_json::Value = serde_json::from_str(&given[&HaltId(2)]).unwrap();
+        assert!(!given[&HaltId(1)].full.contains("the last line"), "the message is cut");
+        let cut: serde_json::Value = serde_json::from_str(&given[&HaltId(2)].full).unwrap();
         assert_eq!(cut["cut"]["file"], dir.join("2.txt").display().to_string());
         // Nothing of it is in the data directory the works' worktrees are in.
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
     }
 
+    // A result a message gives whole has its file too, and the sentence a round is given in its place where its results
+    // together pass what the words allow names the bytes of the whole and that file.
     #[tokio::test]
-    async fn a_result_given_whole_has_no_file() {
+    async fn a_result_given_whole_has_a_file_and_a_sentence_that_names_its_bytes_and_that_file() {
         let temp = tempfile::tempdir().unwrap();
         let dir = files_dir(temp.path(), TAG, WORK);
         let work = work_with("short", "{\"rows\": []}");
-        keep_wholes(&work, &bounded(), &dir).await.unwrap();
-        assert!(!dir.exists());
-        assert_eq!(given(&work, &bounded(), &dir)[&HaltId(1)], "short");
+        keep_wholes(&work, &dir).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), "short");
+        assert_eq!(std::fs::read_to_string(dir.join("2.txt")).unwrap(), "{\"rows\": []}");
+        let given = given(&work, &bounded(), LEFT_OUT, &dir);
+        assert_eq!(given[&HaltId(1)].full, "short");
+        assert_eq!(
+            given[&HaltId(1)].left_out,
+            format!("(Not given: 5 bytes; the whole is in {}.)", dir.join("1.txt").display())
+        );
     }
 
     #[tokio::test]

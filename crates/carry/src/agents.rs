@@ -942,16 +942,17 @@ impl Inner {
                 // files of the design tree, and the command that shows what the work itself changed.
                 let at = (&of.project, &place);
                 let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
-                // The task as the message sends it, each setting it names with its value beside it; and a result of the
-                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the records holding
-                // it whole and a file in the temporary directory, which the program is let read, holding it whole for
-                // the agent; and the version each call of `version` gave, as a message gives a version.
+                // The task as the message sends it, each setting it names with its value beside it; and each result of a
+                // tool as a message gives it, cut as the tool cuts it, and as the sentence that says where its whole is
+                // where the round's results together pass what its words allow, the records holding it whole and a file
+                // in the temporary directory, which the program is let read, holding it whole for the agent; and the
+                // version each call of `version` gave, as a message gives a version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
-                tools::keep_wholes(work, &of.beside.tools, &files).await?;
-                let mut results = tools::given(work, &of.beside.tools, &files);
+                tools::keep_wholes(work, &files).await?;
+                let mut results = tools::given(work, &of.beside.tools, &of.beside.results.left_out, &files);
                 results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
                 let told = main.as_ref().and_then(CaughtUp::told);
                 let compared = branch::compared(flow);
