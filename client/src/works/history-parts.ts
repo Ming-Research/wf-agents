@@ -12,8 +12,8 @@ export const PART_RUNS = 50;
 /// The work's page with the parts before its latest that were read, `before`, the part right before the latest first:
 /// its steps each once, in the order of their places, the latest read of a step winning; each block's versions each
 /// once, the latest read of one winning, with what the latest part says the block counts; and what comes before the
-/// oldest part read, with what the rows of every part read read from before it: when each cell ran before, as the
-/// oldest part that says it says it, and every call each names.
+/// oldest part read, with what the rows of every part read read from before it: when each cell ran before its first
+/// run read, as the oldest part with a run of it says, and every call each names.
 export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkPage {
   if (before.length === 0) return latest;
   // Oldest first, so that a later read of a step or a version takes the place of an earlier one.
@@ -35,12 +35,20 @@ export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkP
   if (oldest !== null) {
     const began: Record<string, number> = {};
     const halts = new Map<number, HaltRow>();
-    // Newest first, so that the oldest part that says when a cell ran before says it last.
-    // default: a page of the whole history has nothing before it, so no part of it says anything.
-    for (const said of [latest.earlier ?? null, ...before.map((p) => p.earlier)]) {
-      if (said === null) continue;
-      Object.assign(began, said.began);
-      for (const halt of said.halts) halts.set(halt.halt, halt);
+    // Of each cell, the oldest part with a run of it says when it ran before, or that it did not: its first run read is
+    // in that part. Oldest first.
+    const decided = new Set<string>();
+    for (const part of [...read, latest]) {
+      // default: a page of the whole history has nothing before it, so it says nothing of what came before.
+      const said = part.earlier ?? null;
+      for (const step of part.steps) {
+        if (step.kind !== 'run' || decided.has(step.cell)) continue;
+        decided.add(step.cell);
+        const at = said?.began[step.cell];
+        if (at !== undefined) began[step.cell] = at;
+      }
+      // default: a part nothing comes before names no call made before it.
+      for (const halt of said?.halts ?? []) halts.set(halt.halt, halt);
     }
     earlier = { ...oldest, began, halts: [...halts.values()].sort((a, b) => a.halt - b.halt) };
   }
