@@ -283,7 +283,7 @@ export function faultWords(fault: Fault): string {
     case 'conditionNotWrittenBefore':
       return `The condition reads ${w.block}, which neither a cell before this one, people nor the outside write.`;
     case 'endHasCondition':
-      return 'The cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs.';
+      return 'The cell is the last that ends the work and has a condition: the walk, coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it may have one.';
     case 'undeclaredTest':
       return `The test ${w.test} has no file tests/${w.test}.toml.`;
     case 'readsEmpty':
@@ -342,7 +342,7 @@ export function faultWords(fault: Fault): string {
         empty: 'The flow has no cell.',
         twice: 'Two cells have the same name.',
         conditionOnOwnOutput: "A cell's condition reads a block the cell itself writes, and another writes it too.",
-        endHasCondition: 'A cell that ends the work has a condition.',
+        endHasCondition: 'The last cell that ends the work has a condition.',
         noLimit: "A cell's limit is zero.",
         noSuchTest: 'A cell names a test the flow does not have.',
         unwritten: 'A test a cell uses reads a block that nothing writes.',

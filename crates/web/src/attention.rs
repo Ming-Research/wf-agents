@@ -177,6 +177,9 @@ pub enum Line {
     Broken { of: Of, since: u64, now: Now },
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { of: Of, since: u64, now: Now },
+    /// The work waits for the overseer, a session outside the engine, to write these blocks: the step it stands for is
+    /// the overseer's to do, and the items it depends on have merged or been cancelled.
+    ForTheOverseer { of: Of, since: u64, blocks: Vec<String> },
     /// The work waits on the owner, for each of these, as the page counts them: since it came to as its records read
     /// it, else since the wait every work shares began where it waits in that, else since the last thing that happened
     /// to it.
@@ -533,6 +536,7 @@ impl Line {
             Line::Broken { of, .. } => (4, of.work, ""),
             Line::Stalled { of, .. } => (5, of.work, ""),
             Line::ForAPerson { of, .. } => (6, of.work, ""),
+            Line::ForTheOverseer { of, .. } => (23, of.work, ""),
             // default: `Line::Turn` has an optional project, and a turn with none hashes with an empty name.
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
             Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
@@ -625,6 +629,12 @@ impl Line {
             | Line::Stalled { .. }
             | Line::Unexplained { .. }
             | Line::Ended { .. } => {}
+            Line::ForTheOverseer { blocks, .. } => {
+                hash.num(blocks.len() as u64);
+                for block in blocks {
+                    hash.text(block);
+                }
+            }
             Line::ForAPerson { waits, .. } => {
                 hash.num(waits.len() as u64);
                 for wait in waits {
@@ -707,6 +717,7 @@ impl Line {
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
             | Line::ForAPerson { since, .. }
+            | Line::ForTheOverseer { since, .. }
             | Line::Turn { since, .. }
             | Line::Queued { since, .. }
             | Line::Machine { since, .. }
@@ -951,6 +962,15 @@ pub(crate) fn gather(
             }
             Heed::ForAPerson { work } => {
                 owner_since.insert(work.0, since);
+            }
+            Heed::ForTheOverseer { work, blocks } => {
+                let item = item_of(&by_work, work.0)?;
+                let line = Line::ForTheOverseer {
+                    of: of_item(item),
+                    since: since.0,
+                    blocks,
+                };
+                things.push(thing(line, 2, work.0));
             }
             Heed::PauseOver { work, items } => {
                 let item = item_of(&by_work, work.0)?;
@@ -2915,6 +2935,24 @@ mod tests {
                     now: merged(1),
                 },
             ),
+            (
+                "for the overseer",
+                Line::ForTheOverseer {
+                    of: of(3, "Make the group"),
+                    since: 100,
+                    blocks: vec!["outside_step".to_string()],
+                },
+                Some(Line::ForTheOverseer {
+                    of: of(3, "Made the group"),
+                    since: 100,
+                    blocks: vec!["outside_step".to_string()],
+                }),
+                Line::ForTheOverseer {
+                    of: of(3, "Make the group"),
+                    since: 100,
+                    blocks: vec!["outside_step".to_string(), "other_step".to_string()],
+                },
+            ),
         ]
     }
 
@@ -2929,7 +2967,7 @@ mod tests {
         let kinds = each_kind();
         assert_eq!(
             kinds.len(),
-            23,
+            24,
             "a kind of line was added or taken away: say here what it takes"
         );
         for (name, line, ignored, acted) in kinds {

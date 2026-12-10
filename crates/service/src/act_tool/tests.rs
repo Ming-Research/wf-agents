@@ -398,3 +398,25 @@ fn the_page_keeps_the_list_of_the_acts_the_engine_takes() {
     let taken: Vec<&str> = ACTS.iter().map(|(name, _)| *name).collect();
     assert_eq!(kept, taken);
 }
+
+// An architect told that a block is not its to write is told in the words of the tool's file, with the block's name, and
+// those words are the file's alone: the engine holds no sentence of its own. Fails where the sentence is not read from
+// `act.toml`, or leaves the block out.
+#[test]
+fn a_write_refused_as_not_the_architects_is_said_in_the_words_of_the_tools_file() {
+    let acting = acting();
+    let tool = &acting.tool;
+    let input = request(r##"{"change": "#2", "write": {"outside_step": "Done."}}"##);
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![driver::batch::Refusal {
+            at: Some(0),
+            why: BatchRefused::OutOfReach(OutOfReach::NotYours(BlockId::from("outside_step"))),
+        }],
+        ..Batched::default()
+    };
+    let why = said(tool, "not_yours", &[("block", "outside_step")]);
+    assert!(why.contains("`outside_step`"), "the file's words name the block: {why}");
+    let line = said(tool, "at", &[("n", "1"), ("act", "change"), ("why", &why)]);
+    assert_eq!(result(&acting, &read, &batched), refusals(tool, &[line]));
+}

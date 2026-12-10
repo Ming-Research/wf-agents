@@ -1423,8 +1423,9 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
 /// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
 /// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
-/// items; and `architects`, what the architects of other projects said to it.
-const SOURCES: [&str; 17] = [
+/// items; and `architects`, what the architects of other projects said to it. `overseer` is written by the overseer, the
+/// session outside the engine, with `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
+const SOURCES: [&str; 18] = [
     "answer",
     "architects",
     "asked",
@@ -1434,6 +1435,7 @@ const SOURCES: [&str; 17] = [
     "happened",
     "head",
     "main",
+    "overseer",
     "session",
     "start",
     "fork_runs",
@@ -1448,9 +1450,10 @@ const SOURCES: [&str; 17] = [
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
 /// work merges, `landable` looks at whether the commit the check passed lands as it is, `merge` merges it, `deliver`
 /// says that a deliverable item, made of the items it depends on, is delivered, `conclude` says that a study is
-/// concluded, `adopt` writes a version the owner answered that the work is to follow as the cell's output, and `place`
-/// makes the directory of a work that follows main, at main's head on no branch.
-const ACTS: [&str; 9] = [
+/// concluded, `complete` says that a step outside the engine is done, `adopt` writes a version the owner answered that
+/// the work is to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's
+/// head on no branch.
+const ACTS: [&str; 10] = [
     "start",
     "check",
     "mergeable",
@@ -1458,6 +1461,7 @@ const ACTS: [&str; 9] = [
     "merge",
     "deliver",
     "conclude",
+    "complete",
     "adopt",
     "place",
 ];
@@ -1773,7 +1777,8 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("the condition reads {block}, which neither a cell before this one, people nor the outside write")
         }
         F::EndHasCondition => {
-            "the cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs"
+            "the cell is the last that ends the work and has a condition: the walk, coming to the end of the flow, must \
+             come to a cell that always runs; a cell that ends the work before it may have one"
                 .to_string()
         }
         F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),

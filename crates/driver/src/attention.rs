@@ -36,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{CellId, Decision, End, Maker, RecordFault, Room, Seq, Waited, decide_before};
+use decide::{CellId, Condition, Decision, End, Maker, RecordFault, Room, Seq, Waited, decide_before};
 
 use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
@@ -107,6 +107,9 @@ pub enum Heed {
     ForAPerson { work: WorkNumber },
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { work: WorkNumber },
+    /// The work waits for the overseer to write these blocks, the one source that writes them, which is a session outside
+    /// the engine: the step the work stands for is the overseer's to do.
+    ForTheOverseer { work: WorkNumber, blocks: Vec<String> },
     /// The work waits for these items, none of which is going on.
     ItemsNotGoingOn { work: WorkNumber, items: Vec<NotGoingOn> },
     /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the pause holds
@@ -353,9 +356,14 @@ enum Standing {
     Owner {
         keys: Vec<String>,
     },
-    /// It waits at the cell for the items its item depends on, and for nothing else.
+    /// It waits at the cell for the items its item depends on, and for nothing else but what the overseer writes.
     Items {
         at: CellId,
+    },
+    /// It waits for the overseer to write these blocks, and for nothing else: the items it depends on have merged or
+    /// been cancelled.
+    Overseer {
+        blocks: Vec<String>,
     },
     /// The owner paused it, by the pause at this place.
     PausedByOwner {
@@ -401,7 +409,18 @@ impl Standing {
             Decision::Paused { .. } => paused(),
             // A run at rest holds its next round while the work is paused, as the pages show it.
             Decision::GoOn { .. } if alone.is_some() => paused(),
-            Decision::Wait { at, on } if !on.is_empty() && on.iter().all(on_items) => Standing::Items { at },
+            // What waits for items, or for items and for the overseer, is read as waiting for items, so that the items
+            // not going on are told; what waits for the overseer alone is the overseer's.
+            Decision::Wait { at, on }
+                if !on.is_empty() && on.iter().all(|waited| on_items(waited) || on_overseer(waited)) =>
+            {
+                match on.iter().any(on_items) {
+                    true => Standing::Items { at },
+                    false => Standing::Overseer {
+                        blocks: on.iter().flat_map(overseer_blocks).collect(),
+                    },
+                }
+            }
             // A stalled work that its own pause holds is the pauser's to let on.
             Decision::Stalled { .. } if alone.is_some() => paused(),
             Decision::Stalled { .. } => Standing::Still,
@@ -439,6 +458,40 @@ pub fn on_items(waited: &Waited) -> bool {
     }
 }
 
+/// Whether what the work waits for is a block only the overseer writes, which is the source outside the engine that
+/// stands for a step done by hand.
+fn on_overseer(waited: &Waited) -> bool {
+    match waited {
+        Waited::Precondition { by, .. } => {
+            !by.is_empty()
+                && (by.iter()).all(|maker| matches!(maker, Maker::Outside { source } if source == work::OVERSEER))
+        }
+        Waited::Halt { .. }
+        | Waited::Limit { .. }
+        | Waited::Calls { .. }
+        | Waited::Slot
+        | Waited::Turn(_)
+        | Waited::Answer { .. }
+        | Waited::Outside { .. }
+        | Waited::New { .. } => false,
+    }
+}
+
+/// The names of what a wait on the overseer waits for: the block of the key, or the named test.
+fn overseer_blocks(waited: &Waited) -> Option<String> {
+    match waited {
+        Waited::Precondition {
+            on: Condition::Is { block, .. },
+            ..
+        } => Some(block.to_string()),
+        Waited::Precondition {
+            on: Condition::Test(name),
+            ..
+        } => Some(format!("test {name}")),
+        _ => None,
+    }
+}
+
 /// The work the line is of; for the wait every work shares, the work whose round began it; none for the works paused
 /// together and a red main.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
@@ -449,6 +502,7 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
         Heed::Fault { work }
         | Heed::ForAPerson { work }
         | Heed::Stalled { work }
+        | Heed::ForTheOverseer { work, .. }
         | Heed::ItemsNotGoingOn { work, .. }
         | Heed::PauseOver { work, .. }
         | Heed::Ended { work, .. } => Some(*work),
@@ -493,6 +547,13 @@ impl Reader<'_> {
             Standing::Fault(_) => (1, Heed::Fault { work: number }),
             Standing::Still => (1, Heed::Stalled { work: number }),
             Standing::Owner { .. } => (2, Heed::ForAPerson { work: number }),
+            Standing::Overseer { blocks } => (
+                2,
+                Heed::ForTheOverseer {
+                    work: number,
+                    blocks: blocks.clone(),
+                },
+            ),
             Standing::Items { .. } => {
                 let items = self.not_going_on[&number].clone()?;
                 (3, Heed::ItemsNotGoingOn { work: number, items })
@@ -653,7 +714,8 @@ impl Reader<'_> {
                     self.not_going_on.get(on)?.as_ref()?;
                     Stuck::ItemsNotGoingOn
                 }
-                Standing::Going => return None,
+                // The overseer is told of its own wait by a line of its own, which the work above does not repeat.
+                Standing::Going | Standing::Overseer { .. } => return None,
             };
             items.push(NotGoingOn { item: *item, why });
         }

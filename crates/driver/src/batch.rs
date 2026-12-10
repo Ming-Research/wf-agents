@@ -273,6 +273,8 @@ pub enum OutOfReach {
     TakenIn { observation: u64, item: ItemNumber },
     /// The item's work is cancelled, and an observation it took in would be lost with it.
     Cancelled(ItemNumber),
+    /// The block is not one people write, so the architect writes none of it.
+    NotYours(BlockId),
 }
 
 /// What an act of a batch names that an earlier act of the batch names already.
@@ -1084,6 +1086,14 @@ impl OnCopies<'_> {
             }
             BatchAct::Write { item, block, content } => {
                 let item = self.reached(copies, adds, item)?;
+                // Only a block people write is the architect's to write: one a source outside the work writes, the
+                // overseer's too, is not, whoever else may write it.
+                let people = (self.held_of(copies, item))
+                    .and_then(|held| held.flow.blocks.get(&block))
+                    .is_none_or(|declared| declared.writers.people);
+                if !people {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::NotYours(block)));
+                }
                 let wrote = Event::Wrote {
                     block,
                     by: Outsider::Person,

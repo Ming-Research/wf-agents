@@ -113,6 +113,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "other_observation",
             "taken_in",
             "cancelled",
+            "not_yours",
             "pull_twice",
             "observation_twice",
             "comment",
@@ -3464,6 +3465,7 @@ pub struct Acts {
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
+    pub complete: Complete,
     pub adopt: Adopt,
     pub place: Place,
     pub tree: Tree,
@@ -3521,6 +3523,16 @@ pub struct Deliver {
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Conclude {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
+    pub text: String,
+}
+
+/// `agents/acts/complete.toml`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Complete {
     /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
     /// flow's version ([`crate::source::act_file`]), where the act's file says it.
     #[serde(default)]
@@ -4231,6 +4243,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
+        complete: from.file(&at.join("complete.toml"), unknown)?,
         adopt: from.file(&at.join("adopt.toml"), unknown)?,
         place: from.file(&at.join("place.toml"), unknown)?,
         tree,

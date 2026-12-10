@@ -164,8 +164,9 @@ pub enum FlowFault {
     /// block's only writer may: the block says which of two cells is in charge, which the cell decides for its own
     /// next round (design document `data-and-context`, 27).
     ConditionOnOwnOutput(CellId),
-    /// A cell that ends the work has a condition: a work ends only as such a cell's run finishes, so the cell always
-    /// runs where the walk comes to it.
+    /// The last cell that ends the work has a condition: a work ends only as such a cell's run finishes, so the walk,
+    /// coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it may have
+    /// one, and is passed where it does not hold.
     EndHasCondition(CellId),
     /// The cell's limit is zero: it could never run again once a cell after it sent it back, nor be let go on.
     NoLimit(CellId),
@@ -186,7 +187,7 @@ impl Flow {
         if cells.is_empty() {
             return Err(FlowFault::Empty);
         }
-        if let Some(end) = cells.iter().find(|c| c.ends && !c.applies.is_empty()) {
+        if let Some(end) = cells.iter().rev().find(|c| c.ends).filter(|c| !c.applies.is_empty()) {
             return Err(FlowFault::EndHasCondition(end.id.clone()));
         }
         for (i, cell) in cells.iter().enumerate() {

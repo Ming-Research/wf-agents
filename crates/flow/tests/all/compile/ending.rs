@@ -102,6 +102,24 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
     }
 }
 
+// An outside item's work ends at either of its two cells, which carry out the act `complete`: the one that waits for the
+// owner stands first and the one that waits for the overseer second, and neither stands at a root. Fails where the
+// flow does not compile against the overseer's source and the act `complete`, where either cell ends nothing, or where
+// the cell that waits for the owner is not the first.
+#[test]
+fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one_that_waits_for_the_overseer() {
+    let outside = repository(
+        "outside",
+        Has {
+            sources: names(&["dependencies", "overseer"]),
+            acts: names(&["complete"]),
+            ..Default::default()
+        },
+    );
+    assert_eq!(ending(&outside), ["D1", "D2"]);
+    assert!(!outside.root, "an outside item stands at no root");
+}
+
 // The architect's work, the work of a project's root item, ends at no cell: neither of its acts, `place` and `adopt`,
 // says in its file that it ends a work, so the work ends only by a cancel. Its items stand at a root. Fails where any
 // cell of it would end the work, or where its items would need an item over them.

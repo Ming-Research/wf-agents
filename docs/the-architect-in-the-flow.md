@@ -645,6 +645,18 @@ messages and written to the architect as an entry of `architects` ("The overseer
 reach K1's next round. It may tell an architect something unasked the same way. The page shows a request among the run
 that made it, as "Told the overseer", and the answer among what woke the next run.
 
+A step no work of the engine can do, such as a setting of GitHub, is an item on the flow `outside` (`flow/outside`),
+added under the items that wait for it and let on in the same batch like a deliver item; the engine starts no agent on
+it. Its two cells end the work, and its blocks are `outside_step`, written by the overseer with `wf-agents write`
+(`done` with what was done, or `owner` with why it could not and what the owner is to do) and `owner_done`, written by the
+owner on the page. D2 ends the work once the items it depends on have merged and `outside_step` is `done`. D1 applies
+only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
+writes. `wf-agents wait` gives the overseer a line for a work that waits for `outside_step` alone, once its items have
+merged, and for no work that still waits for an item. The engine takes a person's write of a block whose source is the
+overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words `not_yours` in `act.toml`). A cell that
+ends the work may have a condition where a later cell that ends it has none: the work always has a last such cell that
+runs.
+
 The overseer does the first four kinds itself and passes the fifth to the owner. Before any step that cannot be undone,
 costs money, sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
 project's own repository is not outward. Its rules say what it watches in `wait` and what it leaves to the architects.

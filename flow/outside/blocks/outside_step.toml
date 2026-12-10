@@ -1,0 +1,6 @@
+# Written by the overseer with `wf-agents write`, with its text and the reason for it. The overseer is the one session
+# that writes it, as the source named here says; the engine refuses it to a work that has merged.
+what = "What came of the step: `done`, with what was done, or `owner`, with why the overseer could not do it and what the owner is to do."
+values = ["done", "owner"]
+from = "overseer"
+shown = true

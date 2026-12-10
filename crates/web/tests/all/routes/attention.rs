@@ -12,8 +12,9 @@ use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, Too
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, edit, get_json, greeted, home, home_flow, not_homes, pass, post, post_as, refused, running,
-    running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
+    START, add_item, edit, get_json, greeted, home, home_flow, levels, not_homes, pass, post, post_as, projects,
+    refused, running, running_compiled, running_flow, running_on, running_scripted, times, trial_dir, trial_flow,
+    trial_has, trial_script,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -191,6 +192,80 @@ async fn what_wait_gives_as_waiting_on_the_owner_is_what_the_page_counts() {
         .map(|line| line["questions"].as_array().unwrap().len())
         .sum();
     assert_eq!(asked_ahead as u64, ahead);
+}
+
+/// The outside flow as the repository defines it, compiled against what the engine has for it.
+fn outside_flow() -> flow::Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/outside");
+    let source = flow::read(&dir).expect("the outside flow is read");
+    let has = flow::Has {
+        sources: [driver::DEPENDENCIES.to_string(), "overseer".to_string()].into(),
+        texts: driver::texts(),
+        acts: ["complete".to_string()].into(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the outside flow compiles")
+}
+
+// A step that waits for the overseer alone is a line for the overseer and counts nothing on the owner; once the overseer
+// writes that it hands the step to the owner, it is a wait on the owner that the owner ends by writing that the step is
+// done, and no line for the overseer. Fails where the work is counted on the owner before it is handed over, where it is
+// no line for the overseer, or where the wait the owner is given does not end by writing the block.
+#[tokio::test(start_paused = true)]
+async fn a_step_is_a_line_for_the_overseer_until_it_is_handed_to_the_owner_and_then_a_wait_on_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let (running, ..) = running_compiled(
+        Box::new(store),
+        dir,
+        carriers,
+        outside_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let step = json!({
+        "title": "Make the runner group",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "outside",
+        "writes": [{ "block": "background", "content": "Make a runner group.", "value": null }],
+    });
+    assert_eq!(add_item(router, &step).await.0, StatusCode::OK);
+    pass(1000).await;
+    let resume = json!({ "kind": "resume" });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &resume).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(1000).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(kinds(&answer), ["forTheOverseer"], "{answer}");
+    assert_eq!(standing(&answer)[0]["blocks"], json!(["outside_step"]));
+    assert_eq!(standing(&answer)[0]["of"]["work"], json!(2));
+    let handed = json!({
+        "kind": "write", "block": "outside_step", "content": "The organisation's owner must make it.",
+        "value": "owner", "why": "No one but the organisation's owner may make a runner group.",
+    });
+    assert_eq!(
+        post_as(router, "/api/v1/works/2/acts", &handed, Some("session:overseer"))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(1000).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(kinds(&answer), ["forAPerson"], "{answer}");
+    assert_eq!(
+        standing(&answer)[0]["waits"],
+        json!([{
+            "key": "write-owner_done",
+            "why": "`owner_done` keeps `owner_done = done` from holding.",
+            "ends": { "kind": "write", "block": "owner_done", "value": "done" },
+        }]),
+        "{answer}"
+    );
 }
 
 // A work the owner paused and said no reason for, and slots free while items could be let on, stand to be handled, each

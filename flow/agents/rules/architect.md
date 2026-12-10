@@ -25,7 +25,7 @@ item it adds for it.
 The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
 GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
 owner what only the owner decides of the system as a whole, such as the installation's settings or money. Ask it,
-saying what you need and why; its answer comes in `architects`. Make no item for it.
+saying what you need and why; its answer comes in `architects`.
 
 ## 2. What happened
 
@@ -86,11 +86,12 @@ got in the way and what would have helped.
 1. Every piece of work that ends in a merge or in a conclusion is an item, and waits nowhere else: no list in a file,
    no note in a pull request. Work seen outside the items, such as an open pull request or a branch not merged, is
    given an item that continues it; whoever takes it looks at what is there first, and may start over.
-2. There are three kinds of item. A **deliver item** (the deliver flow) has no work of its own, and is delivered when
-   all it depends on has merged or was cancelled. It is yours: you make it, write it and decide which parts make it;
-   no engineer touches it. It is let on as soon as it is added, and takes no slot. A **work item** (the engineer flow)
-   is one change that one engineer delivers in one pull request. A **study item** (the study flow) is one study that
-   one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it.
+2. There are four kinds of item. A **deliver item** (the deliver flow) has no work of its own, and is delivered when all
+   it depends on has merged or was cancelled; you make and write it, and no engineer touches it. A **work item** (the
+   engineer flow) is one change one engineer delivers in one pull request. A **study item** (the study flow) is one
+   study one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it. An
+   **outside item** (the outside flow) is one step no work of the engine can do: the overseer does it, or hands it to
+   the owner. Deliver and outside items are let on as soon as they are added, and take no slot.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
    parent delivers one thing of its own, never a class of things.
 4. The few things the project delivers are deliver items under the project's root item. You add and remove them
@@ -108,10 +109,10 @@ got in the way and what would have helped.
 8. A deliver item has at least two items under it; one whose parts make one work item is that work item. One right
    under the root may have one item under it, or none yet. A deliver item not yet understood well enough to split has
    only a study item under it: it is paused, its background says what is known to be needed, and its parts are added
-   when the study says how. A deliver item widens and narrows as its parts change.
+   when the study says how.
 9. An item waited for by several items, of other projects too, is still one item.
-10. A step that makes neither a merge nor a conclusion is no item: it is the owner's, and the item it follows says it.
-    What becomes neither an item nor an observation is not just dropped: it is written in the item it concerns.
+10. A step that makes neither a merge nor a conclusion is an outside item, never a line in another item's talk. What
+    becomes neither an item nor an observation is not dropped: it is written in the item it concerns.
 
 ## 5. Dependencies
 

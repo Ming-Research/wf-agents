@@ -322,6 +322,16 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let waited = duration(now.saturating_sub(*since));
             (of, format!("waits for the owner{at} for {waited}: {}", why.join(" ")))
         }
+        // The step it stands for is the overseer's: the blocks it writes are named, and `wf-agents write` writes them.
+        Line::ForTheOverseer { of, since, blocks } => (
+            of,
+            format!(
+                "waits for the overseer to write {}, for {}: `wf-agents show {}` says what the step is",
+                blocks.join(", "),
+                duration(now.saturating_sub(*since)),
+                of.work
+            ),
+        ),
         Line::ItemsNotGoingOn {
             of,
             since,
@@ -1023,6 +1033,27 @@ mod tests {
             heed(&line, 2 * hour),
             "Item #2 \"item 2\", work W2: for 1h 00m, stalled at merge. Nothing new runs this last cell, and no cell can \
              write what runs it."
+        );
+    }
+
+    // A work that waits for the overseer alone is said with the blocks the overseer writes and how long it has waited,
+    // and with the command that says what the step is. Fails where the line names no block or no time.
+    #[test]
+    fn wait_says_a_work_that_waits_for_the_overseer_by_the_blocks_it_writes() {
+        let hour = 3_600_000;
+        let line = Line::ForTheOverseer {
+            of: web::attention::Of {
+                work: 5,
+                item: 4,
+                title: "Make the runner group".to_string(),
+            },
+            since: hour,
+            blocks: vec!["outside_step".to_string()],
+        };
+        assert_eq!(
+            heed(&line, 3 * hour),
+            "Item #4 \"Make the runner group\", work W5: waits for the overseer to write outside_step, for 2h 00m: \
+             `wf-agents show 5` says what the step is."
         );
     }
 

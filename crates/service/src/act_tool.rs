@@ -821,6 +821,7 @@ impl Words<'_> {
                 self.said("taken_in", &[("observation", &observation), ("item", &item)])
             }
             OutOfReach::Cancelled(item) => at_item("cancelled", item),
+            OutOfReach::NotYours(block) => self.said("not_yours", &[("block", block.as_str())]),
             OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
                 let text = match out {
                     OutOfReach::NoSuchAdd(_) => "no_such_add",

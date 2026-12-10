@@ -421,6 +421,20 @@ pub fn deliver() -> Compiled {
     compile(&source, &has).expect("the deliver flow compiles")
 }
 
+/// The outside flow as the repository defines it, compiled against what the engine has for it: the driver's source of
+/// the dependencies, the overseer's, and the act `complete`.
+pub fn outside() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/outside");
+    let source = flow::read(&dir).expect("the outside flow is read");
+    let has = Has {
+        sources: [DEPENDENCIES.to_string(), "overseer".to_string()].into(),
+        texts: driver::texts(),
+        acts: ["complete".to_string()].into(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the outside flow compiles")
+}
+
 /// The name of the flow the homes of the tests' items are on ([`home_flow`]).
 pub const HOME: &str = "home";
 

@@ -512,6 +512,36 @@ fn another_projects_item_is_depended_on_and_never_drawn_under_an_item_of_the_pro
     assert_eq!(refusals(&batched), [out(0, OutOfReach::MainOfOther(other))]);
 }
 
+// The architect writes the blocks people write and no other: the step an outside item stands for is written by the
+// overseer, or by the owner on the page, and the architect's write of it is refused with the block's name, the work left
+// as it was. Fails where the architect's write of the overseer's block is taken or is refused for another reason.
+#[test]
+fn the_architect_writes_no_block_that_only_the_overseer_and_the_owner_write() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), outside()]);
+    let (root, keeper) = root(&mut h);
+    let (step_item, step) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Make the runner group", &[], "outside")
+    });
+    h.let_on(step);
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Write {
+        item: Named::Item(step_item),
+        block: BlockId::from("outside_step"),
+        content: "Done.".to_string(),
+    }];
+    let batched = h.act_batch(keeper, call, "Say it is done.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::NotYours(BlockId::from("outside_step")))]
+    );
+    let records = &h.d().work(step).expect("the step").work.records;
+    assert!(
+        (records.written.iter()).all(|written| written.block != BlockId::from("outside_step")),
+        "the block was written"
+    );
+}
+
 // No item is added on a flow whose items stand at a root: a project's root is the owner's to add.
 #[test]
 fn no_item_is_added_on_a_flow_whose_items_stand_at_a_root() {

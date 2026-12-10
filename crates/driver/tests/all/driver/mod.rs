@@ -35,6 +35,7 @@ mod moving_on;
 mod opening;
 mod outage;
 mod outside;
+mod outside_step;
 mod pinning;
 mod refusals;
 mod requests;

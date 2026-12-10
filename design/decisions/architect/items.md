@@ -14,3 +14,9 @@ An item depends on another only when it uses the other's result; two works touch
 ### decision every-merge-is-an-item
 Every piece of work that ends in a merge or in a conclusion is an item and waits nowhere else, and work seen outside the items, such as an open pull request, is given an item that continues it.
 - rejected: an agent proposed saying that pull requests the owner and the assistant work on by hand do not count as work outside the items; the owner rejected it, because that will not keep happening, and the architect can say so when it comes across one.
+
+### decision a-step-outside-the-engine-is-an-item
+A step no work of the engine can do is an item on the flow `outside`, which the overseer does and hands to the owner only where it cannot; it is never left in another item's talk.
+- replaced: Writing such a step in the item it follows, for the owner, was on main; the owner changed it, because a step written so was done by no one, and the owner's count of what waits did not see it.
+- rejected: an agent proposed a flow with no cell for the step; the owner rejected it, because the compiler and the walk both refuse a flow with no cell, and it would need a new kind of ending and a new table.
+- rejected: an agent proposed a block that people write as the precondition of the step from the start; the owner rejected it, because the step would then count as the owner's the moment it is added.

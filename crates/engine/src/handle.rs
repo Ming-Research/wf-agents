@@ -421,8 +421,12 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let Some(declared) = flow.blocks.get(&block) else {
                 return Err(Refused::NoSuchBlock(block));
             };
+            // A block whose source is the overseer, the session outside the engine, is written by people too: the
+            // overseer through the command line, the owner on the page.
             let theirs = match by {
-                Outsider::Person => declared.writers.people,
+                Outsider::Person => {
+                    declared.writers.people || declared.writers.outside.as_deref() == Some(work::OVERSEER)
+                }
                 Outsider::Outside => outside_writes(declared),
             };
             if !theirs {

@@ -54,7 +54,7 @@ words = '''
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
 # `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request), `not_split` (`{question}`),
-# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `long_tell`
+# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
 # `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
 # number, `{item}` the item that took it in), `cancelled`; of what an earlier act names: `pull_twice` (`{pull}`),
@@ -118,6 +118,7 @@ pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the
 other_observation = "O{observation} is no observation of your project, or it is deleted"
 taken_in = "O{observation} is taken in by {item} already"
 cancelled = "{item} is cancelled, and an observation it took in would be lost with it"
+not_yours = "`{block}` is not written by you: only the overseer and the owner write it"
 pull_twice = "an earlier act closes PR{pull} already"
 observation_twice = "an earlier act changes O{observation} already"
 comment = "The project's architect closed this pull request: {comment}"

@@ -808,8 +808,9 @@ pub enum FaultKind {
     /// A condition reads a block that neither a cell before it, people nor the outside write, so that it is decided
     /// by nothing that comes before the cell.
     ConditionNotWrittenBefore { block: String },
-    /// A cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the cell
-    /// always runs where the walk comes to it.
+    /// The last cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the
+    /// walk, coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it
+    /// may have one.
     EndHasCondition,
     /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
@@ -2439,8 +2440,15 @@ impl<'a> Definition<'a> {
         };
 
         // The cell ends the work where the file of its act says the act ends one.
-        let ends = file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act));
-        if file.when.is_some() && ends {
+        let ends_at = |file: &CellFile| {
+            file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act))
+        };
+        let ends = ends_at(file);
+        let last_end = ends
+            && !self.flow.order[place + 1..]
+                .iter()
+                .any(|later| self.cells.get(later).is_some_and(ends_at));
+        if file.when.is_some() && last_end {
             found.push(("when".to_string(), FaultKind::EndHasCondition));
         }
         let applies = self.keys(place, file, "when", file.when.as_ref(), &mut found);
