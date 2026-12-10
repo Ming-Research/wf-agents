@@ -111,7 +111,7 @@ pub async fn credential_of(
         AccountKind::Token => token_of(tokens, Some(&account.name), none).await.map(Credential::Token),
         AccountKind::Login => {
             let (kept, named, program) = (tokens.clone(), account.name.clone(), account.program.clone());
-            match tokio::task::spawn_blocking(move || kept.enter_login_of(&named, program.as_deref())).await {
+            match tokio::task::spawn_blocking(move || kept.enter_login_of(&named, &program)).await {
                 Ok(Ok(login)) => Ok(Credential::Login(login)),
                 Ok(Err(why)) => Err(format!(
                     "the login of the account {} cannot be run in: {why}",
@@ -131,15 +131,15 @@ pub fn named(account: Option<&Account>) -> Option<&str> {
     account.map(|account| account.name.as_str())
 }
 
-/// The account of this name as a credential is given of it, with what its credential is as the records of the accounts
-/// say; none where none is named or none of the name was ever added.
+/// The account of this name as a credential is given of it, with what its credential is and the program it was added
+/// for, as the records of the accounts say; none where none is named or none of the name was ever added.
 pub fn recorded(accounts: &driver::Accounts, name: Option<&str>) -> Option<Account> {
     let name = name?;
     let kind = accounts.kind_of(name)?;
     Some(Account {
         name: name.to_string(),
         kind,
-        program: accounts.other_program_of(name).map(str::to_string),
+        program: accounts.program_of(name)?,
     })
 }
 
@@ -552,7 +552,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind,
-            program: None,
+            program: "codex".to_string(),
         }
     }
 
@@ -572,23 +572,15 @@ mod tests {
             self.kept.token(name)
         }
 
-        fn let_go(&self, name: &str, kind: AccountKind) -> Result<(), String> {
-            self.kept.let_go(name, kind)
+        fn let_go(&self, name: &str, kind: AccountKind, program: &str) -> Result<(), String> {
+            self.kept.let_go(name, kind, program)
         }
 
         fn closed(&self) -> Option<String> {
             None
         }
 
-        fn adding(&self) -> String {
-            self.kept.adding()
-        }
-
-        fn life_ms(&self) -> Option<u64> {
-            self.kept.life_ms()
-        }
-
-        fn enter_login(&self, name: &str) -> Result<Login, String> {
+        fn enter_login_of(&self, name: &str, _: &str) -> Result<Login, String> {
             self.logins.enter(name)
         }
     }
@@ -601,9 +593,8 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let logins = logins(data.path());
         signed_in(&logins);
-        let keychain =
-            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
-                .with_logins(Some(logins.clone()));
+        let keychain = crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil())
+            .with_logins_of("codex", Some(logins.clone()));
         let tokens: Arc<dyn Tokens> = Arc::new(keychain);
         let under = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
             .await
@@ -653,9 +644,8 @@ mod tests {
     #[tokio::test]
     async fn a_login_account_whose_directory_is_gone_is_to_be_signed_in_again_and_not_a_token_that_cannot_be_read() {
         let data = tempfile::tempdir().unwrap();
-        let keychain =
-            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
-                .with_logins(Some(logins(data.path())));
+        let keychain = crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil())
+            .with_logins_of("codex", Some(logins(data.path())));
         let tokens: Arc<dyn Tokens> = Arc::new(keychain);
         let lacking = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
             .await

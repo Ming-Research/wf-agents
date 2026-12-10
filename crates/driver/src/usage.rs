@@ -90,7 +90,7 @@ impl Usages {
     /// removed; gives whether what it says changed: the same said again, as each call of a round says it, changes only
     /// when it was said, which is no news to tell.
     pub fn heard(&mut self, accounts: &Accounts, now: Time, name: &str, said: Said) -> bool {
-        if !accounts.is_live(name) {
+        if !accounts.is_held(name) {
             return false;
         }
         let usage = self.0.entry(name.to_string()).or_default();
@@ -119,7 +119,7 @@ impl Usages {
     /// found the outside well, or the account at its usage limit, which is a word on its usage, failed nothing, and
     /// puts an earlier failure by.
     pub fn looked(&mut self, accounts: &Accounts, now: Time, name: &str, found: &Found, said: Option<Said>) -> bool {
-        if !accounts.is_live(name) {
+        if !accounts.is_held(name) {
             return self.0.remove(name).is_some();
         }
         let usage = self.0.entry(name.to_string()).or_default();
@@ -156,7 +156,7 @@ impl Usages {
 
     /// Lets go of what is known of every account that is no longer added.
     pub fn keep_only(&mut self, accounts: &Accounts) {
-        self.0.retain(|name, _| accounts.is_live(name));
+        self.0.retain(|name, _| accounts.is_held(name));
     }
 }
 
@@ -201,20 +201,31 @@ mod tests {
         }
     }
 
-    // The accounts added for another program are looked under by none: a look runs the program under the account, and
-    // an account of another program is no credential of it. Fails where a look is taken under an account of the program
-    // the engine does not run.
+    // The accounts added for another program are looked under too, with that program: an item pinned to one runs under it,
+    // and the owner chooses it by what the look finds. Fails where a look is taken only under the accounts of the program
+    // the engine runs.
     #[test]
-    fn a_look_is_taken_under_no_account_of_another_program() {
+    fn a_look_is_taken_under_the_accounts_of_every_program() {
         let mut records = accounts(&["work", "home"]).every_record().to_vec();
         records[1].program = Some("codex".to_string());
-        let mixed = |program: &str| Accounts::new(records.clone(), program);
+        for program in ["claude", "codex", "other"] {
+            let mut usages = Usages::default();
+            assert_eq!(
+                usages.looks(&Accounts::new(records.clone(), program), Time(1_000)),
+                ["work", "home"],
+                "the engine runs {program}"
+            );
+        }
         let mut usages = Usages::default();
-        assert_eq!(usages.looks(&mixed("claude"), Time(1_000)), ["work"]);
-        let mut usages = Usages::default();
-        assert_eq!(usages.looks(&mixed("codex"), Time(1_000)), ["home"]);
-        let mut usages = Usages::default();
-        assert_eq!(usages.looks(&mixed("other"), Time(1_000)), Vec::<String>::new());
+        assert!(
+            usages.heard(
+                &Accounts::new(records.clone(), "claude"),
+                Time(1_000),
+                "home",
+                week(0.1, true)
+            ),
+            "what a pinned item's round says of the usage of an account of the other program is kept"
+        );
     }
 
     // Microseconds, nothing run: what decides when a look spends a request, and what a look leaves known.

@@ -2801,10 +2801,15 @@ impl H {
         }
     }
 
-    /// The owner adds an account of this name, which the driver must take.
+    /// The owner adds an account of this name for the program the harness runs, which the driver must take.
     pub fn add_account(&mut self, name: &str) {
+        self.add_account_for(name, "claude");
+    }
+
+    /// The owner adds an account of this name for this program, which the driver must take.
+    pub fn add_account_for(&mut self, name: &str, program: &str) {
         let now = self.now();
-        (self.dm().add_account(now, name)).expect("the account is added");
+        (self.dm().add_account(now, name, program)).expect("the account is added");
         if self.checking {
             self.check();
         }

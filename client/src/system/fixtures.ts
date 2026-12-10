@@ -504,6 +504,7 @@ export function fixtureAccounts(): AccountsPage {
     limit: AccountsPage['accounts'][number]['limit'] = null,
   ) => ({
     name,
+    program: 'claude',
     added: now - addedDaysAgo * day,
     login: false,
     lasts: now - addedDaysAgo * day + 365 * day,
@@ -539,9 +540,15 @@ export function fixtureAccounts(): AccountsPage {
     inUse: 'work',
     movingOn: false,
     moves: [],
-    adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
-    login: null,
-    usageReported: true,
+    inUseProgram: 'claude',
+    programs: [
+      {
+        name: 'claude',
+        adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
+        login: null,
+        usageReported: true,
+      },
+    ],
     closed: null,
   };
 }

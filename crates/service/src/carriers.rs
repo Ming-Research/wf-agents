@@ -365,9 +365,28 @@ pub struct Forked {
 pub struct Account {
     pub name: String,
     pub kind: AccountKind,
-    /// The agents' program the account was added for, by its name, whose command line a call under the account runs
-    /// with; none where it is the program in use.
-    pub program: Option<String>,
+    /// The agents' program the owner added the account for, by its name, whose command line a call under the account
+    /// runs with.
+    pub program: String,
+}
+
+/// What an agents' program says of the accounts added for it, which the owner's page shows beside the form that adds
+/// one: how a token is got, how long it lasts, how a login is made, and whether the program says an account's usage. One
+/// for each program the settings give a table of, so that an account may be added for any of them whichever the engine
+/// runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountProgram {
+    /// The program's name.
+    pub name: String,
+    /// The sentence that says how the owner gets the token to paste, each command in it between backticks.
+    pub adding: String,
+    /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
+    pub life_ms: Option<u64>,
+    /// The command the owner runs in a terminal to sign the program in in the login directory of an account, with
+    /// `{name}` where the account's name goes; none where its accounts are tokens alone.
+    pub login_command: Option<String>,
+    /// Whether the program says the usage of an account, in windows.
+    pub usage_reported: bool,
 }
 
 /// A keep-warm ping of the session of this number of a line of the work.
@@ -814,19 +833,22 @@ pub trait Outside: Send + Sync {
     /// under. With none, no account is in use, which is down with nothing run.
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>>;
 
-    /// What the outside is under this token of an account not yet kept: the check a token is taken on before it is
-    /// kept, which finds a token the service refuses as a command line that cannot run.
-    fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>>;
+    /// What the outside is under this token of an account not yet kept, to be added for the agents' program of this
+    /// name: the check a token is taken on before it is kept, which finds a token the service refuses as a command line
+    /// that cannot run.
+    fn check_token(&self, program: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>>;
 
-    /// What the outside is under the login directory of the account of this name, which the owner has signed the
-    /// program in in: the check an account of that kind is taken on before it is added. The directory is made, and a
-    /// guide the program would read from it or a missing sign-in is found as a command line that cannot run, with the
-    /// words that say so. Where the program has no accounts of this kind, none can run.
-    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    /// What the outside is under the login directory of the account of this name, to be added for the agents' program of
+    /// this name, which the owner has signed the program in in: the check an account of that kind is taken on before it
+    /// is added. The directory is made, and a guide the program would read from it or a missing sign-in is found as a
+    /// command line that cannot run, with the words that say so. Where the program has no accounts of this kind, none
+    /// can run.
+    fn check_login(&self, program: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        let program = program.to_string();
         Box::pin(async move {
             Heard::from(Found::Down {
                 failure: Failure::CannotRun,
-                why: format!("the agents' program has no login accounts, so {account} cannot be one"),
+                why: format!("the agents' program {program} has no login accounts, so {account} cannot be one"),
                 resets: None,
             })
         })
@@ -898,9 +920,9 @@ impl std::fmt::Debug for Login {
     }
 }
 
-/// What keeps the tokens of the accounts the agents' program may run under, outside the engine, each under its
-/// account's name; and what the program says of a token: how the owner gets one to add, and how long one lasts. Each
-/// method may wait on what keeps the tokens, and is called off the loop.
+/// What keeps the credentials of the accounts the agents' programs may run under, outside the engine, each under its
+/// account's name: the token of an account, or the login directory of one that is a login, which is the directory of the
+/// program the account was added for. Each method may wait on what keeps them, and is called off the loop.
 pub trait Tokens: Send + Sync {
     /// Keeps the token under the name, in place of any kept under it before.
     fn keep(&self, name: &str, token: &Token) -> Result<(), String>;
@@ -908,60 +930,32 @@ pub trait Tokens: Send + Sync {
     /// The token kept under the name; or why it cannot be given, in the words of what keeps it.
     fn token(&self, name: &str) -> Result<Token, String>;
 
-    /// Lets go of the credential of the account of this name, as `kind` says what it is: the token kept under the name,
-    /// or the login directory of the account, which is not taken away while a start runs in it; nothing where none is.
-    fn let_go(&self, name: &str, kind: AccountKind) -> Result<(), String>;
+    /// Lets go of the credential of the account of this name, added for this agents' program, as `kind` says what it is:
+    /// the token kept under the name, or the login directory of the account in the program's, which is not taken away
+    /// while a start runs in it; nothing where none is. Where the account is a login of a program that has none, why.
+    fn let_go(&self, name: &str, kind: AccountKind, program: &str) -> Result<(), String>;
 
     /// Why no token can be kept or given now, in words, as where what keeps them is missing; none where one can. While
     /// it says so, no account is added or taken, and no agent runs.
     fn closed(&self) -> Option<String>;
 
-    /// The sentence the page shows under the form that adds an account: how the owner gets the token to paste, as the
-    /// program in use says it.
-    fn adding(&self) -> String;
-
-    /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
-    fn life_ms(&self) -> Option<u64>;
-
-    /// The command the owner runs in a terminal to sign the program in in the login directory of an account, with
-    /// `{name}` where the account's name goes, as the program in use says it; none where its accounts are tokens
-    /// alone.
-    fn login_command(&self) -> Option<String> {
-        None
-    }
-
-    /// Makes the login directory of the account of this name, where it is not made, for the owner to sign in in: gives
-    /// why it cannot be made. Where the program has no accounts of that kind, none can be.
-    fn prepare_login(&self, name: &str) -> Result<(), String> {
+    /// Makes the login directory of the account of this name for the agents' program of this name, where it is not made,
+    /// for the owner to sign in in: gives why it cannot be made. Where the program has no accounts of that kind, none
+    /// can be.
+    fn prepare_login(&self, name: &str, program: &str) -> Result<(), String> {
         Err(format!(
-            "the agents' program has no login accounts, so {name} cannot be one"
+            "the agents' program {program} has no login accounts, so {name} cannot be one"
         ))
     }
 
-    /// The login directory of the account of this name, which is a login's, ready for a start of the program to run in,
-    /// held until the [`Login`] is let go of; or why the login cannot be run in: the program has no accounts of this
-    /// kind, the directory is gone, or it holds what would change the rounds. Called off the loop.
-    fn enter_login(&self, name: &str) -> Result<Login, String> {
+    /// The login directory of the account of this name, added for the agents' program of this name, which is a login's,
+    /// ready for a start of the program to run in, held until the [`Login`] is let go of; or why the login cannot be run
+    /// in: the program has no accounts of this kind, the directory is gone, or it holds what would change the rounds.
+    /// Called off the loop.
+    fn enter_login_of(&self, name: &str, program: &str) -> Result<Login, String> {
         Err(format!(
-            "the agents' program has no login accounts, so {name} cannot be one"
+            "the agents' program {program} has no login accounts, so {name} cannot be one"
         ))
-    }
-
-    /// As [`Tokens::enter_login`], for an account added for the program of this name, which an item pinned to the
-    /// account runs its rounds with whichever program is in use; none is the program in use. Called off the loop.
-    fn enter_login_of(&self, name: &str, program: Option<&str>) -> Result<Login, String> {
-        match program {
-            Some(program) => Err(format!(
-                "the agents' program {program} has no login accounts, so {name} cannot be one"
-            )),
-            None => self.enter_login(name),
-        }
-    }
-
-    /// Whether the program in use says what the usage of an account is, in windows: the page does not say "not seen" of
-    /// an account whose program never does.
-    fn usage_reported(&self) -> bool {
-        true
     }
 }
 
@@ -975,17 +969,12 @@ pub struct KeptTokens {
     holding: Mutex<Option<String>>,
     /// Why a token cannot be kept, where a test says so, though the tokens are open and give those they hold.
     failing: Mutex<Option<String>>,
-    /// Whether a token has no end, as an API key has none, where a test says so; else it lasts a year.
-    endless: bool,
-    /// The sentence the page shows under the form that adds an account, where a test gives the program's own.
-    adding: Option<String>,
-    /// The command that signs the program in in a login directory, where a test gives the program's own.
-    login: Option<String>,
-    /// Whether the program says the usage of an account; a test says it does not by [`KeptTokens::without_usage`].
-    without_usage: bool,
+    /// Each account asked to be let go of, in the order asked: its name, what its credential is and the agents' program
+    /// it was added for.
+    let_go_of: Mutex<Vec<(String, AccountKind, String)>>,
 }
 
-/// A year, in milliseconds: how long a token lasts, as the agents' program says of the tokens it makes.
+/// A year, in milliseconds: how long a token lasts, as the program that makes the most says of its tokens.
 pub const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1000;
 
 /// What a lock holds, whole whatever panicked while it was held: each change is one insert, take or set.
@@ -999,32 +988,6 @@ impl KeptTokens {
     /// Tokens kept in memory, none refused.
     pub fn new() -> KeptTokens {
         KeptTokens::default()
-    }
-
-    /// Tokens kept in memory, none refused, each with no end.
-    pub fn endless() -> KeptTokens {
-        KeptTokens {
-            endless: true,
-            ..KeptTokens::default()
-        }
-    }
-
-    /// These tokens, saying under the form that adds an account these words, as a program's own.
-    pub fn with_adding(mut self, adding: &str) -> KeptTokens {
-        self.adding = Some(adding.to_string());
-        self
-    }
-
-    /// These tokens, the program having a login command for an account, as it says it.
-    pub fn with_login(mut self, login: &str) -> KeptTokens {
-        self.login = Some(login.to_string());
-        self
-    }
-
-    /// These tokens, the program saying nothing of the usage of an account.
-    pub fn without_usage(mut self) -> KeptTokens {
-        self.without_usage = true;
-        self
     }
 
     /// Tokens kept in memory, none kept or given for this reason.
@@ -1054,6 +1017,12 @@ impl KeptTokens {
     pub fn names(&self) -> Vec<String> {
         locked(&self.kept).keys().cloned().collect()
     }
+
+    /// Each account asked to be let go of, in the order asked, with what its credential is and the program it was added
+    /// for, whether or not it could be.
+    pub fn let_go_of(&self) -> Vec<(String, AccountKind, String)> {
+        locked(&self.let_go_of).clone()
+    }
 }
 
 impl Tokens for KeptTokens {
@@ -1069,7 +1038,8 @@ impl Tokens for KeptTokens {
         (locked(&self.kept).get(name).cloned()).ok_or_else(|| format!("no token is kept under the name {name}"))
     }
 
-    fn let_go(&self, name: &str, _: AccountKind) -> Result<(), String> {
+    fn let_go(&self, name: &str, kind: AccountKind, program: &str) -> Result<(), String> {
+        locked(&self.let_go_of).push((name.to_string(), kind, program.to_string()));
         if let Some(why) = locked(&self.holding).clone() {
             return Err(why);
         }
@@ -1079,23 +1049,6 @@ impl Tokens for KeptTokens {
 
     fn closed(&self) -> Option<String> {
         locked(&self.refusing).clone()
-    }
-
-    fn adding(&self) -> String {
-        // default: a store of tokens that was told no program's words says only what any program's accounts need.
-        (self.adding.clone()).unwrap_or_else(|| "Paste the token the program made for the account.".to_string())
-    }
-
-    fn life_ms(&self) -> Option<u64> {
-        (!self.endless).then_some(YEAR_MS)
-    }
-
-    fn login_command(&self) -> Option<String> {
-        self.login.clone()
-    }
-
-    fn usage_reported(&self) -> bool {
-        !self.without_usage
     }
 }
 
@@ -1121,8 +1074,11 @@ pub struct Carriers {
     pub outside: Arc<dyn Outside>,
     /// The look at the network to the host the acts reach; none where no network reaches it, as the local repository.
     pub host: Option<Arc<dyn Network>>,
-    /// What keeps the tokens of the accounts the agents' program may run under.
+    /// What keeps the credentials of the accounts.
     pub tokens: Arc<dyn Tokens>,
+    /// What each agents' program an account may be added for says of its accounts, in the order of the programs' names:
+    /// those the settings give a table of, whichever the engine runs. A program not here has no account added for it.
+    pub account_programs: Vec<AccountProgram>,
     /// The result a halt has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub halts: flow::agents::Halts,
@@ -1809,7 +1765,7 @@ mod tests {
             Box::pin(async { Found::Well.into() })
         }
 
-        fn check_token(&self, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        fn check_token(&self, _: &str, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
             Box::pin(async { Found::Well.into() })
         }
     }
@@ -1825,6 +1781,7 @@ mod tests {
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),
+            account_programs: Vec::new(),
             halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
@@ -1841,41 +1798,31 @@ mod tests {
         assert_eq!(token.secret(), "sk-ant-oat01-secret");
     }
 
-    // An outside that says nothing of logins finds a login account as a command line that cannot run, and says that the
-    // program has none: no account of a program with no logins is added. Fails where a check that does not know of
-    // logins finds one well. Microseconds.
+    // An outside that says nothing of logins finds a login account a command line that cannot run, and says that the
+    // program has none, naming it: no account of a program with no logins is added. Fails where a check that does not
+    // know of logins finds one well. Microseconds.
     #[tokio::test]
     async fn an_outside_that_says_nothing_of_logins_finds_a_login_account_a_command_line_that_cannot_run() {
-        let heard = Well.check_login("plan".to_string()).await;
+        let heard = Well.check_login("codex", "plan".to_string()).await;
         assert_eq!(
             heard,
             Heard::from(Found::Down {
                 failure: Failure::CannotRun,
-                why: "the agents' program has no login accounts, so plan cannot be one".to_string(),
+                why: "the agents' program codex has no login accounts, so plan cannot be one".to_string(),
                 resets: None,
             })
         );
     }
 
-    // Tokens that were told nothing of logins are tokens alone: no login command, no directory to run in, one that
-    // cannot be made, and the usage said as a program that says it. Fails where one of them is the other's.
+    // Tokens that were told nothing of logins have no directory to run in and none that can be made, and say which
+    // program has none. Fails where one is given.
     #[test]
-    fn tokens_with_no_logins_have_no_login_command_directory_or_way_to_make_one() {
+    fn tokens_with_no_logins_have_no_directory_to_run_in_or_way_to_make_one() {
         let tokens = KeptTokens::new();
-        assert_eq!(tokens.login_command(), None);
-        assert!(tokens.enter_login("plan").is_err());
+        assert!(tokens.enter_login_of("plan", "codex").is_err());
         assert_eq!(
-            tokens.prepare_login("plan"),
-            Err("the agents' program has no login accounts, so plan cannot be one".to_string())
-        );
-        assert!(tokens.usage_reported());
-        let with = KeptTokens::new().with_login("codex login").without_usage();
-        assert_eq!(with.login_command(), Some("codex login".to_string()));
-        assert!(!with.usage_reported());
-        assert_eq!(
-            tokens.adding(),
-            "Paste the token the program made for the account.",
-            "no program's own words are made up for it"
+            tokens.prepare_login("plan", "codex"),
+            Err("the agents' program codex has no login accounts, so plan cannot be one".to_string())
         );
     }
 

@@ -9,9 +9,16 @@ An account is a name the owner gives and a token kept in the macOS login keychai
 - rejected: an agent proposed keeping a login in the macOS keychain by the program's own setting; the owner rejected it, because the file is simplest and needs no keychain authorisation, and a keychain token is no better kept from an agent, no flow rule refusing its `security` command.
 
 ### decision an-account-belongs-to-the-program-it-was-added-for
-An account is added for one agents' program: work pinned to no account runs under the accounts of the program the engine runs, an item pinned to one under it with its program; a name is one account's.
+An account belongs to the program the owner names as they add it, whichever the engine runs; unpinned work uses the engine's program's accounts, a pinned item its account's program.
 - replaced: The engine using only the accounts of the program it runs, for every work, was on main; the owner changed it, because comparing two models means two identical items each pinned to an account, and the accounts belong to two programs.
+- replaced: An account's program being the one the engine ran as the account was added was on main; the owner changed it, because adding an account of another program took switching the engine to it, restarting, adding, switching back and restarting again.
 - rejected: an agent proposed that accounts stay unnamed by program, the Settings page only saying that the account in use carries over; the owner rejected it, because the gap is then not ended at its root, and switching back finds the old accounts when they are told apart.
+- rejected: the owner proposed telling an account's program from its login directory or its credential, only to rule it out; the owner rejected it, because an account is the program's the owner says it is, and a Claude token and a Codex API key are only strings that tell nothing of it.
+
+### decision the-settings-view-lists-the-accounts-of-every-program
+The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use only on an account of the program the engine runs.
+- replaced: The Settings view listing only the accounts of the program the engine runs was on main; the owner changed it, because an account added for another program could then be neither seen nor removed on the page, and looked as if the adding had failed.
+- rejected: an agent proposed listing every program's accounts but looking under none of another program's, showing only what rounds last learned; the owner rejected it, because a login gone stale or an account at its limit would then be known only once an item pinned to it failed.
 
 ### decision no-default-credential
 The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.

@@ -188,6 +188,7 @@ fn opened_with(keeper: Compiled) -> Opened {
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
+        account_programs: Vec::new(),
         halts: Scripted::halts(),
         tests_tool: None,
         fork_tool: None,

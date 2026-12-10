@@ -12,8 +12,7 @@ use decide::run::Failure;
 use decide::{Decision, End};
 use driver::Found;
 use driver::outage::{PROBE, spacing};
-use service::{Account, Act, Heard, Message, Outside};
-use store::AccountAct;
+use service::{Account, AccountChange, Act, Heard, Message, Outside};
 use tokio::sync::oneshot;
 
 use crate::works::Trial;
@@ -125,7 +124,7 @@ impl Downs {
 }
 
 impl Outside for Downs {
-    fn check_token(&self, _: service::Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, _: &str, _: service::Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
     }
 
@@ -187,12 +186,15 @@ async fn taking_another_account_while_the_wait_stands_checks_the_outside_at_once
     let downs = Downs::new(1);
     let mut trial = Trial::with_outside(failing_as("unavailable", None), downs.clone());
     let work = waiting(&mut trial).await;
-    for what in [AccountAct::Added, AccountAct::Taken] {
+    let added = AccountChange::Add {
+        kind: store::AccountKind::Token,
+        program: "claude".to_string(),
+    };
+    for change in [added, AccountChange::Take] {
         let (reply, _answer) = oneshot::channel();
         let account = Message::Account {
             name: "work".to_string(),
-            what,
-            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+            change,
             reply,
         };
         trial.service.take(account).expect("the loop takes it");
@@ -218,12 +220,15 @@ async fn a_check_of_the_wait_under_the_account_in_use_is_a_look_at_it_and_sets_a
     let downs = Downs::new(1);
     let mut trial = Trial::with_outside(failing_as("unavailable", None), downs.clone());
     let work = waiting(&mut trial).await;
-    for what in [AccountAct::Added, AccountAct::Taken] {
+    let added = AccountChange::Add {
+        kind: store::AccountKind::Token,
+        program: "claude".to_string(),
+    };
+    for change in [added, AccountChange::Take] {
         let (reply, _answer) = oneshot::channel();
         let account = Message::Account {
             name: "work".to_string(),
-            what,
-            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+            change,
             reply,
         };
         trial.service.take(account).expect("the loop takes it");

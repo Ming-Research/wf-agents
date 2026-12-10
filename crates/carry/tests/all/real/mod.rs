@@ -55,7 +55,8 @@ use driver::{FirstWrite, NewItem};
 use engine::Event;
 use flow::{Compiled, Has};
 use service::{
-    Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools,
+    AccountChange, Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall,
+    Tools,
 };
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -1201,7 +1202,7 @@ fn open(
         flows,
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &settings.agents.program),
     )
     .expect("the loop opens")
 }
@@ -1308,20 +1309,30 @@ impl Real {
     /// The loop as [`Real::open`] opens it, on the installation as `before` sets it.
     pub fn open_as(on: On, answers: Fake, budget: Option<f64>, check: &str, before: impl FnOnce(&mut Before)) -> Real {
         let mut real = Real::with_no_account_as(on, answers, budget, check, before);
+        let program = real.settings.agents.program.clone();
+        real.take_account_of(ACCOUNT, &program);
+        real
+    }
+
+    /// The owner adds an account of this name for this program, its token [`TOKEN`] kept, and takes it as the one the
+    /// agents run under; the program is the one the loop runs, or no round runs under it.
+    pub fn take_account_of(&mut self, name: &str, program: &str) {
         let token = service::Token::new(TOKEN.to_string());
-        service::Tokens::keep(&*real.tokens, ACCOUNT, &token).expect("the token is kept");
-        for what in [store::AccountAct::Added, store::AccountAct::Taken] {
+        service::Tokens::keep(&*self.tokens, name, &token).expect("the token is kept");
+        let added = AccountChange::Add {
+            kind: store::AccountKind::Token,
+            program: program.to_string(),
+        };
+        for change in [added, AccountChange::Take] {
             let (reply, mut answer) = oneshot::channel();
             let account = Message::Account {
-                name: ACCOUNT.to_string(),
-                what,
-                kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+                name: name.to_string(),
+                change,
                 reply,
             };
-            real.service.take(account).expect("the loop takes it");
+            self.service.take(account).expect("the loop takes it");
             (answer.try_recv()).expect("answered").expect("the account is changed");
         }
-        real
     }
 
     /// The loop as [`Real::open`] opens it, with no account added.

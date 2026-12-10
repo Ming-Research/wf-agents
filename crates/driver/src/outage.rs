@@ -362,7 +362,7 @@ pub fn candidates(
     // The standing limits are worked out from every round of every work, and only for an account no check of this wait
     // speaks of.
     let limits = std::cell::LazyCell::new(limits);
-    (accounts.live().into_iter())
+    (accounts.live_for_program().into_iter())
         .filter(|live| live.name != in_use)
         .map(|live| {
             let own = checked

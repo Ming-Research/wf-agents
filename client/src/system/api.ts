@@ -9,10 +9,10 @@
 // - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's declaration as
 //   the engine holds it (`SettingsPage`).
 // - `POST /api/v1/settings`: the owner's change of a few keys (`SettingsChange`), answered with what changed (`Saved`).
-// - `GET  /api/v1/settings/accounts`: the accounts the agents' program may run under, as the engine holds them
-//   (`AccountsPage`).
-// - `POST /api/v1/settings/accounts`: the owner adds (with a token, or with a login directory signed in), takes or
-//   removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
+// - `GET  /api/v1/settings/accounts`: the accounts of every agents' program, as the engine holds them, and what each
+//   program an account may be added for says of its accounts (`AccountsPage`).
+// - `POST /api/v1/settings/accounts`: the owner adds, for the program they name (with a token, or with a login directory
+//   signed in), takes or removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
 //   added, and no answer holds one.
 // - `POST /api/v1/settings/accounts/look`: the owner opens the accounts, and the engine looks under each whose usage it
 //   last heard of long enough ago, answering at once with their names (`Looking`); the stream of changes says the
@@ -694,6 +694,8 @@ export interface Saved {
 
 export interface Account {
   name: string;
+  /// The agents' program the owner added it for, by its name.
+  program: string;
   /// When it was added.
   added: number;
   /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
@@ -741,23 +743,32 @@ export interface AccountMove {
 export interface AccountsPage {
   /// The time now, by the engine's clock.
   now: number;
-  /// The accounts added and not removed, in the order they were added.
+  /// The accounts added and not removed, of every program, in the order they were added.
   accounts: Account[];
   /// The account the agents run under; none where none is in use, and no agent's round runs.
   inUse: string | null;
+  /// The agents' program the engine runs, which `inUse` is an account of.
+  inUseProgram: string;
   /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
   movingOn: boolean;
   /// The latest moves the engine made at a usage limit, newest first.
   moves: AccountMove[];
-  /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
-  adding: string;
-  /// The command that signs the agents' program in in the login directory of an account, with `{name}` where the
-  /// account's name goes; none where the program has no accounts of that kind.
-  login: string | null;
-  /// Whether the agents' program says the usage of an account; the page does not say "not seen" where it never does.
-  usageReported: boolean;
+  /// The agents' programs an account may be added for, in the order of their names.
+  programs: AccountProgram[];
   /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
   closed: string | null;
+}
+
+/// What an agents' program says of the accounts added for it.
+export interface AccountProgram {
+  name: string;
+  /// How the owner gets a token to add, as the program says it, each command in it between backticks.
+  adding: string;
+  /// The command that signs the program in in the login directory of an account, with `{name}` where the account's
+  /// name goes; none where the program has no accounts of that kind.
+  login: string | null;
+  /// Whether the program says the usage of an account; the page does not say "not seen" where it never does.
+  usageReported: boolean;
 }
 
 /// The accounts the engine looks under as the owner opens them.
@@ -767,8 +778,8 @@ export interface Looking {
 
 /// What the owner does to an account, or lets the engine do at a usage limit.
 export type AccountAsked =
-  | { kind: 'add'; name: string; token: string }
-  | { kind: 'addLogin'; name: string }
+  | { kind: 'add'; program: string; name: string; token: string }
+  | { kind: 'addLogin'; program: string; name: string }
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
   | { kind: 'setMovingOn'; on: boolean };

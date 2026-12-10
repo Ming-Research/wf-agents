@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type Source, SourceContext, sourceOf } from '../works/source';
 import { type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem } from './fixtures';
-import type { SettingsPage } from './api';
+import type { AccountsPage, SettingsPage } from './api';
 import { SettingsView } from './SettingsView';
 
 let host: HTMLDivElement | undefined;
@@ -26,10 +26,21 @@ afterEach(() => {
   root = undefined;
 });
 
+/// The accounts of the fixture, whose program signs a login in by this command.
+function withLogin(login: string): AccountsPage {
+  const base = fixtureAccounts();
+  return { ...base, programs: [{ ...base.programs[0], login }] };
+}
+
 /// The Settings view in a host this wide, over accounts whose program signs a login in by this command, and settings as
 /// the file gives them.
-async function drawn(width: number, login: string, settings: SettingsPage = fixtureSettings()): Promise<HTMLElement> {
-  const accounts = { ...fixtureAccounts(), login };
+async function drawn(
+  width: number,
+  login: string,
+  settings: SettingsPage = fixtureSettings(),
+  accounts: AccountsPage = withLogin(login),
+  forms = 2,
+): Promise<HTMLElement> {
   const source: SystemSource = {
     loadSystem: async (weeks) => fixtureSystem(weeks),
     loadUnderWay: async () => [],
@@ -51,7 +62,7 @@ async function drawn(width: number, login: string, settings: SettingsPage = fixt
       </SystemSourceContext.Provider>
     </SourceContext.Provider>,
   );
-  await expect.poll(() => host!.querySelectorAll('.account-add').length).toBe(2);
+  await expect.poll(() => host!.querySelectorAll('.account-add').length).toBe(forms);
   return host;
 }
 
@@ -69,6 +80,44 @@ describe('the accounts of the Settings view', () => {
     expect(says.scrollWidth, 'the command is cut at its edge').toBeLessThanOrEqual(says.clientWidth);
     const button = [...login.querySelectorAll('button')].find((b) => b.textContent === 'Add login')!;
     expect(button.getBoundingClientRect().right, 'the button stays inside the window').toBeLessThanOrEqual(room.right);
+    expect(page.scrollWidth, 'the window does not scroll sideways for it').toBeLessThanOrEqual(page.clientWidth);
+  });
+});
+
+describe('the program an account is added for', () => {
+  it('is picked beside the name, inside a narrow window, and the form below it follows the pick', async () => {
+    const base = fixtureAccounts();
+    const codex = {
+      name: 'codex',
+      adding: 'Paste an OpenAI API key.',
+      login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login',
+      usageReported: false,
+    };
+    const accounts = {
+      ...base,
+      programs: [...base.programs, codex],
+      accounts: [...base.accounts, { ...base.accounts[2], name: 'plan', program: 'codex', login: true, lasts: null }],
+    };
+    const page = await drawn(420, '', fixtureSettings(), accounts, 1);
+    const pick = page.querySelector<HTMLSelectElement>('select#account-program')!;
+    const room = page.getBoundingClientRect();
+    const at = pick.getBoundingClientRect();
+    expect(at.width, 'the choice has a width').toBeGreaterThan(0);
+    expect(at.left, 'the choice begins inside the window').toBeGreaterThanOrEqual(room.left);
+    expect(at.right, 'the choice ends inside the window').toBeLessThanOrEqual(room.right);
+    const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    set.call(pick, 'codex');
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    await expect.poll(() => page.querySelectorAll('.account-add').length).toBe(2);
+    expect(page.querySelector('.account-login')?.textContent).toContain('codex login');
+    const row = [...page.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')].find((r) =>
+      r.textContent?.startsWith('plan'),
+    )!;
+    expect(row.children[0].textContent).toBe('plan · codex · login');
+    expect(
+      [...row.querySelectorAll('button')].map((b) => b.textContent),
+      'an account of the program the engine does not run has no Use',
+    ).toEqual(['Remove']);
     expect(page.scrollWidth, 'the window does not scroll sideways for it').toBeLessThanOrEqual(page.clientWidth);
   });
 });

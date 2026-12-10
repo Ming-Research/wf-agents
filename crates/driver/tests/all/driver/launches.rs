@@ -54,10 +54,10 @@ fn each_opening_keeps_a_launch_with_its_program_and_the_version_of_each_flow() {
     }
 }
 
-// The accounts the driver uses are those added for the agents' program its launch runs: an account added under one
-// program is no account of another, though the store keeps it and the program that added it uses it again; a name an
-// account of another program holds is refused to a new one, saying whose it is. Fails where the account in use of one
-// program is the account in use of another, or a name of another program's account is added again.
+// The accounts the driver uses are those added for the agents' program its launch runs: an account added for one
+// program is no account in use of another, though the store keeps it and the program it was added for uses it again; a
+// name an account of another program holds is refused to a new one, saying whose it is. Fails where the account in use
+// of one program is the account in use of another, or a name of another program's account is added again.
 #[test]
 fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
     let mut h = H::new();
@@ -77,7 +77,13 @@ fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
         );
         opened.expect("the driver opens").0
     };
-    let names = |d: &Driver| d.accounts().live().into_iter().map(|l| l.name).collect::<Vec<_>>();
+    let names = |d: &Driver| {
+        d.accounts()
+            .live_for_program()
+            .into_iter()
+            .map(|l| l.name)
+            .collect::<Vec<_>>()
+    };
     let claude = open("claude");
     assert_eq!(
         (names(&claude), claude.accounts().in_use()),
@@ -86,14 +92,14 @@ fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
     let mut codex = open("codex");
     assert_eq!((names(&codex), codex.accounts().in_use()), (Vec::<String>::new(), None));
     assert_eq!(
-        codex.add_account(Time(h.clock + 2000), "key"),
+        codex.add_account(Time(h.clock + 2000), "key", "codex"),
         Err(driver::Failed::NameInUse {
             name: "key".to_string(),
             program: "claude".to_string()
         })
     );
     codex
-        .add_account(Time(h.clock + 3000), "plan")
+        .add_account(Time(h.clock + 3000), "plan", "codex")
         .expect("a name no account holds is added");
     assert_eq!(
         (codex.accounts().holder("plan"), codex.accounts().in_use()),
@@ -106,6 +112,56 @@ fn the_accounts_used_are_those_added_for_the_program_the_launch_runs() {
         (vec!["key".to_string()], Some("codex"))
     );
     assert_eq!(names(&open("codex")), ["plan"]);
+}
+
+// The program an account is added for is the one the owner names, not the one the launch runs: an account added for
+// codex while the engine runs claude is codex's, is listed with its program, is no account of claude to use or take, is
+// found by a pin, and is removed by the owner. Fails where the account takes the launch's program, is hidden from the
+// list, is taken as the account in use, or cannot be removed.
+#[test]
+fn an_account_added_for_another_program_than_the_launch_runs_is_that_programs() {
+    let mut h = H::new();
+    h.add_account("key");
+    h.take_account("key");
+    h.add_account_for("plan", "codex");
+    let accounts = h.dm().accounts().clone();
+    assert_eq!(accounts.holder("plan"), Some("codex"));
+    assert_eq!(
+        (accounts.live().into_iter())
+            .map(|l| (l.name, l.program))
+            .collect::<Vec<_>>(),
+        [
+            ("key".to_string(), "claude".to_string()),
+            ("plan".to_string(), "codex".to_string())
+        ],
+        "every program's accounts are listed, each with its program"
+    );
+    assert_eq!(
+        (accounts.live_for_program().into_iter())
+            .map(|l| l.name)
+            .collect::<Vec<_>>(),
+        ["key"],
+        "only the program the engine runs has accounts to take or move among"
+    );
+    assert_eq!(
+        (accounts.in_use(), accounts.program_of("plan")),
+        (Some("key"), Some("codex".to_string()))
+    );
+    let now = h.now();
+    assert_eq!(
+        h.dm().take_account(now, "plan").err(),
+        Some(driver::Failed::OfAnotherProgram {
+            name: "plan".to_string(),
+            program: "codex".to_string()
+        })
+    );
+    h.dm()
+        .remove_account(now, "plan")
+        .expect("an account of another program is removed");
+    assert_eq!(
+        h.dm().accounts().removed(),
+        [("plan".to_string(), store::AccountKind::Token, "codex".to_string())]
+    );
 }
 
 // The text of the settings the engine read is kept with the launch it read them for, and a launch of a script keeps none.

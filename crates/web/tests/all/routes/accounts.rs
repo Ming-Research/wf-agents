@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
@@ -14,7 +15,9 @@ use axum::http::StatusCode;
 use decide::run::Failure;
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
 use serde_json::{Value, json};
-use service::{Account, Heard, KeptTokens, Outside, Scripted, Service, Token, Tokens, TokioClock, YEAR_MS};
+use service::{
+    Account, AccountProgram, Heard, KeptTokens, Outside, Scripted, Service, Token, Tokens, TokioClock, YEAR_MS,
+};
 use store::{AccountAct, AccountRecord, AccountTaker, Storage, Store};
 use web::settings::Install;
 
@@ -45,11 +48,36 @@ struct ByToken {
     checks: AtomicUsize,
     /// How many logins were checked under their directories, each of which would run the program there.
     logins: AtomicUsize,
+    /// The program each check of an account to add, or of an account under a look, was made with, as `token claude`,
+    /// `login codex` or `look codex`, in the order they were asked.
+    asked: Mutex<Vec<String>>,
+}
+
+impl ByToken {
+    /// Notes the kind of the check and the program it was asked with.
+    fn note(&self, what: &str, program: &str) {
+        // default: a poisoned lock is taken as it stands; the list only grows.
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("{what} {program}"));
+    }
+
+    /// What the checks were asked with, in order.
+    fn asked(&self) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl Outside for ByToken {
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         self.checks.fetch_add(1, Ordering::SeqCst);
+        if let Some(account) = &account {
+            self.note("look", &account.program);
+        }
         Box::pin(async move {
             match account {
                 Some(account) if account.name.contains("lapsed") => Found::Down {
@@ -79,8 +107,9 @@ impl Outside for ByToken {
         })
     }
 
-    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_login(&self, program: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         self.logins.fetch_add(1, Ordering::SeqCst);
+        self.note("login", program);
         let found = if account.contains("refused") {
             Found::Down {
                 failure: Failure::CannotRun,
@@ -105,7 +134,8 @@ impl Outside for ByToken {
         Box::pin(async move { Heard { found, usage: None } })
     }
 
-    fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, program: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        self.note("token", program);
         let secret = token.secret();
         let found = if secret.contains("refused") {
             Found::Down {
@@ -147,8 +177,32 @@ impl Outside for ByToken {
     }
 }
 
-/// The routes of the settings over the engine's loop on the trial flow, the tokens kept by `tokens`; with the
-/// directory the store is in.
+/// Claude as an account may be added for it: a token got by its command, lasting a year, no login, usage said.
+fn claude_program() -> AccountProgram {
+    AccountProgram {
+        name: "claude".to_string(),
+        adding: "Run `claude setup-token` while the browser is signed in to that account, and paste the token it \
+                 prints."
+            .to_string(),
+        life_ms: Some(YEAR_MS),
+        login_command: None,
+        usage_reported: true,
+    }
+}
+
+/// Codex as an account may be added for it: a login signed in by this command, no end to a token, no usage said.
+fn codex_program(login: &str) -> AccountProgram {
+    AccountProgram {
+        name: "codex".to_string(),
+        adding: "Paste an OpenAI API key.".to_string(),
+        life_ms: None,
+        login_command: Some(login.to_string()),
+        usage_reported: false,
+    }
+}
+
+/// The routes of the settings over the engine's loop on the trial flow, the tokens kept by `tokens`, an account to be
+/// added for Claude, which the engine runs; with the directory the store is in.
 fn serving(tokens: Arc<KeptTokens>) -> (Router, tempfile::TempDir) {
     let (router, dir, _) = serving_counted(tokens);
     (router, dir)
@@ -161,6 +215,15 @@ fn serving_counted(tokens: Arc<KeptTokens>) -> (Router, tempfile::TempDir, Arc<B
 
 /// The routes [`serving`] gives, over a store that holds these records of accounts already.
 fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Router, tempfile::TempDir, Arc<ByToken>) {
+    serving_for(tokens, records, vec![claude_program()])
+}
+
+/// The routes [`serving`] gives, an account being added for each of these programs, the engine running Claude.
+fn serving_for(
+    tokens: Arc<KeptTokens>,
+    records: &[AccountRecord],
+    programs: Vec<AccountProgram>,
+) -> (Router, tempfile::TempDir, Arc<ByToken>) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
     for record in records {
@@ -172,6 +235,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
     let outside: Arc<dyn Outside> = by_token.clone();
     carriers.tokens = kept;
     carriers.outside = outside;
+    carriers.account_programs = programs;
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
@@ -198,7 +262,11 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
 }
 
 fn add(name: &str, token: &str) -> Value {
-    json!({ "kind": "add", "name": name, "token": token })
+    json!({ "kind": "add", "program": "claude", "name": name, "token": token })
+}
+
+fn add_login(program: &str, name: &str) -> Value {
+    json!({ "kind": "addLogin", "program": program, "name": name })
 }
 
 fn act(kind: &str, name: &str) -> Value {
@@ -224,22 +292,24 @@ fn nothing() -> Value {
 // a body that cannot be read is refused in words that hold nothing of it. No answer holds a token.
 #[tokio::test(start_paused = true)]
 async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_token() {
-    let tokens = Arc::new(KeptTokens::new().with_adding(
-        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.",
-    ));
+    let tokens = Arc::new(KeptTokens::new());
     let (router, _dir) = serving(tokens.clone());
     let mut answers: Vec<String> = Vec::new();
     let page = get_json(&router, PATH).await;
     assert_eq!(page["accounts"], json!([]));
     assert_eq!(page["inUse"], Value::Null);
     assert_eq!(page.get("directory"), None, "no directory's sign-in is shown");
+    assert_eq!(page["inUseProgram"], "claude");
     assert_eq!(
-        page["adding"],
-        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints."
+        page["programs"],
+        json!([{
+            "name": "claude",
+            "adding": "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.",
+            "login": null,
+            "usageReported": true
+        }])
     );
     assert_eq!(page["closed"], Value::Null);
-    assert_eq!(page["login"], Value::Null, "the program has no accounts of a login");
-    assert_eq!(page["usageReported"], true);
     let (status, said) = post(&router, PATH, &add("home", "sk-ant-oat01-refused")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let error = said["error"].as_str().expect("why").to_string();
@@ -291,7 +361,12 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
         );
         answers.push(said.to_string());
     }
-    let (status, said) = post_text(&router, PATH, r#"{"kind": "add", "token": "sk-ant-oat01-good"}"#).await;
+    let (status, said) = post_text(
+        &router,
+        PATH,
+        r#"{"kind": "add", "program": "claude", "token": "sk-ant-oat01-good"}"#,
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         said["error"],
@@ -303,6 +378,10 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     let work = &page["accounts"][0];
     assert_eq!(work["lasts"].as_u64(), work["added"].as_u64().map(|at| at + YEAR_MS));
     assert_eq!(work["limit"], Value::Null);
+    assert_eq!(
+        work["program"], "claude",
+        "the page says which program the account was added for"
+    );
     answers.push(page.to_string());
     for answer in &answers {
         assert!(!answer.contains("sk-ant"), "an answer holds a token: {answer}");
@@ -341,10 +420,14 @@ async fn a_token_the_keychain_cannot_keep_is_no_account_and_the_page_says_the_ke
 // elsewhere is checked or recorded.
 #[tokio::test(start_paused = true)]
 async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
-    let tokens = Arc::new(KeptTokens::new().with_login("codex login").without_usage());
-    let (router, _dir, outside) = serving_counted(tokens.clone());
+    let tokens = Arc::new(KeptTokens::new());
+    let (router, _dir, outside) = serving_for(
+        tokens.clone(),
+        &[],
+        vec![claude_program(), codex_program("codex login")],
+    );
     for name in ["../outside", "/etc", "Work", "a b", ""] {
-        let (status, said) = post(&router, PATH, &json!({ "kind": "addLogin", "name": name })).await;
+        let (status, said) = post(&router, PATH, &add_login("codex", name)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
         assert!(
             said["error"]
@@ -365,17 +448,23 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
 // the program cannot run in is refused with its words and records nothing, one at its usage limit is added saying its
 // reset, one well is added; it is listed as a login, lasting until no time since the program renews it, beside a token's
 // account that lasts a year; the page gives the command that signs the program in and says that the program reports
-// no usage; and the account can be taken and removed as any. Fails where a login is given a token's end, or is
-// listed as a token, or is added though its check fails.
+// no usage; and the account can be removed, and taken only where its program is the one the engine runs. Fails where a
+// login is given a token's end, or is listed as a token, or is added though its check fails.
 #[tokio::test(start_paused = true)]
 async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed_without_an_end() {
     let command = "mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login";
-    let tokens = Arc::new(KeptTokens::new().with_login(command).without_usage());
-    let (router, _dir) = serving(tokens.clone());
+    let tokens = Arc::new(KeptTokens::new());
+    let (router, _dir, _) = serving_for(tokens.clone(), &[], vec![claude_program(), codex_program(command)]);
     let page = get_json(&router, PATH).await;
-    assert_eq!(page["login"], command);
-    assert_eq!(page["usageReported"], false);
-    let login = |name: &str| json!({ "kind": "addLogin", "name": name });
+    assert_eq!(page["programs"][1]["name"], "codex");
+    assert_eq!(page["programs"][1]["login"], command);
+    assert_eq!(page["programs"][1]["usageReported"], false);
+    assert_eq!(
+        page["programs"][0]["login"],
+        Value::Null,
+        "the program the engine runs has no logins"
+    );
+    let login = |name: &str| add_login("codex", name);
     let (status, said) = post(&router, PATH, &login("refused")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -417,7 +506,7 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         said["error"].as_str().is_some_and(
-            |e| e.contains("account named plan is added already, for claude: give the new one another name")
+            |e| e.contains("account named plan is added already, for codex: give the new one another name")
         ),
         "{said}"
     );
@@ -436,9 +525,18 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(kinds[2].0, json!(false));
     assert!(kinds[2].1.is_u64(), "a token lasts a year");
     assert_eq!(tokens.names(), ["key"], "no token was kept for a login");
+    let (status, said) = post(&router, PATH, &act("take", "plan")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        said["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("was added for codex, which the engine does not run")),
+        "{said}"
+    );
     assert_eq!(
-        post(&router, PATH, &act("take", "plan")).await,
-        (StatusCode::OK, nothing())
+        post(&router, PATH, &act("take", "key")).await,
+        (StatusCode::OK, nothing()),
+        "an account of the program the engine runs is taken"
     );
     assert_eq!(
         post(&router, PATH, &act("remove", "limited")).await,
@@ -447,12 +545,109 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(names(&get_json(&router, PATH).await), ["plan", "key"]);
 }
 
+// The program an account is added for is the one the owner names, whichever program the engine runs: a token and a login
+// for Codex are checked with Codex while the engine runs Claude, are recorded and listed as Codex's, cannot be taken as
+// the account the engine runs under, are looked under with Codex, and are removed with their token; a program the
+// carriers do not offer is refused naming those that are. Fails where the check or the record takes the program the
+// engine runs, an account of another program is not listed or not removed, or what keeps the tokens is not told the
+// program each removed account was added for.
+#[tokio::test(start_paused = true)]
+async fn an_account_is_added_for_the_program_the_owner_names_whichever_the_engine_runs() {
+    let tokens = Arc::new(KeptTokens::new());
+    let (router, _dir, outside) = serving_for(
+        tokens.clone(),
+        &[],
+        vec![claude_program(), codex_program("codex login")],
+    );
+    let key = json!({ "kind": "add", "program": "codex", "name": "api", "token": "sk-proj-good" });
+    assert_eq!(post(&router, PATH, &key).await, (StatusCode::OK, nothing()));
+    assert_eq!(
+        post(&router, PATH, &add_login("codex", "plan")).await,
+        (StatusCode::OK, nothing())
+    );
+    let gemini = json!({ "kind": "add", "program": "gemini", "name": "g", "token": "x-1" });
+    let (status, said) = post(&router, PATH, &gemini).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        said["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("agents' program \"gemini\"") && e.contains("claude, codex")),
+        "{said}"
+    );
+    assert_eq!(outside.asked(), ["token codex", "login codex"]);
+    let page = get_json(&router, PATH).await;
+    assert_eq!(names(&page), ["api", "plan"]);
+    let programs: Vec<&str> = (page["accounts"].as_array().unwrap())
+        .iter()
+        .map(|a| a["program"].as_str().unwrap())
+        .collect();
+    assert_eq!(programs, ["codex", "codex"]);
+    assert_eq!(page["inUse"], Value::Null);
+    assert_eq!(
+        page["accounts"][0]["lasts"],
+        Value::Null,
+        "Codex says its token has no end"
+    );
+    assert_eq!(tokens.names(), ["api"]);
+    // The account of a program the engine does not run is looked under, with its program.
+    tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
+    let (status, looking) = post(&router, "/api/v1/settings/accounts/look", &json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(looking, json!({ "looking": ["api", "plan"] }));
+    let mut page = get_json(&router, PATH).await;
+    for _ in 0..100 {
+        if !(page["accounts"].as_array().unwrap())
+            .iter()
+            .any(|a| a["usage"]["looking"] == true)
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        page = get_json(&router, PATH).await;
+    }
+    assert_eq!(outside.asked()[2..], ["look codex", "look codex"]);
+    let (status, said) = post(&router, PATH, &act("take", "api")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        said["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("was added for codex, which the engine does not run")),
+        "{said}"
+    );
+    assert_eq!(
+        post(&router, PATH, &act("remove", "api")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(names(&get_json(&router, PATH).await), ["plan"]);
+    assert_eq!(tokens.names(), Vec::<String>::new(), "its token is let go of");
+    // What keeps the tokens is told each removed account's program, which is not the program the engine runs: a login's
+    // directory is the one of the program it was added for.
+    assert_eq!(
+        post(&router, PATH, &act("remove", "plan")).await,
+        (StatusCode::OK, nothing())
+    );
+    // A removal lets go of every account removed so far, until its token is gone, so the first is asked for twice.
+    let mut let_go = tokens.let_go_of();
+    let_go.dedup();
+    assert_eq!(
+        let_go,
+        [
+            ("api".to_string(), store::AccountKind::Token, "codex".to_string()),
+            ("plan".to_string(), store::AccountKind::Login, "codex".to_string())
+        ]
+    );
+}
+
 // A token that has no end, as an API key has none, is listed with no time it lasts until, never one made up from a
 // life it does not have. Fails where every token is given an end.
 #[tokio::test(start_paused = true)]
 async fn an_account_whose_token_has_no_end_lasts_until_no_time() {
-    let tokens = Arc::new(KeptTokens::endless());
-    let (router, _dir) = serving(tokens.clone());
+    let tokens = Arc::new(KeptTokens::new());
+    let endless = AccountProgram {
+        life_ms: None,
+        ..claude_program()
+    };
+    let (router, _dir, _) = serving_for(tokens.clone(), &[], vec![endless]);
     let (status, _) = post(&router, PATH, &add("work", "sk-ant-oat01-good")).await;
     assert_eq!(status, StatusCode::OK);
     let page = get_json(&router, PATH).await;

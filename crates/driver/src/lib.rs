@@ -1438,7 +1438,7 @@ pub enum Failed {
     /// An account was to be added under a name that is no account's name, in these words. Nothing was changed.
     AccountName(String),
     /// An account was to be added under the name of one that is added and not removed, which was added for this agents'
-    /// program. Nothing was changed.
+    /// program (whichever program the new one is added for). Nothing was changed.
     NameInUse { name: String, program: String },
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
@@ -1453,6 +1453,9 @@ pub enum Failed {
     /// An account was to be removed that these items, whose works have not ended, are pinned to: their works would
     /// run under none. Nothing was changed.
     Pinned { name: String, items: Vec<ItemNumber> },
+    /// An account was to be taken as the one the agents run under that was added for another agents' program than the
+    /// one the engine runs: only an item pinned to it runs under it. Nothing was changed.
+    OfAnotherProgram { name: String, program: String },
 }
 
 impl Failed {
@@ -3349,32 +3352,34 @@ impl Driver {
         &self.accounts
     }
 
-    /// Adds an account under this name, at the time the caller's clock gives, whose token the caller has kept: it is
-    /// refused where the name is no account's name or is one's that is added and not removed. An account added is not
-    /// taken: the agents run under it once the owner takes it.
-    pub fn add_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
-        self.add_account_of(now, name, AccountKind::Token)
+    /// Adds an account under this name for this agents' program, at the time the caller's clock gives, whose token the
+    /// caller has kept: it is refused where the name is no account's name or is one's that is added and not removed,
+    /// whichever program that one was added for. The program is the one the owner names, whichever the engine runs; the
+    /// caller has checked the token with it. An account added is not taken: the agents run under it once the owner takes
+    /// it, where it is of the program the engine runs.
+    pub fn add_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, program, AccountKind::Token)
     }
 
-    /// Adds an account under this name whose credential is a login directory of the program, as [`Driver::add_account`]
-    /// adds one whose credential is a token.
-    pub fn add_login_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
-        self.add_account_of(now, name, AccountKind::Login)
+    /// Adds an account under this name for this agents' program whose credential is a login directory of the program, as
+    /// [`Driver::add_account`] adds one whose credential is a token.
+    pub fn add_login_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, program, AccountKind::Login)
     }
 
-    /// Adds an account of this kind of credential under this name.
-    fn add_account_of(&mut self, now: Time, name: &str, kind: AccountKind) -> Result<(), Failed> {
+    /// Adds an account of this kind of credential under this name for this program.
+    fn add_account_of(&mut self, now: Time, name: &str, program: &str, kind: AccountKind) -> Result<(), Failed> {
         self.going()?;
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
         }
-        if let Some(program) = self.accounts.holder(name) {
+        if let Some(held) = self.accounts.holder(name) {
             return Err(Failed::NameInUse {
                 name: name.to_string(),
-                program: program.to_string(),
+                program: held.to_string(),
             });
         }
-        self.keep_account(now, name, AccountAct::Added, Some(kind))
+        self.keep_account(now, name, AccountAct::Added, Some(kind), Some(program))
     }
 
     /// The items whose works have not ended and that are pinned to the account of this name, in the order of their
@@ -3391,11 +3396,11 @@ impl Driver {
         items
     }
 
-    /// Removes the account of this name, at the time the caller's clock gives, which is then the caller's to let go of
-    /// the token of: refused where there is no such account, or it is the one in use.
+    /// Removes the account of this name, of whichever program, at the time the caller's clock gives, which is then the
+    /// caller's to let go of the token of: refused where there is no such account, or it is the one in use.
     pub fn remove_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
         self.going()?;
-        if !self.accounts.is_live(name) {
+        if !self.accounts.is_held(name) {
             return Err(Failed::NoSuchAccount(name.to_string()));
         }
         if self.accounts.in_use() == Some(name) {
@@ -3408,7 +3413,7 @@ impl Driver {
                 items: pinned,
             });
         }
-        self.keep_account(now, name, AccountAct::Removed, None)?;
+        self.keep_account(now, name, AccountAct::Removed, None, None)?;
         self.usage.keep_only(&self.accounts);
         Ok(())
     }
@@ -3429,13 +3434,23 @@ impl Driver {
     /// [`Driver::take_account`], within the scope of the store its call opened ([`Driver::open_watch`]).
     fn take_account_in_scope(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        if !self.accounts.is_live(name) {
+        if let Some(program) = self
+            .accounts
+            .holder(name)
+            .filter(|program| *program != self.accounts.program())
+        {
+            return Err(Failed::OfAnotherProgram {
+                name: name.to_string(),
+                program: program.to_string(),
+            });
+        }
+        if !self.accounts.is_live_for_program(name) {
             return Err(Failed::NoSuchAccount(name.to_string()));
         }
         if self.accounts.in_use() == Some(name) {
             return Ok(Vec::new());
         }
-        self.keep_account(now, name, AccountAct::Taken, None)?;
+        self.keep_account(now, name, AccountAct::Taken, None, None)?;
         // What a check found under this account before it was taken, as a candidate to move to or as the account in
         // use, is of the outside before: it is no check of the account taken, which is checked now.
         self.checked.remove(&Some(name.to_string()));
@@ -3456,12 +3471,13 @@ impl Driver {
         name: &str,
         what: AccountAct,
         kind: Option<AccountKind>,
+        program: Option<&str>,
     ) -> Result<(), Failed> {
         let record = AccountRecord {
             name: name.to_string(),
             what,
             kind,
-            program: (what == AccountAct::Added).then(|| self.accounts.program().to_string()),
+            program: program.map(str::to_string),
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -7155,7 +7171,9 @@ mod tests {
         )
         .expect("the driver opens");
         for account in ["in-use", "pinned-to"] {
-            driver.add_account(now, account).expect("the account is added");
+            driver
+                .add_account(now, account, "claude")
+                .expect("the account is added");
         }
         driver.take_account(now, "in-use").expect("the account is taken");
         let home = home(&mut driver, &mut now);

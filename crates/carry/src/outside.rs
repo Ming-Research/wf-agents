@@ -160,10 +160,10 @@ impl Check {
     /// What is heard under the login directory of an account not yet added: its directory made where it is not, then
     /// as [`Check::found`] finds it; why the directory cannot be made or run in, as a command line that cannot run.
     async fn under_login(&self, account: String) -> Heard {
-        let (tokens, named) = (self.tokens.clone(), account.clone());
+        let (tokens, named, program) = (self.tokens.clone(), account.clone(), self.program.name().to_string());
         let entered = tokio::task::spawn_blocking(move || {
-            tokens.prepare_login(&named)?;
-            tokens.enter_login(&named)
+            tokens.prepare_login(&named, &program)?;
+            tokens.enter_login_of(&named, &program)
         })
         .await;
         match entered {
@@ -292,14 +292,15 @@ impl Check {
 }
 
 /// The checks of the outside of every agents' program the settings name, by the program's name: a check under an
-/// account is the check of the program the account was added for, the one in use where it names none.
+/// account is the check of the program the account was added for, whichever the engine runs.
 pub struct Checks {
     in_use: String,
     by_program: BTreeMap<String, Check>,
 }
 
 impl Checks {
-    /// The check of each program, `in_use` being the name of the one the installation names.
+    /// The check of each program, `in_use` being the name of the one the installation names, which says that no account
+    /// is in use.
     pub fn new(in_use: &str, by_program: BTreeMap<String, Check>) -> Checks {
         Checks {
             in_use: in_use.to_string(),
@@ -307,45 +308,47 @@ impl Checks {
         }
     }
 
-    /// The check of the program of this name, or the one in use where none is named; none where it has none.
-    fn of(&self, program: Option<&str>) -> Option<&Check> {
-        // default: a check of no program named is the one of the program in use.
-        self.by_program.get(program.unwrap_or(&self.in_use))
+    /// The check of the program of this name; none where it has none.
+    fn of(&self, program: &str) -> Option<&Check> {
+        self.by_program.get(program)
+    }
+
+    /// What is heard where the settings give the program no table, so that no check is made under its account.
+    fn no_table(program: &str) -> Pin<Box<dyn Future<Output = Heard> + Send + 'static>> {
+        let program = program.to_string();
+        Box::pin(async move {
+            Check::cannot(format!(
+                "the settings give the agents' program {program} no table, so no check is made under its account"
+            ))
+        })
     }
 }
 
 impl Outside for Checks {
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        let program = account.as_ref().and_then(|account| account.program.clone());
-        match self.of(program.as_deref()) {
+        // The check of an account is its program's; where no account is in use, the check that says so is the program in
+        // use's.
+        let program = match &account {
+            Some(account) => account.program.clone(),
+            None => self.in_use.clone(),
+        };
+        match self.of(&program) {
             Some(check) => check.check(account),
-            None => {
-                // default: the program of no name is the program in use, whose check is the one that is not there.
-                let named = program.unwrap_or_else(|| self.in_use.clone());
-                Box::pin(async move {
-                    Check::cannot(format!(
-                        "the settings give the agents' program {named} no table, so no check is made under its account"
-                    ))
-                })
-            }
+            None => Checks::no_table(&program),
         }
     }
 
-    fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        match self.of(None) {
-            Some(check) => check.check_token(token),
-            None => {
-                Box::pin(async { Check::cannot("the settings give the agents' program in use no table".to_string()) })
-            }
+    fn check_token(&self, program: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        match self.of(program) {
+            Some(check) => check.check_token(program, token),
+            None => Checks::no_table(program),
         }
     }
 
-    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        match self.of(None) {
-            Some(check) => check.check_login(account),
-            None => {
-                Box::pin(async { Check::cannot("the settings give the agents' program in use no table".to_string()) })
-            }
+    fn check_login(&self, program: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        match self.of(program) {
+            Some(check) => check.check_login(program, account),
+            None => Checks::no_table(program),
         }
     }
 }
@@ -355,11 +358,11 @@ impl Outside for Check {
         Box::pin(self.under(account))
     }
 
-    fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, _: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async move { self.found(&Credential::Token(token)).await })
     }
 
-    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_login(&self, _: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(self.under_login(account))
     }
 }
@@ -378,7 +381,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind: store::AccountKind::Token,
-            program: None,
+            program: "claude".to_string(),
         }
     }
 
@@ -472,9 +475,8 @@ mod tests {
         let program: Arc<dyn Program> = Arc::new(codex::Codex);
         let command = command.display().to_string();
         let logins = crate::account::Logins::new(dir, &program, &command).expect("codex has accounts of a login");
-        let keychain =
-            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
-                .with_logins(Some(logins.clone()));
+        let keychain = crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil())
+            .with_logins_of("codex", Some(logins.clone()));
         let check = Check {
             program,
             command,
@@ -502,7 +504,7 @@ mod tests {
         Account {
             name: name.to_string(),
             kind: store::AccountKind::Login,
-            program: None,
+            program: "codex".to_string(),
         }
     }
 
@@ -742,6 +744,37 @@ mod tests {
         assert_eq!(heard.usage, Some(Said::Limit { resets: None }));
     }
 
+    // The check of an account to add, or under an account added, is the check of the program the account is for, not the
+    // program in use: with Claude in use, a login for Codex is made in Codex's directory and checked with Codex's command
+    // line, a token for Claude with Claude's, an account added for Codex is looked under with Codex's, and a program the
+    // settings give no table is a command line that cannot run, naming it. Fails where the program in use is run for
+    // another program's account. A few milliseconds: a shell script run a few times.
+    #[tokio::test]
+    async fn the_check_of_an_account_is_that_of_the_program_it_is_for_whichever_program_is_in_use() {
+        let (claude_dir, codex_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let claude = check(claude_dir.path(), &answering(ANSWERED), true);
+        let (codex, logins) = check_codex(codex_dir.path(), &answering(CODEX_ANSWERED));
+        let checks = Checks::new(
+            "claude",
+            BTreeMap::from([("claude".to_string(), claude), ("codex".to_string(), codex)]),
+        );
+        std::fs::create_dir_all(logins.dir("plan")).unwrap();
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        assert_eq!(checks.check_login("codex", "plan".to_string()).await.found, Found::Well);
+        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (1, 0));
+        assert_eq!(checks.check(Some(login_account("plan"))).await.found, Found::Well);
+        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (2, 0));
+        let fresh = Token::new("sk-ant-oat01-fresh".to_string());
+        assert_eq!(checks.check_token("claude", fresh).await.found, Found::Well);
+        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (2, 1));
+        let Found::Down { failure, why, .. } = checks.check_token("other", Token::new("x".to_string())).await.found
+        else {
+            panic!("a program with no table has no check");
+        };
+        assert_eq!(failure, Failure::CannotRun);
+        assert!(why.contains("agents' program other no table"), "{why}");
+    }
+
     // A token not yet kept is checked under itself, and an account whose token cannot be given is a command line that
     // cannot run, in the words of what keeps the tokens, and nothing is run for it. A few milliseconds: a shell script
     // run once.
@@ -750,7 +783,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let check = check(dir.path(), &answering(ANSWERED), true);
         let fresh = Token::new("sk-ant-oat01-fresh".to_string());
-        assert_eq!(check.check_token(fresh).await.found, Found::Well);
+        assert_eq!(check.check_token("claude", fresh).await.found, Found::Well);
         let given = lines(dir.path(), "given");
         assert_eq!(given.len(), 1);
         assert!(given[0].starts_with("sk-ant-oat01-fresh "), "{given:?}");
@@ -849,7 +882,7 @@ mod tests {
             } => why,
             other => panic!("expected a command line that cannot run: {other:?}"),
         };
-        let lacking = cannot(check.check_login("plan".to_string()).await);
+        let lacking = cannot(check.check_login("codex", "plan".to_string()).await);
         assert!(
             lacking.starts_with("the login of the account plan cannot be run in: "),
             "{lacking}"
@@ -861,11 +894,11 @@ mod tests {
         );
         std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
         std::fs::write(logins.dir("plan").join("AGENTS.md"), "x").unwrap();
-        let guide = cannot(check.check_login("plan".to_string()).await);
+        let guide = cannot(check.check_login("codex", "plan".to_string()).await);
         assert!(guide.contains("AGENTS.md"), "{guide}");
         assert_eq!(calls(dir.path()), Vec::<String>::new(), "nothing was run");
         std::fs::remove_file(logins.dir("plan").join("AGENTS.md")).unwrap();
-        assert_eq!(check.check_login("plan".to_string()).await.found, Found::Well);
+        assert_eq!(check.check_login("codex", "plan".to_string()).await.found, Found::Well);
         assert_eq!(check.check(Some(login_account("plan"))).await.found, Found::Well);
         let own = format!("{}|", logins.dir("plan").display());
         assert_eq!(
@@ -909,7 +942,7 @@ mod tests {
             let checking = if added {
                 check.check(Some(login_account("plan")))
             } else {
-                check.check_login("plan".to_string())
+                check.check_login("codex", "plan".to_string())
             };
             let (heard, refused) = tokio::join!(checking, async {
                 while !started.exists() {

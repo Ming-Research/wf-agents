@@ -73,6 +73,13 @@ impl Scripted {
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
             tokens: Arc::new(KeptTokens::new()),
+            account_programs: vec![crate::AccountProgram {
+                name: "claude".to_string(),
+                adding: "Paste the token the program made for the account.".to_string(),
+                life_ms: Some(crate::YEAR_MS),
+                login_command: None,
+                usage_reported: true,
+            }],
             halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
@@ -223,7 +230,7 @@ impl Outside for Scripted {
         Box::pin(async { Found::Well.into() })
     }
 
-    fn check_token(&self, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, _: &str, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
     }
 }

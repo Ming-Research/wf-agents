@@ -58,7 +58,7 @@ async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
         [Some(Account {
             name: "work".to_string(),
             kind: store::AccountKind::Token,
-            program: None,
+            program: "claude".to_string(),
         })]
     );
 }
@@ -109,7 +109,7 @@ async fn a_work_whose_item_is_pinned_is_handed_the_pinned_account_in_each_round_
         [Some(Account {
             name: "pinned".to_string(),
             kind: store::AccountKind::Token,
-            program: None,
+            program: "claude".to_string(),
         })]
     );
 }
@@ -121,9 +121,7 @@ async fn a_work_whose_item_is_pinned_is_handed_the_pinned_account_in_each_round_
 #[tokio::test(start_paused = true)]
 async fn a_work_whose_item_is_pinned_to_an_account_of_another_program_is_handed_it_with_that_program() {
     let mut trial = Trial::warm();
-    trial.restart_as("codex");
-    trial.account("gpt", store::AccountAct::Added);
-    trial.restart_as("claude");
+    trial.account_for("gpt", store::AccountAct::Added, "codex");
     assert_eq!(
         trial.service.driver().accounts().in_use(),
         Some("work"),
@@ -148,7 +146,7 @@ async fn a_work_whose_item_is_pinned_to_an_account_of_another_program_is_handed_
         [Some(Account {
             name: "gpt".to_string(),
             kind: store::AccountKind::Token,
-            program: Some("codex".to_string()),
+            program: "codex".to_string(),
         })]
     );
 }

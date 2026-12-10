@@ -25,9 +25,9 @@ fn said(data: &Path, settings: &Path, account: Option<&str>) -> String {
 // The account the check is asked under is the store's: with `--account` the one named, which must have been added and
 // not removed; without it the one in use; and with none in use, none, said so. Each is in the words of the check. Fails
 // where an account that was never added is asked under, the account in use is not the one asked under, an account added
-// but never taken is run under, or one added for another program than the settings name is the one in use or can be
-// named. The command is run six times, two for the accounts of the other program: its two ways of asking each read the
-// accounts of the program in use, and neither is run by any other test.
+// but never taken is run under, or one added for another program than the settings name is the one in use, or is named
+// as no account added, or is run under the program in use. The command is run six times, two for the account of the
+// other program: its two ways of asking each read the accounts, and neither is run by any other test.
 #[test]
 fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_none() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -65,8 +65,9 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
     assert!(!never.contains("under the account never"), "{never}");
     let named = said(&data, &settings, Some("work"));
     assert!(named.contains("under the account work"), "{named}");
-    // An account added and taken later for another program than the sample's is neither the one in use nor one the
-    // check may be asked under: the two ways of asking each read the accounts of the program the settings name.
+    // An account added and taken later for another program than the sample's is not the one in use, which is of the
+    // program the settings run; and the check may be asked under it, naming it: it is the account of codex, whose
+    // table the sample does not give, which is said and not taken for an account that was never added.
     let mut store = Store::open(data.join(store::FILE)).expect("the store opens");
     let elsewhere = |what: AccountAct, at: u64| AccountRecord {
         program: (what == AccountAct::Added).then(|| "codex".to_string()),
@@ -78,5 +79,9 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
     let still = said(&data, &settings, None);
     assert!(still.contains("under the account work"), "{still}");
     let asked = said(&data, &settings, Some("other"));
-    assert!(asked.contains("no account named other is added"), "{asked}");
+    assert!(!asked.contains("no account named other is added"), "{asked}");
+    assert!(
+        asked.contains("the account other was added for the program codex"),
+        "{asked}"
+    );
 }

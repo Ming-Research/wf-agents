@@ -32,7 +32,7 @@ import {
 import { Button, Coded, PanelPart, ReadFailed, Switch } from '../parts';
 import { useChanges, useReading } from '../works/source';
 import { useNow } from '../works/marks';
-import { clock, duration, fullTime, readAgainWords, SETTINGS_PROGRAM_WORDS } from '../works/words';
+import { clock, duration, fullTime, readAgainWords, SETTINGS_ACCOUNT_WORDS, SETTINGS_PROGRAM_WORDS } from '../works/words';
 import {
   type AccountAsked,
   type AccountDone,
@@ -673,14 +673,16 @@ function resetsWords(resets: number, now: number): string {
 /// What the last act on an account came to, in words: done, or not, as when the engine refused it, in its words.
 type AccountSaid = { ok: boolean; words: string } | null;
 
-/// The accounts the agents run under, as the engine holds them: each by its name, and its usage, which the owner
-/// chooses the account by ([`UsageCell`]), counted down to its resets as the view stays open; the one in use marked,
-/// each other with Use, which takes it at once, and Remove, asked once beside it. An account is added by its name and
-/// its token, which the engine checks before it keeps it; how to get a token is said under the form in the words of
-/// the agents' program in use, each command in them to copy. Where the program has accounts that are a login (the
-/// program keeps its own sign-in in a directory of the account's own), the form also says the command that signs it in
-/// under the name typed, and adds the account once it is signed in. The name box keeps what was typed through a
-/// reload; the token box keeps nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
+/// The accounts the agents run under, as the engine holds them, of every program: each by its name, with the program it
+/// was added for where there is more than one, and its usage, which the owner chooses the account by ([`UsageCell`]),
+/// counted down to its resets as the view stays open; the one in use marked, each other of the program the engine runs
+/// with Use, which takes it at once, and Remove, asked once beside it. An account is added for the program the owner
+/// picks (the choice stands where more than one program may have accounts, and starts at the program the engine runs),
+/// by its name and its token, which the engine checks with that program before it keeps it; how to get a token is said
+/// under the form in the words of the picked program, each command in them to copy. Where the picked program has
+/// accounts that are a login (the program keeps its own sign-in in a directory of the account's own), the form also says
+/// the command that signs it in under the name typed, and adds the account once it is signed in. The name box keeps
+/// what was typed through a reload; the token box keeps nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
 /// engine looks under the accounts it has not heard of lately, and the view reads the accounts again each time the
 /// engine says they changed.
 function Accounts() {
@@ -707,6 +709,8 @@ function Accounts() {
   const [name, setName] = useState(keptName);
   // The token is held while the page is open, and written nowhere.
   const [token, setToken] = useState('');
+  // The program the account to add is for, where the owner picked one; else the program the engine runs.
+  const [picked, setPicked] = useState<string | null>(null);
   // The engine's time as it answered, carried on by the browser's clock, so that how long until a limit resets counts
   // down while the view is open.
   const ticking = useNow(page !== null);
@@ -754,24 +758,38 @@ function Accounts() {
         read();
       });
   };
-  const add = () =>
-    ask({ kind: 'add', name: typed, token: token.trim() }, (answer) => {
+  const programs = page.programs;
+  const program =
+    // default: where the owner picked none, or the one picked is no longer offered, the account is added for the program
+    // the engine runs, else the first offered.
+    programs.find((p) => p.name === picked) ?? programs.find((p) => p.name === page.inUseProgram) ?? programs[0];
+  // Where no program is offered nothing can be added: the form says so and its buttons are off, and this refuses the act.
+  const add = () => {
+    if (program === undefined) return;
+    ask({ kind: 'add', program: program.name, name: typed, token: token.trim() }, (answer) => {
       if (!answer.atLimit) return { ok: true, words: `Added ${typed}.` };
       const now = page.now + Date.now() - answered.at;
       const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
       return { ok: true, words: `Added ${typed}: its token is at its usage limit${resets}.` };
     });
-  const addLogin = () =>
-    ask({ kind: 'addLogin', name: typed }, (answer) => {
+  };
+  const addLogin = () => {
+    if (program === undefined) return;
+    ask({ kind: 'addLogin', program: program.name, name: typed }, (answer) => {
       if (!answer.atLimit) return { ok: true, words: `Added ${typed}.` };
       const now = page.now + Date.now() - answered.at;
       const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
       return { ok: true, words: `Added ${typed}: its login is at its usage limit${resets}.` };
     });
+  };
+  // default: with no program offered the choice shows none picked, as an empty box does.
+  const picking = program?.name ?? '';
   const nameWhy =
     page.closed !== null
       ? page.closed
-      : !NAME.test(typed)
+      : program === undefined
+        ? SETTINGS_ACCOUNT_WORDS.noProgram
+        : !NAME.test(typed)
         ? 'A name is small letters, digits and dashes, beginning with a letter or a digit'
         : named
           ? `An account named ${typed} is added already`
@@ -867,6 +885,26 @@ function Accounts() {
         </p>
       )}
       <div className="account-add">
+        {programs.length > 1 && (
+          <>
+            <label className="small muted" htmlFor="account-program">
+              {SETTINGS_ACCOUNT_WORDS.programLabel}
+            </label>
+            <select
+              id="account-program"
+              className="select mono"
+              title={SETTINGS_ACCOUNT_WORDS.programTitle}
+              value={picking}
+              onChange={(e) => setPicked(e.target.value)}
+            >
+              {programs.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label className="small muted" htmlFor="account-name">
           Name
         </label>
@@ -887,13 +925,15 @@ function Accounts() {
           Add
         </Button>
       </div>
-      <p className="small">
-        <Coded text={page.adding} />
-      </p>
-      {page.login !== null && (
+      {program !== undefined && (
+        <p className="small">
+          <Coded text={program.adding} />
+        </p>
+      )}
+      {program !== undefined && program.login !== null && (
         <div className="account-add">
           <p className="small account-login">
-            <Coded text={loginSaying(page.login, typed)} />
+            <Coded text={loginSaying(program.login, typed)} />
           </p>
           <Button
             disabled={loginWhy !== undefined}
@@ -968,7 +1008,16 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
   const ending = left !== null && left <= ENDING;
   // Signing in again is what mends a login that the program could not run under; a failed look of another kind (the
   // network down, the service busy) mends itself, and is said by the usage's own word.
-  const signIn = a.login && page.login !== null && a.usage.cannotRun ? page.login : null;
+  const facts = page.programs.find((p) => p.name === a.program);
+  // default: an account of a program no longer offered has no facts, and nothing says its program reports no usage, so
+  // its cell says the usage was not seen.
+  const reported = facts?.usageReported ?? true;
+  const signIn = a.login && facts !== undefined && facts.login !== null && a.usage.cannotRun ? facts.login : null;
+  const ofOther = a.program !== page.inUseProgram;
+  // The program is said where more than one may have accounts, so that a row of the engine's own program is not marked
+  // in a page with no other; and on a row of another program than the engine runs, which has no Use, whichever are
+  // offered.
+  const marked = page.programs.length > 1 || ofOther;
   const busyWhy = busy ? 'An act on an account is on its way' : undefined;
   const cache = `${a.name}'s cache`;
   const use = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${cache}`;
@@ -976,14 +1025,28 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
     <tr>
       <td
         title={
-          a.login
+          (marked ? `${SETTINGS_ACCOUNT_WORDS.rowProgram(a.program)} ` : '') +
+          (a.login
             ? `Added ${fullTime(a.added)}. ${LOGIN_WORDS}`
             : a.lasts === null
               ? `Added ${fullTime(a.added)}.`
-              : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`
+              : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`)
         }
       >
         <span className="mono">{a.name}</span>
+        {marked && (
+          <span
+            className="muted"
+            title={
+              ofOther
+                ? SETTINGS_ACCOUNT_WORDS.ofAnotherProgram(a.program, page.inUseProgram)
+                : SETTINGS_ACCOUNT_WORDS.rowProgram(a.program)
+            }
+          >
+            {' '}
+            · {a.program}
+          </span>
+        )}
         {a.login && <span className="muted"> · login</span>}
         {ending && left !== null && (
           <span className="warn-text">{left > 0 ? ` · its token ends in ${duration(left)}` : ' · its token ended'}</span>
@@ -994,7 +1057,7 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
           </div>
         )}
       </td>
-      <UsageCell usage={a.usage} limit={a.limit} now={now} reported={page.usageReported} />
+      <UsageCell usage={a.usage} limit={a.limit} now={now} reported={reported} />
       <td>
         {page.inUse === a.name ? (
           <span className="tag account-in-use">in use</span>
@@ -1018,10 +1081,13 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
           </span>
         ) : (
           <>
-            {/* default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does. */}
-            <Button disabled={busy || page.closed !== null} title={busyWhy ?? page.closed ?? use} onClick={onUse}>
-              Use
-            </Button>{' '}
+            {/* An account of another program than the engine runs is taken by no one: the program mark says why. */}
+            {!ofOther && (
+              // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
+              <Button disabled={busy || page.closed !== null} title={busyWhy ?? page.closed ?? use} onClick={onUse}>
+                Use
+              </Button>
+            )}{' '}
             {/* default: `busyWhy` is the hint of a button: with none, the button says what it does. */}
             <Button disabled={busy} title={busyWhy ?? `Remove ${a.name}`} onClick={() => onAsk(true)}>
               Remove

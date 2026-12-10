@@ -223,33 +223,33 @@ pub(crate) fn named_programs(settings: &Settings, registered: &Registry) -> Vec<
 }
 
 /// The login keychain of the installation of this id, which keeps the tokens of the accounts, and the login directories
-/// of the accounts whose credential is one, in the data directory `data`, for the program in use, which `command`
-/// starts, and for each program of `named`, which the accounts added for it are run in. The carriers and the check of
-/// the settings ([`look`]) make it the one way.
+/// of the accounts whose credential is one, in the data directory `data`, for each program of `named`, which an account
+/// may be added for and run with whichever program the engine runs. The carriers and the check of the settings
+/// ([`look`]) make it the one way.
 fn login_keychain(
     installation: &uuid::Uuid,
     data: &Path,
-    program: &Arc<dyn program::Program>,
-    command: &str,
-    named: Vec<(Arc<dyn program::Program>, String)>,
+    named: &[(Arc<dyn program::Program>, String)],
 ) -> Arc<dyn service::Tokens> {
-    let mut keychain = keychain::Keychain::new(
-        Path::new(keychain::SECURITY),
-        installation,
-        program.adding(command),
-        program.token_life_ms(),
-    )
-    .with_logins(account::Logins::new(data, program, command));
-    // An account of another program than the one in use is run in the login directory of its own program, which an item
-    // pinned to it runs its rounds with.
-    for (other, command) in &named {
-        keychain = keychain.with_logins_of(other.name(), account::Logins::new(data, other, command));
+    let mut keychain = keychain::Keychain::new(Path::new(keychain::SECURITY), installation);
+    for (program, command) in named {
+        keychain = keychain.with_logins_of(program.name(), account::Logins::new(data, program, command));
     }
-    Arc::new(if program.reports_usage() {
-        keychain
-    } else {
-        keychain.without_usage()
-    })
+    Arc::new(keychain)
+}
+
+/// What each program of `named` says of the accounts added for it, in the order given: how a token is got, how long it
+/// lasts, how a login is made and whether the program says an account's usage. The programs an account may be added for.
+fn account_programs(data: &Path, named: &[(Arc<dyn program::Program>, String)]) -> Vec<service::AccountProgram> {
+    (named.iter())
+        .map(|(program, command)| service::AccountProgram {
+            name: program.name().to_string(),
+            adding: program.adding(command),
+            life_ms: program.token_life_ms(),
+            login_command: account::Logins::new(data, program, command).map(|logins| logins.command()),
+            usage_reported: program.reports_usage(),
+        })
+        .collect()
 }
 
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
@@ -273,13 +273,7 @@ fn carry_keeping(
     // No tokens given means the login keychain, which the doc says.
     let tokens: Arc<dyn service::Tokens> = match tokens {
         Some(tokens) => tokens,
-        None => login_keychain(
-            &installation,
-            &data,
-            &program,
-            &settings.program().command,
-            named_programs(&settings, programs.registered()),
-        ),
+        None => login_keychain(&installation, &data, &named_programs(&settings, programs.registered())),
     };
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
@@ -468,6 +462,7 @@ fn carry_keeping(
         );
     }
     let outside = outside::Checks::new(program.name(), checks);
+    let account_programs = account_programs(&data, &named_programs(&settings, programs.registered()));
     let carriers = Carriers {
         slots,
         engine_project,
@@ -493,6 +488,7 @@ fn carry_keeping(
         outside: Arc::new(outside),
         host: host_look,
         tokens,
+        account_programs,
         halts: beside.halts.clone(),
         tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
         fork_tool: beside.tools.get(driver::timed::FORK).cloned(),
@@ -640,22 +636,36 @@ mod tests {
         assert!(refused.starts_with("github_app.private_key: "), "{refused}");
     }
 
-    // The keychain of an installation is told by the program in use how a token is got, how long it lasts and whether it
-    // says the usage of an account: Claude's tokens last a year and its usage is said; Codex has logins, no token that
-    // ends and no usage. Fails where the page would show an end date for a login, or a usage the program does not say.
+    // The accounts that may be added for each program are told by that program how a token is got, how long it lasts,
+    // whether it has logins and whether it says the usage of an account, whichever program the engine runs: Claude's
+    // tokens last a year and its usage is said; Codex has logins, no token that ends and no usage. Fails where the page
+    // would show an end date for a login, a usage the program does not say, or the words of the program in use for
+    // another's.
     #[test]
-    fn the_login_keychain_is_told_by_the_program_how_long_a_token_lasts_and_whether_its_usage_is_said() {
-        let (data, id) = (tempfile::tempdir().unwrap(), uuid::Uuid::nil());
+    fn the_programs_an_account_may_be_added_for_say_how_a_token_lasts_whether_it_has_logins_and_whether_usage_is_said()
+    {
+        let data = tempfile::tempdir().unwrap();
         let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
-        let keychain = super::login_keychain(&id, data.path(), &claude, "claude", Vec::new());
-        assert_eq!(keychain.life_ms(), Some(claude::account::LIFE_MS));
-        assert!(keychain.usage_reported());
-        assert_eq!(keychain.login_command(), None);
         let codex: Arc<dyn program::Program> = Arc::new(codex::Codex);
-        let keychain = super::login_keychain(&id, data.path(), &codex, "codex", Vec::new());
-        assert_eq!(keychain.life_ms(), None);
-        assert!(!keychain.usage_reported());
-        assert!(keychain.login_command().is_some());
+        let named = [
+            (claude.clone(), "claude".to_string()),
+            (codex.clone(), "codex".to_string()),
+        ];
+        let programs = super::account_programs(data.path(), &named);
+        let names: Vec<&str> = programs.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["claude", "codex"]);
+        assert_eq!(programs[0].life_ms, Some(claude::account::LIFE_MS));
+        assert!(programs[0].usage_reported);
+        assert_eq!(programs[0].login_command, None);
+        assert_eq!(programs[0].adding, claude.adding("claude"));
+        assert_eq!(programs[1].life_ms, None);
+        assert!(!programs[1].usage_reported);
+        assert!(programs[1].login_command.is_some());
+        assert_eq!(programs[1].adding, codex.adding("codex"));
+        // The keychain makes the login directories of Codex's accounts whichever program the list names first.
+        let keychain = super::login_keychain(&uuid::Uuid::nil(), data.path(), &named);
+        keychain.prepare_login("plan", "codex").expect("codex has logins");
+        assert!(keychain.prepare_login("plan", "claude").is_err(), "claude has none");
     }
 
     use crate::{account, settings};

@@ -66,6 +66,33 @@ const known = (name: string, own: Partial<ProgramFacts> = {}): ProgramFacts => (
   ...own,
 });
 
+/// The accounts page of the fixture with Claude, the program the engine runs, given this login command, and the usage it
+/// says or not.
+function withLogin(login: string | null, usageReported = true): AccountsPage {
+  const base = fixtureAccounts();
+  return { ...base, programs: [{ ...base.programs[0], login, usageReported }] };
+}
+
+/// The accounts page of the fixture with Codex also an agents' program an account may be added for, by a login: the
+/// engine runs Claude, and one account of Codex's, `plan`, is among the accounts.
+function withCodex(): AccountsPage {
+  const base = fixtureAccounts();
+  const usage = base.accounts[2].usage;
+  return {
+    ...base,
+    programs: [
+      ...base.programs,
+      {
+        name: 'codex',
+        adding: 'Paste an OpenAI API key.',
+        login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login',
+        usageReported: false,
+      },
+    ],
+    accounts: [...base.accounts, { ...base.accounts[2], name: 'plan', program: 'codex', login: true, lasts: null, usage }],
+  };
+}
+
 /// The settings' fixtures, with what is sent kept, a save answered as the test says, and the file read anew after it.
 function settingsSource(page: SettingsPage = fixtureSettings()): SettingsSource {
   const sent: SettingsChange[] = [];
@@ -274,7 +301,7 @@ describe('the Settings view', () => {
     expect(save(page).title).toBe('A value is not one the key may have');
     expect(page.querySelector('.program-note')?.textContent).toBe(
       "codex runs the agents from the engine's next start; until then the engine runs claude. Every work is held as the engine starts, until you let it go on. " +
-        'No account is in use for codex until one is added for it under the accounts below, which can be done once the engine runs it, and taken: ' +
+        'No account is in use for codex until one is added for it under the accounts below, which can be done now, and taken once the engine runs it: ' +
         'codex takes an account of a token or of a login. The accounts added for claude are kept, and are used again where the engine runs it.',
     );
     type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-a');
@@ -715,7 +742,7 @@ describe('the Settings view', () => {
     expect(buttons(plain)).not.toContain('Add login');
     const s = settingsSource();
     const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
-    s.accounts = { ...fixtureAccounts(), login: command };
+    s.accounts = withLogin(command);
     const page = draw(s.source);
     await settle();
     const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
@@ -736,13 +763,56 @@ describe('the Settings view', () => {
     );
     expect(add().disabled).toBe(false);
     act(() => add().click());
-    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(s.asked).toEqual([{ kind: 'addLogin', program: 'claude', name: 'plan' }]);
     expect(page.querySelector('.account-add ~ [role="status"]')?.textContent).toBe(
       'Checking the login: this may take up to two minutes.',
     );
     await settle();
     expect(page.querySelector('.said')?.textContent).toBe('Added plan.');
     expect(accountBox(page, 'name').value).toBe('');
+  });
+
+  // The program an account is added for is picked in the form, which starts at the program the engine runs: the words under
+  // the form, the login command and the button follow the pick, what is asked names it, and an account of the program the
+  // engine does not run is marked with it and has no Use, its mark saying why. Fails where the account is added for the program
+  // the engine runs whatever is picked, or the words stay those of the engine's program.
+  it('adds an account for the program picked, whichever the engine runs, and marks the account of the other program', async () => {
+    const s = settingsSource();
+    s.accounts = withCodex();
+    const page = draw(s.source);
+    await settle();
+    const pick = page.querySelector('select#account-program') as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.value)).toEqual(['claude', 'codex']);
+    expect(pick.value).toBe('claude');
+    expect(buttons(page)).not.toContain('Add login');
+    expect((page.querySelector('.account-add + p') as HTMLElement).textContent).toContain('claude setup-token');
+    type(pick, 'codex');
+    expect(pick.value).toBe('codex');
+    expect((page.querySelector('.account-add + p') as HTMLElement).textContent).toBe('Paste an OpenAI API key.');
+    type(accountBox(page, 'name'), 'second');
+    const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
+    expect(login.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/second && CODEX_HOME=/data/logins/second codex login',
+    );
+    act(() => button(login, 'Add login').click());
+    expect(s.asked).toEqual([{ kind: 'addLogin', program: 'codex', name: 'second' }]);
+    await settle();
+    type(accountBox(page, 'name'), 'key');
+    type(accountBox(page, 'token'), 'sk-proj-secret');
+    act(() => button(page.querySelector('.account-add')!, 'Add').click());
+    expect(s.asked[1]).toEqual({ kind: 'add', program: 'codex', name: 'key', token: 'sk-proj-secret' });
+    await settle();
+    // The rows say their program, and the row of the program the engine does not run has no Use: its program mark says why.
+    const rows = accountRows(page);
+    expect(rows[0].children[0].textContent).toBe('work · claude');
+    expect((rows[0].children[0] as HTMLElement).title).toContain('Added for claude.');
+    expect(rows[3].children[0].textContent).toBe('plan · codex · login');
+    expect(buttons(rows[3] as HTMLElement)).toEqual(['Remove']);
+    expect((rows[3].children[0].querySelector('span.muted') as HTMLElement).title).toBe(
+      'Added for codex, which the engine does not run (it runs claude): only an item pinned to it runs under it',
+    );
+    expect(button(rows[1] as HTMLElement, 'Use').disabled).toBe(false);
+    expect(button(rows[3] as HTMLElement, 'Remove').disabled).toBe(false);
   });
 
   it('says of an account of a login that it is one, that its spend is counted at API prices and, once its look failed, how to sign it in again', async () => {
@@ -754,9 +824,7 @@ describe('the Settings view', () => {
     const offline = "The network does not reach the agents' service.";
     const login = (name: string, usage = quiet) => ({ ...base.accounts[2], name, login: true, lasts: null, usage });
     s.accounts = {
-      ...base,
-      login: command,
-      usageReported: false,
+      ...withLogin(command, false),
       accounts: [
         base.accounts[0],
         login('plan'),
@@ -805,9 +873,10 @@ describe('the Settings view', () => {
     const sentence =
       "Make an API key on OpenAI's API keys page (platform.openai.com/api-keys) for the account, and paste it: it has " +
       'no end, and lasts until it is deleted there.';
+    const claude = fixtureAccounts().programs[0];
     s.accounts = {
       ...fixtureAccounts(),
-      adding: sentence,
+      programs: [{ ...claude, adding: sentence }],
       accounts: fixtureAccounts().accounts.map((a) => ({ ...a, lasts: null })),
     };
     const page = draw(s.source);
@@ -976,11 +1045,11 @@ describe('the Settings view', () => {
       cannotRun: true,
     };
     const row = (name: string, login: boolean) => ({ ...base.accounts[2], name, login, lasts: null, usage: failed });
-    s.accounts = { ...base, login: null, accounts: [row('key', false), row('plan', true)], inUse: 'key' };
+    s.accounts = { ...withLogin(null), accounts: [row('key', false), row('plan', true)], inUse: 'key' };
     const page = draw(s.source);
     await settle();
     expect(page.textContent).not.toContain('Sign it in again');
-    s.accounts = { ...s.accounts, login: command };
+    s.accounts = { ...withLogin(command), accounts: s.accounts.accounts, inUse: 'key' };
     const again = draw(s.source);
     await settle();
     const rows = accountRows(again);
@@ -995,7 +1064,7 @@ describe('the Settings view', () => {
   // and press again. Reference: the typed-words rule of the design tree (a secret is kept nowhere) and acceptance 4.
   it('asks for a login with no token, though one is typed beside it, and keeps the name where the login is refused', async () => {
     const s = settingsSource();
-    s.accounts = { ...fixtureAccounts(), login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login' };
+    s.accounts = withLogin('mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login');
     s.answer = async () => {
       throw new Error('No account was added: the login was refused: /data/logins/plan holds no sign-in (auth.json).');
     };
@@ -1006,7 +1075,7 @@ describe('the Settings view', () => {
     const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
     act(() => button(login, 'Add login').click());
     await settle();
-    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(s.asked).toEqual([{ kind: 'addLogin', program: 'claude', name: 'plan' }]);
     expect(JSON.stringify(s.asked)).not.toContain('sk-ant');
     expect(storedText()).not.toContain('sk-ant');
     expect(accountBox(page, 'name').value).toBe('plan');
@@ -1074,7 +1143,7 @@ describe('the Settings view', () => {
     expect(storedText()).toContain('max');
     expect(storedText()).not.toContain('sk-ant');
     act(() => add().click());
-    expect(s.asked).toEqual([{ kind: 'add', name: 'max', token: 'sk-ant-oat01-secret' }]);
+    expect(s.asked).toEqual([{ kind: 'add', program: 'claude', name: 'max', token: 'sk-ant-oat01-secret' }]);
     expect(page.querySelector('.account-add ~ [role="status"]')?.textContent).toBe(
       'Checking the token: this may take up to two minutes.',
     );

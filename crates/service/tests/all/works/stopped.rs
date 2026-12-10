@@ -9,10 +9,8 @@ use std::time::Duration;
 
 use driver::{Asked, Failed, Fault};
 use engine::Event;
-use service::{Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
-use store::{
-    AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
-};
+use service::{AccountChange, Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
+use store::{AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber};
 use tokio::sync::oneshot;
 use work::{Time, Took, Work};
 
@@ -999,8 +997,10 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
         let (reply, answer) = oneshot::channel();
         let message = Message::Account {
             name: name.to_string(),
-            what: AccountAct::Added,
-            kind: Some(AccountKind::Token),
+            change: AccountChange::Add {
+                kind: AccountKind::Token,
+                program: "claude".to_string(),
+            },
             reply,
         };
         (message, answer)
@@ -1008,12 +1008,12 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
     let (message, mut answer) = account("work");
     assert_eq!(service.take(message), Err(service::Fault::Driver(Fault::Store(full()))));
     assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
-    assert!(!service.driver().accounts().is_live("work"), "listed, not recorded");
+    assert!(!service.driver().accounts().is_held("work"), "listed, not recorded");
     rigs.accounts.store(false, Ordering::SeqCst);
     let (message, mut answer) = account("home");
     assert!(service.take(message).is_err(), "the engine goes on");
     assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
-    assert!(!service.driver().accounts().is_live("home"));
+    assert!(!service.driver().accounts().is_held("home"));
 }
 
 // A beginning of a fork that the store did not keep is answered as none, and is not among what the store did not keep

@@ -22,7 +22,7 @@ use program::{
     Reported, RoundStart, Said, Shown, Start, Tokens, Usage,
 };
 use serde_json::{Value, json};
-use service::{Act, Message};
+use service::{AccountChange, Act, Message};
 use store::WorkNumber;
 use tokio::sync::oneshot;
 use work::Back;
@@ -1055,7 +1055,7 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
             account: Some(service::Account {
                 name: ACCOUNT.to_string(),
                 kind: store::AccountKind::Token,
-                program: None,
+                program: "claude".to_string(),
             }),
         }
     };
@@ -1143,9 +1143,9 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     assert_eq!(last("CLAUDE_CONFIG_DIR"), None, "the program reads no directory");
 }
 
-// How the owner gets an account's token, as the Settings view says it under the form that adds one, is the program in
-// use's sentence, made from its command, and not Claude's. Fails where the carriers make the tokens' sentence Claude's
-// whatever the program. Milliseconds.
+// How the owner gets an account's token, as the Settings view says it under the form that adds one, is the sentence of
+// the program the account is for, made from its command, and not Claude's. Fails where the carriers make the tokens'
+// sentence Claude's whatever the program. Milliseconds.
 #[tokio::test]
 async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_uses() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1161,14 +1161,25 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
     let programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
     let carriers = carry::carriers(settings, programs, dir.path(), beside(), &[]).expect("the carriers are made");
+    let said = (carriers.account_programs.iter())
+        .find(|program| program.name == NAME)
+        .map(|program| program.adding.as_str());
     assert_eq!(
-        carriers.tokens.adding(),
-        "Run `/the/stand-in make-token`, and paste the token it prints."
+        said,
+        Some("Run `/the/stand-in make-token`, and paste the token it prints.")
+    );
+    assert_eq!(
+        (carriers.account_programs.iter())
+            .map(|program| program.name.as_str())
+            .collect::<Vec<_>>(),
+        ["claude", NAME],
+        "an account may be added for every program the settings give a table of"
     );
 }
 
 // The owner takes another program into use while a work goes on (the Settings view writes `agents.program`, and the
-// engine reads it as it starts). A session holds what its own program kept of it, under that program's id, which no
+// engine reads it as it starts), and takes an account added for it, as no round of it runs under an account added for
+// Claude. A session holds what its own program kept of it, under that program's id, which no
 // other program can go on in: the stand-in knows only the sessions it named itself, as a second program such as Codex
 // knows nothing of a session of Claude's command line (#447, section 5). So the line's next round, under the stand-in,
 // begins a new session, recorded as begun for the change of program (`Why::Program`), and is not handed the id of the
@@ -1203,6 +1214,8 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     // The owner takes the stand-in into use, and the engine starts again with it.
     real.settings.agents.program = NAME.to_string();
     real.restart();
+    // Claude's account is run under by no round of the stand-in, so the owner adds one for the stand-in and takes it.
+    real.take_account_of("stand-in-tests", NAME);
     real.answer(work);
     // The answer runs the build again, under the stand-in, until that run has finished: its cost, which the stand-in
     // reports none of, has the work wait for the owner, who lets it on.
@@ -1320,19 +1333,22 @@ fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
     });
     let program: Arc<dyn program::Program> = Arc::new(SIGNED);
     let logins = carry::account::Logins::new(&real.data, &program, &command).expect("the program has logins");
-    let keychain = carry::keychain::Keychain::new(Path::new("/bin/sh"), &uuid::Uuid::nil(), String::new(), None)
-        .with_logins(Some(logins.clone()));
+    let keychain = carry::keychain::Keychain::new(Path::new("/bin/sh"), &uuid::Uuid::nil())
+        .with_logins_of(NAME, Some(logins.clone()));
     real.keeper = Some(Arc::new(keychain));
     real.restart();
     // The owner has signed in in the directory the page's command makes, and adds the account and takes it.
     logins.prepare("plan").expect("its directory is made");
     std::fs::write(logins.dir("plan").join("auth.json"), "{}").expect("the sign-in is written");
-    for what in [store::AccountAct::Added, store::AccountAct::Taken] {
+    let added = AccountChange::Add {
+        kind: store::AccountKind::Login,
+        program: real.settings.agents.program.clone(),
+    };
+    for change in [added, AccountChange::Take] {
         let (reply, mut answer) = oneshot::channel();
         let account = Message::Account {
             name: "plan".to_string(),
-            what,
-            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Login),
+            change,
             reply,
         };
         real.service.take(account).expect("the loop takes it");

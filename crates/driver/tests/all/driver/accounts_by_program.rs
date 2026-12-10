@@ -103,19 +103,22 @@ fn held(records: &[AccountRecord]) -> BTreeMap<String, String> {
     held
 }
 
-/// The names whose latest record that adds or removes is a removal, each with the kind it was added with.
-fn removed(records: &[AccountRecord]) -> Vec<(String, AccountKind)> {
-    let mut found: Vec<(String, AccountKind)> = Vec::new();
+/// The names whose latest record that adds or removes is a removal, each with the kind and the program it was added with.
+fn removed(records: &[AccountRecord]) -> Vec<(String, AccountKind, String)> {
+    let mut found: Vec<(String, AccountKind, String)> = Vec::new();
     for (i, r) in records.iter().enumerate() {
-        found.retain(|(n, _)| *n != r.name);
+        found.retain(|(n, _, _)| *n != r.name);
         if r.what == AccountAct::Removed {
-            let kind = records[..i]
+            let added = records[..i]
                 .iter()
                 .rev()
                 .find(|a| a.name == r.name && a.what == AccountAct::Added)
-                .and_then(|a| a.kind)
                 .expect("a removal follows an addition");
-            found.push((r.name.clone(), kind));
+            found.push((
+                r.name.clone(),
+                added.kind.expect("an added row says its kind"),
+                added.program.clone().expect("an added row names its program"),
+            ));
         }
     }
     found
@@ -202,7 +205,7 @@ fn the_accounts_of_each_program_are_those_the_rule_of_the_records_gives_over_his
             let accounts = Accounts::new(records.clone(), program);
             let want = expected(&records, program);
             let context = format!("seed {seed}, program {program}, records {records:#?}");
-            let live: Vec<(String, u64, AccountKind)> = (accounts.live().into_iter())
+            let live: Vec<(String, u64, AccountKind)> = (accounts.live_for_program().into_iter())
                 .map(|l| (l.name, l.added.0, l.kind))
                 .collect();
             longest_live = longest_live.max(live.len());
@@ -215,7 +218,7 @@ fn the_accounts_of_each_program_are_those_the_rule_of_the_records_gives_over_his
             assert_eq!(accounts.taken_at().map(|t| t.0), want.taken_at, "taken at: {context}");
             for name in NAMES {
                 assert_eq!(
-                    accounts.is_live(name),
+                    accounts.is_live_for_program(name),
                     want.live.iter().any(|(n, _, _)| n == name),
                     "is live {name}: {context}"
                 );

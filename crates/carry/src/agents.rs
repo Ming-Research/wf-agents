@@ -203,10 +203,10 @@ struct Inner {
     tokens: Arc<dyn Tokens>,
 }
 
-/// The agents' program an account was added for, by its name; none where there is no account, or it is the program in
-/// use.
+/// The agents' program an account was added for, by its name; none where there is no account, whose call runs with the
+/// program in use.
 fn program_of(account: Option<&service::Account>) -> Option<&str> {
-    account.and_then(|account| account.program.as_deref())
+    account.map(|account| account.program.as_str())
 }
 
 /// The lock of each line of each work, by the work and the line's name.
@@ -6537,7 +6537,7 @@ mod tests {
             account: account.map(|name| service::Account {
                 name: name.to_string(),
                 kind: store::AccountKind::Token,
-                program: None,
+                program: "claude".to_string(),
             }),
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
@@ -6651,7 +6651,7 @@ mod tests {
             account: Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Token,
-                program: None,
+                program: "claude".to_string(),
             }),
         };
         // A round of another line of the work is under way: the engineer's session is pinged and forked beside it.

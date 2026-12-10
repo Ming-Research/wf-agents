@@ -153,6 +153,9 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             format!("an account named {name} is added already, for {program}: give the new one another name")
         }
         Failed::NoSuchAccount(name) => format!("there is no account named {name}"),
+        Failed::OfAnotherProgram { name, program } => format!(
+            "{name} was added for {program}, which the engine does not run: only an item pinned to it runs under it"
+        ),
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }

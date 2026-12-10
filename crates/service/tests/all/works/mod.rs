@@ -44,8 +44,8 @@ use driver::{FirstWrite, NewItem, Todo};
 use engine::{Effect, Event};
 use flow::Compiled;
 use service::{
-    Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply, Round,
-    RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
+    AccountChange, Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply,
+    Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -367,13 +367,25 @@ impl Trial {
         }
     }
 
-    /// The owner adds, removes or takes the account of this name.
+    /// The owner adds, removes or takes the account of this name; an account is added for Claude.
     pub fn account(&mut self, name: &str, what: store::AccountAct) {
+        self.account_for(name, what, "claude");
+    }
+
+    /// The owner adds, removes or takes the account of this name; an account is added for this program.
+    pub fn account_for(&mut self, name: &str, what: store::AccountAct, program: &str) {
         let (reply, mut answer) = oneshot::channel();
+        let change = match what {
+            store::AccountAct::Added => AccountChange::Add {
+                kind: store::AccountKind::Token,
+                program: program.to_string(),
+            },
+            store::AccountAct::Removed => AccountChange::Remove,
+            store::AccountAct::Taken => AccountChange::Take,
+        };
         self.take(Message::Account {
             name: name.to_string(),
-            what,
-            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+            change,
             reply,
         });
         (answer.try_recv())
@@ -862,6 +874,7 @@ fn open(
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
+        account_programs: Vec::new(),
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
@@ -891,10 +904,10 @@ const MODEL: &str = "the model";
 const ACCOUNT: &str = "work";
 
 /// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with: the program
-/// the account was added for, where that is not the program in use, which is `claude`.
+/// the account was added for, `claude` where it has none.
 fn ran_on(account: Option<&service::Account>) -> RanOn {
     RanOn {
-        program: (account.and_then(|account| account.program.clone())).unwrap_or_else(|| "claude".to_string()),
+        program: (account.map(|account| account.program.clone())).unwrap_or_else(|| "claude".to_string()),
         level: "1".to_string(),
         model: MODEL.to_string(),
         effort: None,

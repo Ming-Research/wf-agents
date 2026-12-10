@@ -83,3 +83,9 @@ and those of its look.
     Picking one the file gives no table of opens the keys of its table in the same form, to be written with the pick,
     and a note under the form says when the pick takes effect and what follows for the accounts. What was typed in a
     program's keys stays while another is picked, and comes back when it is picked again.
+
+17. An account is added for the program the owner picks in the accounts' form, which starts at the program the engine
+    runs and stands only where more than one program may have accounts; the words under the form, the sign-in command
+    and the buttons are those of the picked program. The accounts of every program are listed, each marked with its
+    program where more than one may have accounts, and an account of a program the engine does not run has no Use,
+    its program mark saying why.

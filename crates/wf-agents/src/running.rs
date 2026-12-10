@@ -938,26 +938,27 @@ enum Named {
 
 /// The account of this name, as the store of the data directory says it was added.
 fn account_named(data: &Path, name: &str, temp: &Path, program: &str) -> Named {
-    named(data, name, accounts_recorded(data, temp, program))
+    named(data, name, program, accounts_recorded(data, temp, program))
 }
 
-/// The account of this name, as what was read of the store of the data directory says.
-fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, store::Fault>) -> Named {
+/// The account of this name, as what was read of the store of the data directory says: one added for any agents'
+/// program, with that program.
+fn named(data: &Path, name: &str, program: &str, recorded: Result<Option<driver::Accounts>, store::Fault>) -> Named {
     let token = || service::Account {
         name: name.to_string(),
         kind: store::AccountKind::Token,
-        program: None,
+        program: program.to_string(),
     };
     match recorded {
         Ok(Some(accounts)) => match accounts.live().into_iter().find(|live| live.name == name) {
             Some(live) => Named::Added(service::Account {
                 name: name.to_string(),
                 kind: live.kind,
-                program: None,
+                program: live.program,
             }),
             None => Named::Wrong(format!(
-                "{}: no account named {name} is added: the engine runs the agents' program under an account the store \
-                 says was added and not removed",
+                "{}: no account named {name} is added: the check is asked under an account the store says was added \
+                 and not removed",
                 data.join(store::FILE).display()
             )),
         },
@@ -991,7 +992,7 @@ fn in_use(
     Ok(accounts.kind_of(name).map(|kind| service::Account {
         name: name.to_string(),
         kind,
-        program: None,
+        program: accounts.program().to_string(),
     }))
 }
 
@@ -1810,7 +1811,7 @@ mod tests {
         let login = service::Account {
             name: "work".to_string(),
             kind: store::AccountKind::Login,
-            program: None,
+            program: "codex".to_string(),
         };
         assert_eq!(
             account_named(dir.path(), "work", temp.path(), "codex"),
@@ -1825,12 +1826,10 @@ mod tests {
             Ok(None),
             "the account in use of another program is none in use"
         );
-        assert!(
-            matches!(
-                account_named(dir.path(), "work", temp.path(), "claude"),
-                Named::Wrong(_)
-            ),
-            "an account of another program is no account added"
+        assert_eq!(
+            account_named(dir.path(), "work", temp.path(), "claude"),
+            Named::Added(login.clone()),
+            "an account added for another program than the settings run is an account added, with its program"
         );
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         assert_eq!(
@@ -1842,7 +1841,7 @@ mod tests {
             store::Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
             store::Fault::NoMigrationRecord,
         ] {
-            let Named::Wrong(said) = named(dir.path(), "work", Err(fault.clone())) else {
+            let Named::Wrong(said) = named(dir.path(), "work", "codex", Err(fault.clone())) else {
                 panic!("{fault:?} is a fault");
             };
             assert!(
@@ -1938,7 +1937,7 @@ mod tests {
             Ok(Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
-                program: None,
+                program: "codex".to_string(),
             })),
             "the account in use is known by what its credential was as it was added"
         );
@@ -1957,7 +1956,7 @@ mod tests {
         let account = |name: &str, kind| service::Account {
             name: name.to_string(),
             kind,
-            program: None,
+            program: "codex".to_string(),
         };
         let token = |name: &str| account(name, store::AccountKind::Token);
         let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path(), "codex") else {

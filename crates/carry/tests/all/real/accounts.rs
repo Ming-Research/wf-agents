@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use decide::run::Failure;
-use service::{Act, Message, Token, Tokens};
+use service::{AccountChange, Act, Message, Token, Tokens};
 use store::AccountAct;
 use tokio::sync::oneshot;
 use work::Back;
@@ -32,10 +32,17 @@ fn added_and_taken(real: &mut Real, name: &str) {
 /// The owner does this to the account of this name, which the loop takes.
 fn done(real: &mut Real, name: &str, what: AccountAct) {
     let (reply, mut answer) = oneshot::channel();
+    let change = match what {
+        AccountAct::Added => AccountChange::Add {
+            kind: store::AccountKind::Token,
+            program: real.settings.agents.program.clone(),
+        },
+        AccountAct::Removed => AccountChange::Remove,
+        AccountAct::Taken => AccountChange::Take,
+    };
     let account = Message::Account {
         name: name.to_string(),
-        what,
-        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
+        change,
         reply,
     };
     real.service.take(account).expect("the loop takes it");

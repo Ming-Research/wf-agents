@@ -331,7 +331,9 @@ impl S {
     fn warmed_on(flow: Compiled, policy: Policy) -> S {
         let mut s = S::on_flow(flow, policy, Some(ACCOUNT));
         let now = Time(s.clock);
-        s.driver.add_account(now, ACCOUNT).expect("the account is added");
+        s.driver
+            .add_account(now, ACCOUNT, "claude")
+            .expect("the account is added");
         s.driver.take_account(now, ACCOUNT).expect("the account is taken");
         s
     }
@@ -1561,7 +1563,9 @@ fn a_line_goes_on_in_its_session_after_another_account_is_taken() {
     // The session was begun under no account; the owner adds an account and takes it while the build waits on
     // its tool's result.
     let now = Time(s.clock);
-    s.driver.add_account(now, "second").expect("the account is added");
+    s.driver
+        .add_account(now, "second", "claude")
+        .expect("the account is added");
     s.driver.take_account(now, "second").expect("the account is taken");
     s.account = Some("second".to_string());
     assert!(s.sessions().is_empty(), "{:?}", s.sessions());
@@ -1589,7 +1593,7 @@ fn a_session_is_kept_warm_only_while_its_last_call_ran_under_the_account_in_use(
     let mut s = S::with(warm("opus"), Some("first"));
     let now = Time(s.clock);
     for name in ["first", "second"] {
-        s.driver.add_account(now, name).expect("the account is added");
+        s.driver.add_account(now, name, "claude").expect("the account is added");
     }
     s.driver.take_account(now, "first").expect("taken");
     s.hands_in(100, true);
@@ -1634,7 +1638,9 @@ fn no_session_is_kept_warm_while_no_account_is_in_use() {
         "its last call ran under an account not in use"
     );
     let now = Time(s.clock);
-    s.driver.add_account(now, ACCOUNT).expect("the account is added");
+    s.driver
+        .add_account(now, ACCOUNT, "claude")
+        .expect("the account is added");
     s.driver.take_account(now, ACCOUNT).expect("the account is taken");
     assert_eq!(kept_warm(&s).len(), 1, "taken, its session is kept warm");
 }
@@ -2517,7 +2523,9 @@ fn a_miss_after_another_account_was_taken_names_the_account_as_what_differs() {
     measured_under(&mut s, 0, None);
     s.hands_in(1_000, true);
     let now = Time(s.clock);
-    s.driver.add_account(now, "work").expect("the account is added");
+    s.driver
+        .add_account(now, "work", "claude")
+        .expect("the account is added");
     s.driver.take_account(now, "work").expect("the account is taken");
     s.account = Some("work".to_string());
     measured_under(&mut s, 0, Some("work"));
