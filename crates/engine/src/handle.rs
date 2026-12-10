@@ -85,7 +85,7 @@ pub fn handle_then(
     then: &mut dyn FnMut(&Compiled, &Work) -> Vec<Event>,
 ) -> Result<Vec<Effect>, Refused> {
     let hold: Hold = hold.into();
-    let taken = now;
+    let taken = work.not_before_last(now);
     let now = taken.at;
     let returned = match &event {
         Event::Returned { run, .. } => Some(*run),
@@ -181,7 +181,7 @@ pub fn handle_then(
 /// calls, its pauses, its pull requests and the letting go of what it holds outside, which `let_go` words where it
 /// failed, as the engine's pause of the work. Anything else would be decided by a flow, and is refused.
 pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: Event) -> Result<Vec<Effect>, Refused> {
-    let taken = now;
+    let taken = work.not_before_last(now);
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
     // How the round ended, where the event ends one.

@@ -2755,8 +2755,13 @@ impl Driver {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
+            // The work's time is read to a time not before its latest moment, as every step of it is taken.
+            let taken = held.work.not_before_last(Taken {
+                at: now,
+                launch: held.launch,
+            });
             let turns = self.turns_of_project(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, taken.at);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -2768,13 +2773,7 @@ impl Driver {
                 turn: Some(turn),
                 separated: true,
             });
-            held.work.moments.push(Moment::of(
-                at,
-                Taken {
-                    at: now,
-                    launch: held.launch,
-                },
-            ));
+            held.work.moments.push(Moment::of(at, taken));
             held.revision = next_revision();
             self.store.save(number, &held.work).map_err(Fault::Store)?;
         }

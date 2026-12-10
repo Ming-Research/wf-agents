@@ -179,3 +179,43 @@ fn a_call_short_of_time_is_kept_once_and_only_of_a_call_with_no_result_yet() {
     w.done(call);
     assert_eq!(w.refused(short(call)), Refused::AlreadyDone(call));
 }
+
+// A thing that happens at a time earlier than the latest the work holds is taken at that latest time: the moments keep
+// the order of their times, and the entries of the thing read that time. Here the clock is set back an hour before the
+// third thing. Fails where the moment of the third thing is at the time given, before that of the second.
+#[test]
+fn a_thing_taken_at_a_time_set_back_is_taken_at_the_latest_time_the_work_holds() {
+    let mut w = W::new();
+    w.on(wrote("request", Outsider::Person, true, None));
+    w.on(Event::Returned {
+        run: RunId(1),
+        came: hands_in(&[("text", None)]),
+        spent: spent(1),
+    });
+    let second = w.work.moments.last().expect("a moment").at;
+    w.clock = second.0 - 3_600_000;
+    let before: Vec<Seq> = places(&w.work);
+    w.on(wrote("opinions", Outsider::Person, true, None));
+    let moments: Vec<Time> = w.work.moments.iter().map(|m| m.at).collect();
+    assert_eq!(moments.len(), 3);
+    assert!(moments.windows(2).all(|pair| pair[0] <= pair[1]), "{moments:?}");
+    let added: Vec<Seq> = places(&w.work).into_iter().filter(|p| !before.contains(p)).collect();
+    assert!(!added.is_empty(), "the event added no entry");
+    for place in &added {
+        assert_eq!(w.work.time_of(*place), Some(second), "the entry at {place:?}");
+    }
+}
+
+// The same for a work that has ended, which no flow decides: what is added to it is added at the latest time it holds.
+// Fails where the moment of the thing added after the end is at the time given.
+#[test]
+fn a_thing_taken_at_a_time_set_back_by_a_work_that_has_ended_is_taken_at_the_latest_time_it_holds() {
+    let mut w = W::new();
+    w.on(wrote("request", Outsider::Person, true, None));
+    let latest = w.work.moments.last().expect("a moment").at;
+    let followed = Event::Followed { added: true, why: None };
+    let back = Taken::from(Time(latest.0 - 3_600_000));
+    engine::handle_ended(decide::End::Cancelled, "", &mut w.work, back, followed).expect("the thing is taken");
+    let moments: Vec<Time> = w.work.moments.iter().map(|m| m.at).collect();
+    assert_eq!(moments, [latest, latest]);
+}

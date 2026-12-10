@@ -562,6 +562,17 @@ impl Work {
         after.checked_sub(1).and_then(|i| self.moments[i].launch)
     }
 
+    /// A time a thing is taken at, not before the latest moment the work keeps. A step of the work decides, and keeps its
+    /// moment, on this time, so that the moments keep the order of their times however the clock the time came from was
+    /// set: a reading of a stretch of the work's time finds its place by halving the moments, which needs them in that
+    /// order, and a work whose moments once broke it is read whole for the rest of its life. A time set back repeats
+    /// the latest moment's time; the launch is the one given.
+    pub fn not_before_last(&self, taken: Taken) -> Taken {
+        // default: a work with no moment yet has none to follow.
+        let at = self.moments.last().map_or(taken.at, |last| taken.at.max(last.at));
+        Taken { at, ..taken }
+    }
+
     /// What the work's calls beside its rounds took, in the order of what happened to it: each keep-warm ping and each
     /// fork. What a work spent in all is its rounds' and these.
     pub fn spent_beside_rounds(&self) -> Vec<SpentBeside> {
