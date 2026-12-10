@@ -223,7 +223,10 @@ export type Waited =
   /// as they merge. A cancelled item it depends on is waited for no more.
   | { kind: 'items'; items: number[] }
   /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one.
-  | { kind: 'new'; block: string; by: Maker[] };
+  | { kind: 'new'; block: string; by: Maker[] }
+  /// The cell gathers what runs it: the engine runs it at `until`, once the earliest version it gathered has waited as
+  /// long as its file says, or at once when `versions` of the data it gathers are new; `gathered` are new now.
+  | { kind: 'gathering'; until: number; gathered: number; versions: number; data: string[] };
 
 /// What a work does now.
 export type Now =

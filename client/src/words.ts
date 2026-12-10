@@ -1,7 +1,7 @@
 // How the page writes what the interface gives as data: conditions, named tests and limits by their keys and values as
 // the flow's files write them (principle definitions-shown-as-written), and faults in a sentence each.
 
-import type { Block, Cell, Condition, Fault, Flow, InputKind, Limits, Line, Test } from './api';
+import type { Block, Cell, Condition, Fault, Flow, Gathers, InputKind, Limits, Line, Test } from './api';
 import { type EveryRow, kindOf, namesItself } from './matrix';
 
 /// The title of each group of rows of the chart, in the order the matrix draws them: the flow's lines, the conditions
@@ -252,6 +252,12 @@ export function faultWords(fault: Fault): string {
       return `A section of the card names ${w.name}, a part the page shows of every work, and draws only data.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
+    case 'gatheredNotWatched':
+      return `The cell gathers ${w.block}, but ${w.block} is not watched.`;
+    case 'gatheredFromTheOwner':
+      return `The cell gathers ${w.block}, by which the owner turns to it, which runs it at once.`;
+    case 'noTime':
+      return `"${w.text}" is no time such as 10m, longer than none.`;
     case 'neverNew':
       return `The cell watches ${w.watched}, but it runs only where ${w.needs}, and each writer of ${w.block} runs only where it cannot: ${w.writers
         .map(([cell, when]) => `${cell} (${when})`)
@@ -350,6 +356,12 @@ export function faultWords(fault: Fault): string {
       return `${why}${at}`;
     }
   }
+}
+
+/// What a cell gathers, as its file writes it: `{ data = ["happened"], wait = "10m", versions = 20 }`.
+export function gathersWords(gathers: Gathers): string {
+  const data = gathers.data.map((d) => `"${d}"`).join(', ');
+  return `{ data = [${data}], wait = "${gathers.wait}", versions = ${gathers.versions} }`;
 }
 
 /// A kind a cell gives a block in, as its file writes it, one that counts with its count (`latest_entries = 20`);

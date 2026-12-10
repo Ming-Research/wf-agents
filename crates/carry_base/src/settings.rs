@@ -1877,6 +1877,7 @@ mod tests {
             takes_turn: false,
             split_question: None,
             watches: Vec::new(),
+            gathers_for: None,
         }
     }
 

@@ -6,14 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
     Abandoned, Abandoning, BlockId, CellId, Cleared, Decision, Done, End, Ending, Finished, Follow, FollowCause,
-    HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser,
-    PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written, decide,
-    decide_in, hold_in, told,
+    Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause,
+    Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written,
+    decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
 use crate::asked;
 use crate::event::{Effect, Event, Gate, Hold, Refused};
+use crate::gathering;
 use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
@@ -1198,6 +1199,18 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
         passes += 1;
         if passes > bound {
             return Err(Refused::WithoutEnd(decision));
+        }
+        // A cell that gathers whose earliest version gathered has waited as long as its file says has gathered long
+        // enough: that is recorded, and the walk taken again runs it. Till then the work waits.
+        if let Some((cell, since)) = gathering::gathering(&decision) {
+            let due = (at.time_of(work, since)).and_then(|since| gathering::until(flow, cell, since));
+            if due.is_none_or(|due| due > at.now) {
+                return Ok(());
+            }
+            let cell = cell.clone();
+            let place = work.tick();
+            work.records.push_gathered(Gathered { cell, at: place });
+            continue;
         }
         let run = match decision {
             // A run of a cell whose rounds are held is not started: its first round could not begin.

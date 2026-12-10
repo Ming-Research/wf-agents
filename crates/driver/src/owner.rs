@@ -292,7 +292,12 @@ fn at_cell(
                 question(kept, name, &standing, waits);
             }
         }
-        Waited::Precondition { .. } | Waited::New { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
+        Waited::Precondition { .. }
+        | Waited::New { .. }
+        | Waited::Slot
+        | Waited::Turn(_)
+        | Waited::Outside { .. }
+        | Waited::Gathering { .. } => {}
     }
 }
 

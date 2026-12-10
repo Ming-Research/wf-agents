@@ -30,7 +30,7 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 24;
+const LISTS: usize = 25;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
 /// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
@@ -62,6 +62,7 @@ const CLEARS: usize = 16;
 const READ_MARKS: usize = 17;
 const MERGE_SETTLED: usize = 19;
 const REOPENS: usize = 21;
+const GATHERED: usize = 24;
 
 /// The index of a work's records kept with them between readings, in [`Records`]: no record of the work. Records
 /// compare, print and serialize as though it were not there, and a copy of the records shares it until either is read
@@ -237,6 +238,7 @@ macro_rules! each_list {
             $each!(&$r.reopens, REOPENS, |at| *at),
             $each!(&$r.outside_merges, 22, |e| e.at),
             $each!(&$r.releases, 23, |at| *at),
+            $each!(&$r.gathered, GATHERED, |e| e.at),
         ]
     };
 }
@@ -1066,6 +1068,9 @@ impl Kept {
         }
         for l in r.let_go.tail_from(from[LET_GO]).iter() {
             named(&mut index.cells, &l.cell).let_go.push(l.at);
+        }
+        for g in r.gathered.tail_from(from[GATHERED]).iter() {
+            named(&mut index.cells, &g.cell).gathered.push(g.at);
         }
 
         // The questions asked or answered now, and the cells they hold the work at.

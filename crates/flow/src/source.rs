@@ -744,6 +744,9 @@ pub struct CellFile {
     /// `takes_slot = false`. An engine cell's act takes none, whatever it says.
     #[serde(default = "takes_a_slot")]
     pub takes_slot: bool,
+    /// What the cell gathers before it runs, where it gathers: new versions of these data wait until enough have come,
+    /// or the earliest has waited long enough, or something else new runs the cell.
+    pub gathers: Option<GathersFile>,
     /// The tools of the engine's that an agent cell may ask for in its return, by name, each a tool the engine has.
     #[serde(default)]
     pub tools: Vec<String>,
@@ -756,6 +759,17 @@ pub struct CellFile {
 /// What a cell's file that says nothing of `takes_slot` says: each round of an agent cell takes a slot.
 fn takes_a_slot() -> bool {
     true
+}
+
+/// What a cell gathers before it runs, as its file's `[gathers]` writes it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct GathersFile {
+    /// The data it gathers, each a datum it watches, by its name.
+    pub data: Vec<String>,
+    /// How long the earliest new version of them waits at most before the cell runs: a time such as `10m`.
+    pub wait: String,
+    /// How many new versions of them, all together, run the cell at once.
+    pub versions: i64,
 }
 
 /// What the context of a cell's session must hold of a block it is given when the cell runs. A kind is written by its

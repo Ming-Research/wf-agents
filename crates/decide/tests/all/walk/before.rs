@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
+    Answered, Cleared, Finished, Follow, FollowCause, Gathered, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
     MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
 };
 
@@ -15,7 +15,7 @@ use super::*;
 /// way, then finished naming what it dealt with; the outside's write; one run abandoned; a cell let go; a pause and a
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
 /// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; the end of the
-/// work's item as merged outside the engine; and a merge request and its answer.
+/// work's item as merged outside the engine; a merge request and its answer; and a cell's gathering found long enough.
 pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
     Records::from(Lists {
@@ -187,48 +187,53 @@ pub(super) fn every_kind() -> Records {
         }]
         .into(),
         follows: vec![Follow {
-            at: Seq(LAST - 6),
+            at: Seq(LAST - 7),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
         }]
         .into(),
         clears: vec![Cleared {
-            at: Seq(LAST - 5),
+            at: Seq(LAST - 6),
             upto: Seq(1),
             reach: Reach::Sections,
         }]
         .into(),
         read_marks: vec![ReadMark {
-            at: Seq(LAST - 4),
+            at: Seq(LAST - 5),
             of: Heard::Talk { n: 1 },
             read: false,
         }]
         .into(),
         merge_sent: vec![MergeSent {
-            at: Seq(LAST - 3),
+            at: Seq(LAST - 4),
             pull: 616,
             checked: "c0ffee".to_string(),
         }]
         .into(),
         merge_settled: vec![MergeSettled {
-            at: Seq(LAST - 2),
-            sent: Seq(LAST - 3),
+            at: Seq(LAST - 3),
+            sent: Seq(LAST - 4),
             landed: false,
         }]
         .into(),
-        reopens: vec![Seq(LAST - 1)].into(),
+        reopens: vec![Seq(LAST - 2)].into(),
         outside_merges: vec![OutsideMerge {
-            at: Seq(LAST),
+            at: Seq(LAST - 1),
             pull: 559,
             why: Some("done in a session".to_string()),
+        }]
+        .into(),
+        gathered: vec![Gathered {
+            cell: "b".into(),
+            at: Seq(LAST),
         }]
         .into(),
     })
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 31;
+const LAST: u64 = 32;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -259,6 +264,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("read_marks", &r.read_marks, |e| e.at))
         .chain(of("merge_sent", &r.merge_sent, |e| e.at))
         .chain(of("merge_settled", &r.merge_settled, |e| e.at))
+        .chain(of("gathered", &r.gathered, |e| e.at))
         .collect()
 }
 
@@ -295,6 +301,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             read_marks,
             merge_sent,
             merge_settled,
+            gathered,
         } = lists;
         started.reverse();
         rounds.reverse();
@@ -323,6 +330,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         read_marks.reverse();
         merge_sent.reverse();
         merge_settled.reverse();
+        gathered.reverse();
     });
     r
 }

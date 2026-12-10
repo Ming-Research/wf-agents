@@ -117,6 +117,14 @@ export type InputKind =
 /// or a named test that holds (`test = "settled"`).
 export type Condition = { on: 'block'; block: string; value: string } | { on: 'test'; test: Test };
 
+/// What a cell gathers before it runs, as its file writes it: the data it gathers, how long the earliest new version of
+/// them waits at most, and how many new versions run it at once.
+export interface Gathers {
+  data: string[];
+  wait: string;
+  versions: number;
+}
+
 export interface Cell {
   id: string;
   title: string;
@@ -135,6 +143,8 @@ export interface Cell {
   takesMain: boolean;
   /// The cell takes the turn of the work's project: the works of a project check and merge one at a time.
   takesTurn: boolean;
+  /// What the cell gathers before it runs, as its file's `gathers` writes it; absent where it gathers nothing.
+  gathers?: Gathers;
   /// When it runs: every key of its `when` holds, in the order written; none is always.
   when: Condition[];
   /// What the work waits for before it: every key of its `requires`, in the order written.
@@ -328,6 +338,12 @@ export type What =
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }
+  /// The cell gathers the block, and does not watch it.
+  | { kind: 'gatheredNotWatched'; block: string }
+  /// The cell gathers the block, by which the owner turns to it, which runs it at once.
+  | { kind: 'gatheredFromTheOwner'; block: string }
+  /// The time is no time such as `10m`, or is none at all.
+  | { kind: 'noTime'; text: string }
   /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot: `needs` is the
   /// cell's own `when` and `requires`, and each writer a cell with its own, as written.
   | { kind: 'neverNew'; watched: string; block: string; needs: string; writers: [string, string][] }

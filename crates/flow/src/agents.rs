@@ -228,6 +228,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "waited_turn",
             "waited_items",
             "waited_new",
+            "waited_gathering",
             "maker_source",
             "maker_cell",
             "or",

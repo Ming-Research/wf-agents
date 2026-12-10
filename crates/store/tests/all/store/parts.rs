@@ -29,6 +29,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(r.read_marks.iter().map(|e| e.at));
     places.extend(r.merge_sent.iter().map(|e| e.at));
     places.extend(r.merge_settled.iter().map(|e| e.at));
+    places.extend(r.gathered.iter().map(|e| e.at));
     places.extend(r.cancels.iter().chain(&r.reopens).chain(&r.releases).copied());
     places.extend(part.contents.keys().map(|(_, at)| *at));
     places.extend(part.asked_at_finish.keys().copied());
@@ -187,6 +188,11 @@ fn every_list() -> Work {
         at: place,
         sent,
         landed: true,
+    });
+    let place = at(&w);
+    w.records.push_gathered(decide::Gathered {
+        cell: "judge".into(),
+        at: place,
     });
     let place = at(&w);
     w.merges.push(work::Merged {
@@ -423,6 +429,7 @@ fn put(made: &mut Work, part: Work) {
         read_marks,
         merge_sent,
         merge_settled,
+        gathered,
     } = (*records).clone();
     let r = &mut made.records;
     r.extend_started(started);
@@ -449,6 +456,7 @@ fn put(made: &mut Work, part: Work) {
     r.extend_read_marks(read_marks);
     r.extend_merge_sent(merge_sent);
     r.extend_merge_settled(merge_settled);
+    r.extend_gathered(gathered);
     made.contents.extend(contents);
     for (key, value) in given.in_order() {
         if !made.given.contains_key(key) {
@@ -525,6 +533,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         r.clears.len(),
         r.read_marks.len(),
         r.merge_settled.len(),
+        r.gathered.len(),
         whole.asked_at_finish.len(),
         whole.made_again.len(),
         whole.measured.len(),

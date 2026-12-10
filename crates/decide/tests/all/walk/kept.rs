@@ -15,7 +15,7 @@ use super::*;
 /// Every entry of the records, as the number of its list, its position there and its place, in the order of their
 /// places; at one place, in the order of the lists.
 fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
-    let lists: [Vec<Seq>; 24] = [
+    let lists: [Vec<Seq>; 25] = [
         r.started.iter().map(|e| e.at).collect(),
         r.rounds.iter().map(|e| e.at).collect(),
         r.returned.iter().map(|e| e.at).collect(),
@@ -40,6 +40,7 @@ fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
         r.reopens.to_vec(),
         r.outside_merges.iter().map(|e| e.at).collect(),
         r.releases.to_vec(),
+        r.gathered.iter().map(|e| e.at).collect(),
     ];
     let mut all: Vec<(usize, usize, Seq)> = Vec::new();
     for (list, places) in lists.iter().enumerate() {
@@ -76,7 +77,8 @@ fn add(grown: &mut Records, full: &Records, list: usize, i: usize) {
         21 => grown.push_reopens(full.reopens[i]),
         22 => grown.push_outside_merges(full.outside_merges[i].clone()),
         23 => grown.push_releases(full.releases[i]),
-        _ => unreachable!("the records hold 24 lists"),
+        24 => grown.push_gathered(full.gathered[i].clone()),
+        _ => unreachable!("the records hold 25 lists"),
     }
 }
 

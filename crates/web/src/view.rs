@@ -207,6 +207,16 @@ pub enum TestKind {
     Answered,
 }
 
+/// What a cell gathers before it runs, as its file writes it: the data it gathers, how long the earliest new version of
+/// them waits at most, and how many new versions run it at once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gathers {
+    pub data: Vec<String>,
+    pub wait: String,
+    pub versions: u32,
+}
+
 /// A cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +238,9 @@ pub struct Cell {
     pub takes_main: bool,
     /// The cell takes the turn of its work's project: the works of a project check and merge one at a time.
     pub takes_turn: bool,
+    /// What the cell gathers before it runs, as its file's `gathers` writes it; none where it gathers nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gathers: Option<Gathers>,
     /// When the cell runs at all: every key of its `when` holds, in the order written; none is always.
     pub when: Vec<Condition>,
     /// What the work waits for before the cell: every key of its `requires`, in the order written.
@@ -866,6 +879,18 @@ pub enum What {
     NotWatched {
         block: String,
     },
+    /// The cell gathers the block, and does not watch it.
+    GatheredNotWatched {
+        block: String,
+    },
+    /// The cell gathers the block, by which the owner turns to it, which runs it at once.
+    GatheredFromTheOwner {
+        block: String,
+    },
+    /// The time is no time such as `10m`, or is none at all.
+    NoTime {
+        text: String,
+    },
     /// The cell says how or why it is given the block, and it is not given it.
     NotGiven {
         block: String,
@@ -1131,6 +1156,13 @@ impl Flow {
                 effort: spec.effort.map(|effort| effort.name().to_string()),
                 takes_main: spec.takes_main,
                 takes_turn: spec.takes_turn,
+                gathers: (cell.gathers.as_ref())
+                    .zip(spec.gathers_for.as_ref())
+                    .map(|(g, wait)| Gathers {
+                        data: names(&g.blocks),
+                        wait: wait.written.clone(),
+                        versions: g.versions.get(),
+                    }),
                 when: cell.applies.iter().map(|c| Condition::of(c, compiled)).collect(),
                 requires: cell.requires.iter().map(|c| Condition::of(c, compiled)).collect(),
                 watches: (spec.watches.iter())
@@ -1358,6 +1390,9 @@ impl What {
             F::RunByNothing => What::RunByNothing,
             F::NoKind { block } => What::NoKind { block },
             F::NotWatched { block } => What::NotWatched { block },
+            F::GatheredNotWatched { block } => What::GatheredNotWatched { block },
+            F::GatheredFromTheOwner { block } => What::GatheredFromTheOwner { block },
+            F::NoTime { text } => What::NoTime { text },
             F::NotGiven { block } => What::NotGiven { block },
             F::NoWriter { block } => What::NoWriter { block },
             F::NoReader { block } => What::NoReader { block },

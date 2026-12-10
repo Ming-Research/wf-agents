@@ -6,10 +6,12 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use decide::run::ReturnRules;
-use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+use decide::{
+    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Gathers, Outsiders, Test, TestKind, TestName, Verdict,
+};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -384,6 +386,25 @@ pub struct CellSpec {
     pub split_question: Option<String>,
     /// What runs the cell, by its data: what it watches, each in the order named.
     pub watches: Vec<Watched>,
+    /// How long the earliest new version of what the cell gathers waits at most before the cell runs, where it gathers
+    /// ([`decide::Cell::gathers`]): the engine records the gathering long enough once that time has passed.
+    pub gathers_for: Option<GatherWait>,
+}
+
+/// How long a cell gathers at most: as its file writes it, and in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatherWait {
+    pub written: String,
+    pub ms: u64,
+}
+
+/// The time a cell's file says it gathers for, in milliseconds: a time as [`crate::agents::span`] reads it, of a
+/// millisecond or more; none where it is no such time.
+fn gather_wait(text: &str) -> Option<u64> {
+    // default: a text that is no span, or a span too long to count in milliseconds, is no time to wait: the cell's
+    // check refuses it as `NoTime` at `gathers.wait`, so none stands only in a cell that does not compile.
+    let ms = u64::try_from(crate::agents::span(text).ok()?.as_millis()).ok()?;
+    (ms > 0).then_some(ms)
 }
 
 /// A datum or a group a cell watches: a version of it new to the cell runs the cell (design document
@@ -755,6 +776,13 @@ pub enum FaultKind {
     NoKind { block: String },
     /// A `do` is said for the block, and the cell does not watch it.
     NotWatched { block: String },
+    /// The cell gathers the block (`gathers.data`), and does not watch it: only what runs a cell can wait to run it.
+    GatheredNotWatched { block: String },
+    /// The cell gathers the block, by which the owner turns to the cell: a note, the owner's words or a block that
+    /// interrupts, which runs the cell at once.
+    GatheredFromTheOwner { block: String },
+    /// The time is no time such as `10m`, or is none at all.
+    NoTime { text: String },
     /// The cell says how it is given the block, and it is not given the block.
     NotGiven { block: String },
     /// The block has no writer: no cell of the order, no person and nothing outside writes it.
@@ -2472,6 +2500,7 @@ impl<'a> Definition<'a> {
         };
         let takes = self.watching(file);
         found.extend(self.check_watches(file));
+        found.extend(self.check_gathers(file, &takes.runs_on));
         found.extend(check_list(&file.outputs, "outputs", declared));
         found.extend(self.check_own(id, file, &takes));
         found.extend(self.check_verdicts(id, file));
@@ -2503,6 +2532,12 @@ impl<'a> Definition<'a> {
                     _ => None,
                 })
                 .collect(),
+            gathers: (file.gathers.as_ref()).map(|g| Gathers {
+                blocks: g.data.iter().map(|b| BlockId(b.clone())).collect(),
+                // default: a count out of range is faulted at `gathers.versions`, so one stands only in a cell that
+                // does not compile.
+                versions: NonZeroU32::new(u32::try_from(g.versions).unwrap_or(0)).unwrap_or(NonZeroU32::MIN),
+            }),
             groups: (takes.watches.iter())
                 .filter(|w| w.is_group())
                 .map(|w| (BlockId(w.name.clone()), w.blocks.clone()))
@@ -2563,6 +2598,12 @@ impl<'a> Definition<'a> {
             takes_turn: file.takes_turn,
             split_question: file.split_question.clone(),
             watches: takes.watches,
+            gathers_for: (file.gathers.as_ref()).and_then(|g| {
+                Some(GatherWait {
+                    written: g.wait.clone(),
+                    ms: gather_wait(&g.wait)?,
+                })
+            }),
         };
         (cell, spec)
     }
@@ -2920,6 +2961,36 @@ impl<'a> Definition<'a> {
                 })
                 .collect(),
         }
+    }
+
+    /// What is wrong with what the cell gathers ([`CellFile::gathers`]): each datum it gathers runs it, and none is one by
+    /// which the owner turns to it; it waits a time longer than none; and a count of versions from one.
+    fn check_gathers(&self, file: &CellFile, runs_on: &[BlockId]) -> Vec<(String, FaultKind)> {
+        let Some(gathers) = &file.gathers else {
+            return Vec::new();
+        };
+        let mut found = check_list(&gathers.data, "gathers.data", |name| {
+            if !runs_on.iter().any(|b| b.as_str() == name) {
+                return Some(FaultKind::GatheredNotWatched {
+                    block: name.to_string(),
+                });
+            }
+            (self.flow.blocks.get(name))
+                .filter(|b| b.note || b.interrupts || b.outside.as_deref() == Some(WORDS))
+                .map(|_| FaultKind::GatheredFromTheOwner {
+                    block: name.to_string(),
+                })
+        });
+        if gather_wait(&gathers.wait).is_none() {
+            let what = FaultKind::NoTime {
+                text: gathers.wait.clone(),
+            };
+            found.push(("gathers.wait".to_string(), what));
+        }
+        if let Err(what) = count(gathers.versions) {
+            found.push(("gathers.versions".to_string(), what));
+        }
+        found
     }
 
     /// The faults of what a cell names that it watches and reads: an agent cell that nothing runs; a datum or group

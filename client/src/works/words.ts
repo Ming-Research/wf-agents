@@ -511,6 +511,8 @@ export function waitedWords(waited: Waited): string {
       return itemsWords(waited.items);
     case 'new':
       return `a new version of ${waited.block}, which ${waited.by.map(makerWords).join(' or ')} can write`;
+    case 'gathering':
+      return `the engine to run it at ${clock(waited.until)}, or once ${waited.versions} versions of ${waited.data.join(', ')} are new (${waited.gathered} now)`;
   }
 }
 
@@ -973,12 +975,12 @@ export const RECORD_WORDS = {
 /// What the architect's remark on a question says, where the question was asked anew since it was written.
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
-/// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the sources outside the work, or else the cells, for a precondition only they make hold, any one of
-/// them as it writes a block the precondition reads, so that they are said with "or", as the wait's own words say them;
-/// the source a work waits on, and the work that holds the project's turn. None for what waits on the owner, which the
-/// engine's list says, and for a new version of what runs the last cell, which a work waits for only where it is idle
-/// and waits for no one.
+/// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot, the wait every
+/// work shares and a cell that gathers, the sources outside the work, or else the cells, for a precondition only they
+/// make hold, any one of them as it writes a block the precondition reads, so that they are said with "or", as the
+/// wait's own words say them; the source a work waits on, and the work that holds the project's turn. None for what
+/// waits on the owner, which the engine's list says, and for a new version of what runs the last cell, which a work
+/// waits for only where it is idle and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
@@ -992,6 +994,7 @@ function whoGives(w: Waited): string | null {
     case 'slot':
     case 'agents':
     case 'stopping':
+    case 'gathering':
       return 'the engine';
     case 'items':
       return 'the items it depends on';

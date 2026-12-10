@@ -1096,6 +1096,10 @@ struct Held {
     /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
     /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
     stalled: bool,
+    /// When the work's cell that gathers will have gathered long enough, as the walk decides the work
+    /// ([`engine::gathered_until`]): worked out with how it stands, from its records, and read by the wake; none where
+    /// the work waits for no such cell.
+    gathered: Option<Time>,
     /// What the work's rounds come to, each worked out once as it comes back: its rounds that are history, which later
     /// rounds of every work on its flow are judged by; its rounds that came back, which the line a round of an engine
     /// act is stopped at is drawn from ([`history::act_line`]); its rows of runs that each asked for calls and dealt
@@ -4132,9 +4136,10 @@ impl Driver {
     }
 
     /// When the driver is to be told the time again, where the outside of the agents' rounds is to be checked, the
-    /// acts' host looked at, or a session kept warm; none where nothing waits for a time. A wake whose time has come is
-    /// given until the driver is told that time, and none at or before the time it was last told: the works were
-    /// looked at then, and what still waits waits for a round to end.
+    /// acts' host looked at, a session kept warm, or a work's cell has gathered long enough ([`Held::gathered`]); none
+    /// where nothing waits for a time. A wake whose time has come is given until the driver is told that time, and none
+    /// at or before the time it was last told: the works were looked at then, a cell that had gathered long enough by
+    /// then was found so and run, and what still waits waits for a round to end.
     pub fn wake(&self) -> Option<Wake> {
         let ticked = self.ticked;
         let (agents, host) = (self.agents_wait(), self.host_outage());
@@ -4185,18 +4190,24 @@ impl Driver {
         }
     }
 
-    /// When the driver is to be told the time next, as the waits every work shares say, whether or not it has come:
-    /// the earliest of each wait's and of the next keep-warm ping's, with each check and look that is due then.
+    /// When the driver is to be told the time next, whether or not it has come: the earliest of the waits every work
+    /// shares, of the next keep-warm ping and of the soonest time a work's cell has gathered long enough, with each
+    /// check and look that is due then.
     fn next_wake(&self, agents: Option<&Outage>, host: Option<&Outage>) -> Option<Wake> {
         let standing = agents.is_some();
         let agents = agents.and_then(|outage| wake_of(outage, None));
         let host = host.and_then(|outage| wake_of(outage, self.looked_at_host));
         // A keep-warm ping waits as the agents' rounds do: while their wait stands, its own wakes serve.
         let ping = if standing { None } else { self.next_ping() };
-        let at = [agents.map(|(at, _)| at), host.map(|(at, _)| at), ping]
-            .into_iter()
-            .flatten()
-            .min()?;
+        let at = [
+            agents.map(|(at, _)| at),
+            host.map(|(at, _)| at),
+            ping,
+            self.next_gathered(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()?;
         Some(Wake {
             at,
             check: agents.is_some_and(|(a, _)| a == at),
@@ -4390,6 +4401,18 @@ impl Driver {
             }
         }
         todos
+    }
+
+    /// When the soonest gathering of a work going on will be long enough ([`Held::gathered`]), after the time the driver
+    /// was last told: the driver is woken then, looks at every work, and the engine records the finding of that work and
+    /// runs its cell. One at or before that time was looked at then, and is taken at the work's next step; it is passed
+    /// over here, so that it neither holds back the other wakes nor wakes the driver again and again.
+    fn next_gathered(&self) -> Option<Time> {
+        (self.works.values())
+            .filter(|held| held.standing == Standing::Going)
+            .filter_map(|held| held.gathered)
+            .filter(|at| self.ticked.is_none_or(|ticked| *at > ticked))
+            .min()
     }
 
     /// When the next keep-warm ping not under way is due, of every work that has not ended, as of the time the driver
@@ -6368,6 +6391,7 @@ impl Held {
             work,
             standing: Standing::Going,
             stalled: false,
+            gathered: None,
             tally: history::Tally::default(),
             words: news::Words::default(),
             card: news::Card::default(),
@@ -6400,6 +6424,7 @@ impl Held {
         self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
+        self.gathered = None;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
         // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
@@ -6558,8 +6583,8 @@ impl Held {
     /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
     /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
-        (self.standing, self.stalled) = match self.on.end() {
-            Some(end) => (Standing::Ended(end), false),
+        (self.standing, self.stalled, self.gathered) = match self.on.end() {
+            Some(end) => (Standing::Ended(end), false, None),
             None => standing_of(&self.flow, &self.work),
         };
         self.tally_up(policy);
@@ -7148,13 +7173,17 @@ fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
     }
 }
 
-/// How the work stands, and whether no cell of it will write what it waits for ([`Decision::Stalled`]).
-fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool) {
-    match decide(&flow.flow, &work.records) {
-        Decision::Ended(end) => (Standing::Ended(end), false),
-        Decision::Fault(_) => (Standing::AtFault, false),
-        Decision::Stalled { .. } => (Standing::Going, true),
-        _ => (Standing::Going, false),
+/// How the work stands, whether no cell of it will write what it waits for ([`Decision::Stalled`]), and when its cell
+/// that gathers will have gathered long enough, where it waits for one ([`engine::gathered_until`]): all of one
+/// decision of the walk.
+fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool, Option<Time>) {
+    let decision = decide(&flow.flow, &work.records);
+    let gathered = engine::gathered_until_of(flow, work, &decision);
+    match decision {
+        Decision::Ended(end) => (Standing::Ended(end), false, None),
+        Decision::Fault(_) => (Standing::AtFault, false, None),
+        Decision::Stalled { .. } => (Standing::Going, true, None),
+        _ => (Standing::Going, false, gathered),
     }
 }
 

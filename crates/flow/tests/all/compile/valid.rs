@@ -94,6 +94,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         takes_turn: false,
         split_question: None,
         watches: Vec::new(),
+        gathers_for: None,
     };
     // Each datum a cell watches runs it on itself.
     let watches = |blocks: &[&str]| {

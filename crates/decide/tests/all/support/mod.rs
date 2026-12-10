@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use decide::{
-    Abandoned, Abandoning, Answered, BlockId, Cause, Cell, CellId, Decision, Done, Finished, Flow, HaltId, Halted,
-    Hurried, LetGo, Maker, MergeSent, MergeSettled, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn,
+    Abandoned, Abandoning, Answered, BlockId, Cause, Cell, CellId, Decision, Done, Finished, Flow, Gathered, HaltId,
+    Halted, Hurried, LetGo, Maker, MergeSent, MergeSettled, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn,
     Questioned, Records, Returned, Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write, Written,
     decide,
 };
@@ -632,6 +632,13 @@ impl World {
     pub fn let_go(&mut self, cell: &str) {
         let at = self.tick();
         self.records.push_let_go(LetGo { cell: cell.into(), at });
+    }
+
+    /// The engine finds the cell's gathering long enough.
+    pub fn gathered(&mut self, cell: &str) -> Seq {
+        let at = self.tick();
+        self.records.push_gathered(Gathered { cell: cell.into(), at });
+        at
     }
 
     /// The owner pauses the work.

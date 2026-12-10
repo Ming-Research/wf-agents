@@ -221,6 +221,12 @@ pub enum Waited {
     /// what it waits for: each of these can write one, a person or a source outside the work among them, and a cell
     /// among them writes one only where it runs, which it does not.
     New { block: BlockId, by: Vec<Maker> },
+    /// The cell gathers what is new to it ([`crate::flow::Gathers`]): every block new to it is one it gathers, fewer of
+    /// their versions are new than its count, `gathered` of them, the earliest at the place `since`, and the engine has
+    /// not found that one waited long enough. The engine gives it: once the earliest has waited as long as the cell's
+    /// file says, it records that ([`crate::records::Gathered`]) and the cell runs; a version that brings the count up,
+    /// or anything else new to the cell, runs it at once.
+    Gathering { since: Seq, gathered: u32 },
 }
 
 /// Who can make a precondition hold, by writing a block its test reads: the flow says who writes each block.
@@ -555,6 +561,11 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         // everything before this is decided whether or not the work is paused.
         if walk.paused() && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
+        }
+        // A cell that gathers waits for more of what it gathers, or for the engine to find the earliest waited long
+        // enough, before it takes the turn or a slot.
+        if let Some(gathering) = walk.gathering(i, &because) {
+            return wait(vec![gathering]);
         }
         if let Some(turn) = room.turn.filter(|_| cell.turn) {
             return wait(vec![Waited::Turn(turn)]);
@@ -1977,6 +1988,42 @@ impl<'a> Walk<'a> {
                 })
             })
             .collect()
+    }
+
+    /// The wait of the cell at this place for more of what it gathers ([`Waited::Gathering`]), where these reasons of
+    /// its run are all versions of blocks it gathers, fewer of their versions are new to it than its count, and no
+    /// gathering of the cell the engine recorded is after the earliest of them; none where the run goes ahead. It reads
+    /// no more than the count of new versions of each block, from the latest back, so what it reads does not grow with
+    /// what piles up.
+    fn gathering(&self, i: usize, because: &[Cause]) -> Option<Waited> {
+        let cell = &self.flow.cells()[i];
+        let gathers = cell.gathers.as_ref()?;
+        let gathered_only = (because.iter())
+            .all(|cause| matches!(cause, Cause::Changed { block, .. } if gathers.blocks.contains(block)));
+        if because.is_empty() || !gathered_only {
+            return None;
+        }
+        let most = gathers.versions.get() as usize;
+        let (mut since, mut gathered): (Option<Seq>, usize) = (None, 0);
+        for block in &gathers.blocks {
+            let room = most - gathered;
+            let (_, new) = self.new_versions(&cell.id, block);
+            for v in new.take(room) {
+                gathered += 1;
+                since = since.into_iter().chain([v.at]).min();
+            }
+            if gathered >= most {
+                return None;
+            }
+        }
+        let since = since?;
+        if self.ix().gathered(&cell.id).is_some_and(|at| at > since) {
+            return None;
+        }
+        Some(Waited::Gathering {
+            since,
+            gathered: gathered as u32,
+        })
     }
 
     /// Whether the version was written by a run of a cell after the one at this place.

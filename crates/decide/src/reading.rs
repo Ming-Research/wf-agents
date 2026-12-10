@@ -89,6 +89,9 @@ impl Reading {
             for l in lists.let_go.iter_mut().filter(|e| e.at < at) {
                 cell(&mut l.cell);
             }
+            for g in lists.gathered.iter_mut().filter(|e| e.at < at) {
+                cell(&mut g.cell);
+            }
         });
     }
 }

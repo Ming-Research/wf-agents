@@ -38,7 +38,7 @@ pub mod view;
 pub mod walk;
 
 pub use flow::{
-    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
+    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Gathers, Outsiders, Test, TestKind, TestName, Verdict,
 };
 #[cfg(debug_assertions)]
 pub use index::uncounted;
@@ -46,10 +46,10 @@ pub use index::{KeptIndex, alike_but_nothing, entries_read, indexes_built};
 pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
-    Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider,
-    Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq,
-    Started, Who, Write, Written, holds_nothing,
+    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
+    HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent, MergeSettled, Obstacle, OutsideMerge,
+    Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId,
+    Seq, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
     Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, keeps_wanting,

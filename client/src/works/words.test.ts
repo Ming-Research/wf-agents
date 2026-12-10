@@ -465,6 +465,18 @@ describe('what a work does now, in words', () => {
     expect(waitedWords(outside)).toBe(
       'a new version of dependencies, which the outside (dependencies) can write',
     );
+    // A cell that gathers waits for the engine, which runs it at a time, or at once at a count of new versions.
+    const gathering: Waited = {
+      kind: 'gathering',
+      until: new Date(2026, 11, 10, 14, 32).getTime(),
+      gathered: 3,
+      versions: 20,
+      data: ['happened', 'architects'],
+    };
+    expect(waitedWords(gathering)).toBe(
+      'the engine to run it at 12-10 14:32, or once 20 versions of happened, architects are new (3 now)',
+    );
+    expect(stateOf(doing({ kind: 'waits', at: 'K1', on: [gathering] })).word).toBe('Waiting for the engine');
   });
 
   it('gives what waits on the owner and a stuck work the one red tone of a stop, and the owner\'s pause a quiet one', () => {

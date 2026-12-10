@@ -37,6 +37,7 @@ extern crate test_support;
 
 pub mod asked;
 pub mod event;
+pub mod gathering;
 pub mod handed_in;
 pub mod handle;
 pub mod held;
@@ -49,6 +50,7 @@ pub const TEXT: &str = "text";
 pub const BETWEEN: &str = "between";
 
 pub use event::{Came, Effect, Event, Gate, Hold, Refused};
+pub use gathering::{gathered_until, gathered_until_of};
 pub use handle::{
     answered_by, at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with, letting_go,
     letting_go_after, passing_before, pending, pending_after,

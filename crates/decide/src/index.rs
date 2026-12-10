@@ -255,6 +255,7 @@ impl Copies for CellAt {
     fn copies(&self) -> usize {
         let CellAt {
             let_go,
+            gathered,
             forward,
             consumed,
             seen,
@@ -265,6 +266,7 @@ impl Copies for CellAt {
             wrote,
         } = self;
         let_go.copies()
+            + gathered.copies()
             + forward.copies()
             + consumed.copies()
             + seen.copies()
@@ -358,6 +360,8 @@ struct CellRuns {
 struct CellAt {
     /// The places the owner let it go on at, in order.
     let_go: SharedVec<Seq>,
+    /// The places the engine found its gathering long enough at, in order.
+    gathered: SharedVec<Seq>,
     /// The latest start of a run of it that finished and had a reason that goes forward.
     forward: Rises,
     /// Of each block, the latest version a run of it that finished dealing with the block was told of.
@@ -688,19 +692,19 @@ impl Index {
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         // Each version with whether it holds nothing, as its write recorded it, read with the write.
-        let mut blocks: BTreeMap<BlockId, Gathered> = BTreeMap::new();
+        let mut blocks: BTreeMap<BlockId, Collected> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
-            let gathered = named(&mut blocks, &w.block);
+            let collected = named(&mut blocks, &w.block);
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
             };
-            gathered.versions.push((version, w.empty));
+            collected.versions.push((version, w.empty));
             if w.by == Outsider::Person {
-                gathered.people.push(w.at);
+                collected.people.push(w.at);
             }
             if !w.empty {
-                gathered.spoken = gathered.spoken.max(Some(w.at));
+                collected.spoken = collected.spoken.max(Some(w.at));
             }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
@@ -713,12 +717,12 @@ impl Index {
             }
         }
         index.blocks = (blocks.into_iter().enumerate())
-            .map(|(n, (block, gathered))| {
-                let Gathered {
+            .map(|(n, (block, collected))| {
+                let Collected {
                     mut versions,
                     mut people,
                     spoken,
-                } = gathered;
+                } = collected;
                 versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
                 let empty: Vec<usize> = (versions.iter().enumerate())
@@ -779,6 +783,14 @@ impl Index {
         for (id, mut places) in let_go {
             places.sort();
             named(&mut index.cells, &id).let_go = places.into();
+        }
+        let mut gathered: BTreeMap<CellId, Vec<Seq>> = BTreeMap::new();
+        for g in records.gathered.tail_from(0) {
+            named(&mut gathered, &g.cell).push(g.at);
+        }
+        for (id, mut places) in gathered {
+            places.sort();
+            named(&mut index.cells, &id).gathered = places.into();
         }
         let mut asked: BTreeMap<String, questions::Entries> = BTreeMap::new();
         let mut unanswered: BTreeMap<String, ()> = BTreeMap::new();
@@ -912,7 +924,8 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.outside_merges.tail_from(0), |e| e.at)
         && in_order(r.merge_sent.tail_from(0), |e| e.at)
         && in_order(r.merge_settled.tail_from(0), |e| e.at)
-        && in_order(r.releases.tail_from(0), |at| *at);
+        && in_order(r.releases.tail_from(0), |at| *at)
+        && in_order(r.gathered.tail_from(0), |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
@@ -1032,11 +1045,11 @@ impl PartialEq for BlockAt {
 /// A version as the index is built, with whether it holds nothing as its write recorded it.
 type Placed = (VersionAt, bool);
 
-/// What a build of the index gathers of one block before it puts its versions in order: its versions, each with whether
+/// What a build of the index collects of one block before it puts its versions in order: its versions, each with whether
 /// it holds nothing; the places a person wrote it; and the latest place a person or the outside wrote it with something
 /// in it.
 #[derive(Default)]
-struct Gathered {
+struct Collected {
     versions: Vec<Placed>,
     people: Vec<Seq>,
     spoken: Option<Seq>,
@@ -1679,6 +1692,14 @@ impl<'a> Indexed<'a> {
     /// The place the owner last let the cell go on at.
     pub(crate) fn let_go(&self, cell: &CellId) -> Option<Seq> {
         self.lettings_go(cell).last().copied()
+    }
+
+    /// The place the engine last found the cell's gathering long enough at.
+    pub(crate) fn gathered(&self, cell: &CellId) -> Option<Seq> {
+        self.note();
+        // default: a cell no start, letting go, gathering or question names never gathered.
+        let all = self.cell(cell).map_or(Part::none(), |c| c.gathered.all());
+        all.take(self.read_of(all, |at| *at)).last().copied()
     }
 
     /// The latest start of a run of the cell that finished and had a reason that goes forward.
