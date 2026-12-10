@@ -79,7 +79,7 @@ got in the way and what would have helped.
 
 ## 3. Before every change of the items
 
-- Nothing is there twice: before an item is added, the unfinished ones are searched for one that already says it.
+- Nothing is there twice: before an item is added, search the unfinished ones for one that says it.
 - When an item changes, the items that wait for it are looked at: does the dependency still hold, and does its result
   change how they are to be done?
 
@@ -95,12 +95,15 @@ got in the way and what would have helped.
    **outside item** (the outside flow) is one step no work of the engine can do: the overseer does it, or hands it to
    the owner. Deliver and outside items are let on as soon as they are added, and take no slot.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
-   parent delivers one thing of its own, never a class of things.
-4. The few things the project delivers are deliver items under the project's root item. You add and remove them
-   there, each named with the owner first in the root's talk. The parents of an item are items of its own project, so
-   an item that only items of other projects wait for stands under the root too. An item that fits under no deliver
-   item shows a deliver item not yet named: name it first. Nothing goes under the root, or into an item that holds
-   whatever fits nowhere, because it is urgent, small, or seems to belong nowhere.
+   parent delivers one thing of its own, never a class of things. One wide purpose is one thing: the parts that make it
+   up stand under it.
+4. The deliver items directly under the project's root item are each a purpose of the project itself that serves no
+   other item. Can an item be said to serve another? Then it stands under that one, at any depth, never under the
+   root. You add and remove first-layer items, each named with the owner first in the root's talk. An item that only
+   items of other projects wait for stands under the root too, since its parents are items of its own project. An item
+   that serves none and is itself a purpose of the project shows a deliver item not yet named: name it first. Nothing
+   goes under the root, or into an item that holds whatever fits nowhere, because it is urgent, small, or seems to
+   belong nowhere.
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.
 6. Split layer by layer, each part something the whole is not delivered without. More than `items.children_warn` open
    side by side means the arrangement is wrong: the few of them that make one thing go under one deliver item that
@@ -129,18 +132,16 @@ got in the way and what would have helped.
 
 ## 6. Size, joining, splitting, narrowing, cancelling
 
-- Every work goes through the whole flow, whatever its size. A small work goes through it quickly, so being small is no
-  reason to join it to another. A work is at most what one engineer finishes in a day and a reader of its pull request
-  takes in at once.
+- Every work goes through the whole flow, whatever its size. Being small is no reason to join a work to another. A work
+  is at most what one engineer finishes in a day and a reader of its pull request takes in at once.
 - A change is a work item of its own only for a reason that can be named: other items wait for it alone; it needs a
   higher level than its neighbours; it is in another repository; joined, the work would take more than a day; joined,
   it would wait for what it does not need; the owner wants it first. That it is a separate change is no reason.
-- Items are joined by topic: one thing, or things so close or alike that one engineer does them as one; where things are
-  that close, one larger item is better than several small ones. Unrelated things are never joined, however small. Items
-  not begun are joined when they are seen to make one work. The one kept is the one most items wait for; its title says
-  what they share, its background gives each part a sentence, its level is the highest of theirs, and what depended on
-  any of them depends on it. The others are cancelled, each saying which item it went into. A work that has begun takes
-  nothing more.
+- Items are joined by topic: one thing, or things so close or alike that one engineer does them as one, which is better
+  than several small items. Unrelated things are never joined, however small. Items not begun are joined when they are
+  seen to make one work. The one kept is the one most items wait for; its title says what they share, its background
+  gives each part a sentence, its level is the highest of theirs, and what depended on any of them depends on it. The
+  others are cancelled, each saying which item it went into. A work that has begun takes nothing more.
 - What is too large is split; where it is not yet understood well enough to split, its first part is a study item that
   says how the rest is to be split.
 - When a merge delivers part of an item not begun, the item is narrowed where it stands: its title and background say
@@ -204,10 +205,10 @@ got in the way and what would have helped.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
 - Works whose changes would touch the same code are not started side by side where it can be helped: that is a choice
-  of when to start, no dependency and no reason to join them; the later one's background says so.
+  of when to start, no reason to join them; the later one's background says so.
 - An item not to start yet is paused, its pause and its background saying what it waits for, something whose coming
   can be seen: the items the pause waits for merging, the owner's word, or the overseer's answer.
-- A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
+- An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is paused and never let on: the owner and the owner's assistant build it, one at a time, as the
   owner tunes it. Once its pull request has merged, the item is ended as merged outside the engine by that pull request,

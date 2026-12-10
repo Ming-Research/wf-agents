@@ -7,6 +7,10 @@ From the top down, items are related by dependency, never by class: a parent wai
 - rejected: an agent proposed parents that name a class of work, such as a part of the code; the owner rejected it, because a parent waits for its children, so it must deliver one thing of its own.
 - replaced: Gathering more than ten parallel dependencies of an item under intermediate items was on main; the owner changed it, because what matters is that items are arranged sensibly in layers of deliver items, not crammed together, and more than ten only shows that something is wrong.
 
+### decision the-first-layer-is-the-projects-own-purposes
+A deliver item directly under a project's root is a purpose of the project itself that serves no other item; what serves another stands under it, and a wide purpose with its parts below is one thing.
+- rejected: an agent proposed splitting two wide purposes as classes of things and lifting four items that serve one of them to the first layer; the owner rejected it, because the first layer is the original root: nothing else depends on it, it is the whole, and the four serve that purpose.
+
 ### decision a-dependency-is-a-use-of-its-result
 An item depends on another only when it uses the other's result; two works touching the same code are not a dependency, only a reason not to start them side by side.
 - rejected: an agent proposed that, of two works changing the same code, the one that fewer items wait for depend on the other; the owner rejected it, because whether one depends on another is a matter of logic, not of code.
