@@ -161,9 +161,10 @@ pub enum BatchAct {
         version: u64,
         text: String,
     },
-    /// Answers this version of the question in which a cell asks how its work is to be split, taking this option,
-    /// counted from one.
-    AnswerSplit {
+    /// Answers this version of the question, taking this option, counted from one, for the batch's reason: any option
+    /// of the question in which a cell asks how its work is to be split; of any other, only while the owner has
+    /// switched on that the architects answer, and only the option its asker recommends.
+    Answer {
         item: Named,
         question: String,
         version: u64,
@@ -252,8 +253,13 @@ pub enum OutOfReach {
     /// The watch of the project's main has not seen the pull request of this number merged into it: an item ends as
     /// merged outside the engine only by one it has.
     Unmerged(u64),
-    /// No cell of the item's flow asks how its work is to be split in a question of this name.
-    NotSplit(String),
+    /// The question is no one a cell asks how its work is to be split, and the owner has not switched on that the
+    /// architects answer.
+    AnsweringOff(String),
+    /// The question is one the engine asks that the owner alone answers.
+    OwnersOnly(String),
+    /// The option is not the one the question's asker recommends; none where it recommends none.
+    NotRecommended { question: String, recommended: Option<u64> },
     /// The act names the item of the add at this place among the batch's adds, and the batch has no such add before
     /// the act.
     NoSuchAdd(usize),
@@ -1155,24 +1161,19 @@ impl OnCopies<'_> {
                 };
                 self.happened(item, remarked, &acted, copies)
             }
-            BatchAct::AnswerSplit {
+            BatchAct::Answer {
                 item,
                 question,
                 version,
                 option,
             } => {
                 let item = self.reached(copies, adds, item)?;
-                // The question is told apart by the name the cell's file gives it, and by nothing in the code.
-                let splits = (self.held_of(copies, item)).is_some_and(|held| {
-                    (held.flow.cells.iter()).any(|cell| cell.split_question.as_deref() == Some(question.as_str()))
-                });
-                if !splits {
-                    return Err(BatchRefused::OutOfReach(OutOfReach::NotSplit(question)));
-                }
+                self.may_answer(copies, item, &question, option)?;
                 let answer = Event::Answer {
                     question,
                     version,
                     option,
+                    why: Some(self.why.to_string()),
                 };
                 self.happened(item, answer, &acted, copies)
             }
@@ -1218,6 +1219,43 @@ impl OnCopies<'_> {
             }
             BatchAct::ClosePull { pull, said } => self.close_pull(at, pull, said, copies),
         }
+    }
+
+    /// Whether the architect may answer the question of the item's work with this option. The question the work's flow
+    /// names for splitting its work (`split_question` of a cell) is answered with any option, always. Any other is
+    /// answered only while the owner has switched on that the architects answer, never where the flow's files say the
+    /// owner alone answers it (`owner_only_questions`), and only with the option its asker recommends: it
+    /// agrees with the asker, and where it does not it writes a remark and the question is left to the owner. A
+    /// question the work does not have is left to the engine to refuse, as it refuses an answer to one.
+    fn may_answer(&self, copies: &Copies, item: ItemNumber, question: &str, option: u64) -> Result<(), BatchRefused> {
+        let Some(held) = self.held_of(copies, item) else {
+            return Ok(());
+        };
+        // The question is told apart by the name the cell's file gives it, and by nothing in the code.
+        if (held.flow.cells.iter()).any(|cell| cell.split_question.as_deref() == Some(question)) {
+            return Ok(());
+        }
+        let refused = |why: OutOfReach| Err(BatchRefused::OutOfReach(why));
+        if !self.driver.architect_answers() {
+            return refused(OutOfReach::AnsweringOff(question.to_string()));
+        }
+        if held.flow.owner_only_questions.iter().any(|name| name == question) {
+            return refused(OutOfReach::OwnersOnly(question.to_string()));
+        }
+        let Some(latest) = held.work.records.latest_asked(question) else {
+            return Ok(());
+        };
+        let recommended = match held.work.question(latest) {
+            Some(work::Question::Asked { recommends, .. }) => *recommends,
+            _ => None,
+        };
+        if recommended != Some(option) {
+            return refused(OutOfReach::NotRecommended {
+                question: question.to_string(),
+                recommended,
+            });
+        }
+        Ok(())
     }
 
     /// Tells the architect of the project the words: an entry of what other projects' architects said, in the words its

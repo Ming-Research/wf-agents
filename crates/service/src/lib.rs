@@ -277,6 +277,11 @@ pub enum Message {
         moving: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
+    /// The owner lets the architects answer the questions put to the owner, or does not.
+    SetArchitectAnswers {
+        answering: bool,
+        reply: oneshot::Sender<Result<(), Refusal>>,
+    },
     /// The owner sets how many rounds of agents of the project's works may go on at once.
     Slots {
         project: String,
@@ -1381,6 +1386,39 @@ impl Service {
                     }
                 }
             }
+            Message::SetArchitectAnswers { answering, reply } => {
+                let now = self.now()?;
+                match self.driver.set_architect_answers(now, answering) {
+                    Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Ok(()));
+                        self.hand(now, todos)?;
+                        // The block each project's architect is told by grew in its work, and the page reads the
+                        // engine again for the switch.
+                        let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
+                        let _ = self.changed.send(Changed {
+                            works,
+                            items: false,
+                            copies: false,
+                            accounts: false,
+                            observations: false,
+                            going: false,
+                            nightly: false,
+                            main: false,
+                        });
+                    }
+                    Err(failed) => {
+                        let refusal = Refusal::Failed(failed);
+                        let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
             Message::Slots { project, slots, reply } => {
                 let now = self.now()?;
                 match self.driver.set_slots(now, &project, slots) {
@@ -1725,6 +1763,8 @@ impl Service {
                 question,
                 version,
                 option,
+                // The owner's answer is the option and nothing else (principle a-question-is-a-choice).
+                why: None,
             },
             Act::Remark {
                 question,
@@ -2769,6 +2809,16 @@ impl Handle {
         let (reply, answer) = oneshot::channel();
         (self.to)
             .send(Message::SetMovingOn { moving, reply })
+            .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// Lets the architects answer the questions put to the owner, or does not: the engine's own state, which holds when
+    /// it starts again.
+    pub async fn set_architect_answers(&self, answering: bool) -> Result<(), Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to)
+            .send(Message::SetArchitectAnswers { answering, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }

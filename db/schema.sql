@@ -486,14 +486,15 @@ CREATE TABLE merged_outside (
 -- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
 -- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
 -- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
--- may move to another account at the usage limit of the one in use; off by default. Only the owner turns them on or
+-- may move to another account at the usage limit of the one in use; off by default. `architect_answers`: the
+-- architects answer the questions put to the owner, as their rules say; off by default. Only the owner turns them on or
 -- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
 -- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
 -- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
 -- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
 CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
-    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),
+    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'architect_answers', 'everything_paused')),
     is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
     by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL

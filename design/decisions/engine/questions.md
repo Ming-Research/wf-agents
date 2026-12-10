@@ -15,7 +15,7 @@ An answer is new to the cells that watch the questions only if it answers the qu
 - replaced: A trigger of the asking cell, fired when another option was taken or the question held the work, was on main; the owner changed it, because the questions became a datum the cell watches, and a version that changes nothing saves a round run for nothing.
 
 ### decision the-merge-gate-is-a-datum-the-engine-writes
-The engine writes `asked`: `waiting` while a question of the work has no answer from the owner to its latest version, and `answered` otherwise; the check before the merge requires `answered`.
+The engine writes `asked`: `waiting` while a question of the work has no answer to its latest version, and `answered` otherwise; the check before the merge requires `answered`.
 - replaced: The check before the merge requiring only that no judge's verdict stood at fail was on main; the owner changed it, because a question not waited for let the work go on by its recommendation, and every question still open should have his answer before the merge.
 - rejected: an agent proposed a second gate before the implementation, holding it while a question that stops the work is open; the owner rejected it, because any cell may ask, and a cell that needs an answer asks and waits by itself.
 
@@ -46,7 +46,7 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-The engine asks the owner to let each file a work changes under protected paths merge, recommending it: asked as a round ends it holds nothing; the check before the merge needs his yes to each.
+The engine asks the owner to let each file a work changes under protected paths merge, recommending it: asked as a round ends it holds nothing; the check before the merge needs each file let merge.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.

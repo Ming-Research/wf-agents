@@ -55,6 +55,7 @@ async fn the_engine_says_the_slots_of_each_project_and_how_many_works_go_on_and_
             "going": 0,
             "pausedTogether": { "byOwner": 0, "byEngine": 0, "since": null },
             "keepWarm": true,
+            "architectAnswers": false,
             "stopping": null,
         })
     );
@@ -194,6 +195,36 @@ async fn the_sessions_of_works_that_wait_are_kept_warm_until_the_owner_switches_
     // Switched as it stands, it stands; switched on again, the engine keeps them warm again.
     assert_eq!(switch(router, false).await, json!(false));
     assert_eq!(switch(router, true).await, json!(true));
+}
+
+/// Switches whether the architects answer the questions put to the owner, and gives what the engine says of it after.
+async fn answering(router: &axum::Router, on: bool) -> Value {
+    let act = json!({ "kind": "architectAnswers", "on": on });
+    assert_eq!(
+        post(router, "/api/v1/engine/acts", &act).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    get_json(router, "/api/v1/engine").await["architectAnswers"].clone()
+}
+
+// The architects answer the questions put to the owner only once the owner switches it on, and the engine says how the
+// switch stands. Fails where it stands on before it is switched, or a switch is not taken or read back.
+#[tokio::test(start_paused = true)]
+async fn the_architects_answer_no_questions_until_the_owner_switches_it_on() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(
+        get_json(router, "/api/v1/engine").await["architectAnswers"],
+        json!(false),
+        "off until the owner switches it on"
+    );
+    assert_eq!(answering(router, true).await, json!(true));
+    assert_eq!(
+        answering(router, true).await,
+        json!(true),
+        "switched as it stands, it stands"
+    );
+    assert_eq!(answering(router, false).await, json!(false));
 }
 
 #[tokio::test(start_paused = true)]

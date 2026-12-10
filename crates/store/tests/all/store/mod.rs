@@ -526,6 +526,7 @@ fn history(d: &mut Driver) {
         question: "which".to_string(),
         version: 1,
         option: 2,
+        why: None,
     });
     // Sent back twice, then the owner is called at the limit of returns and lets the run go on.
     for _ in 0..3 {

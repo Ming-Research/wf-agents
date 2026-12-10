@@ -130,6 +130,7 @@ fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
         Has {
             sources: names(&[
                 "answer",
+                "answering",
                 "architects",
                 "happened",
                 "main",

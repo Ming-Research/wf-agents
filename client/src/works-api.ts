@@ -1369,7 +1369,9 @@ export interface Question {
   recommends: number | null;
   /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said; and the
   /// place of the version of the cell's questions the engine wrote with it, none where the cell has none of its own.
-  answer: { option: number; at: number; why: string | null; wrote: number | null } | null;
+  /// Who answered is `actor`: the architect where it answered for the owner, none where it was not kept or where a
+  /// person did; absent from an engine that does not give it.
+  answer: { option: number; at: number; why: string | null; wrote: number | null; actor?: Actor | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
@@ -1655,6 +1657,9 @@ export interface Engine {
   pausedTogether: PausedTogether;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
+  /// Whether the architects answer the questions put to the owner, as their rules say: the engine's own state, which the
+  /// owner switches.
+  architectAnswers: boolean;
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
@@ -1687,9 +1692,13 @@ export interface PausedTogether {
 }
 
 /// What the owner does to the engine as a whole: pauses every work that is going on, lets on the works paused together,
-/// or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not which way it
-/// was moved.
-export type EngineAct = { kind: 'pause' } | { kind: 'resume' } | { kind: 'keepWarm'; on: boolean };
+/// or sets whether waiting sessions are kept warm or whether the architects answer. A switch's act says where the switch
+/// now stands, not which way it was moved.
+export type EngineAct =
+  | { kind: 'pause' }
+  | { kind: 'resume' }
+  | { kind: 'keepWarm'; on: boolean }
+  | { kind: 'architectAnswers'; on: boolean };
 
 /// The item and the work that were added, and what the add says of each item it left with more open children than the
 /// warning, left out where there is none.

@@ -279,6 +279,7 @@ fn an_unknown_key_in_the_tables_of_a_blocks_words_for_the_page_is_named_once() {
     let has = Has {
         sources: names(&[
             "answer",
+            "answering",
             "architects",
             "happened",
             "main",
@@ -331,6 +332,7 @@ fn an_unknown_key_in_any_table_of_the_declaration_is_named_once() {
 // `deny_unknown_fields` cannot see into).
 const EXPECTED_FLOW: &[&str] = &[
     "../agents/rules/rules.toml:  (0 lines name it)",
+    "../data/answering.toml: writes (0 lines name it)",
     "../data/architects.toml: writes (0 lines name it)",
     "../data/asked.toml: writes (0 lines name it)",
     "../data/dependencies.toml: writes (0 lines name it)",
@@ -433,7 +435,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/act.toml: request.properties.acts.items.properties (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.add (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.after (0 lines name it)",
-    "agents/tools/act.toml: request.properties.acts.items.properties.answer_split (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.answer (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.as (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.cancel (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.change (0 lines name it)",

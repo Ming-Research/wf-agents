@@ -25,6 +25,7 @@ fn architect() -> Compiled {
     let has = Has {
         sources: names(&[
             "answer",
+            "answering",
             "architects",
             "happened",
             "main",
@@ -182,7 +183,7 @@ fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
     assert_eq!(runs_on(&flow, "P2"), named(&["policy_draft"]));
     assert_eq!(
         runs_on(&flow, "K1"),
-        named(&["happened", "talks", "architects", "policy"])
+        named(&["happened", "talks", "architects", "policy", "answering"])
     );
     let followed = TestName::from("followed");
     assert_eq!(cell(&flow, "P2").applies, [Condition::Test(followed.clone())]);

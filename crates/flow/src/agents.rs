@@ -95,7 +95,10 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "held_by_engine",
             "drawn_under",
             "not_merged",
-            "not_split",
+            "answering_off",
+            "owners_only",
+            "not_recommended",
+            "no_recommended",
             "no_such_add",
             "add_refused",
             "too_many",
@@ -2269,6 +2272,10 @@ pub struct AskHold {
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the check go on to the merge.
     pub merges: u64,
+    /// The question is the owner's alone: a project's architect does not answer it, whatever else the owner has it
+    /// answer, as the hold is the owner's own stop before a merge.
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 /// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the

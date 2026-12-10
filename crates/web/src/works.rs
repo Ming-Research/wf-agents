@@ -2828,6 +2828,10 @@ pub struct Engine {
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
+    /// Whether the architects answer the questions put to the owner: the engine's own state, which the owner switches,
+    /// off until they switch it on.
+    #[serde(default)]
+    pub architect_answers: bool,
     /// The stop the engine was asked for, while it stands: no round of any work begins, and the engine ends once what
     /// is under way has, or at once.
     #[serde(default)]
@@ -2915,6 +2919,8 @@ pub enum EngineAct {
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
     KeepWarm { on: bool },
+    /// Lets the architects answer the questions put to the owner, as their rules say, or does not, as `on` says.
+    ArchitectAnswers { on: bool },
     /// Stops the engine: no round of any work begins from then, and it ends once what is under way has ended, or, where
     /// `now`, at once, cutting that off.
     Stop { now: bool },
@@ -5871,6 +5877,7 @@ impl Engine {
             going: driver.works_going_on() as u64,
             paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
+            architect_answers: driver.architect_answers(),
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,
                 at_once: stop.at_once,

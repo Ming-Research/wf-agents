@@ -666,6 +666,7 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         question: "naming".to_string(),
         version: 1,
         option: 2,
+        why: None,
     });
     let entries = sim.versions("r1_questions");
     assert_eq!(entries.len(), 2, "the answer is a version");
@@ -848,6 +849,7 @@ fn an_answer_to_an_option_written_with_a_full_stop_of_its_own_is_not_given_a_sec
         question: "naming".to_string(),
         version: 1,
         option: 1,
+        why: None,
     });
     let entries = sim.versions("r1_questions");
     let answer = sim.content("r1_questions", entries[1]).to_string();
@@ -1557,6 +1559,7 @@ fn entered_for_answers(options: [u64; 3]) -> context::Entered {
             question: name.to_string(),
             version: i as u64 + 1,
             option,
+            why: None,
         });
     }
     sim.hands_in(&better, &[]);
@@ -2023,6 +2026,7 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
         question: "naming".to_string(),
         version,
         option: 2,
+        why: None,
     });
     let versions = decide::versions(&sim.work.records);
     let answer = versions[&BlockId::from("r1_questions")]

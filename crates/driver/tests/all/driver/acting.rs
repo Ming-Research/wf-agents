@@ -763,13 +763,11 @@ fn asked(name: &str) -> Question {
     }
 }
 
-// Of the questions to the owner, the architect answers only the one in which a cell asks how its work is to be split,
-// told apart by the name the cell's file gives it: an answer to another question of the same cell is refused, and the
-// answer to that one is made.
-#[test]
-fn answer_split_answers_the_question_a_cell_names_for_splitting_and_no_other() {
-    let mut h = harness();
-    let (root, keeper) = root(&mut h);
+/// A project's root and an item of it on a flow whose cell asks two questions of the owner, `split`, which its file names
+/// as the question in which it asks how its work is to be split, and `other`, both waiting for the answer: the item, its
+/// work, the root's work, and the version of each question, in that order.
+fn asking(h: &mut H) -> (ItemNumber, WorkNumber, WorkNumber, u64, u64) {
+    let (root, keeper) = root(h);
     let (planned, work) = h.add(NewItem {
         under: vec![root],
         ..new_item("Plan the greeting", &[], "splitting")
@@ -787,26 +785,152 @@ fn answer_split_answers_the_question_a_cell_names_for_splitting_and_no_other() {
         kept.question_version(&CellId::from("plan"), at).expect("its version")
     };
     let (split, other) = (version("split"), version("other"));
+    (planned, work, keeper, split, other)
+}
+
+/// The batch's act that answers the question of the item with this option.
+fn answering(item: ItemNumber, question: &str, version: u64, option: u64) -> Vec<BatchAct> {
+    vec![BatchAct::Answer {
+        item: Named::Item(item),
+        question: question.to_string(),
+        version,
+        option,
+    }]
+}
+
+// With the switch off, the architect answers only the question in which a cell asks how its work is to be split, told
+// apart by the name the cell's file gives it, with any option: an answer to another question of the same cell is
+// refused, saying the switch is off, and the answer to that one is made.
+#[test]
+fn with_the_switch_off_answer_takes_any_option_of_the_split_question_and_no_other_question() {
+    let mut h = harness();
+    let (planned, work, keeper, split, other) = asking(&mut h);
     let call = asks(&mut h, keeper);
-    let acts = vec![BatchAct::AnswerSplit {
-        item: Named::Item(planned),
-        question: "other".to_string(),
-        version: other,
-        option: 1,
-    }];
-    let batched = h.act_batch(keeper, call, "Answer the other.", acts);
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::NotSplit("other".to_string()))]);
+    let batched = h.act_batch(keeper, call, "Answer the other.", answering(planned, "other", other, 1));
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::AnsweringOff("other".to_string()))]
+    );
     let call = asks(&mut h, keeper);
-    let acts = vec![BatchAct::AnswerSplit {
-        item: Named::Item(planned),
-        question: "split".to_string(),
-        version: split,
-        option: 2,
-    }];
-    let batched = h.act_batch(keeper, call, "Split it the long way.", acts);
+    let batched = h.act_batch(
+        keeper,
+        call,
+        "Split it the long way.",
+        answering(planned, "split", split, 2),
+    );
     assert!(batched.made(), "{batched:?}");
     let answers = &h.d().work(work).expect("the work").work.records.answers;
     assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0].option, 2,
+        "the split question is answered with the option the architect takes"
+    );
+}
+
+// With the switch on, the architect answers a question with the option its asker recommends, for the batch's reason:
+// the answer keeps the reason, and the work keeps that the architect of the project made it, with its run and call.
+// Fails where the answer is refused, keeps no reason, or is kept as the owner's.
+#[test]
+fn with_the_switch_on_answer_takes_the_recommended_option_for_the_batchs_reason_as_the_architects() {
+    let mut h = harness();
+    let (planned, work, keeper, _, other) = asking(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let why = "The short way is what the asker recommends, and it reads best.";
+    let batched = h.act_batch(keeper, call, why, answering(planned, "other", other, 1));
+    assert!(batched.made(), "{batched:?}");
+    let kept = h.d().work(work).expect("the work");
+    let answers = &kept.work.records.answers;
+    assert_eq!(answers.len(), 1);
+    assert_eq!((answers[0].option, answers[0].why.as_deref()), (1, Some(why)));
+    let architect = Actor::Architect {
+        project: PROJECT.to_string(),
+        work: keeper.0,
+        run: run_of(&h, keeper, call),
+        call,
+    };
+    assert_eq!(
+        kept.work.acted_for(answers[0].at).map(|acted| &acted.by),
+        Some(&architect)
+    );
+}
+
+// With the switch on, an answer that takes another option than the one its asker recommends is refused, naming the
+// recommended one: the architect disagrees by writing a remark, and the question stays the owner's. Fails where such an
+// answer is made.
+#[test]
+fn with_the_switch_on_answer_refuses_an_option_the_asker_does_not_recommend() {
+    let mut h = harness();
+    let (planned, work, keeper, _, other) = asking(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "The long way.", answering(planned, "other", other, 2));
+    assert_eq!(
+        refusals(&batched),
+        [out(
+            0,
+            OutOfReach::NotRecommended {
+                question: "other".to_string(),
+                recommended: Some(1)
+            }
+        )]
+    );
+    assert!(h.d().work(work).expect("the work").work.records.answers.is_empty());
+}
+
+// A question the files beside the flows say the owner alone answers is refused with the switch on, and another question
+// of the same work is not. Fails where the question is answered, or the other is refused with it.
+#[test]
+fn with_the_switch_on_answer_refuses_a_question_only_the_owner_answers() {
+    let mut flow = splitting();
+    flow.owner_only_questions = vec!["other".to_string()];
+    let mut h = H::with(vec![plain(), deliver(), keeper(), flow]);
+    let (planned, _, keeper, split, other) = asking(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Agreed.", answering(planned, "other", other, 1));
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::OwnersOnly("other".to_string()))]
+    );
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Agreed.", answering(planned, "split", split, 1));
+    assert!(batched.made(), "{batched:?}");
+}
+
+// The root of the project is no item an act answers on, with the switch on as with it off: the question of whether to
+// follow the architect's policy is asked on the root. Fails where an answer on the root is taken.
+#[test]
+fn with_the_switch_on_answer_on_the_root_is_refused() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Follow it.", answering(root, "follow", 1, 1));
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::OnRoot(root))]);
+}
+
+// The owner may answer a question the architect answered, taking another option, and the answer is kept beside it: the
+// work goes by the option last taken. Fails where the owner's answer is refused as already answered.
+#[test]
+fn the_owner_may_take_another_option_than_the_one_the_architect_answered_with() {
+    let mut h = harness();
+    let (planned, work, keeper, _, other) = asking(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Agreed.", answering(planned, "other", other, 1));
+    assert!(batched.made(), "{batched:?}");
+    h.on(
+        work,
+        Event::Answer {
+            question: "other".to_string(),
+            version: other,
+            option: 2,
+            why: None,
+        },
+    );
+    let answers = &h.d().work(work).expect("the work").work.records.answers;
+    assert_eq!(answers.iter().map(|a| a.option).collect::<Vec<_>>(), [1, 2]);
 }
 
 // The calls of one return are told apart from those of another: a second call of the tool in a return is one the

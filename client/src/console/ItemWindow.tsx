@@ -84,6 +84,7 @@ import { mocksShown } from '../mock-data';
 import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
   type Act,
+  type Actor,
   type BlockPage,
   type ChangesPage,
   type DiffPage,
@@ -114,6 +115,7 @@ import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
 import {
+  ARCHITECT_ANSWER_WORDS,
   BAR_WORDS,
   CANCEL_DOES,
   CANCEL_WHY,
@@ -127,6 +129,7 @@ import {
   SHOW_QUESTION,
   SPEAKING_WORDS,
   TAKEN,
+  TAKEN_BY_ARCHITECT,
   TALK_WORDS,
   type Tone as WorkTone,
   PART_WORDS,
@@ -233,6 +236,10 @@ function holding(s: Summary, key: string): Pick<Choice, 'holds'> {
 /// The key the engine's list gives the wait for a question of the work's own, by its name.
 const answerKey = (question: string) => `answer-${question}`;
 
+/// Whether the architect of a project made the thing, as the engine kept who did it: a person, or no one kept, did not.
+const architectAnswered = (actor: Actor | null | undefined): boolean =>
+  typeof actor === 'object' && actor !== null && 'Architect' in actor;
+
 /// The questions put to the owner that stand, as the work's page gives them, each as a choice: what it asks, its
 /// options, the one it recommends, and the owner's answer to its latest version, which confirms it. One the engine's
 /// list names holds the work, at its cell or at the merge.
@@ -254,6 +261,9 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         asks: { cell: q.cell, question: q.name, version: q.version },
         ...(q.skipped ? { skipped: q.skipped } : {}),
         ...(q.remark ? { remark: q.remark } : {}),
+        ...(q.answer !== null && architectAnswered(q.answer.actor)
+          ? { answeredByArchitect: { at: q.answer.at, why: q.answer.why } }
+          : {}),
         ...held,
       },
     ];
@@ -2650,17 +2660,19 @@ function Options({ options, chosen, recommended = null, pick, code = false }: {
 /// that can be pressed; the one taken in the text's colour, marked at its left by a drawn tick that says on pointing at
 /// it that it was taken, the others muted; the one recommended tagged. Nothing here is a button, so the number of an
 /// item in an option's words is a link, as in the other texts of the window.
-function Settled({ options, chosen, recommended }: {
+function Settled({ options, chosen, recommended, byArchitect }: {
   options: { label: string; detail: string }[];
   chosen: number | null;
   recommended: number | null;
+  /// The architect took the option for the owner, and the tick says so.
+  byArchitect: boolean;
 }) {
   const titles = useItemTitles();
   return (
     <ul className="cw-options">
       {options.map((o, i) => (
         <li key={o.label} className={chosen === i ? 'cw-settled cw-settled-taken' : 'cw-settled'}>
-          {chosen === i ? <TickSign /> : <span className="cw-tick" aria-hidden="true" />}
+          {chosen === i ? <TickSign words={byArchitect ? TAKEN_BY_ARCHITECT : TAKEN} /> : <span className="cw-tick" aria-hidden="true" />}
           <span className="cw-option-text">
             <span className="cw-option-label">
               {linkItemNumbers(o.label, titles)}
@@ -2683,7 +2695,7 @@ function TakenMark({ taken, to }: { taken: boolean; to: string }) {
 }
 
 /// The tick that marks the option taken, the page's tick (`TICK`), as wide as an option's radio mark.
-function TickSign() {
+function TickSign({ words }: { words: string }) {
   return (
     <svg
       className="cw-tick"
@@ -2692,9 +2704,9 @@ function TickSign() {
       stroke="currentColor"
       strokeWidth="3"
       role="img"
-      aria-label={TAKEN}
+      aria-label={words}
     >
-      <title>{TAKEN}</title>
+      <title>{words}</title>
       <path d={TICK} />
     </svg>
   );
@@ -2776,10 +2788,16 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
       {open &&
         p.options.length > 0 &&
         (p.confirmed === true ? (
-          <Settled options={p.options} chosen={p.chosen} recommended={p.recommended} />
+          <Settled
+            options={p.options}
+            chosen={p.chosen}
+            recommended={p.recommended}
+            byArchitect={p.answeredByArchitect !== undefined}
+          />
         ) : (
           <Options options={p.options} chosen={p.chosen} recommended={p.recommended} pick={pick} />
         ))}
+      {open && p.answeredByArchitect !== undefined ? <ArchitectAnswer answer={p.answeredByArchitect} /> : null}
       {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
       {foot ? (
         <div className="cw-choice-foot">
@@ -2812,6 +2830,21 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
       ) : null}
     </fieldset>
+  );
+}
+
+/// What the architect said of a question it answered for the owner, under its options, drawn as its remark is: the
+/// architect's, with that it answered, and the reason it gave, where it gave one.
+function ArchitectAnswer({ answer }: { answer: NonNullable<Choice['answeredByArchitect']> }) {
+  return (
+    <div className="cw-remark">
+      <div className="status-line">
+        <span className="status-word">{WRITER.architect}</span>
+        <span className="muted">{ARCHITECT_ANSWER_WORDS.answered}</span>
+        <span className="mono muted">{ago(answer.at)} ago</span>
+      </div>
+      {answer.why !== null && <Markdown text={answer.why} />}
+    </div>
   );
 }
 

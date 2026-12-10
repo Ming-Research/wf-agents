@@ -288,6 +288,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
     let has = Has {
         sources: names(&[
             "answer",
+            "answering",
             "architects",
             "asked",
             "dependencies",

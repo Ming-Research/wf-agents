@@ -1339,6 +1339,30 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect([...el.querySelectorAll('button')].filter((b) => b.textContent?.startsWith('Send ('))).toEqual([]);
   });
 
+  // A question the architect answered for the owner says so on its tick and under its options, with the reason it gave, and
+  // never that the owner took the option; one the owner answered says what it did. Fails where the architect's answer
+  // reads as the owner's, or its reason is not shown.
+  it("says a question the architect answered was answered by the architect, with its reason, and not that the owner took the option", async () => {
+    const architect = { Architect: { project: 'wf', work: 3, run: 5, call: 9 } };
+    const at = Date.now() - 60_000;
+    const el = drawQuestions(
+      { kind: 'next', cell: 'implement' },
+      [
+        question('theirs', { answer: { option: 1, at, why: 'It is what the asker recommends.', wrote: null, actor: architect } }),
+        question('mine', { answer: { option: 2, at: 40, why: null, wrote: null, actor: 'Owner' } }),
+      ],
+      answered([]),
+    );
+    await act(async () => undefined);
+    for (const fold of el.querySelectorAll('.fold-line')) act(() => (fold as HTMLButtonElement).click());
+    const [theirs, mine] = [...el.querySelectorAll('.cw-choice')];
+    expect(theirs.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option the architect took for you');
+    expect(theirs.querySelector('.cw-remark .status-line')?.textContent).toContain('answered for you');
+    expect(theirs.querySelector('.cw-remark .cw-md')?.textContent).toContain('It is what the asker recommends.');
+    expect(mine.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option you took');
+    expect(mine.querySelector('.cw-remark')).toBeNull();
+  });
+
   it('draws the number of an item in the options of a question answered as a link, and in those still to pick as plain words, which stand in buttons', async () => {
     const worded = [
       { does: 'Link item 46 as written', follows: 'Only #46 and the words after item' },

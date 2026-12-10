@@ -1,6 +1,6 @@
 // MOCK. What the bar shows of the engine that the engine does not give or do yet: every work paused together, keeping
-// waiting sessions warm, and how many slots the installation has. Each is kept in this browser only and changes
-// nothing in the engine. When the engine has them, this file is replaced by what it gives, and the bar's part
+// waiting sessions warm, the architects answering for the owner, and how many slots the installation has. Each is kept
+// in this browser only and changes nothing in the engine. When the engine has them, this file is replaced by what it gives, and the bar's part
 // (Engine.tsx) reads that instead.
 
 import { useCallback, useState } from 'react';
@@ -12,11 +12,13 @@ export interface MockEngine {
   paused: boolean;
   /// Waiting sessions are kept warm.
   keepWarm: boolean;
+  /// The architects answer the questions put to the owner.
+  architectAnswers: boolean;
   /// The slots of the installation.
   slots: number;
 }
 
-const FIRST: MockEngine = { paused: false, keepWarm: true, slots: 2 };
+const FIRST: MockEngine = { paused: false, keepWarm: true, architectAnswers: false, slots: 2 };
 
 function stored(): MockEngine {
   try {

@@ -232,6 +232,7 @@ fn questions(w: &mut W) -> Reads {
         question: own,
         version,
         option: 1,
+        why: None,
     };
     w.counted(r, "the owner's answer as recommended", answer);
     let version = w.version(&scope);
@@ -239,6 +240,7 @@ fn questions(w: &mut W) -> Reads {
         question: scope,
         version,
         option: 2,
+        why: None,
     };
     let (answered, ..) = round(&w.counted(r, "the owner's answer against the recommendation", answer));
     w.counted(r, "a return that hands in for the answer", writes(answered));

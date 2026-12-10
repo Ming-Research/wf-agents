@@ -230,6 +230,8 @@ pub enum Switch {
     KeepWarm,
     /// Whether the engine may move to another account at the usage limit of the one in use.
     MovingOn,
+    /// Whether the architects answer the questions put to the owner, as their rules say.
+    ArchitectAnswers,
 }
 
 /// The name the table `switches` keeps the retired switch under, whether every work is paused: the rows of it stay as
@@ -238,13 +240,14 @@ const RETIRED_PAUSE: &str = "everything_paused";
 
 impl Switch {
     /// Every switch.
-    pub const ALL: [Switch; 2] = [Switch::KeepWarm, Switch::MovingOn];
+    pub const ALL: [Switch; 3] = [Switch::KeepWarm, Switch::MovingOn, Switch::ArchitectAnswers];
 
     /// The name the table `switches` keeps the switch under.
     pub fn name(self) -> &'static str {
         match self {
             Switch::KeepWarm => "keep_warm",
             Switch::MovingOn => "moving_on",
+            Switch::ArchitectAnswers => "architect_answers",
         }
     }
 
@@ -252,7 +255,7 @@ impl Switch {
     fn default(self) -> bool {
         match self {
             Switch::KeepWarm => true,
-            Switch::MovingOn => false,
+            Switch::MovingOn | Switch::ArchitectAnswers => false,
         }
     }
 }
@@ -665,6 +668,13 @@ pub trait Storage {
 
     /// Keeps that the engine may move to another account at a usage limit from this time, or may not.
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault>;
+
+    /// Whether the architects answer the questions put to the owner, as it was last switched; they do not where it was
+    /// never switched, as in a store that never kept it.
+    fn architect_answers(&self) -> Result<bool, Fault>;
+
+    /// Keeps that the architects answer the questions put to the owner from this time, or do not.
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault>;
 
     /// Every account added, removed or taken, in the order they were kept; none in a store that never kept one.
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault>;
@@ -1304,6 +1314,17 @@ impl Storage for Store {
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
         self.keep_switch(Switch::MovingOn, moving, Pauser::Person, at)
+    }
+
+    fn architect_answers(&self) -> Result<bool, Fault> {
+        Ok(self
+            .latest(Switch::ArchitectAnswers)?
+            // default: a switch that was never switched stands at its documented default.
+            .map_or(Switch::ArchitectAnswers.default(), |(on, ..)| on))
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
+        self.keep_switch(Switch::ArchitectAnswers, answering, Pauser::Person, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {

@@ -791,6 +791,14 @@ impl Storage for Failing {
         self.store.set_moving_on(moving, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, store::Fault> {
+        self.store.architect_answers()
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), store::Fault> {
+        self.store.set_architect_answers(answering, at)
+    }
+
     fn accounts(&self) -> Result<Vec<store::AccountRecord>, store::Fault> {
         self.store.accounts()
     }
@@ -2706,6 +2714,18 @@ impl H {
     pub fn set_moving_on(&mut self, moving: bool) -> Vec<Todo> {
         let now = self.now();
         let todos = (self.dm().set_moving_on(now, moving)).expect("the switch is set");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
+    /// The owner lets the architects answer the questions put to the owner, or does not, which the driver must take;
+    /// gives what is to be done.
+    pub fn set_architect_answers(&mut self, answering: bool) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().set_architect_answers(now, answering)).expect("the switch is set");
         self.given(&todos);
         if self.checking {
             self.check();

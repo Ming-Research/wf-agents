@@ -279,6 +279,25 @@ fn whether_the_engine_may_move_to_another_account_at_a_limit_is_off_until_switch
 }
 
 #[test]
+fn whether_the_architects_answer_for_the_owner_is_off_until_switched_and_holds_across_an_opening() {
+    let db = Db::new();
+    let mut store = db.open();
+    assert_eq!(store.architect_answers(), Ok(false), "off until it is switched on");
+    store.set_architect_answers(true, Time(START)).expect("it is kept");
+    assert_eq!(store.architect_answers(), Ok(true));
+    store
+        .set_architect_answers(false, Time(START + 1000))
+        .expect("it is kept");
+    assert_eq!(store.architect_answers(), Ok(false));
+    store
+        .set_architect_answers(true, Time(START + 2000))
+        .expect("it is kept");
+    assert_eq!(store.moving_on(), Ok(false), "another switch is not turned with it");
+    drop(store);
+    assert_eq!(db.open().architect_answers(), Ok(true), "the latest switch holds");
+}
+
+#[test]
 fn an_account_the_engine_took_keeps_who_took_it_and_the_reset_of_the_limit_it_left_across_an_opening() {
     let db = Db::new();
     let mut store = db.open();

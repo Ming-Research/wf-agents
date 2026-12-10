@@ -632,6 +632,21 @@ export const SHOW_QUESTION = 'Show the question this points to';
 /// The mark on the option the owner took in a question answered, said on pointing at it.
 export const TAKEN = 'The option you took';
 
+/// The mark on the option the architect took in a question it answered for the owner, said on pointing at it; and what is
+/// said of the architect's reason, which is drawn under the options as its remark is.
+export const TAKEN_BY_ARCHITECT = 'The option the architect took for you';
+export const ARCHITECT_ANSWER_WORDS = { answered: 'answered for you' } as const;
+
+/// What the bar's switch of the architects' answers says: its name, what each state does on pointing at it, and what the
+/// bar says while it is on.
+export const ARCHITECT_ANSWERS_WORDS = {
+  name: 'Architects answer',
+  on: 'The architects are answering for you',
+  onTitle:
+    'Each project\'s architect answers the questions put to you whose answer it agrees with: the option the one who asked recommends, and never one about the policy, a password or key, or money. What it answered is marked as its own, and you can answer again with another option.',
+  offTitle: 'The architects answer no question put to you, and write a remark on it as they always did.',
+} as const;
+
 /// What the switch that pauses a work is: the owner's own pause of it, which the engine's pause is not.
 export const OWN_PAUSE = {
   label: 'Your own pause of the work',
@@ -747,13 +762,24 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['reopen', 'Reopened'],
   ['follow', 'Followed'],
   ['remark', 'Remarked on'],
-  ['answer_split', 'Answered how to split'],
+  ['answer', 'Answered'],
   ['talk', 'Said in'],
   ['tell', 'Told'],
   ['observe', 'Reported'],
   ['observations', 'Dealt with the observations'],
   ['close_pull', 'Closed pull request'],
 ]);
+
+/// What each act the engine no longer takes was called, which the rounds of the past that made it still show it by
+/// (principle the-past-as-it-ran): the act that answered how a work is split, before an answer was one act for every
+/// question.
+export const RETIRED_ACT_WORDS: ReadonlyMap<string, string> = new Map([['answer_split', 'Answered how to split']]);
+
+/// The verb a past act is told by: the engine's act's, or a retired act's; none of a name the page does not know.
+export const actVerb = (name: string): string | undefined => {
+  if (ACT_WORDS.has(name)) return ACT_WORDS.get(name);
+  return RETIRED_ACT_WORDS.get(name);
+};
 
 /// The name an act `tell` names the overseer by in place of a project's (`work::OVERSEER` in the engine), which
 /// `console/overseer.json` holds for the tests.

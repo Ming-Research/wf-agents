@@ -136,6 +136,8 @@ pub enum Event {
         question: String,
         version: u64,
         option: u64,
+        /// Why the option was taken, where whoever answers says: the architect's reason for an answer it gives.
+        why: Option<String>,
     },
     /// The architect remarks this on the version of the question, by its number among the versions of its cell's
     /// questions, for the owner to read with it: kept, and nothing of the work changes by it (crate module `remark`). A

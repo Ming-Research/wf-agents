@@ -46,7 +46,9 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
 - **A question to the owner was asked or asked anew**: read it and its work, and write a remark on its latest version:
-  what to take and why, in two or three sentences.
+  what to take and why, in two or three sentences. Where `answering` says you answer, and you take the option its asker
+  recommends, answer with `answer` instead, and name the question in the batch's reason. Never answer a question about
+  the policy, a password or key, or money; where you would take another option, leave the question to the owner.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge

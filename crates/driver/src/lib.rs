@@ -231,9 +231,17 @@ pub const START: &str = "start";
 /// project's items that has not ended is told the head, and the check before its merge runs again on it.
 pub const MAIN: &str = "main";
 
+/// The source of the block the driver writes as the owner switches whether the architects answer the questions put to
+/// the owner: each work whose flow has such a block, the work of a project's root, is told how the switch stands, in
+/// the block's text `on` or `off`.
+pub const ANSWERING: &str = "answering";
+
+/// The texts the engine fills for a block of [`ANSWERING`]: what it says while the switch is on, and while it is off.
+pub const ANSWERING_WORDS: [&str; 2] = ["on", "off"];
+
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
-/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the words of [`SESSION`], the two values and
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
 /// and of `fork`, and those of the datum of the changed files of the project's expected values; the `text` of an entry
 /// of the owner's words in the talks of a project's items and of what other projects' architects said
@@ -243,10 +251,11 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 13] = [
+    let sources: [(&str, Vec<String>); 14] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
+        (ANSWERING, keys(&ANSWERING_WORDS)),
         (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
         (HANDED_IN, keys(&[TEXT])),
@@ -609,6 +618,10 @@ pub struct Driver {
     /// engine's own state, which the owner switches, and no setting, so that a switch takes effect at once
     /// ([`outage::move_on`]).
     moving_on: bool,
+    /// Whether the architects answer the questions put to the owner, as the store keeps it: the engine's own state,
+    /// which the owner switches, and no setting, so that a switch takes effect at once. The works of the projects'
+    /// roots are told it in their block of [`ANSWERING`].
+    architect_answers: bool,
     /// The accounts the agents' program may run under, as the store keeps them: the engine's own state, which the owner
     /// changes ([`accounts`]).
     accounts: Accounts,
@@ -1537,6 +1550,7 @@ impl Driver {
         }
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
+        let architect_answers = store.architect_answers().map_err(Fault::Store)?;
         let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_program);
         let retired = store.retired_pauses().map_err(Fault::Store)?;
         let spans = spans_of(&retired);
@@ -1605,6 +1619,7 @@ impl Driver {
             batches,
             keep_warm,
             moving_on,
+            architect_answers,
             accounts,
             spans,
             stop_spans: stop_spans(&stops),
@@ -2113,7 +2128,8 @@ impl Driver {
         if under.is_empty() {
             // What the architect of the item's project watches is worked out with the item in it, which gives away no
             // slot unless it tells the architect something.
-            if let Err(fault) = self.notice(now, &mut todos) {
+            // A root on a flow that has the block of [`ANSWERING`] is told how the switch stands at once.
+            if let Err(fault) = (self.notice(now, &mut todos)).and_then(|()| self.tell_answering(now, &mut todos)) {
                 return Err(self.stop(fault, true));
             }
             return Ok((item, number, todos, crowded));
@@ -3247,6 +3263,80 @@ impl Driver {
             },
             Err(fault) => Err(self.stop(fault, false)),
         }
+    }
+
+    /// Whether the architects answer the questions put to the owner, as the owner last switched it; they do not until
+    /// he switches it on.
+    pub fn architect_answers(&self) -> bool {
+        self.architect_answers
+    }
+
+    /// Lets the architects answer the questions put to the owner from the time the caller's clock gives, or does not,
+    /// and gives what is to be done. It is kept in the store and holds when the driver is opened again, and switching
+    /// it as it stands changes nothing. Each project's architect is told by the block of [`ANSWERING`] of its work,
+    /// which runs the cell that watches it ([`Driver::tell_answering`]).
+    pub fn set_architect_answers(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.set_architect_answers_in_scope(now, answering);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::set_architect_answers`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn set_architect_answers_in_scope(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        if answering == self.architect_answers {
+            return Ok(Vec::new());
+        }
+        if let Err(fault) = self.store.set_architect_answers(answering, now) {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
+        self.architect_answers = answering;
+        self.filled_after(now, Vec::new())
+    }
+
+    /// Writes how the switch of the architects' answers stands into the block of [`ANSWERING`] of each going work that
+    /// has one and says otherwise, in each project, as a change of its meaning: the work of a project's root, whose
+    /// first cell to watch it is woken. A work that has no version of it yet is written only where the switch is on,
+    /// the switch standing off until it is switched on, so that no round is run to be told that. A work added, or a flow
+    /// installed, after the switch was turned is written at the next call that keeps something. Adds what is to be done
+    /// to `todos`.
+    fn tell_answering(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        let wanted = if self.architect_answers {
+            ANSWERING_WORDS[0]
+        } else {
+            ANSWERING_WORDS[1]
+        };
+        let mut projects = BTreeSet::new();
+        for held in self.works.values() {
+            let Some(project) = held
+                .item
+                .project
+                .as_deref()
+                .filter(|_| held.standing == Standing::Going)
+            else {
+                continue;
+            };
+            let Some((block, declared)) =
+                (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ANSWERING))
+            else {
+                continue;
+            };
+            let current = decide::latest_version(&held.work.records, block, None)
+                .and_then(|at| held.work.contents.get(&(block.clone(), at)));
+            let due = match current {
+                Some(text) => &**text != declared.writes.must(wanted),
+                None => self.architect_answers,
+            };
+            if due {
+                projects.insert(project.to_string());
+            }
+        }
+        let said = |declared: &flow::Block| declared.writes.must(wanted).to_string();
+        for project in projects {
+            self.write_outside(now, (project.as_str(), ANSWERING), Writing::Now, &said, todos)
+                .map_err(|(fault, _)| Fault::Store(fault))?;
+        }
+        Ok(())
     }
 
     /// Sets how many rounds of cells that take a slot the works of the project may have under way at once, at the time
@@ -4541,8 +4631,8 @@ impl Driver {
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
     /// and gives what is to be done. A work of another project's item, or of an item of none, is written nothing, nor
-    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`] and [`SESSION`], the driver's own
-    /// sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
+    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`], [`SESSION`] and [`ANSWERING`], the
+    /// driver's own sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
         let done = self.outside_in_scope(now, project, source, content);
@@ -4554,7 +4644,7 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if source == DEPENDENCIES || source == START || source == SESSION {
+        if source == DEPENDENCIES || source == START || source == SESSION || source == ANSWERING {
             return Ok(Vec::new());
         }
         // A head said is a head read: what it could not be is over.
@@ -6011,10 +6101,11 @@ impl Driver {
     /// adding what is to be done to these todos; where that fails, the driver stops, what was asked having been kept,
     /// and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let given = self.give_away(now).and_then(|given| {
+        let given = (self.give_away(now).and_then(|given| {
             todos.extend(given);
             self.notice(now, &mut todos)
-        });
+        }))
+        .and_then(|()| self.tell_answering(now, &mut todos));
         match given {
             Ok(()) => Ok(todos),
             Err(fault) => {

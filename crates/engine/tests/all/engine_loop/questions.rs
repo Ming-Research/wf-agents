@@ -216,6 +216,7 @@ impl W {
             question: name.to_string(),
             version,
             option,
+            why: None,
         })
     }
 
@@ -495,6 +496,7 @@ fn an_answer_taking_another_option_than_the_one_the_work_goes_by_tells_a_later_r
         question: "which".to_string(),
         version,
         option: 2,
+        why: None,
     };
     assert_eq!(
         w.refused(again),
@@ -528,6 +530,7 @@ fn an_answer_to_an_earlier_version_of_a_question_is_refused_naming_the_latest_an
         question: "which".to_string(),
         version: first,
         option: 2,
+        why: None,
     };
     // The work is left as it was: no answer is kept, and the question still waits.
     assert_eq!(
@@ -719,6 +722,7 @@ fn an_answer_to_the_version_that_withdrew_a_question_is_refused() {
         question: "which".to_string(),
         version,
         option: 1,
+        why: None,
     };
     assert_eq!(
         w.refused(answer),
@@ -742,6 +746,7 @@ fn an_answer_taking_again_the_option_the_latest_version_is_answered_with_is_refu
         question: "which".to_string(),
         version,
         option: 1,
+        why: None,
     };
     let why = Refused::AlreadyAnswered {
         question: "which".to_string(),
@@ -777,6 +782,7 @@ fn an_answer_to_a_version_of_a_question_that_was_withdrawn_since_is_refused_with
         question: "which".to_string(),
         version: first,
         option: 1,
+        why: None,
     };
     assert_eq!(
         w.refused(answer),
@@ -900,6 +906,7 @@ fn an_answer_to_no_question_to_no_version_or_with_no_such_option_is_refused() {
         question: question.to_string(),
         version,
         option,
+        why: None,
     };
     assert_eq!(
         w.refused(answer("none", version, 1)),
@@ -1076,6 +1083,7 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_in_
         question: "which".to_string(),
         version,
         option: 2,
+        why: None,
     };
     assert_eq!(
         w.refused(earlier),

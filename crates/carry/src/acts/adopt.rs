@@ -298,6 +298,7 @@ why = " Why: {why}"
                 question: "follow".to_string(),
                 version: version.expect("a version of the cell's questions"),
                 option,
+                why: None,
             })
         }
 

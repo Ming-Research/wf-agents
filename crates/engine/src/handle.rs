@@ -696,8 +696,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             question,
             version,
             option,
+            why,
         } => {
-            asked::answer(flow, work, question, version, option)?;
+            asked::answer(flow, work, question, version, option, why)?;
             asked::tell(flow, work);
         }
         Event::Remarked {

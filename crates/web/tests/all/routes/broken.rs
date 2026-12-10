@@ -121,6 +121,14 @@ impl Storage for Unreadable {
         self.store.set_moving_on(moving, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, Fault> {
+        self.store.architect_answers()
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
+        self.store.set_architect_answers(answering, at)
+    }
+
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         self.store.accounts()
     }

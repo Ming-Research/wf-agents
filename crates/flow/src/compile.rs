@@ -59,6 +59,9 @@ pub struct Compiled {
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
+    /// The names of the questions the engine asks that the owner alone answers, and a project's architect does not
+    /// (`owner_only` in `agents/asks.toml`).
+    pub owner_only_questions: Vec<String>,
     /// The words of the question each test of an answer names, by the test's name, as its file gives them: the engine
     /// asks it in them, in the questions of the cell the test names, as a run finishes having written a block the test
     /// reads (design document `data-and-context`, 34). Every test of an answer has its words.
@@ -1010,6 +1013,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         card,
         root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
+        owner_only_questions: parsed.owner_only_questions.clone(),
         question_words: (flow_file.tests.iter())
             .filter(|(_, test)| test.kind == TestKind::Answered)
             .filter_map(|(name, test)| {
@@ -1139,6 +1143,9 @@ struct Parsed {
     /// The name of the question the engine asks of a change to the paths a project protects, as the file beside the
     /// flows writes it; none where the flow's files hold no such file.
     protected_question: Option<String>,
+    /// The names of the questions the engine asks that the owner alone answers, as the file beside the flows says
+    /// (`owner_only`); none where the flow's files hold no such file.
+    owner_only_questions: Vec<String>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
@@ -1264,7 +1271,11 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
                 ending: files.ending,
-                protected_question: files.asks.map(|asks| asks.protected.name),
+                protected_question: files.asks.as_ref().map(|asks| asks.protected.name.clone()),
+                owner_only_questions: (files.asks.iter())
+                    .filter(|asks| asks.hold.owner_only)
+                    .map(|asks| asks.hold.name.clone())
+                    .collect(),
             })
         }
         parsed => {

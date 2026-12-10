@@ -137,6 +137,14 @@ impl Storage for Failing {
         self.store.set_moving_on(moving, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, store::Fault> {
+        self.store.architect_answers()
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), store::Fault> {
+        self.store.set_architect_answers(answering, at)
+    }
+
     fn accounts(&self) -> Result<Vec<store::AccountRecord>, store::Fault> {
         self.store.accounts()
     }
