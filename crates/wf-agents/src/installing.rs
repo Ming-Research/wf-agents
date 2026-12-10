@@ -6,8 +6,8 @@
 //! 1. The latest run of the build workflow on main is the build of main's head; it is taken only where it succeeded.
 //! 2. Its artifact is downloaded into a new directory of its own, and the program there says it is built from that
 //!    commit.
-//! 3. That program checks the installation's settings, the flows and the declarations, as the engine reads them as it
-//!    starts, for the flows the running engine runs; the old engine runs on meanwhile.
+//! 3. That program checks the installation's settings, the flows it carries, the works of the store and the
+//!    declarations, as the engine reads them as it starts; the old engine runs on meanwhile.
 //! 4. Where an engine runs on the data directory, it is asked to stop, which ends it once the rounds under way have
 //!    ended; the command then waits for the lock the engine holds on the data directory, which is let go when its
 //!    process has ended, however that came. It holds the lock from then until the new program is in place, so that an
@@ -45,12 +45,9 @@ pub(crate) trait Outside {
     /// What the program says to `--version`.
     fn version(&self, program: &Path) -> Result<String, String>;
 
-    /// Has the program check the installation, for these flows: every fault it found, said in lines, where it found
-    /// any.
-    fn check(&self, program: &Path, flows: &[String]) -> Result<(), Vec<String>>;
-
-    /// The flows the engine runs, in the order it was given them; why not, where none answers.
-    fn flows(&self) -> Result<Vec<String>, String>;
+    /// Has the program check the installation, for the flows it carries: every fault it found, said in lines, where it
+    /// found any.
+    fn check(&self, program: &Path) -> Result<(), Vec<String>>;
 
     /// Asks the engine to stop once the rounds under way have ended, and says what it waits for.
     fn stop(&self) -> Result<String, String>;
@@ -113,13 +110,11 @@ pub(crate) struct Plan<'a> {
     pub(crate) data: &'a Path,
     /// The commit this program was built from.
     pub(crate) own: &'a str,
-    /// The flows the engine runs, as the command was given them, for where no engine answers to say.
-    pub(crate) program_flows: &'a [String],
     pub(crate) timing: Timing,
 }
 
 /// The command: installs, saying each step on the output, or fails saying why and what was changed.
-pub fn run(data: &Path, settings: &Path, program_flows: &[String], port: u16) -> ExitCode {
+pub fn run(data: &Path, settings: &Path, port: u16) -> ExitCode {
     let program = match std::env::current_exe() {
         Ok(program) => program,
         Err(e) => {
@@ -137,7 +132,6 @@ pub fn run(data: &Path, settings: &Path, program_flows: &[String], port: u16) ->
     let plan = Plan {
         data,
         own: crate::COMMIT,
-        program_flows,
         timing: Timing::REAL,
     };
     match install(&outside, &plan, &mut |line| println!("{line}")) {
@@ -205,17 +199,13 @@ pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(St
              changed"
         ));
     }
-    let flows = flows(outside, plan)?;
-    if let Err(faults) = outside.check(&fetched.program, &flows) {
+    if let Err(faults) = outside.check(&fetched.program) {
         return Err(format!(
             "the new program found the installation wrong:\n{}\nnothing was stopped or changed",
             bounded(&faults, "mend these and install again for the rest")
         ));
     }
-    say(format!(
-        "the new program finds nothing wrong with the installation ({})",
-        flows.join(", ")
-    ));
+    say("the new program finds nothing wrong with the installation".to_string());
     let (held, stopped) = hold_the_data_directory(outside, plan, say)?;
     let kept = outside.put(&fetched.program).map_err(|why| {
         if stopped {
@@ -233,26 +223,6 @@ pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(St
     ));
     drop(held);
     wait_for_the_engine(outside, plan, &build, say)
-}
-
-/// The flows to check: those the running engine runs, else those the command was given; never a guess.
-fn flows(outside: &dyn Outside, plan: &Plan) -> Result<Vec<String>, String> {
-    match outside.flows() {
-        Ok(flows) if !flows.is_empty() => Ok(flows),
-        Ok(_) => given(plan, "the engine answers with no flow".to_string()),
-        Err(why) => given(plan, why),
-    }
-}
-
-fn given(plan: &Plan, why: String) -> Result<Vec<String>, String> {
-    if plan.program_flows.is_empty() {
-        Err(format!(
-            "the flows the engine runs are not known: {why}; name them with --program-flow, once for each, in the \
-             order it runs them. Nothing was changed"
-        ))
-    } else {
-        Ok(plan.program_flows.to_vec())
-    }
 }
 
 /// Holds the data directory's lock: at once where no engine holds it; else after asking the engine to stop and

@@ -83,6 +83,37 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added_with_
     );
 }
 
+// The works of a store are read, each with its flow, while a process has the store open and keeps what it wrote in its
+// log, and the read changes neither the file nor the log. Fails where the read goes by the file and not the log, or
+// where it changes either.
+#[test]
+fn the_works_of_a_store_a_process_has_open_are_read_with_their_flows_and_the_store_is_left_as_it_was() {
+    let db = Db::new();
+    let mut store = db.open();
+    let nothing = Work::default();
+    for (title, flow, at) in [("first", "judged", 10), ("second", "other", 20)] {
+        store
+            .add(&first(title, "2", &[]), flow, Time(at), &nothing, Dependents::default())
+            .expect("the item is added");
+    }
+    let mut log = db.path.clone().into_os_string();
+    log.push("-wal");
+    assert!(
+        std::fs::metadata(&log).is_ok_and(|log| log.len() > 0),
+        "what was kept is in the log, not yet in the file"
+    );
+    let held = |path: &std::path::Path| std::fs::read(path).expect("the file reads");
+    let (file_before, log_before) = (held(&db.path), held(std::path::Path::new(&log)));
+    let scratch = tempfile::tempdir().expect("a directory for the copy");
+    assert_eq!(
+        Store::read_works(&db.path, scratch.path()),
+        Ok(vec![head(1, 1, "judged", 10), head(2, 2, "other", 20)])
+    );
+    assert_eq!(held(&db.path), file_before, "the read changed the file");
+    assert_eq!(held(std::path::Path::new(&log)), log_before, "the read changed the log");
+    drop(store);
+}
+
 #[test]
 fn each_item_keeps_the_level_it_was_added_at() {
     let mut store = Store::in_memory().expect("the store opens");

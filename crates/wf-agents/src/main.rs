@@ -83,10 +83,11 @@ enum Command {
     Settings(SettingsCommand),
     /// Installs the build of main's head in the place of this program, and starts the engine on it, in one command: it
     /// finds the build of main's head on GitHub and takes it only where it succeeded; checks the installation's
-    /// settings, the flows and the declarations with the new program, and goes on only where nothing is wrong; has the
-    /// engine stop once the rounds under way have ended and waits until its process has ended, which is when the data
-    /// directory's lock is let go; puts the new program in place and keeps this one beside it as `<program>.before-<its
-    /// commit>`; and waits for the engine, which the system's own restart starts again, to answer as the new program.
+    /// settings, the flows the new program carries and the declarations with the new program, and goes on only where
+    /// nothing is wrong; has the engine stop once the rounds under way have ended and waits until its process has
+    /// ended, which is when the data directory's lock is let go; puts the new program in place and keeps this one
+    /// beside it as `<program>.before-<its commit>`; and waits for the engine, which the system's own restart starts
+    /// again, to answer as the new program.
     /// It never rolls back: where the engine does not start, it says what it sees and where the kept program is.
     Install {
         /// The data directory the engine runs on.
@@ -95,10 +96,6 @@ enum Command {
         /// The installation's settings; `install.toml` in the data directory where none is given.
         #[arg(long)]
         settings: Option<PathBuf>,
-        /// The name of a flow the engine runs, which the new program's check is given; given once for each flow. Read
-        /// from the engine's own answer where one answers, so that it is needed only where none does.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         #[command(flatten)]
         at: At,
     },
@@ -111,18 +108,10 @@ enum Command {
         #[arg(long)]
         data: PathBuf,
         /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-        /// Where the program's own flows are run, `--program-flow` is given instead.
-        #[arg(
-            long = "flow",
-            required_unless_present = "program_flows",
-            conflicts_with = "program_flows"
-        )]
+        /// Where none is given, the engine runs every flow the program carries, those of the source the program was
+        /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
+        #[arg(long = "flow")]
         flows: Vec<PathBuf>,
-        /// The name of a flow the program carries, which it takes out into the data directory's `flows/` as it starts
-        /// and runs; given once for each flow, in the order the flow page lists them. The flows are those of the
-        /// source the program was built from.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
         #[arg(long, conflicts_with = "settings")]
         script: Option<PathBuf>,
@@ -862,30 +851,22 @@ struct At {
 enum SettingsCommand {
     /// Checks, without starting the engine, what the engine would find wrong as it starts, and what it would read of
     /// the outside with this program: the settings file, the flows, each project's declaration (`wf-agents.toml` on its
-    /// main) and the files outside the flows that the carriers need, every fault said at once; then, of each project
-    /// on GitHub that is not held, the reads the engine makes of GitHub, how many requests the GitHub App may still
-    /// make, and whether the agents' program starts and its service answers under an account, with the account's
-    /// usage. It fails where it found a fault or a project would be held. It only reads: nothing is written to the
-    /// data directory, GitHub or a project's repository, and the program's own flows are taken out into a temporary
-    /// directory. The agents' service answers one short request, which a little of the account's usage pays for.
+    /// main), the files outside the flows that the carriers need, and that the store holds no work of a flow the
+    /// engine would not run, every fault said at once; then, of each project on GitHub that is not held, the reads the
+    /// engine makes of GitHub, how many requests the GitHub App may still make, and whether the agents' program starts
+    /// and its service answers under an account, with the account's usage. It fails where it found a fault or a
+    /// project would be held. It only reads: nothing is written to the data directory, GitHub or a project's
+    /// repository, and the program's own flows are taken out into a temporary directory. The agents' service answers
+    /// one short request, which a little of the account's usage pays for.
     Check {
         /// The data directory the engine runs on, whose installation id, store and the agents' program's directory are
         /// read.
         #[arg(long)]
         data: PathBuf,
         /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-        /// Where the program's own flows are checked, `--program-flow` is given instead.
-        #[arg(
-            long = "flow",
-            required_unless_present = "program_flows",
-            conflicts_with = "program_flows"
-        )]
+        /// Where none is given, every flow the program carries is checked, as `wf-agents run` would run them.
+        #[arg(long = "flow")]
         flows: Vec<PathBuf>,
-        /// The name of a flow the program carries, checked as `wf-agents run --program-flow` would run it; given once
-        /// for each flow, in the order the flow page lists them. The flows are those of the source the program was built
-        /// from.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         /// The installation's settings; `install.toml` in the data directory where none is given.
         #[arg(long)]
         settings: Option<PathBuf>,
@@ -992,33 +973,26 @@ fn main() -> ExitCode {
         Command::Settings(SettingsCommand::Check {
             data,
             flows,
-            program_flows,
             settings,
             account,
         }) => {
-            let flows = if program_flows.is_empty() {
-                running::Flows::Directories(flows)
+            let flows = if flows.is_empty() {
+                running::Flows::Carried
             } else {
-                running::Flows::Program(program_flows)
+                running::Flows::Directories(flows)
             };
             // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
             running::check(&data, &flows, &settings, account.as_deref())
         }
-        Command::Install {
-            data,
-            settings,
-            program_flows,
-            at,
-        } => {
+        Command::Install { data, settings, at } => {
             // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
-            installing::run(&data, &settings, &program_flows, at.port)
+            installing::run(&data, &settings, at.port)
         }
         Command::Run {
             data,
             flows,
-            program_flows,
             script,
             settings,
             port,
@@ -1030,10 +1004,10 @@ fn main() -> ExitCode {
                 // documents.
                 None => running::With::Settings(settings.unwrap_or_else(|| data.join(carry::settings::FILE))),
             };
-            let flows = if program_flows.is_empty() {
-                running::Flows::Directories(flows)
+            let flows = if flows.is_empty() {
+                running::Flows::Carried
             } else {
-                running::Flows::Program(program_flows)
+                running::Flows::Directories(flows)
             };
             running::run(&data, &flows, carriers, port, new)
         }

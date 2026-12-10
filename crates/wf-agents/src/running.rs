@@ -43,9 +43,9 @@ fn has(dir: &Path) -> Has {
 pub enum Flows {
     /// The flows in these directories, in the order the flow page lists them.
     Directories(Vec<PathBuf>),
-    /// These flows of the ones the program carries, by name, in the order the flow page lists them: the engine
-    /// takes the files they are carried in out into the data directory as it starts.
-    Program(Vec<String>),
+    /// Every flow the program carries, in the order of their names, which is the order the flow page lists them: the
+    /// engine takes the files they are carried in out into the data directory as it starts.
+    Carried,
 }
 
 /// What carries the works out.
@@ -102,7 +102,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     // refused changes nothing of the files the first runs on.
     let (mut held, dirs) = match flows {
         Flows::Directories(dirs) => (None, dirs.clone()),
-        Flows::Program(names) => match take_program_flows(data, carried::FLOWS, names) {
+        Flows::Carried => match take_program_flows(data, carried::FLOWS) {
             Ok((held, dirs)) => (Some(held), dirs),
             Err(why) => {
                 engine_log::say!("{why}");
@@ -840,7 +840,7 @@ fn without_temp(lines: Vec<String>, temp: &Path) -> Vec<String> {
 fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>, temp: &Path) -> Checked {
     let dirs = match flows {
         Flows::Directories(dirs) => dirs.clone(),
-        Flows::Program(names) => match carried::take(temp, carried::FLOWS, names) {
+        Flows::Carried => match carried::take(temp, carried::FLOWS) {
             Ok(dirs) => dirs,
             Err(why) => return Checked::stopped(why),
         },
@@ -853,6 +853,16 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
         found: Vec::new(),
         wrong: reading.faults.iter().chain(&reading.held).cloned().collect(),
     };
+    // Only where every flow compiled: a flow that did not is said already, and its works are no fault of the store's.
+    if reading.flows.len() == dirs.len() {
+        match works_on_no_flow(data, temp, &reading.flows) {
+            Ok(lines) => checked.wrong.extend(lines),
+            Err(fault) => checked.wrong.push(format!(
+                "{}: the works cannot be read: {fault}",
+                data.join(store::FILE).display()
+            )),
+        }
+    }
     let Some(Read::Settings(read, beside, _)) = &reading.with else {
         return checked;
     };
@@ -903,6 +913,44 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
     checked.found.extend(looked.found);
     checked.wrong.extend(looked.faults);
     checked
+}
+
+/// Each flow of a work of the store of the data directory that is none of `flows`, said with its first work and how many
+/// there are, in one line for each flow: the engine refuses to start on a store that holds such a work, ended or not,
+/// so a program that does not carry the flow of a work is one the engine cannot run on. The store is read as the
+/// accounts are, without opening it to write; none where the directory holds no store yet.
+fn works_on_no_flow(data: &Path, temp: &Path, flows: &[Compiled]) -> Result<Vec<String>, store::Fault> {
+    let file = data.join(store::FILE);
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+    let mut lacking: std::collections::BTreeMap<String, Vec<store::WorkNumber>> = std::collections::BTreeMap::new();
+    for work in Store::read_works(&file, temp)? {
+        if !flows.iter().any(|flow| flow.name == work.flow) {
+            lacking.entry(work.flow).or_default().push(work.number);
+        }
+    }
+    let run = flows
+        .iter()
+        .map(|flow| flow.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(lacking
+        .into_iter()
+        .map(|(flow, works)| {
+            format!(
+                "{}: the flow {flow} is none of the flows the engine would run ({run}), and the store holds {} \
+                 on it, the first {}: the engine does not start on a store that holds a work of a flow it does not run",
+                file.display(),
+                if works.len() == 1 {
+                    "1 work".to_string()
+                } else {
+                    format!("{} works", works.len())
+                },
+                works[0]
+            )
+        })
+        .collect())
 }
 
 /// The accounts the store of the data directory records, those added for this agents' program the ones used, read
@@ -1003,10 +1051,10 @@ fn script_levels() -> Levels {
 }
 
 /// Holds the data directory, and only then takes the program's flows out into it: the files a running engine reads are
-/// never changed by one that is refused. Gives the hold and the directory of each flow named.
-fn take_program_flows(data: &Path, files: &[(&str, &[u8])], names: &[String]) -> Result<(File, Vec<PathBuf>), String> {
+/// never changed by one that is refused. Gives the hold and the directory of each flow the files carry.
+fn take_program_flows(data: &Path, files: &[(&str, &[u8])]) -> Result<(File, Vec<PathBuf>), String> {
     let held = hold(data)?;
-    let dirs = carried::take(data, files, names)?;
+    let dirs = carried::take(data, files)?;
     Ok((held, dirs))
 }
 
@@ -1290,9 +1338,8 @@ mod tests {
         std::fs::create_dir_all(flows.join("alpha")).unwrap();
         std::fs::write(flows.join("alpha/kept.toml"), "kept").unwrap();
         let files: [(&str, &[u8]); 1] = [("alpha/flow.toml", b"new")];
-        let names = ["alpha".to_string()];
         let first = hold(data.path()).unwrap();
-        let said = take_program_flows(data.path(), &files, &names).unwrap_err();
+        let said = take_program_flows(data.path(), &files).unwrap_err();
         assert!(said.contains("an engine already runs on this data directory"), "{said}");
         assert!(
             flows.join("alpha/kept.toml").exists(),
@@ -1303,7 +1350,7 @@ mod tests {
         assert!(!data.path().join("flows.new").exists());
         // Once the first has gone, the same call takes the files out in place of the old.
         drop(first);
-        let (_held, dirs) = take_program_flows(data.path(), &files, &names).unwrap();
+        let (_held, dirs) = take_program_flows(data.path(), &files).unwrap();
         assert_eq!(dirs, [flows.join("alpha")]);
         assert_eq!(std::fs::read_to_string(flows.join("alpha/flow.toml")).unwrap(), "new");
         assert!(!flows.join("alpha/kept.toml").exists());
@@ -1609,7 +1656,7 @@ mod tests {
         assert_eq!(read.faults, Vec::<String>::new());
         assert_eq!(read.held, Vec::<String>::new());
         assert!(read.ready().is_some());
-        let checked = checking(&data, &Flows::Program(vec!["engineer".to_string()]), &file, None);
+        let checked = checking(&data, &Flows::Carried, &file, None);
         assert!(
             checked.wrong.iter().all(|line| line.starts_with("agents: ")),
             "{:?}",
@@ -1883,30 +1930,62 @@ mod tests {
         );
     }
 
-    // A directory that is none, and a flow the program does not carry, are said and stop the check before anything is
-    // made. Fails where either is passed, or where something is made for them.
+    // A directory that is none is said and stops the check before anything is made. Fails where it is passed, or where
+    // something is made for it.
     #[test]
-    fn a_data_directory_that_is_none_and_a_flow_the_program_does_not_carry_stop_the_check() {
+    fn a_data_directory_that_is_none_stops_the_check() {
         let dir = tempfile::tempdir().expect("a directory");
         // The settings file is not there: the check stops before it is read, and one that went on would say a fault more.
         let file = dir.path().join("install.toml");
-        let data = dir.path().join("data");
-        std::fs::create_dir(&data).unwrap();
-        let programs = Flows::Program(vec!["engineer".to_string()]);
         let none = dir.path().join("none");
-        let checked = checking(&none, &programs, &file, None);
+        let checked = checking(&none, &Flows::Carried, &file, None);
         assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
         assert!(checked.wrong[0].contains("no such directory"), "{:?}", checked.wrong);
         assert!(!none.exists());
+    }
+
+    // The works of the store are read as the engine's start reads them: a flow of a work, ended or not, that the engine
+    // would not run is said, once for the flow with how many works are on it and the first; a flow it runs is not, and
+    // the store is left as it was. Fails where a work of a flow not run is passed, where a flow run is said, where the
+    // flows run are not those the check was given, or where the read changes the data directory.
+    #[test]
+    fn a_work_in_the_store_of_a_flow_the_engine_would_not_run_is_said_once_for_its_flow() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        drop(Store::open(data.join(store::FILE)).unwrap());
+        let db = rusqlite::Connection::open(data.join(store::FILE)).unwrap();
+        for (item, flow) in [(1, "engineer"), (2, "gone"), (3, "gone"), (4, "deliver")] {
+            db.execute("INSERT INTO items (title, added) VALUES ('an item', 1)", [])
+                .unwrap();
+            db.execute(
+                "INSERT INTO works (item, flow, added) VALUES (?1, ?2, 1)",
+                rusqlite::params![item, flow],
+            )
+            .unwrap();
+        }
+        drop(db);
         let before = held_by(&data);
-        let checked = checking(&data, &Flows::Program(vec!["nowhere".to_string()]), &file, None);
-        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        let said = |flows: &Flows| -> Vec<String> {
+            let checked = checking(&data, flows, &file, None);
+            (checked.wrong.into_iter())
+                .filter(|line| line.contains("none of the flows the engine would run"))
+                .collect()
+        };
+        let carried = said(&Flows::Carried);
+        assert_eq!(carried.len(), 1, "{carried:?}");
         assert!(
-            checked.wrong[0].starts_with("no flow nowhere is carried by this program"),
-            "{:?}",
-            checked.wrong
+            carried[0].contains("the flow gone is none") && carried[0].contains("2 works on it, the first W2"),
+            "{carried:?}"
         );
-        assert_eq!(held_by(&data), before);
+        // Only the engineer's flow is run: the work of the deliver flow is of a flow not run.
+        let only = said(&Flows::Directories(vec![flows().join("engineer")]));
+        assert_eq!(only.len(), 2, "{only:?}");
+        assert!(only[0].contains("the flow deliver is none") && only[0].contains("1 work on it, the first W4"));
+        assert!(
+            only[1].contains("the flow gone is none") && only[1].contains("(engineer)"),
+            "{only:?}"
+        );
+        assert_eq!(held_by(&data), before, "the read changed the data directory");
     }
 
     // The account in use is the one the store's records say, read without the store being opened to write, and none

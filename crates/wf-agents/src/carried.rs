@@ -23,26 +23,12 @@ pub fn names<'a>(files: &[(&'a str, &[u8])]) -> Vec<&'a str> {
     names
 }
 
-/// Takes the files out into `data`'s `flows/`, in place of what that holds, and gives the directory of each flow named,
-/// in the order named; or says why not. A name that is no flow the files carry is refused before anything is changed,
-/// with the names they carry.
+/// Takes the files out into `data`'s `flows/`, in place of what that holds, and gives the directory of each flow the
+/// files carry, in the order of their names.
 ///
 /// The new files are written beside, and put in place by renaming, so that a stop in the middle leaves the old
 /// directory or the new one whole; what a stopped start left beside is removed first.
-pub fn take(data: &Path, files: &[(&str, &[u8])], wanted: &[String]) -> Result<Vec<PathBuf>, String> {
-    let carried = names(files);
-    let unknown: Vec<&str> = wanted
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !carried.contains(name))
-        .collect();
-    if !unknown.is_empty() {
-        return Err(format!(
-            "no flow {} is carried by this program, which carries {}",
-            unknown.join(", "),
-            carried.join(", ")
-        ));
-    }
+pub fn take(data: &Path, files: &[(&str, &[u8])]) -> Result<Vec<PathBuf>, String> {
     let (into, new, old) = (data.join(TAKEN_INTO), data.join("flows.new"), data.join("flows.old"));
     for leftover in [&new, &old] {
         remove(leftover)?;
@@ -59,7 +45,7 @@ pub fn take(data: &Path, files: &[(&str, &[u8])], wanted: &[String]) -> Result<V
     }
     std::fs::rename(&new, &into).map_err(|e| format!("{}: {e}", new.display()))?;
     remove(&old)?;
-    Ok(wanted.iter().map(|name| into.join(name)).collect())
+    Ok(names(files).into_iter().map(|name| into.join(name)).collect())
 }
 
 fn remove(dir: &Path) -> Result<(), String> {
@@ -143,23 +129,26 @@ mod tests {
     }
 
     #[test]
-    fn taking_the_flows_out_replaces_what_was_there_and_gives_each_named_directory() {
+    fn taking_the_flows_out_replaces_what_was_there_and_gives_each_flow_by_its_name() {
         let data = tempfile::tempdir().unwrap();
         let into = data.path().join("flows");
         std::fs::create_dir_all(into.join("alpha")).unwrap();
         std::fs::write(into.join("alpha/left-by-an-earlier-start.toml"), "old").unwrap();
         std::fs::create_dir_all(data.path().join("flows.new")).unwrap();
         std::fs::write(data.path().join("flows.new/half.toml"), "half").unwrap();
-        let dirs = take(data.path(), &files(), &["alpha".to_string()]).unwrap();
+        let dirs = take(data.path(), &files()).unwrap();
         assert_eq!(dirs, [into.join("alpha")]);
-        // The flows come in the order they are named.
-        let two: [(&str, &[u8]); 2] = [("alpha/flow.toml", b""), ("beta/flow.toml", b"")];
-        let named = ["beta".to_string(), "alpha".to_string()];
+        // Every flow the files carry is given, in the order of their names, whatever order the files come in.
+        let two: [(&str, &[u8]); 3] = [
+            ("gamma/flow.toml", b""),
+            ("alpha/flow.toml", b""),
+            ("beta/flow.toml", b""),
+        ];
         assert_eq!(
-            take(data.path(), &two, &named).unwrap(),
-            [into.join("beta"), into.join("alpha")]
+            take(data.path(), &two).unwrap(),
+            [into.join("alpha"), into.join("beta"), into.join("gamma")]
         );
-        take(data.path(), &files(), &["alpha".to_string()]).unwrap();
+        take(data.path(), &files()).unwrap();
         let mut found = Vec::new();
         on_disk(&into, &into, &mut found);
         found.sort();
@@ -171,18 +160,5 @@ mod tests {
         assert_eq!(found, wanted);
         assert!(!data.path().join("flows.new").exists());
         assert!(!data.path().join("flows.old").exists());
-    }
-
-    #[test]
-    fn a_flow_that_is_not_carried_is_refused_before_anything_changes() {
-        let data = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(data.path().join("flows")).unwrap();
-        std::fs::write(data.path().join("flows/kept.toml"), "kept").unwrap();
-        let said = take(data.path(), &files(), &["alpha".to_string(), "gamma".to_string()]).unwrap_err();
-        assert_eq!(said, "no flow gamma is carried by this program, which carries alpha");
-        assert_eq!(
-            std::fs::read_to_string(data.path().join("flows/kept.toml")).unwrap(),
-            "kept"
-        );
     }
 }

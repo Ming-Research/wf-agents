@@ -29,10 +29,10 @@ the one before it held; the first three change nothing:
    check, in step 3, has the last word on the settings.
 2. It downloads the run's artifact into a new directory of its own and unpacks it there, and says how long the build took
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
-3. It runs that new program's `settings check` for the flows the running engine runs, which it reads from the engine
-   (`--program-flow` names them where no engine answers): the settings, the flows and each project's declaration, as the
-   engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
-   accounts are read from the store without changing it; where the store lacks migrations the new program has, which the
+3. It runs that new program's `settings check`, which checks every flow the new program carries and that the store holds
+   no work of a flow it does not carry: the settings, the flows and each project's declaration, as the engine would read
+   them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
+   accounts and the flows of the works are read from the store without changing it; where the store lacks migrations the new program has, which the
    engine applies as it starts, they are read from a copy of the store with those migrations done, made in the check's
    own temporary directory and removed with it. A fault stops the install, with the faults said, before the engine is
    touched: a fault it names would keep the new engine from starting, hold a project's works, or stop its calls.
@@ -103,7 +103,7 @@ The program that has no command is installed by hand, once, with the same checks
 succeeded; download its artifact into a new, empty directory (`gh run download <run> -n
 wf-agents-macos-arm64-<commit> -D <the directory>`) and unpack it there (`tar -xf wf-agents-macos-arm64.tar`); check that
 `<the directory>/wf-agents --version` ends with the commit and that `<the directory>/wf-agents settings check --data <the
-data directory> --program-flow <name>...` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
+data directory>` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
 ended, which `wf-agents stop` does not tell; remove the installed program and copy the new one in its place; start the
 engine. This section goes once the installed program has `install`.
 

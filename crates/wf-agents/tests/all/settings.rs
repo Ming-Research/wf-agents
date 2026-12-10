@@ -117,21 +117,3 @@ fn a_data_directory_that_is_none_is_said_and_not_made() {
     assert!(said.contains("no such directory"), "{said}");
     assert!(!none.exists());
 }
-
-// The program's own flows are named as `run` names them, and the two ways of giving flows are not given together. Fails
-// where both are taken.
-#[test]
-fn flows_of_directories_and_the_programs_own_are_not_given_together() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let out = Command::new(env!("CARGO_BIN_EXE_wf-agents"))
-        .args(["settings", "check", "--data"])
-        .arg(dir.path())
-        .arg("--flow")
-        .arg(engineer())
-        .args(["--program-flow", "engineer"])
-        .output()
-        .expect("the command runs");
-    assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("cannot be used with"), "{said}");
-}

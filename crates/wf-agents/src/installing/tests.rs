@@ -17,7 +17,6 @@ struct Fake {
     build: Result<Option<Build>, String>,
     says: Option<String>,
     check: Result<(), Vec<String>>,
-    flows: Result<Vec<String>, String>,
     stop: Result<String, String>,
     /// How many requests to stop are refused before the engine answers them, as one just starting does not answer.
     stop_refusals: AtomicUsize,
@@ -61,7 +60,6 @@ fn fake(data: &Path) -> Fake {
         build: Ok(Some(build("bbbbbbbbbbbb", Standing::Green))),
         says: None,
         check: Ok(()),
-        flows: Ok(vec!["engineer".to_string(), "deliver".to_string()]),
         stop: Ok("The engine is stopping.".to_string()),
         stop_refusals: AtomicUsize::new(0),
         put_fails: false,
@@ -126,14 +124,9 @@ impl Outside for Fake {
             .unwrap_or_else(|| format!("wf-agents 0.1.0 ({commit})")))
     }
 
-    fn check(&self, _: &Path, flows: &[String]) -> Result<(), Vec<String>> {
-        self.note(format!("check:{}", flows.join(",")));
+    fn check(&self, _: &Path) -> Result<(), Vec<String>> {
+        self.note("check");
         self.check.clone()
-    }
-
-    fn flows(&self) -> Result<Vec<String>, String> {
-        self.note("flows");
-        self.flows.clone()
     }
 
     fn stop(&self) -> Result<String, String> {
@@ -176,11 +169,10 @@ impl Outside for Fake {
 }
 
 /// An install's plan, with waits that take milliseconds.
-fn plan<'a>(data: &'a Path, flows: &'a [String]) -> Plan<'a> {
+fn plan(data: &Path) -> Plan<'_> {
     Plan {
         data,
         own: "aaaaaaaaaaaa",
-        program_flows: flows,
         timing: Timing {
             ask_for: Duration::from_millis(40),
             ask_every: Duration::from_millis(2),
@@ -206,7 +198,6 @@ fn engine_holding(data: &Path, time: Duration, released: &Arc<AtomicBool>) -> Jo
 /// Runs an install on a fresh data directory with the engine the test makes, and gives the fake's record too.
 fn run_with(
     mut fake: Fake,
-    flows: &[String],
     engine: impl FnOnce(&Path, &Arc<AtomicBool>) -> Option<JoinHandle<()>>,
 ) -> (Result<(), String>, Vec<String>, Fake) {
     let data = tempfile::tempdir().unwrap();
@@ -215,7 +206,7 @@ fn run_with(
     fake.released = Some(released.clone());
     let held = engine(data.path(), &released);
     let mut said = Vec::new();
-    let done = install(&fake, &plan(data.path(), flows), &mut |line| said.push(line));
+    let done = install(&fake, &plan(data.path()), &mut |line| said.push(line));
     if let Some(held) = held {
         held.join().unwrap();
     }
@@ -265,7 +256,7 @@ fn a_build_that_is_absent_going_or_failed_changes_nothing() {
     for (found, words) in cases {
         let mut outside = fake(Path::new("unused"));
         outside.build = found;
-        let (done, _, outside) = run_with(outside, &[], none);
+        let (done, _, outside) = run_with(outside, none);
         let why = done.expect_err("there is no build to install");
         assert!(why.contains(words), "{words}: {why}");
         // A run a later push cancelled has no cause to mend.
@@ -283,7 +274,7 @@ fn a_build_that_is_absent_going_or_failed_changes_nothing() {
 fn a_build_that_is_this_program_is_not_installed() {
     let mut outside = fake(Path::new("unused"));
     outside.build = Ok(Some(build("aaaaaaaaaaaa", Standing::Green)));
-    let (done, said, outside) = run_with(outside, &[], none);
+    let (done, said, outside) = run_with(outside, none);
     done.expect("nothing to install is no fault");
     assert!(said.iter().any(|line| line.contains("already the build")), "{said:?}");
     assert_eq!(outside.called(), ["build"]);
@@ -294,13 +285,13 @@ fn a_build_that_is_this_program_is_not_installed() {
 fn a_program_that_names_another_commit_is_refused_before_the_check() {
     let mut outside = fake(Path::new("unused"));
     outside.says = Some("wf-agents 0.1.0 (cccccccccccc)".to_string());
-    let (done, _, outside) = run_with(outside, &[], none);
+    let (done, _, outside) = run_with(outside, none);
     let why = done.expect_err("the commit differs");
     assert!(
         why.contains("cccccccccccc") && why.contains("not the build of bbbbbbbbb"),
         "{why}"
     );
-    assert!(!outside.did("flows") && !outside.did("check") && !outside.did("stop") && !outside.did("put"));
+    assert!(!outside.did("check") && !outside.did("stop") && !outside.did("put"));
 }
 
 // A fault of the installation that the new program finds stops the install with every fault it said, before the engine
@@ -309,9 +300,7 @@ fn a_program_that_names_another_commit_is_refused_before_the_check() {
 fn a_fault_found_by_the_new_program_stops_the_install_before_the_engine_is_asked_to_stop() {
     let mut outside = fake(Path::new("unused"));
     outside.check = Err(vec!["first fault".to_string(), "second fault".to_string()]);
-    let (done, _, outside) = run_with(outside, &[], |data, released| {
-        Some(engine_holding(data, ms(20), released))
-    });
+    let (done, _, outside) = run_with(outside, |data, released| Some(engine_holding(data, ms(20), released)));
     let why = done.expect_err("the installation is wrong");
     assert!(why.contains("first fault") && why.contains("second fault"), "{why}");
     assert!(why.contains("nothing was stopped or changed"), "{why}");
@@ -327,7 +316,7 @@ fn a_fault_found_by_the_new_program_stops_the_install_before_the_engine_is_asked
 // install holds the directory then, so that an engine started at that moment is refused.
 #[test]
 fn the_program_is_put_in_place_only_after_the_engine_let_go_of_the_directory_and_while_it_is_held() {
-    let (done, said, outside) = run_with(fake(Path::new("unused")), &[], |data, released| {
+    let (done, said, outside) = run_with(fake(Path::new("unused")), |data, released| {
         Some(engine_holding(data, ms(60), released))
     });
     done.expect("the install goes through");
@@ -350,7 +339,7 @@ fn the_program_is_put_in_place_only_after_the_engine_let_go_of_the_directory_and
 // With no engine on the data directory nothing is stopped: no request to stop is asked, and the install goes on.
 #[test]
 fn with_no_engine_on_the_directory_no_stop_is_asked() {
-    let (done, said, outside) = run_with(fake(Path::new("unused")), &[], none);
+    let (done, said, outside) = run_with(fake(Path::new("unused")), none);
     done.expect("the install goes through");
     assert!(!outside.did("stop"), "{:?}", outside.called());
     assert!(said.iter().any(|line| line.contains("no engine runs")), "{said:?}");
@@ -361,46 +350,12 @@ fn with_no_engine_on_the_directory_no_stop_is_asked() {
 #[test]
 fn a_process_that_holds_the_directory_and_does_not_answer_changes_nothing() {
     let mut outside = fake(Path::new("unused"));
-    outside.flows = Err("no engine answers".to_string());
     outside.stop = Err("no engine answers".to_string());
-    let flows = ["engineer".to_string()];
-    let (done, _, outside) = run_with(outside, &flows, |data, released| {
-        Some(engine_holding(data, ms(90), released))
-    });
+    let (done, _, outside) = run_with(outside, |data, released| Some(engine_holding(data, ms(90), released)));
     let why = done.expect_err("no engine answers to stop");
     assert!(why.contains("does not answer a request to stop"), "{why}");
     assert!(why.contains("Nothing was stopped or changed"), "{why}");
     assert!(outside.did("stop") && !outside.did("put"), "{:?}", outside.called());
-}
-
-// The flows the new program checks are those the running engine runs; the command's own are used only where none
-// answers, and with neither the install refuses, saying how, and changes nothing.
-#[test]
-fn the_flows_checked_are_those_the_engine_runs_else_those_given_else_none_is_guessed() {
-    let given = ["one".to_string(), "two".to_string()];
-    let (done, _, outside) = run_with(fake(Path::new("unused")), &given, none);
-    done.expect("the install goes through");
-    assert!(
-        outside.did("check:engineer,deliver"),
-        "the engine's own: {:?}",
-        outside.called()
-    );
-
-    let mut silent = fake(Path::new("unused"));
-    silent.flows = Err("no engine answers".to_string());
-    let (done, _, silent) = run_with(silent, &given, none);
-    done.expect("the install goes through");
-    assert!(silent.did("check:one,two"), "{:?}", silent.called());
-
-    let mut silent = fake(Path::new("unused"));
-    silent.flows = Err("no engine answers".to_string());
-    let (done, _, silent) = run_with(silent, &[], none);
-    let why = done.expect_err("no flow is known");
-    assert!(
-        why.contains("--program-flow") && why.contains("Nothing was changed"),
-        "{why}"
-    );
-    assert!(!silent.did("check") && !silent.did("stop") && !silent.did("put"));
 }
 
 // The install ends by the engine's own answer: it is the build installed, and it says how many works it paused as it
@@ -414,7 +369,7 @@ fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
         Err("no engine answers".to_string()),
         Ok(started("bbbbbbbbbbbb", 3)),
     ]);
-    let (done, said, outside) = run_with(outside, &[], none);
+    let (done, said, outside) = run_with(outside, none);
     done.expect("the engine answers as the build installed");
     assert!(
         said.iter()
@@ -430,13 +385,13 @@ fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
 
     let mut other = fake(Path::new("unused"));
     other.started = Mutex::new(vec![Ok(started("dddddddddddd", 0))]);
-    let (done, _, _) = run_with(other, &[], none);
+    let (done, _, _) = run_with(other, none);
     let why = done.expect_err("another build answers");
     assert!(why.contains("not of bbbbbbbbb") && why.contains("ddddddddd"), "{why}");
 
     let mut none_answers = fake(Path::new("unused"));
     none_answers.started = Mutex::new(vec![Err("No engine answers".to_string())]);
-    let (done, said, _) = run_with(none_answers, &[], none);
+    let (done, said, _) = run_with(none_answers, none);
     let why = done.expect_err("no engine answers in time");
     assert!(
         why.contains("installed, but no engine answers") && why.contains("kept beside"),
@@ -454,7 +409,7 @@ fn the_wait_for_the_engine_says_only_what_changes() {
         let mut outside = fake(Path::new("unused"));
         outside.rounds = Mutex::new(rounds);
         let looked = outside.looked.clone();
-        let (done, said, _) = run_with(outside, &[], |data, released| {
+        let (done, said, _) = run_with(outside, |data, released| {
             Some(engine_after(data, released, &looked, polls))
         });
         done.expect("the install goes through");
@@ -485,7 +440,7 @@ fn the_wait_for_the_engine_says_only_what_changes() {
 // builds take.
 #[test]
 fn the_time_and_size_of_the_build_are_said() {
-    let (done, said, _) = run_with(fake(Path::new("unused")), &[], none);
+    let (done, said, _) = run_with(fake(Path::new("unused")), none);
     done.expect("the install goes through");
     assert!(
         said.iter()
@@ -647,28 +602,24 @@ fn the_version_is_what_the_program_says() {
     );
 }
 
-// The check is run as `settings check` with the data directory, the settings and each flow, and its faults, on its
-// error stream, are given as they were said; where it passes, nothing is.
+// The check is run as `settings check` with the data directory and the settings alone, so that the new program checks the
+// flows it carries, and its faults, on its error stream, are given as they were said; where it passes, nothing is.
 #[test]
-fn the_new_program_is_run_to_check_the_settings_for_each_flow() {
+fn the_new_program_is_run_to_check_the_settings_and_the_flows_it_carries() {
     let dir = tempfile::tempdir().unwrap();
-    let flows = ["engineer".to_string(), "deliver".to_string()];
     let program = script(dir.path(), "echo \"$@\" >&2; echo 'second line' >&2; exit 1");
-    let faults = check_with(&program, Path::new("/data"), Path::new("/data/install.toml"), &flows).unwrap_err();
+    let faults = check_with(&program, Path::new("/data"), Path::new("/data/install.toml")).unwrap_err();
     assert_eq!(
         faults,
         [
-            "settings check --data /data --settings /data/install.toml --program-flow engineer --program-flow deliver",
+            "settings check --data /data --settings /data/install.toml",
             "second line"
         ]
     );
     let program = script(dir.path(), "echo 'found nothing'; exit 0");
-    assert_eq!(
-        check_with(&program, Path::new("/data"), Path::new("/s"), &flows),
-        Ok(())
-    );
+    assert_eq!(check_with(&program, Path::new("/data"), Path::new("/s")), Ok(()));
     let program = script(dir.path(), "exit 2");
-    let faults = check_with(&program, Path::new("/data"), Path::new("/s"), &flows).unwrap_err();
+    let faults = check_with(&program, Path::new("/data"), Path::new("/s")).unwrap_err();
     assert!(faults[0].contains("said nothing"), "{faults:?}");
 }
 
@@ -679,9 +630,7 @@ fn the_new_program_is_run_to_check_the_settings_for_each_flow() {
 fn an_engine_that_answers_the_request_to_stop_late_is_asked_again_and_the_install_goes_on() {
     let outside = fake(Path::new("unused"));
     outside.stop_refusals.store(3, Ordering::SeqCst);
-    let (done, said, outside) = run_with(outside, &[], |data, released| {
-        Some(engine_holding(data, ms(30), released))
-    });
+    let (done, said, outside) = run_with(outside, |data, released| Some(engine_holding(data, ms(30), released)));
     done.expect("the install goes through");
     let calls = outside.called();
     let stops = calls.iter().filter(|call| *call == "stop").count();
@@ -702,9 +651,7 @@ fn an_engine_that_answers_the_request_to_stop_late_is_asked_again_and_the_instal
 fn a_process_that_lets_go_of_the_directory_while_the_stop_is_asked_again_no_longer_holds_it() {
     let mut outside = fake(Path::new("unused"));
     outside.stop = Err("no engine answers".to_string());
-    let (done, said, outside) = run_with(outside, &[], |data, released| {
-        Some(engine_holding(data, ms(5), released))
-    });
+    let (done, said, outside) = run_with(outside, |data, released| Some(engine_holding(data, ms(5), released)));
     // Both the end of the 5 ms hold and the time to ask (40 ms) come before any other event of the test.
     assert!(
         done.is_ok(),
@@ -722,8 +669,7 @@ fn a_program_that_cannot_be_put_in_place_leaves_the_directory_free_for_the_engin
     let data = tempfile::tempdir().unwrap();
     outside.data = data.path().to_path_buf();
     let said_to = &mut |_: String| {};
-    let flows: [String; 0] = [];
-    let done = install(&outside, &plan(data.path(), &flows), said_to);
+    let done = install(&outside, &plan(data.path()), said_to);
     let why = done.expect_err("the program cannot be put in place");
     assert!(why.contains("cannot be copied"), "{why}");
     assert!(
@@ -743,7 +689,7 @@ fn a_program_that_cannot_be_put_in_place_leaves_the_directory_free_for_the_engin
 fn a_great_many_faults_are_said_in_a_bounded_list_that_says_how_many_it_left_out() {
     let mut outside = fake(Path::new("unused"));
     outside.check = Err((1..=500).map(|n| format!("fault number {n}")).collect());
-    let (done, _, _) = run_with(outside, &[], none);
+    let (done, _, _) = run_with(outside, none);
     let why = done.expect_err("the installation is wrong");
     let listed = why.matches("fault number").count();
     assert!((1..=50).contains(&listed), "{listed} of 500 faults were said: {why}");

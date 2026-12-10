@@ -15,9 +15,9 @@ wf-agents runs coding agents through a defined flow.
   store runs the ones a database has not done in that order, so no list or number is edited.
 - `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>...`
   serves the owner's flow page for the definitions in these directories, and `wf-agents run` runs the engine with the
-  owner's pages, on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows
-  the program carries, built in from the source it was built from. `wf-agents --version` says the commit it was built
-  from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that
+  owner's pages, on every flow the program carries, built in from the source it was built from, in the order of their
+  names, or, given `--flow <directory>` for each, on the flows in those directories. `wf-agents --version` says the
+  commit it was built from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that
   version, the text of the settings it read and the version of each flow, and how the run ended
   ([docs/installing.md](docs/installing.md)); `wf-agents list` says the program the engine runs and since when.
   Its agents run with the agents' program the installation's settings name, of those the command registers (today
@@ -30,10 +30,10 @@ wf-agents runs coding agents through a defined flow.
   whose declaration cannot be read as the engine starts is held, and the others go on; the engine reads the declaration
   again as main moves, and goes on with the last one it could use where a newer one cannot be used, saying so in an
   observation. Given `--script`, they follow the script instead.
-  `wf-agents settings check --data <directory> --program-flow <name>...` (or `--flow <directory>...`) checks the
-  installation without starting the engine: it reads the settings, the flows and each project's declaration as `run`
-  does, says every fault at once, including each project the engine would hold, and then reads what the engine reads of
-  the outside with this program: of each project on GitHub that is not held, the latest runs of its workflows (and,
+  `wf-agents settings check --data <directory>` (or, for flows in directories, with `--flow <directory>...`) checks the
+  installation without starting the engine: it reads the settings, the flows, the flow of each work of the store and each
+  project's declaration as `run` does, says every fault at once, including each project the engine would hold, and then
+  reads what the engine reads of the outside with this program: of each project on GitHub that is not held, the latest runs of its workflows (and,
   where they are not every run, the runs made since the oldest of them, page after page, up to ten pages), the newest
   run by its number and its jobs, its nightly runs, its pull requests and its runners, and how many requests the
   GitHub App may still make; and whether the agents' program starts and its service answers under the account in use
@@ -47,7 +47,7 @@ wf-agents runs coding agents through a defined flow.
   does not open the store to write, bind a port or serve a page.
   `wf-agents install --data <directory>` installs the build of main's head in the place of the program that runs it, in
   one command: it takes the run of `build.yml` that built the commit the engine's own project's main is at, only where it succeeded, has the new
-  program run `settings check` for the flows the engine runs, has the engine stop and waits until its process has ended
+  program run `settings check`, which checks every flow that program carries, has the engine stop and waits until its process has ended
   (the lock on the data directory's `engine.lock`), swaps the program, keeping the old one beside it as
   `<program>.before-<commit>`, and waits for the engine, which the system's restart starts again, to answer as the
   new build; [docs/installing.md](docs/installing.md) says what each step does and what stays by hand.

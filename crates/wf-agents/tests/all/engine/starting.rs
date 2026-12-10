@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use crate::engine::{
-    Engine, Place, SCRIPT, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on, trial,
-    unstamped,
+    Engine, Place, SCRIPT, home_flow, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on,
+    trial, unstamped,
 };
 
 #[test]
@@ -85,12 +85,10 @@ fn a_directory_that_holds_no_store_is_refused_without_new_and_nothing_is_made_in
 fn a_directory_refused_for_holding_no_store_has_none_of_the_programs_flows_or_its_hold_made_in_it() {
     let place = Place::new(SCRIPT);
     let data = place.data();
-    let flows = defined_flows();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
         .arg("run")
         .arg("--data")
         .arg(&data)
-        .args(["--program-flow", &flows[0]])
         .arg("--script")
         .arg(place.script())
         .args(["--port", "0"])
@@ -135,44 +133,6 @@ fn a_directory_that_holds_a_store_is_refused_new_and_nothing_is_made_in_it() {
         0,
         "the store's file is left as it was"
     );
-}
-
-#[test]
-fn a_flow_the_program_does_not_carry_keeps_the_engine_from_starting_and_changes_nothing() {
-    let place = Place::new(SCRIPT);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
-        .arg("run")
-        .arg("--data")
-        .arg(place.data())
-        // The data directory holds no store yet, which `--new` makes, so that the flow is what refuses it.
-        .args(["--new", "--program-flow", "nowhere", "--port", "0"])
-        .arg("--script")
-        .arg(place.script())
-        .output()
-        .expect("the command runs");
-    assert!(!out.status.success());
-    let said = unstamped(&out.stderr);
-    assert!(
-        said.starts_with("no flow nowhere is carried by this program, which carries "),
-        "{said}"
-    );
-    assert!(out.stdout.is_empty());
-    assert!(
-        !place.data().join("flows").exists() && !place.data().join("flows.new").exists(),
-        "the flows' directory was made"
-    );
-}
-
-#[test]
-fn flows_of_directories_and_the_programs_own_are_not_given_together() {
-    let place = Place::new(SCRIPT);
-    let out = run(&place.data(), &place.script())
-        .args(["--program-flow", "anything"])
-        .output()
-        .expect("the command runs");
-    assert!(!out.status.success());
-    let said = unstamped(&out.stderr);
-    assert!(said.contains("cannot be used with"), "{said}");
 }
 
 #[test]
@@ -423,20 +383,16 @@ fn now_ms() -> u64 {
 }
 
 #[test]
-fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its_version() {
+fn the_engine_runs_every_flow_the_program_carries_in_the_order_of_their_names_and_says_its_version() {
     // Reference: the repository's `flow/` read from the disk by the test itself, and `wf-agents --version`, which says
     // the same version as the engine's start line.
     let place = Place::new("[took]\nms = 0\n");
-    let mut flows = defined_flows();
+    let flows = defined_flows();
     assert!(flows.len() >= 2, "the repository defines at least two flows: {flows:?}");
-    // The last by name first, so that the order given is not the order the directory lists them in.
-    flows.reverse();
+    // No flow is named: the engine runs every flow the program carries.
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     // The place's data directory holds no store yet, which `--new` makes.
     command.arg("run").arg("--data").arg(place.data()).arg("--new");
-    for name in &flows {
-        command.args(["--program-flow", name]);
-    }
     command.arg("--script").arg(place.script()).args(["--port", "0"]);
     let before = now_ms();
     let mut engine = Engine::start_with(command);
@@ -489,7 +445,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     let in_list = first.strip_prefix(&format!("Runs wf-agents {program} since "));
     assert!(in_list.is_some_and(|time| time.ends_with(" UTC.")), "{first}");
     // The store keeps the same launch: the program and the time the engine says, and a version for each flow it runs,
-    // of the flows named.
+    // of the flows the program carries.
     let db = rusqlite::Connection::open(place.data().join("store.sqlite")).expect("the store opens");
     let kept: (String, u64) = db
         .query_row("SELECT program, time FROM launches", [], |row| {
@@ -505,9 +461,10 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .collect::<Result<_, _>>()
         .expect("the rows are read");
     kept_flows.sort();
-    let mut named = flows.clone();
-    named.sort();
-    assert_eq!(kept_flows, named);
+    assert_eq!(
+        kept_flows, flows,
+        "the names are sorted, as the repository's flows are listed"
+    );
     // The files the engine runs on are the program's, taken out of the repository's `flow/` of the build.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     for name in &flows {
@@ -523,7 +480,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
             .expect("what is said to every agent is taken out beside the flows"),
         std::fs::read(root.join(flow::agents::RULES_FILE)).unwrap()
     );
-    // The flow page lists every flow named, in the order named, each on the version the engine runs it on, which the
+    // The flow page lists every flow the program carries, in the order of their names, each on the version the engine runs it on, which the
     // files the page reads still make.
     let listed = get_json(engine.port, "/api/v1/flows");
     let rows = listed["flows"].as_array().expect("the rows");
@@ -550,15 +507,8 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         flows.len(),
         "each flow has a version of its own: {listed}"
     );
-    // What the install reads of an engine that runs, decoded as the install decodes it: the flows it runs, by the names it
-    // was given with `--program-flow`, which a new program checks under the same names; the commit its program was built
+    // What the install reads of an engine that runs, decoded as the install decodes it: the commit its program was built
     // from, which is the one `--version` says; and how many works it paused as it started.
-    let names: web::view::Names =
-        serde_json::from_value(listed.clone()).expect("the install reads the names of the flows");
-    assert_eq!(
-        names.flows.iter().map(|flow| flow.name.as_str()).collect::<Vec<_>>(),
-        flows.iter().map(String::as_str).collect::<Vec<_>>()
-    );
     let built: web::build::Built = serde_json::from_value(get_json(engine.port, "/api/v1/engine/build"))
         .expect("the install reads the commit the engine's program was built from");
     let said = version
@@ -577,7 +527,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .find(|r| r["name"] == "deliver")
         .expect("the deliver flow is listed");
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
-    // Every flow named runs: an item is added as a root of each. A flow whose definition says its items stand at a root
+    // Every flow the program carries runs: an item is added as a root of each. A flow whose definition says its items stand at a root
     // takes it, and every other refuses it for that alone, which only a flow the engine runs is. The background is
     // written where the flow has one: the architect's root has none. Fails where a flow that says so refuses a root, or
     // one that does not says so takes it.
@@ -632,6 +582,74 @@ fn stands_at_a_root(name: &str) -> bool {
         Some(root) => root.as_bool().expect("`root` is true or false"),
         None => false,
     }
+}
+
+// A store that holds a work of a flow the engine is not given is found by `settings check`, which says the work and the
+// flow, and the engine started on the same store and the same flows refuses it for that cause. Fails where the check
+// passes such a store, says another flow, or agrees with an engine that starts; and where the engine starts on it.
+#[test]
+fn the_check_and_the_engine_refuse_a_store_that_holds_a_work_of_a_flow_not_given_for_the_same_cause() {
+    let place = Place::new(SCRIPT);
+    let data = place.data();
+    drop(store::Store::open(data.join("store.sqlite")).expect("the store is made"));
+    let db = rusqlite::Connection::open(data.join("store.sqlite")).expect("the store opens");
+    db.execute("INSERT INTO items (title, added) VALUES ('an item', 1)", [])
+        .expect("an item is kept");
+    db.execute("INSERT INTO works (item, flow, added) VALUES (1, 'gone', 1)", [])
+        .expect("a work of a flow that is not given is kept");
+    drop(db);
+    let checked = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["settings", "check", "--data"])
+        .arg(&data)
+        .arg("--flow")
+        .arg(trial())
+        .arg("--flow")
+        .arg(home_flow())
+        .arg("--settings")
+        .arg(place.dir.path().join("install.toml"))
+        .output()
+        .expect("the command runs");
+    assert!(!checked.status.success(), "{checked:?}");
+    let said = String::from_utf8_lossy(&checked.stderr);
+    assert!(
+        said.contains("the flow gone is none of the flows the engine would run")
+            && said.contains("1 work on it, the first W1"),
+        "{said}"
+    );
+    let ran = run_plain_on(&data, &trial(), &place.script(), 0)
+        .output()
+        .expect("the command runs");
+    assert!(!ran.status.success(), "{ran:?}");
+    let refused = unstamped(&ran.stderr);
+    assert!(
+        refused.contains("W1 runs on the flow gone, which was not given"),
+        "{refused}"
+    );
+}
+
+// Flows given as directories run, and are listed on the flow page, in the order they are given. Fails where they are
+// put in the order of their names, as the program's own are.
+#[test]
+fn flows_given_as_directories_are_listed_in_the_order_given() {
+    let place = Place::new("[took]\nms = 0\n");
+    let mut flows = defined_flows();
+    // The last by name first: the order given is not the order of the names.
+    flows.reverse();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"));
+    command.arg("run").arg("--data").arg(place.data()).arg("--new");
+    for name in &flows {
+        command.arg("--flow").arg(root.join(name));
+    }
+    command.arg("--script").arg(place.script()).args(["--port", "0"]);
+    let engine = Engine::start_with(command);
+    let listed = get_json(engine.port, "/api/v1/flows");
+    let rows = listed["flows"].as_array().expect("the rows");
+    assert_eq!(
+        rows.iter().map(|r| r["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        flows.iter().map(String::as_str).collect::<Vec<_>>(),
+        "{listed}"
+    );
 }
 
 #[test]

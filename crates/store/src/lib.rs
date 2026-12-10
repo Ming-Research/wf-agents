@@ -395,7 +395,7 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
     )?)
 }
 
-/// The name of the copy of a database that [`Store::read_accounts`] migrates in the directory it is given.
+/// The name of the copy of a database that [`Store::read_without_changing`] migrates in the directory it is given.
 const MIGRATED_COPY: &str = "store-to-migrate.sqlite";
 
 /// Keeps whether the batch a work's call asked for was made.
@@ -1046,22 +1046,37 @@ impl Store {
     /// store's other readers of the file refuse it, because the table of accounts of another schema may not be this
     /// one's. No file is made beside the store where no process has it open.
     pub fn read_accounts(path: impl AsRef<Path>, scratch: &Path) -> Result<Vec<AccountRecord>, Fault> {
-        let db = read_only(path.as_ref())?;
+        Store::read_without_changing(path.as_ref(), scratch, |store| store.accounts())
+    }
+
+    /// The works the store at this path keeps, in the order of their numbers, each with the flow it runs on, read as
+    /// [`Store::read_accounts`] reads the accounts: without changing the store, and refused as it refuses.
+    pub fn read_works(path: impl AsRef<Path>, scratch: &Path) -> Result<Vec<WorkHead>, Fault> {
+        Store::read_without_changing(path.as_ref(), scratch, |store| items::works(&store.db))
+    }
+
+    /// What `read` gives of the store at this path, which is opened for reading alone, or of the copy of it brought to
+    /// the schema in `scratch` where it lacks migrations the program has.
+    fn read_without_changing<T>(
+        path: &Path,
+        scratch: &Path,
+        read: impl FnOnce(&Store) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        let db = read_only(path)?;
         if migrate::to_do(&db, &known())?.is_none() {
             migrate::check_current(&db)?;
-            return Store {
+            return read(&Store {
                 db,
                 scopes: 0,
                 not_kept: BTreeSet::new(),
-            }
-            .accounts();
+            });
         }
         let copy = scratch.join(MIGRATED_COPY);
-        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| migrated.accounts());
+        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| read(&migrated));
         let removed = std::fs::remove_file(&copy);
-        let accounts = read?;
+        let read = read?;
         removed.map_err(|e| Fault::Database(format!("{}: {e}", copy.display())))?;
-        Ok(accounts)
+        Ok(read)
     }
 
     /// A copy of the database as one snapshot at this path, which must not exist, brought to the schema by the
