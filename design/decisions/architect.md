@@ -41,3 +41,7 @@ The architect's Item tab shows what it did, its talk, its policy with a draft no
 - replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
 - replaced: A Now section was on main; the owner changed it, because everything it showed is shown elsewhere: the round under way and the state in the window's head, and what waits on the owner in the counts at the top of the page.
 - replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
+
+### decision the-architect-gathers-what-happened-and-what-architects-say
+K1 gathers what happened and what other architects say, running at twenty new versions or when the earliest has waited ten minutes, and at once on the owner's words, the policy and the switch.
+- replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.

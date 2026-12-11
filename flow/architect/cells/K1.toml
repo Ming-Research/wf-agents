@@ -6,7 +6,8 @@
 title = "Keep the items"
 kind = "agent"
 line = "project_architect"
-# As L1's. It runs for each thing that happens in the project, so each step up of its effort is paid many times a day.
+# As L1's. It runs for each batch of what happens in the project, and at once for the owner's words and a new policy, so
+# each step up of its effort is paid many times a day.
 effort = "high"
 # As L1's: the architect lets on the next item when a slot comes free, which it could not do waiting for one itself.
 takes_slot = false
@@ -20,6 +21,15 @@ rules, and hand them in whole when you change them.
 watches = ["happened", "talks", "architects", "policy", "answering"]
 reads = ["notes", "main"]
 outputs = ["notes", "policy_change"]
+
+# What happened and what other architects say wait to run K1 until twenty new versions of the two together have come
+# or the earliest has waited ten minutes, whichever is first, because a round costs about the same for one entry as for
+# twenty. The owner's words (`talks`), a new policy and the owner's switch are not gathered: each runs K1 at once, with
+# what was gathered. Twenty and ten minutes are values set for a start, not measured.
+[gathers]
+data = ["happened", "architects"]
+wait = "10m"
+versions = 20
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]

@@ -47,7 +47,9 @@ the owner's pauses, when a work is at its end.
    cell is one it gathers, fewer of their versions are new than that count, and the engine has not recorded that the
    earliest has waited long enough, the work waits at the cell, as it does for a slot. The engine records it once that
    time has come, and the cell then runs for all that is new to it. Anything else new to the cell runs it at once, with
-   what it gathered; the owner's words, a note and a datum that interrupts cannot be gathered.
+   what it gathered. A cell that gathers names at least one datum and takes no turn of its project, which a work
+   holding it would let go while it waits, and not take back; the owner's words, a block people write and a datum that
+   interrupts cannot be gathered.
 
 7. Nothing else runs a cell (principle a-cell-knows-only-its-data). The engine knows nothing of sessions either: a
    session that is reopened runs no cell, and changes only what the next round in it is filled with (15). Where a cell
@@ -464,6 +466,7 @@ new session lacks it.
     questions `follow`, whether the work is to follow the draft, in the words of P2's test (34), without waiting for the
     answer. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
     "Follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
-    `architects` and `policy`, reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
+    `architects`, `policy` and `answering`, gathers `happened` and `architects` (wait ten minutes, twenty new versions
+    of the two together, 6), reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
     given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
     the latest twenty entries of the words, so that a work that never ends is not given more of them each round.

@@ -4,8 +4,10 @@
 //! (`keeps_turn`, `comes_to_turn`), and where a wait for it goes on (`keeps_wanting`). Whether a work holds the turn, its
 //! walk having kept it at every moment since its round began, is the driver's to work out over the work's moments.
 
+use std::num::NonZeroU32;
+
 use decide::run::Hold;
-use decide::{Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn, keeps_wanting};
+use decide::{Gathers, Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn, keeps_wanting};
 
 use super::*;
 
@@ -126,6 +128,51 @@ fn a_check_that_passed_keeps_the_turn_for_its_merge_until_the_merge_has_ended() 
     w.finish("land", &[("landed", Matters)]);
     assert!(matches!(w.decide(), Decision::Ended(_)));
     assert_eq!(stands(&w), (false, false), "it has ended");
+}
+
+/// `checking()`, its merge gathering what the check wrote: twenty versions, or the engine's finding of the time.
+fn gathering_merge() -> World {
+    let mut check = cell("check", &["plan", "main"], &["verdict"]);
+    check.turn = true;
+    let mut land = cell("land", &["verdict"], &["landed"]);
+    land.turn = true;
+    land.gathers = Some(Gathers {
+        blocks: vec!["verdict".into()],
+        versions: NonZeroU32::new(20).expect("twenty"),
+    });
+    let mut w = World::new(vec![cell("plan", &["request"], &["plan"]), check, land]);
+    w.person_writes("main");
+    w.person_writes("request");
+    w
+}
+
+// A work that holds the turn through a check that passed lets it go once its walk waits to gather at the merge, which
+// takes the turn, and a hold let go is not taken back: another work's merge would move main before this one's, and
+// its check would be done again. The same walk, the merge waiting to run, keeps the turn. Fails where a wait to gather
+// at a cell that takes the turn keeps the hold, which is why a cell that takes the turn does not gather.
+#[test]
+fn a_work_that_waits_to_gather_at_a_cell_that_takes_the_turn_lets_the_turn_go() {
+    let mut w = gathering_merge();
+    w.run("plan", &[("plan", Matters)]);
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    assert!(
+        matches!(
+            w.decide(),
+            Decision::Wait { at, on } if at.as_str() == "land" && matches!(on.as_slice(), [Waited::Gathering { .. }])
+        ),
+        "{:?}",
+        w.decide()
+    );
+    assert_eq!(
+        stands(&w),
+        (false, false),
+        "the walk waits to gather, so the hold is let go"
+    );
+    let mut held = planned();
+    held.start("check");
+    held.finish("check", &[("verdict", Matters)]);
+    assert_eq!(stands(&held), (true, true), "the merge to run is in the same hold");
 }
 
 #[test]

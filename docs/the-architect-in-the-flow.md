@@ -150,7 +150,12 @@ sees on the chart (Article 7).
 the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the five that run it, it is given what
 it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
 owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
-it never stops to wait for an answer. Its task:
+it never stops to wait for an answer. It gathers `happened` and `architects` (its file's `[gathers]`, decision
+a-cell-may-gather-what-runs-it): while only new versions of those two run it, it waits until twenty of them together are
+new or the earliest has waited ten minutes, and runs once for all that is new to it. `talks`, `policy` and `answering`
+are not gathered: each runs it at once, and the round is told of what was gathered too. A round costs about the same for
+one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened-and-what-architects-say).
+Twenty and ten minutes are values set for a start, not measured. Its task:
 
 ```
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
@@ -175,6 +180,7 @@ The owner's words in an item's talk reach K1 with the item whole, given by the e
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
 under way, as no entry of `happened`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
+Unlike what happened and what other architects say, the owner's words are not gathered: they run K1 at once.
 
 ### The data
 
@@ -206,6 +212,8 @@ ends is not given more of them each round.
 
 K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`), as a queue: each entry later than
 the one K1 last worked from, oldest first, up to a hundred of `happened`, three of `talks` and twenty of `architects`.
+What K1 gathers decides when it runs, not how much it is given: twenty new versions of `happened` and `architects`
+together run it, and a run is then given them with the bounds above.
 Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
 earliest so many alone, and dealing with the datum consumes only those; the round is told how many later ones wait, and
 they come in K1's next runs. A backlog of ten with a bound of eight gives eight, then two, then each new one as it
@@ -215,8 +223,11 @@ talk comes with its item whole, at most 32 KB, so three bound the items a round 
 
 ### What happened in the project
 
-The engine writes an entry of `happened` once, as the thing happens. K1 deals with it and says so in its return, and the
-entry is done; one it did not deal with stays new, and K1 is run again for it. Nothing is said a second time after a
+The engine writes an entry of `happened` once, as the thing happens. It reaches K1 within ten minutes: K1 gathers
+`happened`, so an entry waits for twenty new versions of `happened` and `architects` together or for ten minutes from the
+earliest new one, unless the owner's words, a new policy or the owner's switch run K1 first. So a main gone red, a slot
+freed and a question to answer in words reach K1 up to ten minutes late. K1 deals with it and says so in its return, and
+the entry is done; one it did not deal with stays new, and K1 is run again for it as any gathered entry runs it. Nothing is said a second time after a
 while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
 with. What the architect's own acts made writes no entry, as the records say who made it: an item it ended, a pause it
 made, an item it made depend on another project's cancelled item, a slot free where only items its acts reached could
@@ -414,7 +425,9 @@ after returning is not built.
 Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
 order: when one of the project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay
 paused. The architect's own cells take no slot (`takes_slot = false`): the slots bound the project's works, and an
-architect that waited for a slot could not let on the next item while every slot is taken.
+architect that waited for a slot could not let on the next item while every slot is taken. K1 gathers what happened, and
+a slot that comes free is one such entry, so a slot may stand empty for up to ten minutes before K1 lets on the next item,
+unless twenty new versions gather first or the owner speaks.
 
 ### What grows for as long as the architect runs
 

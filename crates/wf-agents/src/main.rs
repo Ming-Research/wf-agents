@@ -1710,6 +1710,10 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::GatheredFromTheOwner { block } => {
             format!("the cell gathers {block}, by which the owner turns to it, which runs it at once")
         }
+        F::NothingGathered => "the cell gathers nothing: gathers.data names no datum".to_string(),
+        F::GatheringTakesTheTurn => {
+            "the cell takes the turn of its project, and a work holding the turn lets it go while it waits to gather".to_string()
+        }
         F::NoTime { text } => format!("{text:?} is no time such as 10m, longer than none"),
         F::NotGiven { block } => format!("the cell says how it is given {block}, but it is not given {block}"),
         F::NoWriter { block } => format!("nothing writes {block}: no cell of the order, no person and nothing outside"),

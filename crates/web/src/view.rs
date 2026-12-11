@@ -887,6 +887,10 @@ pub enum What {
     GatheredFromTheOwner {
         block: String,
     },
+    /// The cell's `gathers` names no datum.
+    NothingGathered,
+    /// The cell takes the turn of its project and gathers.
+    GatheringTakesTheTurn,
     /// The time is no time such as `10m`, or is none at all.
     NoTime {
         text: String,
@@ -1392,6 +1396,8 @@ impl What {
             F::NotWatched { block } => What::NotWatched { block },
             F::GatheredNotWatched { block } => What::GatheredNotWatched { block },
             F::GatheredFromTheOwner { block } => What::GatheredFromTheOwner { block },
+            F::NothingGathered => What::NothingGathered,
+            F::GatheringTakesTheTurn => What::GatheringTakesTheTurn,
             F::NoTime { text } => What::NoTime { text },
             F::NotGiven { block } => What::NotGiven { block },
             F::NoWriter { block } => What::NoWriter { block },

@@ -342,6 +342,10 @@ export type What =
   | { kind: 'gatheredNotWatched'; block: string }
   /// The cell gathers the block, by which the owner turns to it, which runs it at once.
   | { kind: 'gatheredFromTheOwner'; block: string }
+  /// The cell's `gathers` names no datum.
+  | { kind: 'nothingGathered' }
+  /// The cell takes the turn of its project and gathers.
+  | { kind: 'gatheringTakesTheTurn' }
   /// The time is no time such as `10m`, or is none at all.
   | { kind: 'noTime'; text: string }
   /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot: `needs` is the

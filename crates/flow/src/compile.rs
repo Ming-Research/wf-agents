@@ -778,9 +778,14 @@ pub enum FaultKind {
     NotWatched { block: String },
     /// The cell gathers the block (`gathers.data`), and does not watch it: only what runs a cell can wait to run it.
     GatheredNotWatched { block: String },
-    /// The cell gathers the block, by which the owner turns to the cell: a note, the owner's words or a block that
-    /// interrupts, which runs the cell at once.
+    /// The cell gathers the block, by which the owner turns to the cell: a block people write, the owner's words or a
+    /// block that interrupts, which runs the cell at once.
     GatheredFromTheOwner { block: String },
+    /// The cell's `gathers` names no datum: it would gather nothing and wait for nothing.
+    NothingGathered,
+    /// The cell takes the turn of its project and gathers: a work holding the turn lets it go while its walk waits to
+    /// gather, and does not take it back.
+    GatheringTakesTheTurn,
     /// The time is no time such as `10m`, or is none at all.
     NoTime { text: String },
     /// The cell says how it is given the block, and it is not given the block.
@@ -2963,8 +2968,9 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// What is wrong with what the cell gathers ([`CellFile::gathers`]): each datum it gathers runs it, and none is one by
-    /// which the owner turns to it; it waits a time longer than none; and a count of versions from one.
+    /// What is wrong with what the cell gathers ([`CellFile::gathers`]): it gathers at least one datum, each datum it
+    /// gathers runs it, and none is one by which the owner turns to it; it takes no turn of its project, which a work
+    /// would let go while it waits to gather; it waits a time longer than none; and a count of versions from one.
     fn check_gathers(&self, file: &CellFile, runs_on: &[BlockId]) -> Vec<(String, FaultKind)> {
         let Some(gathers) = &file.gathers else {
             return Vec::new();
@@ -2976,11 +2982,17 @@ impl<'a> Definition<'a> {
                 });
             }
             (self.flow.blocks.get(name))
-                .filter(|b| b.note || b.interrupts || b.outside.as_deref() == Some(WORDS))
+                .filter(|b| b.people || b.interrupts || b.outside.as_deref() == Some(WORDS))
                 .map(|_| FaultKind::GatheredFromTheOwner {
                     block: name.to_string(),
                 })
         });
+        if gathers.data.is_empty() {
+            found.push(("gathers.data".to_string(), FaultKind::NothingGathered));
+        }
+        if file.takes_turn {
+            found.push(("gathers".to_string(), FaultKind::GatheringTakesTheTurn));
+        }
         if gather_wait(&gathers.wait).is_none() {
             let what = FaultKind::NoTime {
                 text: gathers.wait.clone(),

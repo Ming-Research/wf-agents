@@ -256,6 +256,10 @@ export function faultWords(fault: Fault): string {
       return `The cell gathers ${w.block}, but ${w.block} is not watched.`;
     case 'gatheredFromTheOwner':
       return `The cell gathers ${w.block}, by which the owner turns to it, which runs it at once.`;
+    case 'nothingGathered':
+      return 'The cell gathers nothing: gathers.data names no datum.';
+    case 'gatheringTakesTheTurn':
+      return "The cell takes the project's turn, and a work holding the turn lets it go while it waits to gather.";
     case 'noTime':
       return `"${w.text}" is no time such as 10m, longer than none.`;
     case 'neverNew':
