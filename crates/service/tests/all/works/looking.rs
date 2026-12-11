@@ -218,7 +218,7 @@ fn look_call(work: &Work) -> (HaltId, Option<String>) {
 // work or project, or where the call is answered twice.
 #[tokio::test(start_paused = true)]
 async fn a_cells_call_of_look_is_answered_by_the_loop_through_the_views_for_the_asking_work_and_its_project() {
-    let request = r#"[{"item": 2}]"#;
+    let request = r#"[{"item": 3}]"#;
     let views = Arc::new(Asked::default());
     let forks = Forks {
         views: Some(views.clone()),

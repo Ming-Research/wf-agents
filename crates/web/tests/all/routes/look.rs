@@ -9,7 +9,7 @@ use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
-use crate::routes::{START, home_flow, levels, project_slots, trial_dir, trial_has};
+use crate::routes::{START, deliver_flow, home_flow, levels, project_slots, trial_dir, trial_has};
 
 const S: u64 = 1000;
 
@@ -57,7 +57,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
     };
     let (driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, home_flow()],
+        vec![flow, home_flow(), deliver_flow()],
         project_slots(10),
         Some(policy),
         driver::ToolWords::default(),

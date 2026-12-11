@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::routes::{add_item, get_json, greeted, not_homes, pass, post, running, running_placing};
+use crate::routes::{add_item, get_json, greeted, not_homes, pass, post, rooted, running, running_placing};
 
 /// An item of the trial flow, held, depending on these.
 fn item(title: &str, on: Value) -> Value {
@@ -49,16 +49,17 @@ async fn recorded(router: &axum::Router, work: u64) -> (Value, Vec<Value>) {
 async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and_its_history_says_why() {
     let running = running();
     let router = &running.router;
-    // Each stands under a home of its own: the first is #2, the second #4.
+    // Each stands under a home of its own, the first under the root of the project, #1: the first is #3, the second #5.
+    rooted(router, "trial").await;
     add_item(router, &item("First", json!([]))).await;
     add_item(router, &item("Second", json!([]))).await;
     let changed = |changed: Value| (StatusCode::OK, json!({ "changed": changed }));
     let asked = changes(
         "The second waits for the first",
         json!([
-            { "kind": "title", "item": 4, "title": "Second, narrowed" },
-            { "kind": "dependsOn", "item": 4, "on": 2 },
-            { "kind": "tag", "item": 4, "tag": "parser" },
+            { "kind": "title", "item": 5, "title": "Second, narrowed" },
+            { "kind": "dependsOn", "item": 5, "on": 3 },
+            { "kind": "tag", "item": 5, "tag": "parser" },
         ]),
     );
     assert_eq!(post(router, CHANGES, &asked).await, changed(json!([true, true, true])));
@@ -67,13 +68,13 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
         changed(json!([false, false, false]))
     );
     let items = get_json(router, "/api/v1/items").await;
-    let second = &items["items"][3];
+    let second = &items["items"][4];
     assert_eq!(second["title"], "Second, narrowed");
-    assert_eq!(second["dependsOn"], json!([2]));
+    assert_eq!(second["dependsOn"], json!([3]));
     assert_eq!(second["tags"], json!(["parser"]));
     // The record of the work's item says what it was as it was added and each change, with its number.
     assert!(second.get("history").is_none(), "{second}");
-    let (first, changes_made) = recorded(router, 4).await;
+    let (first, changes_made) = recorded(router, 5).await;
     assert_eq!(
         first,
         json!({ "title": "Second", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" })
@@ -83,7 +84,7 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
         changes_made[0]["what"],
         json!({ "kind": "title", "title": "Second, narrowed" })
     );
-    assert_eq!(changes_made[1]["what"], json!({ "kind": "dependsOn", "item": 2 }));
+    assert_eq!(changes_made[1]["what"], json!({ "kind": "dependsOn", "item": 3 }));
     assert_eq!(changes_made[2]["what"], json!({ "kind": "tagged", "tag": "parser" }));
     for change in &changes_made {
         assert_eq!(change["why"], "The second waits for the first");
@@ -94,12 +95,12 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
     }
     let undo = changes(
         "Not after all",
-        json!([{ "kind": "noLongerDependsOn", "item": 4, "on": 2 }, { "kind": "untag", "item": 4, "tag": "parser" }]),
+        json!([{ "kind": "noLongerDependsOn", "item": 5, "on": 3 }, { "kind": "untag", "item": 5, "tag": "parser" }]),
     );
     assert_eq!(post(router, CHANGES, &undo).await, changed(json!([true, true])));
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(items["items"][3]["dependsOn"], json!([]));
-    assert_eq!(items["items"][3]["tags"], json!([]));
+    assert_eq!(items["items"][4]["dependsOn"], json!([]));
+    assert_eq!(items["items"][4]["tags"], json!([]));
 }
 
 /// An item of the flow `placing`, whose first cell starts a work, held.
@@ -196,13 +197,15 @@ async fn an_item_is_refused_continuing_what_no_branch_is_called_and_on_a_flow_th
 async fn a_change_says_why_and_what_the_engine_refuses_says_why_and_changes_nothing() {
     let running = running();
     let router = &running.router;
+    rooted(router, "trial").await;
     greeted(router).await;
-    // The greeted item is #2 under its home, #1; the second is #4 under its home, #3.
-    add_item(router, &item("Second", json!([2]))).await;
+    // The greeted item is #3 under its home, #2, which stands under the root of the project, #1; the second is #5 under
+    // its home, #4.
+    add_item(router, &item("Second", json!([3]))).await;
     let title = |item: u64, title: &str| json!([{ "kind": "title", "item": item, "title": title }]);
     for why in ["", "  "] {
         assert_eq!(
-            post(router, CHANGES, &changes(why, title(4, "Other"))).await,
+            post(router, CHANGES, &changes(why, title(5, "Other"))).await,
             refused("A change says why it is made, and this one says nothing: give a reason in a sentence.")
         );
     }
@@ -213,29 +216,29 @@ async fn a_change_says_why_and_what_the_engine_refuses_says_why_and_changes_noth
     let blank = "A title says what the item is to deliver, and one of no words says nothing: give it words.";
     for words in ["", "   "] {
         assert_eq!(
-            post(router, CHANGES, &changes("why", title(4, words))).await,
+            post(router, CHANGES, &changes("why", title(5, words))).await,
             refused(blank)
         );
     }
     let depend = |item: u64, on: u64| json!([{ "kind": "dependsOn", "item": item, "on": on }]);
     assert_eq!(
-        post(router, CHANGES, &changes("why", depend(2, 4))).await,
-        refused("#2 cannot depend on #4, which depends on it already: #4 depends on #2.")
+        post(router, CHANGES, &changes("why", depend(3, 5))).await,
+        refused("#3 cannot depend on #5, which depends on it already: #5 depends on #3.")
     );
     assert_eq!(
-        post(router, CHANGES, &changes("why", depend(4, 4))).await,
-        refused("#4 cannot depend on itself.")
+        post(router, CHANGES, &changes("why", depend(5, 5))).await,
+        refused("#5 cannot depend on itself.")
     );
     assert_eq!(
-        post(router, CHANGES, &changes("why", title(5, "x"))).await,
-        refused("There is no item #5.")
+        post(router, CHANGES, &changes("why", title(9, "x"))).await,
+        refused("There is no item #9.")
     );
-    let level = json!([{ "kind": "level", "item": 4, "level": "9" }]);
+    let level = json!([{ "kind": "level", "item": 5, "level": "9" }]);
     assert_eq!(
         post(router, CHANGES, &changes("why", level)).await.0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
-    let unknown = json!([{ "kind": "join", "item": 4, "on": 2 }]);
+    let unknown = json!([{ "kind": "join", "item": 5, "on": 3 }]);
     assert_eq!(
         post(router, CHANGES, &changes("why", unknown)).await.0,
         StatusCode::BAD_REQUEST
@@ -243,9 +246,9 @@ async fn a_change_says_why_and_what_the_engine_refuses_says_why_and_changes_noth
     // Several asked together: each refused is named by its place, and none is made, the good ones neither: neither
     // the title nor the cancel of the item another depends on, which is no reason to refuse it.
     let together = json!([
-        { "kind": "title", "item": 4, "title": "Kept?" },
-        { "kind": "cancel", "item": 2 },
-        { "kind": "tag", "item": 4, "tag": "two words" },
+        { "kind": "title", "item": 5, "title": "Kept?" },
+        { "kind": "cancel", "item": 3 },
+        { "kind": "tag", "item": 5, "tag": "two words" },
     ]);
     assert_eq!(
         post(router, CHANGES, &changes("why", together)).await,
@@ -255,11 +258,11 @@ async fn a_change_says_why_and_what_the_engine_refuses_says_why_and_changes_noth
         )
     );
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(items["items"][3]["title"], "Second");
-    assert_ne!(items["items"][1]["work"]["now"]["kind"], "cancelled");
+    assert_eq!(items["items"][4]["title"], "Second");
+    assert_ne!(items["items"][2]["work"]["now"]["kind"], "cancelled");
     // A begun item is still given another title.
     assert_eq!(
-        post(router, CHANGES, &changes("why", title(2, "Greet the user by name"))).await,
+        post(router, CHANGES, &changes("why", title(3, "Greet the user by name"))).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
 }
@@ -272,26 +275,27 @@ async fn a_change_that_would_leave_an_item_at_a_root_and_an_item_added_with_no_p
  {
     let running = running();
     let router = &running.router;
+    rooted(router, "trial").await;
     greeted(router).await;
-    // The greeted item is #2 under its home, #1; the second is #4 under its home, #3, and depends on the first.
-    add_item(router, &item("Second", json!([2]))).await;
+    // The greeted item is #3 under its home, #2; the second is #5 under its home, #4, and depends on the first.
+    add_item(router, &item("Second", json!([3]))).await;
     let leave = |item: u64, on: u64| json!({ "kind": "noLongerDependsOn", "item": item, "on": on });
     // The home lets go of the first, which the second still stands over.
     assert_eq!(
-        post(router, CHANGES, &changes("why", json!([leave(1, 2)]))).await,
+        post(router, CHANGES, &changes("why", json!([leave(2, 3)]))).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     // The second's dependency taken away is the last parent of the first.
     assert_eq!(
-        post(router, CHANGES, &changes("why", json!([leave(4, 2)]))).await,
+        post(router, CHANGES, &changes("why", json!([leave(5, 3)]))).await,
         refused(
-            "#2 would stand at a root of the tree, with no item of its own project that has not ended depending on \
-             it: in the same change, make an item of its project depend on it (PARENT:depends-on=2); so nothing was \
+            "#3 would stand at a root of the tree, with no item of its own project that has not ended depending on \
+             it: in the same change, make an item of its project depend on it (PARENT:depends-on=3); so nothing was \
              changed."
         )
     );
     // Moved to another parent in the same change, it is made.
-    let moved = json!([leave(4, 2), { "kind": "dependsOn", "item": 3, "on": 2 }]);
+    let moved = json!([leave(5, 3), { "kind": "dependsOn", "item": 4, "on": 3 }]);
     assert_eq!(
         post(router, CHANGES, &changes("why", moved)).await,
         (StatusCode::OK, json!({ "changed": [true, true] }))
@@ -348,21 +352,23 @@ async fn an_item_whose_work_has_started_comes_to_depend_on_another_item_and_give
 async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once_its_item_is_cancelled() {
     let running = running();
     let router = &running.router;
-    // Each stands under a home of its own: the first is #2, the second #4 and the third #6.
+    // Each stands under a home of its own, the first under the root of the project, #1: the first is #3, the second #5 and
+    // the third #7.
+    rooted(router, "trial").await;
     add_item(router, &item("First", json!([]))).await;
-    add_item(router, &item("Second", json!([2]))).await;
-    add_item(router, &item("Third", json!([2]))).await;
+    add_item(router, &item("Second", json!([3]))).await;
+    add_item(router, &item("Third", json!([3]))).await;
     let main_of = |items: &Value, item: usize| items["items"][item - 1]["mainDependent"].clone();
-    // The first dependency on an item is its main one: the first's is its home's, and a home nothing depends on has
+    // The first dependency on an item is its main one: the first's is its home's, and the root nothing depends on has
     // none.
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(main_of(&items, 2), json!(1));
+    assert_eq!(main_of(&items, 3), json!(2));
     assert_eq!(main_of(&items, 1), Value::Null);
     // Made the main one, the third's takes its place, and made so again it is no change; an item that does not depend
     // on the other is refused.
     let main = changes(
         "It stands under the third",
-        json!([{ "kind": "main", "item": 6, "on": 2 }]),
+        json!([{ "kind": "main", "item": 7, "on": 3 }]),
     );
     let changed = |changed: Value| (StatusCode::OK, json!({ "changed": changed }));
     assert_eq!(post(router, CHANGES, &main).await, changed(json!([true])));
@@ -371,93 +377,94 @@ async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once
         post(
             router,
             CHANGES,
-            &changes("why", json!([{ "kind": "main", "item": 2, "on": 4 }]))
+            &changes("why", json!([{ "kind": "main", "item": 3, "on": 5 }]))
         )
         .await,
-        refused("#2 does not depend on #4.")
+        refused("#3 does not depend on #5.")
     );
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(main_of(&items, 2), json!(6));
-    let (_, history) = recorded(router, 6).await;
+    assert_eq!(main_of(&items, 3), json!(7));
+    let (_, history) = recorded(router, 7).await;
     assert_eq!(history.len(), 1);
-    assert_eq!(history[0]["what"], json!({ "kind": "main", "item": 2 }));
+    assert_eq!(history[0]["what"], json!({ "kind": "main", "item": 3 }));
     // A work's page says each dependency of its item, both ways, and which is the main one.
     assert_eq!(
-        get_json(router, "/api/v1/works/2").await["dependencies"],
-        json!({ "on": [], "by": [{ "item": 1, "main": false }, { "item": 4, "main": false }, { "item": 6, "main": true }] })
+        get_json(router, "/api/v1/works/3").await["dependencies"],
+        json!({ "on": [], "by": [{ "item": 2, "main": false }, { "item": 5, "main": false }, { "item": 7, "main": true }] })
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/6").await["dependencies"],
-        json!({ "on": [{ "item": 2, "main": true }], "by": [{ "item": 5, "main": true }] })
+        get_json(router, "/api/v1/works/7").await["dependencies"],
+        json!({ "on": [{ "item": 3, "main": true }], "by": [{ "item": 6, "main": true }] })
     );
     // Its item cancelled, the main one goes to the earliest made of those left whose item is not cancelled: its home's.
-    let cancel = changes("Joined into the second", json!([{ "kind": "cancel", "item": 6 }]));
+    let cancel = changes("Joined into the second", json!([{ "kind": "cancel", "item": 7 }]));
     assert_eq!(post(router, CHANGES, &cancel).await, changed(json!([true])));
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(main_of(&items, 2), json!(1));
+    assert_eq!(main_of(&items, 3), json!(2));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_cancel_says_why_and_keeps_what_depends_on_its_item_and_a_cancelled_item_is_reopened() {
     let running = running();
     let router = &running.router;
-    // The first is #2 under its home, #1, and the second #4 under #3.
+    // The first is #3 under its home, #2, which stands under the root of the project, #1, and the second #5 under #4.
+    rooted(router, "trial").await;
     add_item(router, &item("First", json!([]))).await;
-    add_item(router, &item("Second", json!([2]))).await;
+    add_item(router, &item("Second", json!([3]))).await;
     // The owner's cancel on the page is judged as every change is, and takes away no dependency on the item: the
     // item that depends on it still does, and the page places the cancelled item under it.
-    let cancel_first = post(router, "/api/v1/works/2/acts", &json!({ "kind": "cancel" })).await;
+    let cancel_first = post(router, "/api/v1/works/3/acts", &json!({ "kind": "cancel" })).await;
     assert_eq!(cancel_first, (StatusCode::NO_CONTENT, Value::Null));
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(items["items"][1]["work"]["now"]["kind"], "cancelled");
-    assert_eq!(items["items"][3]["dependsOn"], json!([2]));
-    let acts = "/api/v1/works/4/acts";
+    assert_eq!(items["items"][2]["work"]["now"]["kind"], "cancelled");
+    assert_eq!(items["items"][4]["dependsOn"], json!([3]));
+    let acts = "/api/v1/works/5/acts";
     assert_eq!(
         post(router, acts, &json!({ "kind": "cancel", "why": "  " })).await,
         refused("A cancel's reason says nothing: give one that says why, or none.")
     );
-    let cancel = json!({ "kind": "cancel", "why": "Joined into item 2." });
+    let cancel = json!({ "kind": "cancel", "why": "Joined into item 3." });
     assert_eq!(post(router, acts, &cancel).await, (StatusCode::NO_CONTENT, Value::Null));
     pass(100).await;
-    let page = get_json(router, "/api/v1/works/4").await;
+    let page = get_json(router, "/api/v1/works/5").await;
     let steps = page["steps"].as_array().unwrap();
     let cancelled = steps.iter().find(|s| s["kind"] == "cancelled").expect("a cancel");
-    assert_eq!(cancelled["why"], "Joined into item 2.");
+    assert_eq!(cancelled["why"], "Joined into item 3.");
     assert_eq!(
         post(
             router,
             CHANGES,
-            &changes("why", json!([{ "kind": "title", "item": 4, "title": "Other" }]))
+            &changes("why", json!([{ "kind": "title", "item": 5, "title": "Other" }]))
         )
         .await,
-        refused("#4 is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first.")
+        refused("#5 is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first.")
     );
-    // Reopened, the item 4 depends on holds it again.
-    let reopen_first = changes("Wanted after all", json!([{ "kind": "reopen", "item": 2 }]));
+    // Reopened, the item 5 depends on holds it again.
+    let reopen_first = changes("Wanted after all", json!([{ "kind": "reopen", "item": 3 }]));
     assert_eq!(
         post(router, CHANGES, &reopen_first).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     // Reopened, it is paused, and its history says why.
-    let reopen = changes("Item 2 turned out too big", json!([{ "kind": "reopen", "item": 4 }]));
+    let reopen = changes("Item 3 turned out too big", json!([{ "kind": "reopen", "item": 5 }]));
     assert_eq!(
         post(router, CHANGES, &reopen).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
-    let page = get_json(router, "/api/v1/works/4").await;
+    let page = get_json(router, "/api/v1/works/5").await;
     let steps = page["steps"].as_array().unwrap();
     let reopened = steps.iter().find(|s| s["kind"] == "reopened").expect("a reopen");
-    assert_eq!(reopened["why"], "Item 2 turned out too big");
+    assert_eq!(reopened["why"], "Item 3 turned out too big");
     // Paused by the owner, it waits besides for the item it depends on, reopened before it.
     assert_eq!(page["summary"]["paused"], "owner");
     assert_eq!(page["summary"]["now"]["kind"], "waits");
     assert_eq!(
         post(router, CHANGES, &reopen).await,
-        refused("#4 is not cancelled: only a cancelled item is reopened.")
+        refused("#5 is not cancelled: only a cancelled item is reopened.")
     );
     // Its item's record says the add's pause and request, the cancel and the reopen, and not the pause the reopen made,
     // which is the reopen's.
-    let record = get_json(router, "/api/v1/works/4/record").await;
+    let record = get_json(router, "/api/v1/works/5/record").await;
     let kinds: Vec<&Value> = (record["steps"].as_array().unwrap().iter())
         .map(|step| &step["kind"])
         .collect();

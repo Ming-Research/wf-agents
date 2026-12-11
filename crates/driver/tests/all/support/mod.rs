@@ -1201,10 +1201,10 @@ pub struct H {
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
     /// What held every work at once as the last check found it, which what the driver says changed since is held to.
     pub held_before: std::cell::RefCell<Option<driver::HeldAll>>,
-    /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
-    /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
-    /// under a home that another item of the test reaches it through, and no home is given more children than the
-    /// driver allows.
+    /// The home of each item a test adds with no place, by the item ([`H::home_new`]): the root of its project for the
+    /// first such item of a project, and a home of its own under that root for each later one, paused for good with a
+    /// reason so that its work, which waits for the item, never ends. Its own, so that no item stands under a home that
+    /// another item of the test reaches it through.
     pub homes: BTreeMap<ItemNumber, ItemNumber>,
     /// The works of those homes, which wait for the item each stands over like any work that waits for items.
     pub home_works: BTreeSet<WorkNumber>,
@@ -1390,14 +1390,27 @@ impl H {
         (item, work)
     }
 
-    /// A root of its own for an item of this project that a test adds with no place to stand under: a root of the tree,
-    /// of the item's project, which is where its parents are, paused for good with a reason.
-    pub fn home_new(project: &str) -> NewItem {
+    /// The root of a project, for the homes of the items of it that a test adds with no place to stand under: the one
+    /// root of the project (decision `a-project-has-one-root`), paused for good with a reason.
+    pub fn root_new(project: &str) -> NewItem {
         NewItem {
             root: true,
             why: Some(HOME_WHY.to_string()),
             project: project.to_string(),
             ..new_item("home", &[], HOME)
+        }
+    }
+
+    /// The home of an item of this project that a test adds with no place to stand under: an item of its own under the
+    /// root, on the deliver flow, paused for good with a reason so that its work, which waits for the item, never ends.
+    /// No item stands under a home that another item of the test reaches it through, and no item stands directly under
+    /// the root, which would then reach every item that depends on it through the homes of the others.
+    pub fn home_new(project: &str, root: ItemNumber) -> NewItem {
+        NewItem {
+            under: vec![root],
+            why: Some(HOME_WHY.to_string()),
+            project: project.to_string(),
+            ..new_item("home", &[], "deliver")
         }
     }
 
@@ -1409,12 +1422,24 @@ impl H {
             .expect("an item was added")
     }
 
-    /// Adds a home for an item that a test adds with no place to stand under.
+    /// Adds a home for an item that a test adds with no place to stand under, and the root of its project first where the
+    /// project has none.
     fn home(&mut self, now: Time, project: &str) -> ItemNumber {
-        let new = Self::home_new(project);
+        let root = match self.d().root_of(project) {
+            Some(root) => root,
+            None => {
+                let (root, work, todos, _) = self
+                    .dm()
+                    .add(now, Self::root_new(project), &work::Actor::Owner)
+                    .expect("the root of the project is added");
+                self.home_works.insert(work);
+                self.given(&todos);
+                root
+            }
+        };
         let (home, work, todos, _) = self
             .dm()
-            .add(now, new, &work::Actor::Owner)
+            .add(now, Self::home_new(project, root), &work::Actor::Owner)
             .expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
@@ -1447,7 +1472,7 @@ impl H {
         let (new, home) = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
         // A home is added only to be stood under by the item added next, whose check holds the home to the same.
-        let is_home = new.root && new.why.as_deref() == Some(HOME_WHY);
+        let is_home = new.why.as_deref() == Some(HOME_WHY);
         match self.dm().add(now, new, &work::Actor::Owner) {
             Ok((item, work, todos, _)) => {
                 if let Some(home) = home {
@@ -3049,13 +3074,19 @@ pub struct Stops {
 /// fails the test, with the act, the time, the plan the store failed by and why each stop was, rather than being told
 /// again without end.
 pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec<Todo>> {
-    // An item added with no place stands under a home of its own, added first as an act of its own: a stop of the store
-    // may come in either of them.
+    // An item added with no place stands under a home, added first as an act of its own, after the root of its project
+    // where it has none: a stop of the store may come in any of them.
     if let Act::Add(new) = act
         && !new.root
         && new.under.is_empty()
     {
-        perform(h, now, &Act::Add(H::home_new(&new.project)), stops);
+        if h.d().root_of(&new.project).is_none() {
+            perform(h, now, &Act::Add(H::root_new(&new.project)), stops);
+            let (_, root_work) = h.latest();
+            h.home_works.insert(root_work);
+        }
+        let root = h.d().root_of(&new.project).expect("the project has its root");
+        perform(h, now, &Act::Add(H::home_new(&new.project, root)), stops);
         let (home, home_work) = h.latest();
         h.home_works.insert(home_work);
         let todos = perform(

@@ -1187,8 +1187,12 @@ fn open(
     kept: Arc<dyn service::Tokens>,
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
-    // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
-    let flows = vec![flow.clone(), home_flow()];
+    // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests',
+    // unless the tests' own flow is that one.
+    let mut flows = vec![flow.clone(), home_flow()];
+    if flow.name != "deliver" {
+        flows.push(deliver_flow());
+    }
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1216,6 +1220,19 @@ fn home_flow() -> Compiled {
     source.flow = source
         .flow
         .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the homes compiles")
+}
+
+/// The flow of the homes under the root of a project: the repository's deliver flow, whose items stand under an item, as
+/// a project has one root.
+fn deliver_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let source = flow::read(&dir).expect("the deliver flow is read");
     let has = Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         acts: BTreeSet::from(["deliver".to_string()]),
@@ -1542,16 +1559,16 @@ impl Real {
         self.service.driver().work(work).expect("the work").head.item
     }
 
-    /// Adds the home an item is to stand under, a root of the tree of its own that waits for the item, and gives its
-    /// number: an item added is the home's number and one, and so is its work's.
-    fn add_home(&mut self) -> ItemNumber {
+    /// Adds an item of this flow with this place to the loop, which must take it: its number.
+    fn add_placed(&mut self, flow: &str, root: bool, under: Vec<ItemNumber>) -> ItemNumber {
         let home = NewItem {
             title: "Home".to_string(),
             level: self.level.clone(),
             project: self.project.clone(),
-            flow: "home".to_string(),
+            flow: flow.to_string(),
             why: Some("The home of an item a test adds.".to_string()),
-            root: true,
+            root,
+            under,
             ..NewItem::default()
         };
         let (reply, mut answer) = oneshot::channel();
@@ -1566,11 +1583,22 @@ impl Real {
         item
     }
 
+    /// Adds the home an item is to stand under, which waits for the item, and gives its number: an item added is the
+    /// home's number and one, and so is its work's. The home is an item of its own under the root of the project, which
+    /// is added first where the project has none, as a project has one root.
+    fn add_home(&mut self) -> ItemNumber {
+        let root = match self.service.driver().root_of(&self.project) {
+            Some(root) => root,
+            None => self.add_placed("home", true, Vec::new()),
+        };
+        self.add_placed("deliver", false, vec![root])
+    }
+
     /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
     /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
     /// it and no cell that makes it, of the act `start` or `place`. There it stands in for the start's act, which the
     /// trial flows have no cell of, so that the tests of what the carriers do for its agents need none. The first item
-    /// added is #2, its home being #1, the second #4.
+    /// added is #3, its home being #2 and the root of the project #1, the second #5.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
         let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {

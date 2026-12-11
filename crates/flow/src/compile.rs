@@ -56,7 +56,7 @@ pub struct Compiled {
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
     pub card: Vec<CardEntry>,
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
-    /// with `--root`, and needs no item of its project over it.
+    /// with `--root`, where its project has no root (a project has one), and needs no item of its project over it.
     pub root: bool,
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.

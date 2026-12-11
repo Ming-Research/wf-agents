@@ -4,10 +4,12 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::routes::{add_item, ask, get_json, pass, post, post_as, running};
+use crate::routes::{add_item, ask, get_json, pass, post, post_as, rooted, running};
 
 /// An item of the trial flow, held, depending on these, carrying these tags, its request saying this. Added with
-/// [`add_item`], it stands under a home of its own, which has the number before it: the first item is #2, the second #4.
+/// [`add_item`], it stands under a home, which has the number before it: the first item is #2 under the root of the
+/// project, #1, the second #4 under a home of its own. A test whose items depend on the first calls [`rooted`] first, and
+/// its first item is #3 under a home of its own, #2.
 fn item(title: &str, on: Value, tags: Value, request: &str) -> Value {
     json!({
         "title": title,
@@ -30,10 +32,10 @@ async fn the_candidates_are_the_paused_items_whose_dependencies_merged_those_mor
     let candidates = get_json(router, "/api/v1/plan/candidates").await;
     assert_eq!(candidates["total"], 2);
     let rows = candidates["rows"].as_array().unwrap();
-    // The base, #4, comes first: five items wait for it, by way of the one between: the two that depend on it and the
-    // homes of the base and of each of them. The lone item, #2, has its home waiting for it.
+    // The base, #4, comes first: six items wait for it, by way of the one between: the two that depend on it, the homes of
+    // the base and of each of them, and the root of the project over them. The lone item, #2, has the root for its home.
     assert_eq!(rows[0]["row"]["item"], 4);
-    assert_eq!(rows[0]["waitedBy"], 5);
+    assert_eq!(rows[0]["waitedBy"], 6);
     assert_eq!(rows[0]["started"], false);
     assert_eq!(rows[1]["row"]["item"], 2);
     assert_eq!(rows[1]["waitedBy"], 1);
@@ -46,8 +48,9 @@ async fn the_candidates_are_the_paused_items_whose_dependencies_merged_those_mor
 async fn an_item_whose_dependency_was_cancelled_is_a_candidate_until_that_one_is_reopened() {
     let running = running();
     let router = &running.router;
+    rooted(router, "trial").await;
     add_item(router, &item("Base", json!([]), json!([]), "Please.")).await;
-    add_item(router, &item("On base", json!([2]), json!([]), "Please.")).await;
+    add_item(router, &item("On base", json!([3]), json!([]), "Please.")).await;
     let candidates = |answer: &Value| -> Vec<Value> {
         (answer["rows"].as_array().unwrap().iter())
             .map(|row| row["row"]["item"].clone())
@@ -55,23 +58,23 @@ async fn an_item_whose_dependency_was_cancelled_is_a_candidate_until_that_one_is
     };
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(2)]
+        [json!(3)]
     );
-    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 2 }] });
+    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 3 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &cancel).await.0, StatusCode::OK);
-    // The item that depends on the cancelled one, #4, comes first, as its home waits for it; the cancelled one's own
-    // home, #1, depends on nothing else, and could be let on as well.
+    // The item that depends on the cancelled one, #5, comes first, as its home and the root wait for it; the cancelled
+    // one's own home, #2, depends on nothing else, and could be let on as well.
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(4), json!(1)]
+        [json!(5), json!(2)]
     );
     // Once what the cancel let go of is let go, the item is reopened, paused, and could be let on in its turn.
     pass(100).await;
-    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 2 }] });
+    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 3 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &reopen).await.0, StatusCode::OK);
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(2)]
+        [json!(3)]
     );
 }
 
@@ -90,18 +93,19 @@ async fn the_candidates_and_the_changes_are_bounded_and_what_is_left_out_of_the_
             json!({ "why": "Again", "changes": [{ "kind": "title", "item": 2, "title": format!("Title {n}") }] });
         post(router, "/api/v1/items/changes", &title).await;
     }
-    // 24 added, the 12 homes among them, 12 changes that make each home depend on its item, and 25 changes of the
-    // title: 61, of which 30 are given, and the 31 left out given from the mark, 30 of them and then the last.
+    // 24 added, the 11 homes and the root among them, 23 changes that make the root depend on the first item and on each
+    // home and each home depend on its item, and 25 changes of the title: 72, of which 30 are given, and the 42 left out
+    // given from the mark, 30 of them and then the last 12.
     let first = get_json(router, "/api/v1/plan/changes").await;
     assert_eq!(first["lines"].as_array().unwrap().len(), 30);
-    assert_eq!(first["leftOut"], 31);
+    assert_eq!(first["leftOut"], 42);
     let mark = first["mark"].as_str().unwrap().to_string();
     let rest = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
     assert_eq!(rest["lines"].as_array().unwrap().len(), 30);
-    assert_eq!(rest["leftOut"], 1);
+    assert_eq!(rest["leftOut"], 12);
     let mark = rest["mark"].as_str().unwrap().to_string();
     let last = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
-    assert_eq!(last["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(last["lines"].as_array().unwrap().len(), 12);
     assert_eq!(last["leftOut"], 0);
     let mark = last["mark"].as_str().unwrap().to_string();
     let none = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
@@ -112,39 +116,40 @@ async fn the_candidates_and_the_changes_are_bounded_and_what_is_left_out_of_the_
 async fn a_walk_goes_up_to_what_an_item_depends_on_and_down_to_what_depends_on_it_to_a_depth() {
     let running = running();
     let router = &running.router;
-    // A is #2, B #4, C #6 and D #8, each under the home before it.
+    // The root of the project is #1, A is #3, B #5, C #7 and D #9, each under the home before it.
+    rooted(router, "trial").await;
     for (title, on) in [
         ("A", json!([])),
-        ("B", json!([2])),
-        ("C", json!([4])),
-        ("D", json!([6])),
+        ("B", json!([3])),
+        ("C", json!([5])),
+        ("D", json!([7])),
     ] {
         add_item(router, &item(title, on, json!([]), "Please.")).await;
     }
-    let graph = get_json(router, "/api/v1/plan/graph/4").await;
-    assert_eq!(graph["item"]["item"], 4);
-    assert_eq!(graph["up"][0]["row"]["item"], 2);
+    let graph = get_json(router, "/api/v1/plan/graph/5").await;
+    assert_eq!(graph["item"]["item"], 5);
+    assert_eq!(graph["up"][0]["row"]["item"], 3);
     // Each step says whether its dependency is the main one of the item depended on: the first on each one is, and
     // the home of an item depends on it before any other does. B's home is B's first dependent, and C comes second.
     assert_eq!(graph["up"][0]["main"], json!(false));
-    assert_eq!(graph["down"][0]["row"]["item"], 3);
+    assert_eq!(graph["down"][0]["row"]["item"], 4);
     assert_eq!(graph["down"][0]["main"], json!(true));
-    assert_eq!(graph["down"][1]["row"]["item"], 6);
+    assert_eq!(graph["down"][1]["row"]["item"], 7);
     assert_eq!(graph["down"][1]["main"], json!(false));
-    assert_eq!(graph["down"][1]["next"][0]["row"]["item"], 5);
-    assert_eq!(graph["down"][1]["next"][1]["row"]["item"], 8);
-    // One step down: what is past it is counted, not shown: C's home, D and D's home.
-    let graph = get_json(router, "/api/v1/plan/graph/4?way=down&depth=1").await;
+    assert_eq!(graph["down"][1]["next"][0]["row"]["item"], 6);
+    assert_eq!(graph["down"][1]["next"][1]["row"]["item"], 9);
+    // One step down: what is past it is counted, not shown: B's home's root, C's home, D, D's home and the root.
+    let graph = get_json(router, "/api/v1/plan/graph/5?way=down&depth=1").await;
     assert_eq!(graph["up"], json!([]));
     assert_eq!(graph["down"][1]["next"], json!([]));
-    assert_eq!(graph["down"][1]["beyond"], 3);
-    assert_eq!(graph["leftOut"], 3);
-    let (status, _, body) = ask(router, Method::GET, "/api/v1/plan/graph/9").await;
+    assert_eq!(graph["down"][1]["beyond"], 4);
+    assert_eq!(graph["leftOut"], 5);
+    let (status, _, body) = ask(router, Method::GET, "/api/v1/plan/graph/99").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let body: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body, json!({ "error": "There is no item #9." }));
+    assert_eq!(body, json!({ "error": "There is no item #99." }));
     assert_eq!(
-        ask(router, Method::GET, "/api/v1/plan/graph/4?way=sideways").await.0,
+        ask(router, Method::GET, "/api/v1/plan/graph/5?way=sideways").await.0,
         StatusCode::BAD_REQUEST
     );
 }
@@ -201,36 +206,39 @@ async fn the_tags_are_counted_with_the_items_that_have_not_ended() {
 async fn what_changed_since_a_mark_is_each_item_added_and_each_change_once() {
     let running = running();
     let router = &running.router;
-    // A is #2 and B #4, each under a home: each home is added, and then made to depend on its item.
+    // The root of the project is #1, A is #3 and B #5, each under a home: each home is added, and then made to depend on
+    // its item and the root to depend on it.
+    rooted(router, "trial").await;
     add_item(router, &item("A", json!([]), json!([]), "Please.")).await;
-    add_item(router, &item("B", json!([2]), json!(["page"]), "Please.")).await;
+    add_item(router, &item("B", json!([3]), json!(["page"]), "Please.")).await;
     let first = get_json(router, "/api/v1/plan/changes").await;
     let lines = first["lines"].as_array().unwrap();
-    assert_eq!(lines.len(), 6);
-    let added: Vec<&Value> = lines.iter().filter(|line| line["item"] == 4).collect();
+    assert_eq!(lines.len(), 9);
+    let added: Vec<&Value> = lines.iter().filter(|line| line["item"] == 5).collect();
     assert_eq!(
         added[0]["what"],
-        json!({ "kind": "added", "level": "2", "dependsOn": [2], "tags": ["page"] })
+        json!({ "kind": "added", "level": "2", "dependsOn": [3], "tags": ["page"] })
     );
     let mark = first["mark"].as_str().unwrap().to_string();
-    assert_eq!(mark, "4,1.1.0,3.1.0");
+    assert_eq!(mark, "5,1.2.0,2.1.0,4.1.0");
     // Nothing since.
     let again = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
     assert_eq!(again["lines"], json!([]));
     assert_eq!(again["mark"], mark);
     let changes = json!({ "why": "B is the page's", "changes": [
-        { "kind": "title", "item": 4, "title": "B, the page" },
-        { "kind": "cancel", "item": 4 },
+        { "kind": "title", "item": 5, "title": "B, the page" },
+        { "kind": "cancel", "item": 5 },
     ] });
     post(router, "/api/v1/items/changes", &changes).await;
     add_item(router, &item("C", json!([]), json!([]), "Please.")).await;
     let since = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
     let lines = since["lines"].as_array().unwrap();
     let what: Vec<&Value> = lines.iter().map(|line| &line["what"]["kind"]).collect();
-    // B's change and cancel, then C's home, which is made to depend on C, and C.
+    // The root's change to depend on C's home, B's change and cancel, then C's home, which is made to depend on C, and C.
     assert_eq!(
         what,
         [
+            &json!("changed"),
             &json!("changed"),
             &json!("cancelled"),
             &json!("added"),
@@ -238,11 +246,11 @@ async fn what_changed_since_a_mark_is_each_item_added_and_each_change_once() {
             &json!("added")
         ]
     );
-    assert_eq!(lines[0]["why"], "B is the page's");
     assert_eq!(lines[1]["why"], "B is the page's");
-    assert_eq!(lines[4]["item"], 6);
-    assert_eq!(since["mark"], "6,1.1.0,3.1.0,4.1.1,5.1.0");
-    let after = get_json(router, "/api/v1/plan/changes?since=6,1.1.0,3.1.0,4.1.1,5.1.0").await;
+    assert_eq!(lines[2]["why"], "B is the page's");
+    assert_eq!(lines[5]["item"], 7);
+    assert_eq!(since["mark"], "7,1.3.0,2.1.0,4.1.0,5.1.1,6.1.0");
+    let after = get_json(router, "/api/v1/plan/changes?since=7,1.3.0,2.1.0,4.1.0,5.1.1,6.1.0").await;
     assert_eq!(after["lines"], json!([]));
     assert_eq!(
         ask(router, Method::GET, "/api/v1/plan/changes?since=x").await.0,

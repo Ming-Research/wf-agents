@@ -1334,8 +1334,8 @@ pub struct NewItem {
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
     /// at least one of its own project, or as a root.
     pub under: Vec<ItemNumber>,
-    /// Whether it is added as a root of the tree, which only an item whose flow says its items stand at a root
-    /// (`root = true` in its `flow.toml`) may be.
+    /// Whether it is added as the root of the tree of its project, which only an item whose flow says its items stand
+    /// at a root (`root = true` in its `flow.toml`) may be, and only where the project has none.
     pub root: bool,
 }
 
@@ -1349,6 +1349,10 @@ pub enum Placing {
     /// It was to be a root, and the flow of this name does not say that its items stand at a root (`root = true` in its
     /// `flow.toml`).
     NotARoot(String),
+    /// Its flow says that its items stand at a root (`root = true` in its `flow.toml`), and its project has its root
+    /// already: the lowest-numbered item of the project on such a flow, whatever has become of its work. A project has
+    /// one.
+    HasRoot { project: String, root: ItemNumber },
 }
 
 /// A block people write as an item is added.
@@ -1968,6 +1972,17 @@ impl Driver {
             (true, true) if !flow.root => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
             _ => {}
         }
+        // A project has one item on a flow whose items stand at a root, its architect's: every other item of it
+        // stands under that one, whether this item is added as a root or under an item (decision
+        // `a-project-has-one-root`).
+        if flow.root
+            && let Some(root) = self.root_of(&new.project)
+        {
+            return Err(Failed::NoPlace(Placing::HasRoot {
+                project: new.project,
+                root,
+            }));
+        }
         let mut depends_on = new.depends_on;
         depends_on.sort();
         depends_on.dedup();
@@ -2225,9 +2240,19 @@ impl Driver {
     /// ([`flow::Outline::root`]): each stands there rightly, and needs no item over it.
     fn rooted(&self) -> BTreeSet<ItemNumber> {
         (self.works.values())
-            .filter(|held| held.on.outline().is_some_and(|outline| outline.root))
+            .filter(|held| held.on.stands_at_root())
             .map(|held| held.item.number)
             .collect()
+    }
+
+    /// The root of the project: its lowest-numbered item on a flow whose items stand at a root ([`Driver::rooted`]),
+    /// whatever has become of the item's work; none where the project has none.
+    pub fn root_of(&self, project: &str) -> Option<ItemNumber> {
+        (self.works.values())
+            .filter(|held| held.item.project.as_deref() == Some(project))
+            .filter(|held| held.on.stands_at_root())
+            .map(|held| held.item.number)
+            .min()
     }
 
     /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
@@ -7214,16 +7239,48 @@ mod tests {
         compile(&source, &has).expect("the deliver flow compiles")
     }
 
-    /// A root of the tree, paused for good with a reason: the item the works of a test stand under.
+    /// The flow of the homes under the root, the flow of a deliverable item as the repository defines it: its items
+    /// stand under an item, as a project has one root.
+    fn delivering() -> Compiled {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+        let source = flow::read(&dir).expect("the deliver flow is read");
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            texts: texts(),
+            acts: ["deliver".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the deliver flow compiles")
+    }
+
+    /// A home, paused for good with a reason, for the works of a test to stand under: an item of its own under the root of
+    /// the project, which is added first where the project has none, since a project has one root and the works of a
+    /// test depend on one another, which no one home stands over.
     fn home(driver: &mut Driver, now: &mut Time) -> ItemNumber {
+        let root = match driver.root_of("small") {
+            Some(root) => root,
+            None => {
+                now.0 += 1_000;
+                let new = NewItem {
+                    title: "Root".to_string(),
+                    level: "1".to_string(),
+                    project: "small".to_string(),
+                    flow: "home".to_string(),
+                    why: Some("The works of a test stand under it.".to_string()),
+                    root: true,
+                    ..NewItem::default()
+                };
+                driver.add(*now, new, &work::Actor::Owner).expect("the root is added").0
+            }
+        };
         now.0 += 1_000;
         let new = NewItem {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: "small".to_string(),
-            flow: "home".to_string(),
+            flow: "deliver".to_string(),
             why: Some("The works of a test stand under it.".to_string()),
-            root: true,
+            under: vec![root],
             ..NewItem::default()
         };
         driver.add(*now, new, &work::Actor::Owner).expect("the home is added").0
@@ -7281,7 +7338,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
@@ -7480,7 +7537,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -7543,7 +7600,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
@@ -7623,7 +7680,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![waiting(), deliver()],
+            vec![waiting(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
@@ -7691,9 +7748,9 @@ mod tests {
             assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
             (lines, cost)
         };
-        // The works of the ladder, the foot, and the home each stands under.
+        // The works of the ladder, the foot, the home each stands under, and the root of the project over the homes.
         let works = driver.works().count();
-        assert_eq!(works, 2 * (2 * RUNGS + 1));
+        assert_eq!(works, 2 * (2 * RUNGS + 1) + 1);
         let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
         let (first, (decisions, read_since)) = read(&driver);
         assert_eq!(
@@ -7743,7 +7800,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -7792,7 +7849,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -7913,7 +7970,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![endless()],
-            [("small".to_string(), 1)].into(),
+            [("small".to_string(), 1), ("other".to_string(), 1)].into(),
             Some(policy),
             ToolWords::default(),
             *now,
@@ -8302,9 +8359,9 @@ mod tests {
         let new = NewItem {
             title: "Endless too".to_string(),
             level: "1".to_string(),
-            project: "small".to_string(),
+            project: "other".to_string(),
             flow: "endless".to_string(),
-            why: Some("A second root of the project.".to_string()),
+            why: Some("The root of another project.".to_string()),
             root: true,
             ..NewItem::default()
         };
@@ -8360,7 +8417,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
@@ -8725,7 +8782,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),

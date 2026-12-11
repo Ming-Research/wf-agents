@@ -46,7 +46,8 @@
 //! parent that had one before ([`new_orphans`]): the parents of an item are the items that depend on it, and of an
 //! item that has not ended only those that have not ended count, as it needs one that is still to wait for it. An item
 //! that stood at a root before keeps standing, and an item on a flow whose items stand at a root (`root = true` in its
-//! `flow.toml`) stands there rightly, which is the only flow an item may be added as a root on.
+//! `flow.toml`) stands there rightly, which is the only flow an item may be added as a root on, and a project has one
+//! such item (decision `a-project-has-one-root`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

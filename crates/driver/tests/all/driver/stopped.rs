@@ -92,8 +92,9 @@ fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
     );
     refuses_everything(&mut h, w);
     h.reopen();
-    // The home of a, a and the home of b, which was added before the add that failed: b was not kept.
-    assert_eq!(h.d().works().count(), 3);
+    // The root of the project, the home of a, a and the home of b, which was added before the add that failed: b was not
+    // kept.
+    assert_eq!(h.d().works().count(), 4);
 }
 
 #[test]

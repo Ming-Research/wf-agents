@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use crate::engine::{
-    Engine, Place, SCRIPT, home_flow, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on,
-    trial, unstamped,
+    Engine, Place, SCRIPT, home_flow, home_waits, is_time, launches, plain, plain_line, root_waits, run, run_on,
+    run_plain_on, trial, unstamped,
 };
 
 #[test]
@@ -169,8 +169,8 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "--write",
         "request=Please.",
     ]);
-    engine.says(&["resume", "2"]);
-    engine.until(&["show", "2"], |line| {
+    engine.says(&["resume", "3"]);
+    engine.until(&["show", "3"], |line| {
         line.starts_with("Now: waits at plan for the owner")
     });
     drop(engine);
@@ -184,9 +184,10 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
+            "{held}; slots taken: script 0 of 2.\nscript: 3 not ended (1 waiting for the owner, 2 waiting for items).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner to \
              answer halt 2: its run reached its limit, 2 returns having been sent back\n",
-            home_waits(2)
+            root_waits(1),
+            home_waits(3)
         )
     );
     // `wait` says first, of what stands, that the engine waits for the owner.
@@ -196,7 +197,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "{said}"
     );
     // The answer is taken, and the plan's next round waits for the owner to let the work on.
-    engine.says(&["let-go", "2", "--halt", "2"]);
+    engine.says(&["let-go", "3", "--halt", "2"]);
     engine.until(&["list"], |line| {
         plain_line(line).contains("paused at plan by the engine.")
     });
@@ -241,8 +242,9 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at plan\n",
-            home_waits(2)
+            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at plan\n",
+            root_waits(1),
+            home_waits(3)
         )
     );
     // The refused start kept no launch of its own, and the first launch has not ended.

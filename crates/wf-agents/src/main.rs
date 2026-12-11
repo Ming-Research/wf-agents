@@ -130,7 +130,7 @@ enum Command {
     /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
     /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
     /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
-    /// for it, or --root.
+    /// for it, or --root where its project has no root yet.
     Add {
         #[arg(long)]
         title: String,
@@ -151,8 +151,9 @@ enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as a new root of the tree: only an item whose flow says its items stand at a root (`root = true` in
-        /// its `flow.toml`) may be one, and none else may stand with no item of its own project that depends on it.
+        /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
+        /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
+        /// of its own project that depends on it.
         #[arg(long)]
         root: bool,
         /// A tag it carries, which classifies it; given once for each.

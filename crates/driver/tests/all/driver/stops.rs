@@ -49,14 +49,15 @@ fn time(s: usize) -> Time {
     Time(START + 1_000_000 + s as u64 * 1000)
 }
 
-/// The work of the nth item of the history, each added under a home of its own, added before it.
+/// The work of the nth item of the history, each added under a home of its own, added before it, after the root of the
+/// project, which is the first item.
 fn w(n: u64) -> WorkNumber {
-    WorkNumber(2 * n)
+    WorkNumber(2 * n + 1)
 }
 
 /// What is done at step `s`, or none once the history has ended.
 fn act(h: &H, s: usize) -> Option<Act> {
-    let item = |n: u64| ItemNumber(2 * n);
+    let item = |n: u64| ItemNumber(2 * n + 1);
     let scripted = match s {
         0 => Act::Add(NewItem {
             writes: vec![first_write("request", None)],
@@ -205,7 +206,7 @@ fn move_the_works(h: &mut H, at: Time) -> Standing {
     if h.checking {
         h.check();
     }
-    let of_the_two = |k: &driver::Kept<'_>| k.head.flow != support::HOME;
+    let of_the_two = |k: &driver::Kept<'_>| !matches!(k.head.flow.as_str(), support::HOME | "deliver");
     Standing {
         stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
         put_on: (h.d().works())
@@ -279,7 +280,7 @@ fn straight() -> (Ending, Vec<usize>) {
         ending.standing
     );
     let ends: Vec<Decision> = (ending.works.iter())
-        .filter(|(head, _, _)| head.flow != support::HOME)
+        .filter(|(head, _, _)| !matches!(head.flow.as_str(), support::HOME | "deliver"))
         .map(|(_, _, d)| d.clone())
         .collect();
     let merged = Decision::Ended(End::Merged);

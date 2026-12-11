@@ -7,8 +7,8 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    START, add_item, ask, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_flow_on_levels,
-    trial_flow, trial_script,
+    START, add_item, ask, edit, get_json, greeted, not_homes, pass, post, post_text, rooted, running,
+    running_flow_on_levels, trial_flow, trial_script,
 };
 
 #[tokio::test(start_paused = true)]
@@ -61,21 +61,23 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
             "writes": [{ "block": "request", "content": "Please.", "value": null }],
         })
     };
+    // The root of the project is #1, the first item #3 under its home, #2, and the second #5 under #4.
+    rooted(router, "trial").await;
     assert_eq!(
         add_item(router, &item("First", json!([]))).await,
-        (StatusCode::OK, json!({ "item": 2, "work": 2 }))
+        (StatusCode::OK, json!({ "item": 3, "work": 3 }))
     );
     assert_eq!(
-        add_item(router, &item("Second", json!([2]))).await,
-        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
+        add_item(router, &item("Second", json!([3]))).await,
+        (StatusCode::OK, json!({ "item": 5, "work": 5 }))
     );
     let items = get_json(router, "/api/v1/items").await;
-    let (first, second) = (&items["items"][1], &items["items"][3]);
-    assert_eq!(second["dependsOn"], json!([2]));
+    let (first, second) = (&items["items"][2], &items["items"][4]);
+    assert_eq!(second["dependsOn"], json!([3]));
     // The first dependency on an item is its main one: the first's is its home's, made before the second's. An item
     // nothing but its home depends on has that home for its main one.
-    assert_eq!(first["mainDependent"], json!(1));
-    assert_eq!(second["mainDependent"], json!(3));
+    assert_eq!(first["mainDependent"], json!(2));
+    assert_eq!(second["mainDependent"], json!(4));
     assert_eq!(second["work"]["paused"], "owner");
     // A precondition only the items it depends on make hold holds the work before its cell whether or not it is
     // paused, and says which of them have not merged.
@@ -84,7 +86,7 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
         json!({
             "kind": "waits",
             "at": "plan",
-            "on": [{ "kind": "items", "items": [2] }],
+            "on": [{ "kind": "items", "items": [3] }],
         })
     );
     assert_eq!(

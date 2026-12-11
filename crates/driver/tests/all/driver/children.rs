@@ -14,6 +14,16 @@ use super::*;
 /// Past two open children an act is warned of, and past three it is refused: small, so that a test needs few items.
 const LIMITS: Children = Children { warn: 2, most: 3 };
 
+/// An item of a project of its own, which has a root of its own to stand under as every item has: a project has one
+/// root, and the root of one project given the items of the tests would be left with more open children than
+/// [`LIMITS`] allows.
+fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
+    NewItem {
+        project: title.to_string(),
+        ..support::new_item(title, depends_on, flow)
+    }
+}
+
 /// The driver, holding every act to [`LIMITS`].
 fn held() -> H {
     let mut h = H::new();
@@ -21,8 +31,8 @@ fn held() -> H {
     h
 }
 
-/// Items of these titles, each added depending on nothing, as roots of the tree: no item stands over one, so that the
-/// first item that depends on it is the one its main dependency is on.
+/// Items of these titles, each added depending on nothing, as the root of a project of its own: no item stands over
+/// one, so that the first item that depends on it is the one its main dependency is on.
 fn free(h: &mut H, titles: &[&str]) -> Vec<ItemNumber> {
     (titles.iter())
         .map(|title| {

@@ -481,7 +481,7 @@ impl Driver {
         let run = (held.work.records.halted.iter())
             .find(|halted| halted.halt == call)?
             .run;
-        let rooted = held.on.outline().is_some_and(|outline| outline.root);
+        let rooted = held.on.stands_at_root();
         let project = (held.item.project.clone()).filter(|_| rooted)?;
         let by = Actor::Architect {
             project: project.clone(),
@@ -1466,7 +1466,7 @@ impl OnCopies<'_> {
         copies.new_of(item).is_none()
             && (self.driver.of_item.get(&item))
                 .and_then(|work| self.driver.works.get(work))
-                .is_some_and(|held| held.on.outline().is_some_and(|outline| outline.root))
+                .is_some_and(|held| held.on.stands_at_root())
     }
 
     /// The item an act on it names, which the act reaches: of the project's, and not standing at a root.

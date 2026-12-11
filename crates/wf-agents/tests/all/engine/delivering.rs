@@ -60,46 +60,46 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     };
     add("Build it", "engineer", None);
     assert_eq!(
-        add("Deliver it", "deliver", Some("2")),
-        "Added item #4 with its work W4, paused: let it on with `wf-agents resume 4`.\n"
+        add("Deliver it", "deliver", Some("3")),
+        "Added item #5 with its work W5, paused: let it on with `wf-agents resume 5`.\n"
     );
-    add("Build on it", "engineer", Some("4"));
-    engine.says(&["resume", "6"]);
-    engine.says(&["resume", "4"]);
+    add("Build on it", "engineer", Some("5"));
+    engine.says(&["resume", "7"]);
+    engine.says(&["resume", "5"]);
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.contains(
-            "\n#4 (project script) \"Deliver it\" at level 1, W4 on deliver, after #2: waits at V1 for the items it \
-             depends on to merge: #2\n"
+            "\n#5 (project script) \"Deliver it\" at level 1, W5 on deliver, after #3: waits at V1 for the items it \
+             depends on to merge: #3\n"
         ),
         "{list}"
     );
     // The items it depends on merging, not the owner, let it start.
     assert!(
         list.contains(
-            "\n#6 (project script) \"Build on it\" at level 1, W6 on engineer, after #4: waits at S1 for the items it \
-             depends on to merge: #4\n"
+            "\n#7 (project script) \"Build on it\" at level 1, W7 on engineer, after #5: waits at S1 for the items it \
+             depends on to merge: #5\n"
         ),
         "{list}"
     );
 
-    // Once #2 merges, the deliverable is delivered and lets #6 on: it no longer waits for #4. Its own run to its merge
-    // goes as #2's did.
-    engine.says(&["resume", "2"]);
+    // Once #3 merges, the deliverable is delivered and lets #7 on: it no longer waits for #5. Its own run to its merge
+    // goes as #3's did.
+    engine.says(&["resume", "3"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line).starts_with("#6 (project script) \"Build on it\" at level 1, W6 on engineer, after #4: ")
+        plain_line(line).starts_with("#7 (project script) \"Build on it\" at level 1, W7 on engineer, after #5: ")
             && !line.contains("for the items it depends on to merge")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(
-        list.contains("#2 (project script) \"Build it\" at level 1, W2 on engineer: merged\n"),
+        list.contains("#3 (project script) \"Build it\" at level 1, W3 on engineer: merged\n"),
         "{list}"
     );
     assert!(
-        list.contains("#4 (project script) \"Deliver it\" at level 1, W4 on deliver, after #2: merged\n"),
+        list.contains("#5 (project script) \"Deliver it\" at level 1, W5 on deliver, after #3: merged\n"),
         "{list}"
     );
-    let shown = engine.says(&["show", "4"]);
+    let shown = engine.says(&["show", "5"]);
     assert!(shown.contains("\n  V1: done, its record being run "), "{shown}");
     assert!(shown.contains("\n  delivered: 1 version, the latest "), "{shown}");
     assert!(

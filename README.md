@@ -56,8 +56,9 @@ wf-agents runs coding agents through a defined flow.
   (`--new` makes the directory's store, and is given only where it holds none); set `WF_AGENTS_SESSION=<name>` in the
   shell first, which every command that changes an item or a work needs, as the engine keeps who made each change and
   refuses one that names nobody ([decision](design/decisions/engine/actors.md)); then, as an item is added under the item
-  of its own project that waits for it (`--under`) or as a root of the tree (`--root`, only for a flow whose `flow.toml`
-  says `root = true`, such as `home` there), the root first:
+  of its own project that waits for it (`--under`) or, for the first item of a project, as the one root of the project
+  (`--root`, only for a flow whose `flow.toml` says `root = true`, such as `home` there, and refused once the project
+  has its root), the root first:
   `wf-agents add --title "Home" --flow home --project script --root`, then
   `wf-agents add --title "Greet the user" --flow trial --project script --under 1 --write "request=Greet the user."` and
   `wf-agents resume 2`,

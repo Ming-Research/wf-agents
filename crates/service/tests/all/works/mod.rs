@@ -92,12 +92,12 @@ pub fn act_on(
 }
 
 /// Adds the item through the loop, which must take it. An item with no place, under an item or as a root, stands under
-/// a root of its own ([`home`]).
+/// a home ([`add_home`]).
 pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let item = if item.root || !item.under.is_empty() {
         item
     } else {
-        let (home, _) = add_placed(service, home());
+        let home = add_home(service, "trial");
         NewItem {
             under: vec![home],
             ..item
@@ -123,7 +123,37 @@ fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
     (item, work)
 }
 
-/// A root of the tree, paused for good with a reason: the item an item a test adds with no place stands under.
+/// A home for an item a test adds with no place, under this root of its project, paused for good with a reason: an item
+/// of its own on the deliver flow, since a project has one root and the items of a test depend on one another, which no
+/// one home stands over.
+pub fn home_under(project: &str, root: ItemNumber) -> NewItem {
+    NewItem {
+        project: project.to_string(),
+        flow: "deliver".to_string(),
+        under: vec![root],
+        root: false,
+        ..home()
+    }
+}
+
+/// Adds a home for an item a test adds with no place, in this project, through the loop, and the root of the project
+/// first where it has none: the number of the home.
+pub fn add_home(service: &mut Service, project: &str) -> ItemNumber {
+    let root = match service.driver().root_of(project) {
+        Some(root) => root,
+        None => {
+            let root = NewItem {
+                project: project.to_string(),
+                ..home()
+            };
+            add_placed(service, root).0
+        }
+    };
+    add_placed(service, home_under(project, root)).0
+}
+
+/// The root of the tree of the project `trial`, paused for good with a reason: the item the homes of the items a test adds
+/// with no place stand under.
 pub fn home() -> NewItem {
     NewItem {
         title: "Home".to_string(),
@@ -145,6 +175,20 @@ pub fn home_flow() -> Compiled {
     source.flow = source
         .flow
         .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
+}
+
+/// The flow of the homes under the root of a project: the flow of a deliverable item as the repository defines it
+/// (`flow/deliver`). Its items stand under an item, as a project has one root.
+pub fn deliver_flow() -> Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -621,7 +665,11 @@ impl Trial {
 
     /// Adds an item with a request, depending on these items.
     pub fn add(&mut self, title: &str, depends_on: &[u64]) -> (ItemNumber, WorkNumber) {
-        let (home, _) = self.add_placed(home());
+        let root = match self.service.driver().root_of("trial") {
+            Some(root) => root,
+            None => self.add_placed(home()).0,
+        };
+        let (home, _) = self.add_placed(home_under("trial", root));
         self.add_placed(NewItem {
             under: vec![home],
             ..new_item(title, depends_on)
@@ -883,7 +931,7 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let mut flows = vec![trial_flow(), home_flow()];
+    let mut flows = vec![trial_flow(), home_flow(), deliver_flow()];
     if forks.acting.is_some() {
         flows.push(keeper_flow());
     }

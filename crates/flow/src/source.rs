@@ -270,8 +270,9 @@ pub struct FlowFile {
     /// added to.
     #[serde(default)]
     pub earlier_ids: Vec<RenumberingFile>,
-    /// Whether an item of the flow stands at a root of its project's tree: it is added with `--root`, and needs no item
-    /// of its project over it. A flow that does not say so has no item at a root.
+    /// Whether an item of the flow stands at a root of its project's tree: it is added with `--root`, where its project
+    /// has no root (a project has one), and needs no item of its project over it. A flow that does not say so has no
+    /// item at a root.
     #[serde(default)]
     pub root: bool,
 }

@@ -60,11 +60,13 @@ out what went wrong:
 ### One architect for each project
 
 Each project has one root item, on the flow `architect`: the project's architect is that item's work. The deliver
-items that are the project's roots today go under it, so that the root depends on them. A project has one root for
-now; the engine allows more on the flow `architect`, should one be needed later. The root is added with the project,
-paused, and the owner lets it on as he lets on any work. The root and its work stay for good. Every work held after the
-engine starts again is held the same way, the architect's too. An item that only items of other projects depend on,
-which today stands at a root of its own, stands under its project's root.
+items that are the project's roots today go under it, so that the root depends on them. A project has one root, and
+the engine refuses a second item on a flow whose items stand at a root, as a root or under an item, whatever has
+become of the first one's work (decision `a-project-has-one-root`). The owner adds the root as the project's first
+item, with `add --root --flow architect`, and it is added paused: the owner lets it on as he lets on any work. The
+root and its work stay for good. Every work held after the engine starts again is held the same way, the architect's
+too. An item that only items of other projects depend on, which today stands at a root of its own, stands under its
+project's root.
 
 ### The cells
 
