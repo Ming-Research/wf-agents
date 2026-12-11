@@ -244,3 +244,227 @@ fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
         assert!(says(&faults, &said), "{variable}: {faults:?}");
     }
 }
+
+/// The sample with the tables it leaves out written: the codex program's, with a price for each of its models, a
+/// project's table for GitHub, the GitHub App, the copies of the database and the machines that only the engine runs on;
+/// so that every key of the settings is in the file once.
+fn every_key() -> String {
+    let (start, end) = (
+        SAMPLE
+            .find("# [agents.programs.codex]")
+            .expect("the codex table is in the sample"),
+        SAMPLE.find("[items]").expect("the items table is in the sample"),
+    );
+    // A line of the codex block that says what a setting is is written `##` and stays a comment; the others are the
+    // settings, which lose their first `#`. The prices are written in place of their placeholder.
+    let block: Vec<String> = (SAMPLE[start..end].lines())
+        .map(|line| match line.strip_prefix("# ") {
+            Some(setting) => setting.replace("<dollars>", "1.0"),
+            None => line.to_string(),
+        })
+        .collect();
+    format!(
+        "{}{}\n{}\n\
+         [projects.example.github]\nrepository = \"owner/name\"\nremote = \"origin\"\nstart_minutes = 10\ngh = \"gh\"\n\
+         runners = [\"github\", \"nuc\"]\n\n\
+         [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/path/to/app.pem\"\n\n\
+         [backup]\nrepository = \"owner/backups\"\nkeep = 7\ngh = \"gh\"\n\n\
+         [machines]\nengine_only = [\"nuc\"]\n",
+        &SAMPLE[..start],
+        block.join("\n"),
+        &SAMPLE[end..],
+    )
+}
+
+/// The agents' programs the engine's binary registers: the two whose tables the file with every key holds.
+fn both_programs() -> carry::Registry {
+    let programs: Vec<std::sync::Arc<dyn program::Program>> =
+        vec![std::sync::Arc::new(claude::Claude), std::sync::Arc::new(codex::Codex)];
+    carry::Registry::new(programs, claude::NAME).expect("two programs")
+}
+
+/// The path of each value the settings hold, as JSON writes them: a table is walked, any other value is a leaf.
+fn leaves_of(value: &serde_json::Value, at: &mut Vec<String>, into: &mut Vec<Vec<String>>) {
+    match value {
+        serde_json::Value::Object(members) if !members.is_empty() => {
+            for (key, inner) in members {
+                at.push(key.clone());
+                leaves_of(inner, at, into);
+                at.pop();
+            }
+        }
+        _ => into.push(at.clone()),
+    }
+}
+
+/// Whether a path of the table of the engine's keys, `_` for a name the file gives, stands for this path.
+fn stands_for(pattern: &str, path: &[String]) -> bool {
+    let parts: Vec<&str> = pattern.split('.').collect();
+    parts.len() == path.len() && parts.iter().zip(path).all(|(part, step)| *part == "_" || part == step)
+}
+
+/// Every value the settings read from a file with every key in it, by its path.
+fn every_leaf() -> (toml::Table, Vec<Vec<String>>) {
+    let text = every_key();
+    let settings = Settings::read(&text, &both_programs()).expect("the file with every key reads");
+    let mut leaves = Vec::new();
+    leaves_of(
+        &serde_json::to_value(&settings).expect("the settings are JSON"),
+        &mut Vec::new(),
+        &mut leaves,
+    );
+    (toml::from_str(&text).expect("it is TOML"), leaves)
+}
+
+// The table of the keys the page may change holds every key of the settings and nothing the settings do not have: each
+// value the settings read from a file with every key in it is a key of the table, and each key of the table stands for
+// a value of it. Fails where a key is added to the settings with no row in the table, where a row stays for a key that
+// is gone, or where a row names a key that is not the settings'. The reference is the settings' own reading of a file.
+#[test]
+fn the_table_of_the_keys_the_page_may_change_is_the_settings_keys_and_no_others() {
+    let (_, leaves) = every_leaf();
+    let keys = carry::settings::keys();
+    let missing: Vec<String> = (leaves.iter())
+        .filter(|leaf| !keys.iter().any(|key| stands_for(key.path, leaf)))
+        .map(|leaf| leaf.join("."))
+        .collect();
+    assert_eq!(
+        missing,
+        Vec::<String>::new(),
+        "a key of the settings that the table does not hold"
+    );
+    let stale: Vec<&str> = (keys.iter())
+        .filter(|key| !leaves.iter().any(|leaf| stands_for(key.path, leaf)))
+        .map(|key| key.path)
+        .collect();
+    assert_eq!(
+        stale,
+        Vec::<&str>::new(),
+        "a row of the table that no key of the settings is"
+    );
+}
+
+/// Takes the value at the path out of the table, where the file has it.
+fn without(table: &mut toml::Table, path: &[String]) {
+    let (last, parents) = path.split_last().expect("a path has a key");
+    let mut at = &mut *table;
+    for step in parents {
+        // A key the file leaves out of a table it leaves out is out already.
+        match at.get_mut(step).and_then(toml::Value::as_table_mut) {
+            Some(inner) => at = inner,
+            None => return,
+        }
+    }
+    at.remove(last);
+}
+
+// Each key left out of the file reads as its default in the table, or is refused where the table says it is required:
+// the reader of the settings is the reference, not the table's own text. Fails where a default in the table is not what
+// the reader takes, or a key the table calls required reads as left out, or one it gives a default is refused. One
+// value of each key is taken out, about forty readings of the file.
+#[test]
+fn a_key_left_out_reads_as_its_default_in_the_table_or_is_refused_where_the_table_says_it_is_required() {
+    let (every, leaves) = every_leaf();
+    let programs = both_programs();
+    for key in carry::settings::keys() {
+        let leaf = (leaves.iter())
+            .find(|leaf| stands_for(key.path, leaf))
+            .unwrap_or_else(|| panic!("{} stands for a value of the file with every key", key.path));
+        let mut left_out = every.clone();
+        without(&mut left_out, leaf);
+        // A machine only the engine runs on is a runner some project lists, so it goes with the list.
+        if key.path.ends_with("github.runners") {
+            left_out.remove("machines");
+        }
+        let reading = Settings::reading(&toml::to_string(&left_out).expect("written"), &programs);
+        let said = leaf.join(".");
+        let wanted = match &key.default {
+            carry::settings::KeyDefault::Required => {
+                assert!(
+                    !reading.faults.is_empty(),
+                    "{said} is required, and the reader takes it left out"
+                );
+                continue;
+            }
+            carry::settings::KeyDefault::Value(value) => value.clone(),
+            carry::settings::KeyDefault::Unset => serde_json::Value::Null,
+        };
+        assert_eq!(
+            reading.faults,
+            Vec::<String>::new(),
+            "{said} has a default, and the reader refuses it left out"
+        );
+        let read = serde_json::to_value(reading.settings.expect("it reads")).expect("JSON");
+        let got = leaf.iter().try_fold(&read, |at, step| at.get(step));
+        assert_eq!(got, Some(&wanted), "{said} left out");
+    }
+}
+
+/// Whether a value as JSON writes it is of the shape a key's kind says, given the names the file gives of levels,
+/// programs and projects.
+fn is_of_kind(
+    kind: carry::settings::Kind,
+    value: &serde_json::Value,
+    (levels, programs, projects): (&[String], &[String], &[String]),
+) -> bool {
+    use carry::settings::Kind;
+    let line = |text: &str| !text.trim().is_empty() && !text.contains(['\n', '\r']);
+    match (kind, value) {
+        (Kind::Name, serde_json::Value::String(text)) => line(text),
+        (Kind::Count, serde_json::Value::Number(n)) => n.as_u64().is_some(),
+        (Kind::Dollars | Kind::Price, serde_json::Value::Number(n)) => n.as_f64().is_some_and(|n| n >= 0.0),
+        (Kind::Level, serde_json::Value::String(text)) => levels.contains(text),
+        (Kind::Program, serde_json::Value::String(text)) => programs.contains(text),
+        (Kind::Project, serde_json::Value::String(text)) => projects.contains(text),
+        (Kind::Names, serde_json::Value::Array(items)) => items.iter().all(|item| item.as_str().is_some_and(line)),
+        _ => false,
+    }
+}
+
+// Each key's kind in the table is the shape of the value the file with every key gives it, and each default the table
+// gives is of that shape too: the page checks what the owner types by the kind and shows the default as a value of the
+// key, so a row whose kind is not its value's (a list given as a name, a dollar amount as a count, a level that no level
+// names) would refuse every right value or take every wrong one. The reference is the settings' own reading of a file
+// with every key, as JSON writes the values. Fails where a row names another kind than its value has, or a default is
+// not of its row's kind. A key whose value the file with every key leaves as none (a level left out) is compared by its
+// default alone.
+#[test]
+fn each_key_of_the_table_is_of_the_kind_of_its_value_in_the_settings_and_so_is_its_default() {
+    let text = every_key();
+    let settings = Settings::read(&text, &both_programs()).expect("the file with every key reads");
+    let json = serde_json::to_value(&settings).expect("JSON");
+    let names_in = |path: &[&str]| -> Vec<String> {
+        let at = path.iter().try_fold(&json, |at, step| at.get(*step));
+        at.and_then(serde_json::Value::as_object)
+            .map(|members| members.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let named = (
+        names_in(&["agents", "levels"]),
+        names_in(&["agents", "programs"]),
+        names_in(&["projects"]),
+    );
+    assert!(
+        !named.0.is_empty() && !named.1.is_empty() && !named.2.is_empty(),
+        "{named:?}"
+    );
+    let (_, leaves) = every_leaf();
+    let mut wrong = Vec::new();
+    for key in carry::settings::keys() {
+        if let carry::settings::KeyDefault::Value(value) = &key.default
+            && !is_of_kind(key.kind, value, (&named.0, &named.1, &named.2))
+        {
+            wrong.push(format!("{}: its default {value} is not a {:?}", key.path, key.kind));
+        }
+        for leaf in leaves.iter().filter(|leaf| stands_for(key.path, leaf)) {
+            let value = leaf
+                .iter()
+                .try_fold(&json, |at, step| at.get(step))
+                .expect("the leaf is there");
+            if !value.is_null() && !is_of_kind(key.kind, value, (&named.0, &named.1, &named.2)) {
+                wrong.push(format!("{}: {value} is not a {:?}", leaf.join("."), key.kind));
+            }
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}

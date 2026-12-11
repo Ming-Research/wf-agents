@@ -188,14 +188,13 @@ describe('the settings the page changes', () => {
       'notes',
       'drafts',
     ]);
-    expect(keys.filter((k) => atOnce(k.key)).map((k) => k.key)).toEqual([
+    expect(keys.filter(atOnce).map((k) => k.key)).toEqual([
       'projects.wf-agents.slots',
       'projects.site.slots',
       'projects.notes.slots',
       'projects.drafts.slots',
     ]);
-    expect(atOnce('projects."a b".slots')).toBe(true);
-    expect(atOnce('agents.slots')).toBe(false);
+    expect(atOnce(keys.find((k) => k.key === 'owner.language')!)).toBe(false);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
     expect(unquoted('12')).toBe('12');
@@ -226,6 +225,33 @@ describe('the settings the page changes', () => {
       expect(problem(price, wrong, named)).toBe(
         'agents.programs.codex.prices.m.input is a number of dollars a million tokens, none below nothing',
       );
+    }
+  });
+
+  it('refuse a value of a key that is dollars, a project or a list of names, as the route does', () => {
+    const named = { levels: ['1', '2', '3'], programs: ['claude'] };
+    const key = (path: string, kind: 'dollars' | 'project' | 'names') => ({
+      key: path,
+      change: { kind },
+      value: '',
+      running: null,
+      leftOut: true,
+    });
+    const dollars = key('commits.budget', 'dollars');
+    expect(problem(dollars, '12.5', named)).toBeNull();
+    expect(problem(dollars, '0', named)).toBeNull();
+    for (const wrong of ['-1', '', 'ten', '1e3']) {
+      expect(problem(dollars, wrong, named)).toBe('commits.budget is a number of dollars, none below nothing');
+    }
+    const project = key('engine.project', 'project');
+    expect(problem(project, ' wf-agents ', named)).toBeNull();
+    for (const wrong of ['', '  ', 'a\nb']) {
+      expect(problem(project, wrong, named)).toBe('engine.project is the name of one of the projects');
+    }
+    const names = key('agents.env', 'names');
+    for (const right of ['["A","B"]', 'A, B', 'A', '']) expect(problem(names, right, named)).toBeNull();
+    for (const wrong of ['[1]', '["a\\nb"]', '[""]', 'A,,B', '["A"', 'A\nB']) {
+      expect(problem(names, wrong, named), wrong).toBe('agents.env is a list of names, each on one line');
     }
   });
 });

@@ -1676,10 +1676,16 @@ export interface ProjectSlots {
   taken: number;
 }
 
-/// A stop of the engine that stands: since when it was asked for, and whether at once.
+/// What the owner chose for the works going on when the engine starts again after a stop: `Held` pauses them in a batch
+/// of the engine's, for the owner to let on, and `GoOn` leaves them going on.
+export type OnRestart = 'Held' | 'GoOn';
+
+/// A stop of the engine that stands: since when it was asked for, whether at once, and what the owner chose for the works
+/// going on when the engine starts again.
 export interface Stopping {
   since: number;
   atOnce: boolean;
+  works?: OnRestart;
 }
 
 /// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with

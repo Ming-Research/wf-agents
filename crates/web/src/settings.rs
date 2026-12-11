@@ -5,8 +5,11 @@
 //! them, or why the engine holds the project: the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
-//! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
-//!   words ([`Saved`]).
+//! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), answered with what was changed in words
+//!   and the projects the engine would hold as it starts on what was written ([`Saved`]).
+//! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
+//!   the rounds under way have ended, for the system to start it again, with the owner's choice for the works going on
+//!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start.
 //! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for and
 //!   what the service last said of its usage, the one in use, and, for each program an account may be added for, how a
 //!   token to add is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
@@ -18,29 +21,31 @@
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`).
 //!
-//! The owner changes on the page what is tuned while works go on: the language the agents write in for the owner, the
-//! agents' program the rounds run with, which may be any program the engine's binary registers, the file giving no
-//! table of it yet, in which case its table is written with the choice (the command that starts it, the model and the
-//! context of each level, and what each model's tokens cost for a program that reports no cost); for each program the
-//! command, the model of each level, the context at which it compacts a session of each level and, for a program that
-//! reports no cost, what a model's tokens cost; the highest level an item may be at, the highest level one round may
-//! run at, and how many rounds of each project's works run at once, its slots. The rest only the file changes. The
-//! accounts the agents' programs run under are no key of the file: they are the engine's own state, which takes a
-//! change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own reading
-//! of the file refuses. A change is written into the file with its comments and its layout kept, only where the file
-//! it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
-//! directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing is written
-//! onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what it read
-//! until it starts again, but for the slots of each project: once a change of a project's slots is written, the engine
-//! takes them at once, as the file then gives them. Each key the engine runs at another value than the file gives, as
-//! the engine reads the file, is shown with that value beside it, the slots of each project with those the engine holds
-//! now.
+//! The owner changes on the page each key the engine's table of them names (`carry_base::settings::keys`, handed in as
+//! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
+//! and when a change takes effect. Each key of the table is listed, a key of a table the file leaves out as well, so
+//! that the owner may give it, and a key may be left out of the file again. The agents' program the rounds run with may
+//! be any program the engine's binary registers, the file giving no table of it yet, in which case its table is written
+//! with the choice (the command that starts it, the model and the context of each level, and what each model's tokens
+//! cost for a program that reports no cost). A project is added by writing its tables in one change. What the file
+//! holds beyond the table's keys, as which levels and programs it names, only the file changes. The accounts the
+//! agents' programs run under are no key of the file: they are the engine's own state, which takes a change at once. A
+//! value is checked here only for its kind; what the engine refuses of it, the engine's own reading of the file
+//! refuses, and the page runs that check, as the engine runs it as it starts ([`Install::start`]), on the file a change
+//! would make: one the engine would not start with is not written. A change is written into the file with its comments
+//! and its layout kept, only where the file it makes reads as settings, holds each value as asked, and has not changed
+//! since the page read it; where the directory the file is in keeps it in git, the change is committed there, saying
+//! what changed, and nothing is written onto a file whose changes are not committed. The engine reads the file as it
+//! starts, and runs with what it read until it starts again, but for the slots of each project: once a change of a
+//! project's slots is written, the engine takes them at once, as the file then gives them. Each key the engine runs at
+//! another value than the file gives, as the engine reads the file, is shown with that value beside it, the slots of
+//! each project with those the engine holds now and how many of them are taken.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds
 //! it, nor do the words of a refusal, a body that cannot be read among them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -80,6 +85,63 @@ pub struct Install {
     pub git: RunGit,
     /// The agents' programs the engine's binary registers, in the order of their names.
     pub programs: Vec<Registered>,
+    /// What the engine knows of each key of the file that the page may change.
+    pub keys: Vec<KeyFacts>,
+    /// What the engine would find wrong as it starts with a text as its settings, and which projects it would hold.
+    pub start: StartCheck,
+}
+
+/// What the engine would find wrong as it starts on a text as its settings: its own check of them, the flows and the
+/// declarations as the running engine holds them.
+pub type StartCheck = Box<dyn Fn(&str) -> StartReading + Send + Sync>;
+
+/// What the engine finds as it starts on settings: what it would refuse, and the projects it would hold, each with why.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartReading {
+    pub faults: Vec<String>,
+    pub held: Vec<String>,
+}
+
+/// What the engine knows of a key the page may change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyFacts {
+    /// Its tables and itself, `_` for a name the file gives (a project's, a program's, a level's, a model's).
+    pub path: Vec<String>,
+    pub change: Change,
+    pub takes: Takes,
+    pub default: Fallback,
+}
+
+/// When a key's new value takes effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Takes {
+    /// At once, as the file is written.
+    AtOnce,
+    /// As the engine starts again.
+    AtStart,
+}
+
+/// What the engine takes for a key the file leaves out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Fallback {
+    /// This value, as TOML writes it.
+    Value { value: String },
+    /// None: leaving the key out is a state of its own, such as no budget or the top level.
+    Unset,
+    /// The engine refuses the file where the key is left out.
+    Required,
+}
+
+impl Fallback {
+    /// The value the engine takes, as JSON writes it, written as TOML writes it.
+    pub fn of(value: &JsonValue) -> Fallback {
+        match toml_text(value) {
+            Some(value) => Fallback::Value { value },
+            None => Fallback::Unset,
+        }
+    }
 }
 
 /// What the engine's binary says of an agents' program it registers, which the page asks of it and holds no copy of.
@@ -156,6 +218,10 @@ pub struct ProjectSettings {
     pub tables: Vec<SettingsTable>,
     /// What the engine holds of its declaration.
     pub declaration: DeclarationRead,
+    /// How many of its slots are taken by rounds of its works now; none where the engine does not run the project, as
+    /// one added to the file since it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<u64>,
 }
 
 /// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
@@ -195,10 +261,17 @@ pub struct SettingsKey {
     pub running: Option<String>,
     /// What the page may change it to; none where only the file changes it.
     pub change: Option<Change>,
+    /// When a change of it takes effect; none where the page may not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Takes>,
+    /// What the engine takes where the file leaves it out; none where it refuses a file that leaves it out, or where
+    /// the page does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Fallback>,
 }
 
 /// What the page may change a key to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Change {
     /// A name, on one line.
@@ -211,6 +284,12 @@ pub enum Change {
     Program,
     /// A number of dollars a million tokens, none below nothing.
     Price,
+    /// A number of dollars, none below nothing.
+    Dollars,
+    /// One of the projects the file names.
+    Project,
+    /// A list of names, each on one line.
+    Names,
 }
 
 /// How git keeps the file: whether its changes are all committed.
@@ -242,6 +321,17 @@ pub struct SetKey {
 pub struct Saved {
     pub said: String,
     pub committed: bool,
+    /// The projects the engine would hold, as it starts on what was written, each with why; none where it would hold
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
+}
+
+/// What the owner asks of a restart: what the works going on do when the engine starts again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Restart {
+    pub works: store::OnRestart,
 }
 
 /// The accounts of every agents' program, as the engine holds them, with what the page says beside them.
@@ -403,21 +493,12 @@ pub struct AccountDone {
     pub not_let_go: Option<String>,
 }
 
-/// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the command
-/// that starts it, the model of any level, where a session of the level is compacted, and what a model's tokens cost;
-/// and the slots of each project.
-fn change_of(path: &[String]) -> Option<Change> {
-    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
-    match parts.as_slice() {
-        ["owner", "language"] | ["agents", "programs", _, "command"] | ["agents", "programs", _, "models", _] => {
-            Some(Change::Name)
-        }
-        [PROJECTS, _, SLOTS] | ["agents", "programs", _, "compact_at", _] => Some(Change::Count),
-        ["items", "highest_level"] | ["agents", "highest_level"] => Some(Change::Level),
-        ["agents", "program"] => Some(Change::Program),
-        ["agents", "programs", _, "prices", _, "input" | "cached" | "output"] => Some(Change::Price),
-        _ => None,
-    }
+/// What the engine knows of the key at this path, by the table of the keys it gives the page; none where only the file
+/// changes the key.
+fn facts_of<'a>(keys: &'a [KeyFacts], path: &[String]) -> Option<&'a KeyFacts> {
+    keys.iter().find(|facts| {
+        facts.path.len() == path.len() && facts.path.iter().zip(path).all(|(own, part)| own == "_" || own == part)
+    })
 }
 
 /// The names of the tables the file gives under `[agents.<table>]`, in the order it writes them.
@@ -472,22 +553,30 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
         .with_state(Accounted { handle });
     Router::new()
         .route("/api/v1/settings", get(page).post(save))
+        .route("/api/v1/settings/restart", post(restart))
         .with_state(installed)
         .merge(accounts)
 }
 
-/// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now.
+/// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now,
+/// and how many of them are taken.
 async fn page(State(at): State<Installed>) -> Response {
-    let read = at.handle.read(|driver| {
-        (driver.slots().into_iter())
-            .map(|(project, slots)| (project, slots.slots))
-            .collect::<BTreeMap<String, usize>>()
-    });
-    let slots = match read.await {
-        Ok(slots) => slots,
+    let held = match at.handle.read(|driver| driver.slots()).await {
+        Ok(held) => held,
         Err(refusal) => return refused(&refusal),
     };
-    off_the_loop(move || shown(&at.install, &slots)).await
+    let slots: BTreeMap<String, usize> = (held.iter())
+        .map(|(project, slots)| (project.clone(), slots.slots))
+        .collect();
+    match on_a_thread(move || shown(&at.install, &slots)).await {
+        Ok(mut page) => {
+            for project in &mut page.projects {
+                project.taken = held.get(&project.name).map(|slots| slots.taken as u64);
+            }
+            Json(page).into_response()
+        }
+        Err(Refused(status, why)) => fail(status, why),
+    }
 }
 
 /// Writes the owner's change into the file; where it sets the slots of a project, the engine then takes them as the file
@@ -503,7 +592,12 @@ async fn save(State(at): State<Installed>, body: Bytes) -> Response {
         Ok(made) => made,
         Err(Refused(status, why)) => return fail(status, why),
     };
-    for (project, slots) in slots {
+    // A project the file gives that the engine did not start with has no slots to take: it takes them as it starts again.
+    let known = match at.handle.read(|driver| driver.slots()).await {
+        Ok(held) => held,
+        Err(refusal) => return refused(&refusal),
+    };
+    for (project, slots) in slots.into_iter().filter(|(project, _)| known.contains_key(project)) {
         if let Err(refusal) = at.handle.set_slots(&project, slots).await {
             let committed = if saved.committed { " and committed" } else { "" };
             return fail(
@@ -517,6 +611,40 @@ async fn save(State(at): State<Installed>, body: Bytes) -> Response {
         }
     }
     Json(saved).into_response()
+}
+
+/// Stops the engine once what is under way has ended, as an install does, for the system to start it again, with the
+/// choice the owner made for the works going on. The file as it stands is read as the engine reads it as it starts, and
+/// the engine is not stopped where that finds a fault: it would not start again.
+async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
+    let asked: Restart = match serde_json::from_slice(&body) {
+        Ok(asked) => asked,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The restart cannot be read: {e}.")),
+    };
+    let _one = at.saving.lock().await;
+    let install = at.install.clone();
+    let faults = on_a_thread(move || {
+        let text = text_of(&install.file)?;
+        Ok((install.start)(&text).faults)
+    })
+    .await;
+    match faults {
+        Ok(faults) if faults.is_empty() => {}
+        Ok(faults) => {
+            return fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "The engine would not start again with the settings as they are, so it is not stopped: {}",
+                    faults.join("; ")
+                ),
+            );
+        }
+        Err(Refused(status, why)) => return fail(status, why),
+    }
+    match at.handle.stop(false, asked.works).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(refusal) => refused(&refusal),
+    }
 }
 
 /// The accounts of every program as the engine holds them, each with the program it was added for, when its token lasts
@@ -680,19 +808,6 @@ async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
 /// What a request was refused for: its status and why.
 struct Refused(StatusCode, String);
 
-/// Reads and writes the disk on a thread of its own, off the threads that serve requests, and answers with what it
-/// made or why it was refused.
-async fn off_the_loop<T, F>(f: F) -> Response
-where
-    T: Serialize + Send + 'static,
-    F: FnOnce() -> Result<T, Refused> + Send + 'static,
-{
-    match on_a_thread(f).await {
-        Ok(made) => Json(made).into_response(),
-        Err(Refused(status, why)) => fail(status, why),
-    }
-}
-
 /// Reads and writes the disk on a thread of its own, off the threads that serve requests: what it made, or why it was
 /// refused.
 async fn on_a_thread<T, F>(f: F) -> Result<T, Refused>
@@ -770,6 +885,14 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
     })?;
     let read = (install.read)(&text);
     let running = running(install, slots);
+    // The names the file gives, which the keys of the engine's table are listed over: as the engine reads the file, or
+    // as it runs where the file does not read.
+    let shape = match &read {
+        Ok(read) => read.clone(),
+        // default: where the engine cannot read the file, the names it runs with stand in, and the page says the file is
+        // unreadable.
+        Err(_) => running.clone(),
+    };
     let mut tables = written(&doc);
     // Each value written beside the engine's, where they differ as the engine reads them: `5` and `5.0` are one value
     // to it, and a table written in part is filled with what the engine takes for the rest. Where the file does not
@@ -789,10 +912,17 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
                 // default: a value the engine runs with none of is shown as `none`.
                 key.running = Some(running.and_then(toml_text).unwrap_or_else(|| "none".to_string()));
             }
-            key.change = change_of(&path);
         }
     }
-    left_out(&running, &mut Vec::new(), &doc, &mut tables);
+    left_out(&running, &mut Vec::new(), &doc, &install.keys, &mut tables);
+    absent(&install.keys, &shape, &doc, &mut tables);
+    for table in &mut tables {
+        let base = path_of(&table.name);
+        for key in &mut table.keys {
+            let path: Vec<String> = base.iter().cloned().chain(path_of(&key.key)).collect();
+            marked(&install.keys, &path, key);
+        }
+    }
     let projects = projects_of(&mut tables, &(install.declarations)())?;
     Ok(SettingsPage {
         file: install.file.display().to_string(),
@@ -850,6 +980,7 @@ fn projects_of(
                 name,
                 tables,
                 declaration,
+                taken: None,
             })
         })
         .collect()
@@ -882,7 +1013,7 @@ fn path_of(written: &str) -> Vec<String> {
     if written.is_empty() {
         return Vec::new();
     }
-    // default: a key the parser does not read has no parts, which `change_of` refuses.
+    // default: a key the parser does not read has no parts, which `facts_of` finds no key for.
     let keys = toml_edit::Key::parse(written).unwrap_or_default();
     keys.iter().map(|key| key.get().to_string()).collect()
 }
@@ -934,9 +1065,15 @@ fn gather(table: &TomlTable, path: &mut Vec<String>, found: &mut Vec<(isize, Set
 }
 
 /// The values a table writes, those written under a dotted key with the key's parts before them.
-fn values(table: &TomlTable, prefix: &mut Vec<String>, keys: &mut Vec<SettingsKey>) {
+fn values(table: &dyn TableLike, prefix: &mut Vec<String>, keys: &mut Vec<SettingsKey>) {
     for (name, item) in table.iter() {
         match item {
+            // A table written inline holds its keys as a table with a header does: each is a key of its own.
+            Item::Value(Value::InlineTable(inner)) => {
+                prefix.push(name.to_string());
+                values(inner, prefix, keys);
+                prefix.pop();
+            }
             Item::Value(value) => {
                 let mut bare = value.clone();
                 bare.decor_mut().clear();
@@ -946,6 +1083,8 @@ fn values(table: &TomlTable, prefix: &mut Vec<String>, keys: &mut Vec<SettingsKe
                     written: Some(bare.to_string().trim().to_string()),
                     running: None,
                     change: None,
+                    takes: None,
+                    default: None,
                 });
             }
             Item::Table(inner) if inner.is_dotted() => {
@@ -1003,15 +1142,21 @@ fn toml_text(value: &JsonValue) -> Option<String> {
 
 /// Adds the keys the engine runs with a value for that the file leaves out, each to the table of its path, which is
 /// added after the file's own where the file leaves it out too.
-fn left_out(running: &JsonValue, path: &mut Vec<String>, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
-    let JsonValue::Object(keys) = running else {
+fn left_out(
+    running: &JsonValue,
+    path: &mut Vec<String>,
+    doc: &DocumentMut,
+    keys: &[KeyFacts],
+    tables: &mut Vec<SettingsTable>,
+) {
+    let JsonValue::Object(members) = running else {
         return;
     };
-    for (name, value) in keys {
+    for (name, value) in members {
         path.push(name.clone());
         // A key the engine runs with none of, and the page changes, is listed all the same, so that the owner can give
         // it one: the engine's top level for a highest level left out.
-        if value.is_null() && change_of(path).is_none() {
+        if value.is_null() && facts_of(keys, path).is_none() {
             path.pop();
             continue;
         }
@@ -1020,7 +1165,7 @@ fn left_out(running: &JsonValue, path: &mut Vec<String>, doc: &DocumentMut, tabl
             // Written as a value, whole: compared with it already.
             (Some(Written::Value), _) => {}
             // A table the file writes or leaves out: its keys one by one.
-            (Some(Written::Table) | None, JsonValue::Object(_)) => left_out(value, path, doc, tables),
+            (Some(Written::Table) | None, JsonValue::Object(_)) => left_out(value, path, doc, keys, tables),
             (None, _) => {
                 let (key, table) = path.split_last().expect("the path holds the key");
                 let name = table.iter().map(|part| key_text(part)).collect::<Vec<_>>().join(".");
@@ -1028,7 +1173,9 @@ fn left_out(running: &JsonValue, path: &mut Vec<String>, doc: &DocumentMut, tabl
                     key: key_text(key),
                     written: None,
                     running: toml_text(value),
-                    change: change_of(path),
+                    change: None,
+                    takes: None,
+                    default: None,
                 };
                 match tables.iter_mut().find(|t| t.name == name) {
                     Some(t) => t.keys.push(row),
@@ -1043,6 +1190,80 @@ fn left_out(running: &JsonValue, path: &mut Vec<String>, doc: &DocumentMut, tabl
         }
         path.pop();
     }
+}
+
+/// Adds a row for each key of the engine's table that the file does not write and that has no row yet, over the names
+/// the file gives, so that the page lists every key it may change, those of a table the file leaves out as well.
+fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
+    let mut present: BTreeSet<Vec<String>> = BTreeSet::new();
+    for table in tables.iter() {
+        let base = path_of(&table.name);
+        for key in &table.keys {
+            present.insert(base.iter().cloned().chain(path_of(&key.key)).collect());
+        }
+    }
+    for facts in keys {
+        for path in expanded(&facts.path, shape) {
+            let Some((last, parents)) = path.split_last() else {
+                continue;
+            };
+            if !present.insert(path.clone()) {
+                continue;
+            }
+            let name = parents.iter().map(|part| key_text(part)).collect::<Vec<_>>().join(".");
+            let row = SettingsKey {
+                key: key_text(last),
+                written: written_value(doc, &path),
+                running: None,
+                change: None,
+                takes: None,
+                default: None,
+            };
+            match tables.iter_mut().find(|t| t.name == name) {
+                Some(table) => table.keys.push(row),
+                None => tables.push(SettingsTable {
+                    name,
+                    left_out: true,
+                    keys: vec![row],
+                }),
+            }
+        }
+    }
+}
+
+/// The paths a pattern of the engine's table stands for, each `_` over the names the settings give at that place.
+fn expanded(pattern: &[String], shape: &JsonValue) -> Vec<Vec<String>> {
+    let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+    for part in pattern {
+        let mut next: Vec<Vec<String>> = Vec::new();
+        for prefix in &paths {
+            let names: Vec<String> = match (part == "_", at(shape, prefix).and_then(JsonValue::as_object)) {
+                (false, _) => vec![part.clone()],
+                (true, Some(members)) => members.keys().cloned().collect(),
+                // Where the settings have no table to give names, `_` stands for none.
+                (true, None) => Vec::new(),
+            };
+            for name in names {
+                next.push(prefix.iter().cloned().chain([name]).collect());
+            }
+        }
+        paths = next;
+    }
+    paths
+}
+
+/// What the engine knows of the key at this path, put on its row: what the page may change it to, when that takes effect,
+/// and what the engine takes where the file leaves it out.
+fn marked(keys: &[KeyFacts], path: &[String], key: &mut SettingsKey) {
+    let Some(facts) = facts_of(keys, path) else {
+        return;
+    };
+    key.change = Some(facts.change);
+    key.takes = Some(facts.takes);
+    key.default = match &facts.default {
+        Fallback::Required => None,
+        other => Some(other.clone()),
+    };
 }
 
 enum Written {
@@ -1116,10 +1337,20 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);
-        let Some(kind) = change_of(&path) else {
+        let Some(facts) = facts_of(&install.keys, &path) else {
             return Err(refused(format!("{} is changed only in the file", set.key)));
         };
-        let value = valued(&set.key, &kind, &set.value, (&levels, &programs)).map_err(refused)?;
+        // Null leaves the key out of the file, where the engine takes what it takes for a key left out.
+        let value = match (&set.value, &facts.default) {
+            (JsonValue::Null, Fallback::Required) => {
+                return Err(refused(format!(
+                    "{} cannot be left out: the engine refuses a file that does",
+                    set.key
+                )));
+            }
+            (JsonValue::Null, _) => None,
+            (value, _) => Some(valued(&set.key, &facts.change, value, (&levels, &programs)).map_err(refused)?),
+        };
         sets.push((path, value));
     }
     let (saved, read) = write(
@@ -1184,6 +1415,29 @@ fn valued(
         (Change::Price, _) => Err(format!(
             "{key} is a number of dollars a million tokens, none below nothing"
         )),
+        (Change::Dollars, JsonValue::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {
+            // default: the value is known to be a finite number that is not negative from the arm's own test, so the
+            // default is never taken.
+            Ok(Value::from(n.as_f64().unwrap_or_default()))
+        }
+        (Change::Dollars, _) => Err(format!("{key} is a number of dollars, none below nothing")),
+        (Change::Project, JsonValue::String(name)) if !name.trim().is_empty() && !name.contains(['\n', '\r']) => {
+            Ok(Value::from(name.as_str()))
+        }
+        (Change::Project, _) => Err(format!("{key} is the name of one of the projects")),
+        (Change::Names, JsonValue::Array(items)) => {
+            let mut names = toml_edit::Array::new();
+            for item in items {
+                match item {
+                    JsonValue::String(name) if !name.trim().is_empty() && !name.contains(['\n', '\r']) => {
+                        names.push(name.as_str());
+                    }
+                    _ => return Err(format!("{key} is a list of names, each on one line")),
+                }
+            }
+            Ok(Value::Array(names))
+        }
+        (Change::Names, _) => Err(format!("{key} is a list of names, each on one line")),
     }
 }
 
@@ -1196,7 +1450,7 @@ fn write(
     text: &str,
     doc: &mut DocumentMut,
     base: &str,
-    sets: &[(Vec<String>, Value)],
+    sets: &[(Vec<String>, Option<Value>)],
     saying: &str,
 ) -> Result<(Saved, Option<JsonValue>), Refused> {
     let conflict = |why: String| Refused(StatusCode::CONFLICT, why);
@@ -1217,28 +1471,47 @@ fn write(
     let mut said = Vec::new();
     for (path, value) in sets {
         let was = written_value(doc, path);
-        let now = value.to_string().trim().to_string();
-        if was.as_deref() == Some(now.as_str()) {
+        let now = value.as_ref().map(|value| value.to_string().trim().to_string());
+        if was == now {
             continue;
         }
-        set(doc, path, value.clone()).map_err(refused)?;
+        match value {
+            Some(value) => set(doc, path, value.clone()).map_err(refused)?,
+            None => unset(doc, path),
+        }
         let key = path.iter().map(|part| key_text(part)).collect::<Vec<_>>().join(".");
-        said.push(match was {
-            Some(was) => format!("{key} = {now} instead of {was}"),
-            None => format!("{key} = {now}"),
+        said.push(match (was, now) {
+            (Some(was), Some(now)) => format!("{key} = {now} instead of {was}"),
+            (None, Some(now)) => format!("{key} = {now}"),
+            (Some(was), None) => format!("{key} left out instead of {was}"),
+            // Nothing written and nothing asked is no change, which is passed over above.
+            (None, None) => continue,
         });
     }
     if said.is_empty() {
         let saved = Saved {
             said: "nothing changed".to_string(),
             committed: false,
+            held: Vec::new(),
         };
         return Ok((saved, None));
     }
     let new = doc.to_string();
     let read = (install.read)(&new).map_err(|why| refused(format!("the settings would not read: {why}")))?;
+    let started = (install.start)(&new);
+    if !started.faults.is_empty() {
+        return Err(refused(format!(
+            "the engine would not start with the settings as they would be: {}",
+            started.faults.join("; ")
+        )));
+    }
     for (path, value) in sets {
-        let asked = json_of(value.to_string().trim());
+        // A key left out reads as what the engine takes for it, or as none.
+        let asked = match (value, facts_of(&install.keys, path).map(|facts| &facts.default)) {
+            (Some(value), _) => json_of(value.to_string().trim()),
+            (None, Some(Fallback::Value { value })) => json_of(value),
+            (None, _) => None,
+        };
         if at(&read, path) != asked.as_ref() {
             return Err(refused(format!(
                 "{} would not be as asked",
@@ -1271,7 +1544,14 @@ fn write(
             true
         }
     };
-    Ok((Saved { said, committed }, Some(read)))
+    Ok((
+        Saved {
+            said,
+            committed,
+            held: started.held,
+        },
+        Some(read),
+    ))
 }
 
 /// What the owner is told of a change that could not be committed: that the file is as it was only where it could be put
@@ -1320,6 +1600,42 @@ fn set(doc: &mut DocumentMut, path: &[String], value: Value) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+/// Takes the key at a path out of the document, and each table that holds nothing then, outward from the key, so that no
+/// header is left with no key under it.
+fn unset(doc: &mut DocumentMut, path: &[String]) {
+    let Some((key, tables)) = path.split_last() else {
+        return;
+    };
+    let mut table: &mut dyn TableLike = doc.as_table_mut();
+    for part in tables {
+        match table.get_mut(part).and_then(Item::as_table_like_mut) {
+            Some(inner) => table = inner,
+            // No table on the path holds the key, so there is nothing to take out.
+            None => return,
+        }
+    }
+    table.remove(key);
+    for depth in (1..=tables.len()).rev() {
+        let mut parent: &mut dyn TableLike = doc.as_table_mut();
+        for part in &tables[..depth - 1] {
+            match parent.get_mut(part).and_then(Item::as_table_like_mut) {
+                Some(inner) => parent = inner,
+                None => return,
+            }
+        }
+        let name = &tables[depth - 1];
+        let empty = parent
+            .get(name)
+            .and_then(Item::as_table_like)
+            .is_some_and(|inner| inner.is_empty());
+        if empty {
+            parent.remove(name);
+        } else {
+            return;
+        }
+    }
 }
 
 /// Writes the text as the file: into a file beside it first, which then takes its place, so that the file is never

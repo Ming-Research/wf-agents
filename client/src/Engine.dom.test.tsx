@@ -97,8 +97,8 @@ describe("the bar's engine part", () => {
     expect(slots?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
   });
 
-  // The stop is asked for on the command line alone: the bar only says that it stands, where the engine's state is
-  // said, drawn as a pause the rounds finish under, and offers nothing to stop with.
+  // The stop is asked for on the command line or by a restart on the Settings view: the bar only says that it stands,
+  // where the engine's state is said, drawn as a pause the rounds finish under, and offers nothing to stop with.
   it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers no stop', async () => {
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
     expect(running).toBeGreaterThan(0);

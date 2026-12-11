@@ -5,8 +5,8 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, PauseBatch, RetiredPause, SlotsRecord,
-    StopAct, StopRecord, Switch, WorkHead, migration_names,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, OnRestart, PauseBatch, RetiredPause,
+    SlotsRecord, StopAct, StopRecord, Switch, WorkHead, migration_names,
 };
 
 use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
@@ -47,9 +47,15 @@ fn every_stop_and_the_start_after_it_is_given_back_in_order_across_an_opening() 
     let db = Db::new();
     let mut store = db.open();
     assert_eq!(store.stops(), Ok(Vec::new()), "none in a new store");
-    let kept = [StopAct::Asked, StopAct::Now, StopAct::Over].map(|what| StopRecord {
+    let kept = [
+        (StopAct::Asked, OnRestart::Held),
+        (StopAct::Now, OnRestart::GoOn),
+        (StopAct::Over, OnRestart::Held),
+    ]
+    .map(|(what, works)| StopRecord {
         what,
         at: Time(START + what as u64),
+        works,
     });
     for record in &kept {
         store.keep_stop(record).expect("it is kept");

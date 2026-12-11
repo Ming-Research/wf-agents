@@ -329,6 +329,8 @@ pub enum AccountAct {
 pub struct StopRecord {
     pub what: StopAct,
     pub at: Time,
+    /// What the owner chose for the works going on when the engine starts again.
+    pub works: OnRestart,
 }
 
 /// The slots of a project were set to this number at this time: what the store keeps of it, every one in order.
@@ -339,6 +341,16 @@ pub struct SlotsRecord {
     pub project: Option<String>,
     pub slots: usize,
     pub at: Time,
+}
+
+/// What the owner chose for the works going on when the engine starts again after a stop: that they are paused in a
+/// batch of the engine's, for the owner to let on once they have seen how things stand, or that they go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum OnRestart {
+    /// Paused as the engine starts: the choice of every stop that is not asked for with another.
+    Held,
+    /// Left going on.
+    GoOn,
 }
 
 /// What a stop of the engine came to.
@@ -1402,14 +1414,21 @@ impl Storage for Store {
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
-        let mut query = cached(&self.db, "SELECT what, time FROM stops ORDER BY n")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut query = cached(&self.db, "SELECT what, time, works FROM stops ORDER BY n")?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, u64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
         let mut records = Vec::new();
         for row in rows {
-            let (what, time) = row?;
+            let (what, time, works) = row?;
             records.push(StopRecord {
                 what: tables::from_name("stops", what)?,
                 at: Time(time),
+                works: tables::from_name("stops", works)?,
             });
         }
         Ok(records)
@@ -1417,11 +1436,12 @@ impl Storage for Store {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         let what = tables::name("stops", &record.what)?;
+        let works = tables::name("stops", &record.works)?;
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO stops (what, time) VALUES (?1, ?2)",
-                rusqlite::params![what, record.at.0],
+                "INSERT INTO stops (what, time, works) VALUES (?1, ?2, ?3)",
+                rusqlite::params![what, record.at.0, works],
             )?;
             Ok(())
         })

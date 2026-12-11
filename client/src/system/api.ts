@@ -609,8 +609,21 @@ export interface Going {
 }
 
 /// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
-/// agents' programs the engine knows, or a number of dollars a million tokens, none below nothing.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' } | { kind: 'price' };
+/// agents' programs the engine knows, a number of dollars a million tokens, a number of dollars (each none below
+/// nothing), one of the projects, or a list of names on one line each.
+export type Change =
+  | { kind: 'name' }
+  | { kind: 'count' }
+  | { kind: 'level' }
+  | { kind: 'program' }
+  | { kind: 'price' }
+  | { kind: 'dollars' }
+  | { kind: 'project' }
+  | { kind: 'names' };
+
+/// What the engine takes for a key the file leaves out: a value as TOML writes it; none, where leaving it out is a state of
+/// its own, such as no budget or the top level; or, where the engine refuses a file that leaves it out, nothing is given.
+export type Fallback = { kind: 'value'; value: string } | { kind: 'unset' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -620,6 +633,11 @@ export interface SettingsKey {
   /// The value the engine runs with, where it is not the one written; none where it is.
   running: string | null;
   change: Change | null;
+  /// When a change of it takes effect: at once, or as the engine starts again. Absent where the page may not change it.
+  takes?: 'atOnce' | 'atStart';
+  /// What the engine takes where the file leaves it out. Absent where the engine refuses a file without it, or the page
+  /// does not change it.
+  default?: Fallback;
 }
 
 export interface SettingsTable {
@@ -671,6 +689,9 @@ export interface ProjectSettings {
   name: string;
   tables: SettingsTable[];
   declaration: DeclarationRead;
+  /// How many of its slots are taken by rounds of its works now. Absent for a project the engine does not run, as one added
+  /// to the file since it started.
+  taken?: number;
 }
 
 /// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
@@ -684,12 +705,15 @@ export type DeclarationRead =
 
 export interface SettingsChange {
   base: string;
-  set: { key: string; value: string | number }[];
+  /// A key's new value, or null to leave it out of the file again, where the engine takes what it takes for a key left out.
+  set: { key: string; value: string | number | string[] | null }[];
 }
 
 export interface Saved {
   said: string;
   committed: boolean;
+  /// The projects the engine would hold as it starts on what was written, each with why. Absent where it would hold none.
+  held?: string[];
 }
 
 export interface Account {

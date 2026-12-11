@@ -426,6 +426,39 @@ describe('the Settings view', () => {
     expect(s.reads).toBe(2);
   });
 
+  it('sends a list of names as a list and dollars as a number, and says only the slots are run now where it saved other keys too', async () => {
+    const page0 = fixtureSettings();
+    const agents = page0.tables.find((t) => t.name === 'agents')!;
+    agents.keys.push(
+      { key: 'env', written: '["HTTPS_PROXY"]', running: null, change: { kind: 'names' }, takes: 'atStart' },
+      { key: 'let_on_allowance_usd', written: '20.0', running: null, change: { kind: 'dollars' }, takes: 'atStart' },
+    );
+    const s = settingsSource(page0);
+    const page = draw(s.source);
+    await settle();
+    type(box(page, 'agents.env'), 'HTTPS_PROXY, RUSTUP_HOME');
+    type(box(page, 'agents.let_on_allowance_usd'), '7.5');
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent).toEqual([
+      {
+        base: 'fixture',
+        set: [
+          { key: 'agents.env', value: ['HTTPS_PROXY', 'RUSTUP_HOME'] },
+          { key: 'agents.let_on_allowance_usd', value: 7.5 },
+        ],
+      },
+    ]);
+    expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
+    type(box(page, 'projects.wf-agents.slots'), '4');
+    type(box(page, 'agents.let_on_allowance_usd'), '8');
+    act(() => save(page).click());
+    await settle();
+    expect(page.querySelector('.said')?.textContent).toContain(
+      'The engine runs with the slots now, and takes the rest as it starts again.',
+    );
+  });
+
   it('checks only the keys changed, and leaves to the engine what only it refuses', async () => {
     const page0 = fixtureSettings();
     const own = page0.projects.find((p) => p.name === 'wf-agents')!.tables[0];

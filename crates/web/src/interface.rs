@@ -187,7 +187,7 @@ async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, 
         }
         (EngineAct::KeepWarm { on }, _) => handle.keep_warm(on).await,
         (EngineAct::ArchitectAnswers { on }, _) => handle.set_architect_answers(on).await,
-        (EngineAct::Stop { now }, _) => handle.stop(now).await,
+        (EngineAct::Stop { now }, _) => handle.stop(now, store::OnRestart::Held).await,
     };
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

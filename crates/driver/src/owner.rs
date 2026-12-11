@@ -11,9 +11,10 @@
 //! turn, the wait every work shares for any other cause, which the engine lifts by itself, and the owner's own pause of
 //! every work, which is the owner's and is said and lifted where it is set.
 //!
-//! The engine's pause of every work, which it sets as it starts with works going on, is the owner's to lift, and
-//! belongs to no work: it is one wait of the installation, however many works it holds, and is read from
-//! [`installation_waits`], which the count of the bar and the browser's notifications read beside each work's own.
+//! The engine's pause of every work, which it sets as it starts with works going on unless the stop it ended on chose
+//! that they go on, is the owner's to lift, and belongs to no work: it is one wait of the installation, however many
+//! works it holds, and is read from [`installation_waits`], which the count of the bar and the browser's notifications
+//! read beside each work's own.
 //!
 //! Each is said in a sentence in the words beside the flows ([`flow::agents::OwnerWords`]), of the flow the work runs
 //! on, with what the owner does that ends it.

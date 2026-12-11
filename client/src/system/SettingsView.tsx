@@ -59,6 +59,8 @@ interface Changeable {
   running: string | null;
   /// Whether the file leaves it out.
   leftOut: boolean;
+  /// When a change of it takes effect, as the engine says: absent for a key the page opens beside one typed.
+  takes?: 'atOnce' | 'atStart';
   /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
   /// that the file gives no price of ([`opened`]), or a key of a table the file gives none of ([`fresh`]).
   opened?: boolean;
@@ -102,6 +104,7 @@ export function changeables(page: SettingsPage): Changeable[] {
                 value: unquoted(k.written ?? k.running ?? ''),
                 running: k.running,
                 leftOut: k.written === null,
+                ...(k.takes === undefined ? {} : { takes: k.takes }),
                 ...(project === undefined ? {} : { project }),
               },
             ],
@@ -199,11 +202,43 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
         : `${c.key} is one of the agents' programs the engine knows: ${named.programs.join(', ')}`;
     case 'price':
       return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars a million tokens, none below nothing`;
+    case 'dollars':
+      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars, none below nothing`;
+    case 'project':
+      return value.trim() !== '' && !/[\n\r]/.test(value) ? null : `${c.key} is the name of one of the projects`;
+    case 'names':
+      return namesOf(value) === null ? `${c.key} is a list of names, each on one line` : null;
   }
 }
 
+/// The names a list key is typed as: written as the file writes a list, or separated by commas; none where it is no list of
+/// names on one line each.
+function namesOf(text: string): string[] | null {
+  const typed = text.trim();
+  let names: unknown;
+  if (typed.startsWith('[')) {
+    try {
+      names = JSON.parse(typed);
+    } catch { // default: text that is not a list is no list of names
+      return null;
+    }
+  } else {
+    names = typed === '' ? [] : typed.split(',').map((name) => name.trim());
+  }
+  const ok = Array.isArray(names) && names.every((name) => typeof name === 'string' && name !== '' && !/[\n\r]/.test(name));
+  return ok ? (names as string[]) : null;
+}
+
+/// A key's value as the route is sent it.
+function sent(c: Changeable, text: string): string | number | string[] {
+  if (numeric(c)) return Number(text);
+  // default: a text that is no list of names is a problem the page shows and the save refuses, so only a list reaches here.
+  if (c.change.kind === 'names') return namesOf(text) ?? [];
+  return text.trim();
+}
+
 /// Whether a key's value is sent as a number.
-const numeric = (c: Changeable) => c.change.kind === 'count' || c.change.kind === 'price';
+const numeric = (c: Changeable) => c.change.kind === 'count' || c.change.kind === 'price' || c.change.kind === 'dollars';
 
 /// What the owner typed and did not save: each key the owner changed, with its value as typed.
 type Draft = Record<string, string>;
@@ -244,15 +279,13 @@ function stillChanged(draft: Draft, keys: Changeable[]): Draft {
 /// What a request said: done, with what, or refused, with why.
 type Said = { ok: true; saved: Saved; keys: string[] } | { ok: false; why: string } | null;
 
-/// Whether the engine takes a key's saved value at once: a project's slots, `projects.<name>.slots`; every other key
-/// waits for the engine to start again.
-export function atOnce(key: string): boolean {
-  return /^projects\.("[^"]*"|[A-Za-z0-9_-]+)\.slots$/.test(key);
-}
+/// Whether the engine takes a key's saved value at once, as it says of the key; every other key waits for the engine to
+/// start again.
+export const atOnce = (c: Changeable) => c.takes === 'atOnce';
 
 /// What a save says of when the engine takes what it saved, by the keys it set.
-function takes(keys: string[]): string {
-  const now = keys.filter(atOnce);
+function takes(keys: string[], all: Changeable[]): string {
+  const now = keys.filter((key) => all.some((c) => c.key === key && atOnce(c)));
   if (now.length === 0) return 'The engine takes it as it starts again.';
   return now.length === keys.length
     ? 'The engine runs with it now.'
@@ -342,7 +375,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     source
       .saveSettings({
         base: page.base,
-        set: changed.map((c) => ({ key: c.key, value: numeric(c) ? Number(valueOf(c)) : valueOf(c).trim() })),
+        set: changed.map((c) => ({ key: c.key, value: sent(c, valueOf(c)) })),
       })
       // default: a refused save is said by `onSaid({ ok: false, .. })`.
       .then(
@@ -419,7 +452,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
             (said.ok ? (
               <p className="said" role="status">
                 Saved: <span className="mono">{said.saved.said}</span>
-                {said.saved.committed ? ', and committed' : ''}. {takes(said.keys)}
+                {said.saved.committed ? ', and committed' : ''}. {takes(said.keys, keys)}
               </p>
             ) : (
               <p className="failed" role="alert">
@@ -476,7 +509,7 @@ function KeyRow({ c, value, choices, title, onChange }: {
       <td
         className="mono muted"
         title={
-          atOnce(c.key)
+          atOnce(c)
             ? 'The engine runs with this now: a save here gives it at once'
             : 'The engine reads the file as it starts, and runs with what it read until it starts again'
         }
@@ -529,7 +562,9 @@ function ValueBox({ c, value, choices, title, onChange }: {
       className="field mono"
       aria-label={c.key}
       title={title}
-      inputMode={c.change.kind === 'count' ? 'numeric' : c.change.kind === 'price' ? 'decimal' : undefined}
+      inputMode={
+        c.change.kind === 'count' ? 'numeric' : c.change.kind === 'price' || c.change.kind === 'dollars' ? 'decimal' : undefined
+      }
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />

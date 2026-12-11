@@ -371,7 +371,7 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             key('repo', '"/path/to/wf-agents"'),
             key('main', '"main"'),
-            key('slots', '3', '2', { kind: 'count' }),
+            slots('3', '2'),
             leftOut('allowed_config', '[]'),
           ],
         },
@@ -424,7 +424,7 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             key('repo', '"/path/to/site"'),
             key('main', '"trunk"'),
-            key('slots', '1', null, { kind: 'count' }),
+            slots('1', null),
             leftOut('allowed_config', '[]'),
           ],
         },
@@ -451,7 +451,7 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             key('repo', '"/path/to/notes"'),
             key('main', '"main"'),
-            key('slots', '1', null, { kind: 'count' }),
+            slots('1', null),
             leftOut('allowed_config', '[]'),
           ],
         },
@@ -472,7 +472,7 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             key('repo', '"/path/to/drafts"', 'none'),
             key('main', '"main"', 'none'),
-            key('slots', '1', 'none', { kind: 'count' }),
+            slots('1', 'none'),
           ],
         },
       ],
@@ -488,6 +488,11 @@ function key(
   change: SettingsKey['change'] = null,
 ): SettingsKey {
   return { key: name, written, running, change };
+}
+
+/// A project's slots, which the engine takes at once.
+function slots(written: string, running: string | null): SettingsKey {
+  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce' };
 }
 
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the

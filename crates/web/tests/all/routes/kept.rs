@@ -563,7 +563,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
         .await;
     assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "slot");
 
-    handle.stop(false).await.unwrap();
+    handle.stop(false, store::OnRestart::Held).await.unwrap();
     page.is_whole(router, &handle, "the engine asked to stop").await;
     assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "stopping");
 }

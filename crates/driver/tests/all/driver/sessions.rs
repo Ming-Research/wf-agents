@@ -3703,7 +3703,9 @@ fn no_session_of_a_cancelled_work_is_pinged_though_another_lines_round_was_under
 fn a_stop_holds_neither_a_call_nor_a_ping() {
     let mut s = S::warmed(warm("opus"));
     s.hands_in(100, true);
-    s.driver.ask_to_stop(Time(s.clock), false).expect("the stop is kept");
+    s.driver
+        .ask_to_stop(Time(s.clock), false, store::OnRestart::Held)
+        .expect("the stop is kept");
     s.asks(100);
     let calls = (s.driver.pending().iter())
         .filter(|t| t.work == s.work && matches!(t.effect, Effect::Halt { .. }))

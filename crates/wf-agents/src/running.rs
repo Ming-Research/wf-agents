@@ -259,7 +259,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new(), Vec::new()),
                 Read::Settings(settings, beside, _) => {
                     if let Some(file) = settings_file {
-                        match installed(file, &settings) {
+                        let (kept_flows, kept_beside, kept_data) =
+                            (flows.clone(), (*beside).clone(), data.to_path_buf());
+                        let start: web::settings::StartCheck =
+                            Box::new(move |text| started_on(text, &kept_flows, &kept_beside, &kept_data));
+                        match installed(file, &settings, start) {
                             Ok(made) => install = Some(made),
                             Err(why) => {
                                 engine_log::say!("{why}");
@@ -584,7 +588,15 @@ async fn end_on_signals(mut signals: Signals, first: impl FnOnce(&'static str), 
 
 /// The settings as the page shows them: their file, read as the engine reads it, beside those the engine runs with. The
 /// projects' declarations are given once the carriers have read them ([`declarations_shown`]).
-fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings::Install, String> {
+///
+/// What the page may change of them is the engine's own table of keys ([`key_facts`]). What the engine would find wrong
+/// as it starts on a text as its settings is checked by [`started_on`], with the flows and the files beside them that
+/// the engine runs on.
+fn installed(
+    file: PathBuf,
+    settings: &carry::Settings,
+    start: web::settings::StartCheck,
+) -> Result<web::settings::Install, String> {
     let running = serde_json::to_value(settings).map_err(|e| format!("the settings cannot be shown: {e}"))?;
     Ok(web::settings::Install {
         file,
@@ -604,7 +616,62 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
                 logins: program.logins(program.name()).is_some(),
             })
             .collect(),
+        keys: key_facts(),
+        start,
     })
+}
+
+/// The keys of the settings the page may change, as the engine's table of them gives each: the shape of its value, what
+/// the engine takes where the file leaves it out, and when a change takes effect.
+fn key_facts() -> Vec<web::settings::KeyFacts> {
+    use carry::settings::{KeyDefault, Kind, Takes};
+    use web::settings::{Change, Fallback};
+    (carry::settings::keys().into_iter())
+        .map(|key| web::settings::KeyFacts {
+            path: key.path.split('.').map(String::from).collect(),
+            change: match key.kind {
+                Kind::Name => Change::Name,
+                Kind::Count => Change::Count,
+                Kind::Dollars => Change::Dollars,
+                Kind::Price => Change::Price,
+                Kind::Level => Change::Level,
+                Kind::Program => Change::Program,
+                Kind::Project => Change::Project,
+                Kind::Names => Change::Names,
+            },
+            takes: match key.takes {
+                Takes::AtOnce => web::settings::Takes::AtOnce,
+                Takes::AtStart => web::settings::Takes::AtStart,
+            },
+            default: match key.default {
+                KeyDefault::Value(value) => Fallback::of(&value),
+                KeyDefault::Unset => Fallback::Unset,
+                KeyDefault::Required => Fallback::Required,
+            },
+        })
+        .collect()
+}
+
+/// What the engine would find wrong as it starts on this text as its settings, and which projects it would hold: the
+/// checks of [`read`] that the settings bear on, run with the flows and the files beside them the engine runs on, the
+/// same functions and not copies of them.
+fn started_on(
+    text: &str,
+    flows: &[Compiled],
+    beside: &flow::agents::Agents,
+    data: &Path,
+) -> web::settings::StartReading {
+    let programs = crate::programs();
+    let reading = carry::settings::Settings::reading(text, &programs);
+    let mut faults = reading.faults;
+    let mut held = Vec::new();
+    if let Some(settings) = &reading.settings {
+        let begun = start(settings, beside, flows);
+        faults.extend(begun.faults);
+        held = begun.held;
+        faults.extend(carry::unmade(settings, &programs, data));
+    }
+    web::settings::StartReading { faults, held }
 }
 
 /// Each project's declaration as the carriers read it, or why it is held, as the page is given it.
@@ -1330,6 +1397,11 @@ mod tests {
     use test_support::without_tables;
 
     use super::*;
+
+    /// A check of the settings that finds nothing wrong: the tests that read the page's settings are of what it reads.
+    fn no_start_check() -> web::settings::StartCheck {
+        Box::new(|_| web::settings::StartReading::default())
+    }
 
     #[test]
     fn a_second_engine_leaves_the_flows_of_the_first_as_they_are() {
@@ -2103,6 +2175,43 @@ mod tests {
         );
     }
 
+    // What the page checks of a file before it writes it or stops the engine for it is what the engine finds as it starts,
+    // by the same functions: the sample, whose project's repository holds a declaration, is right and holds no project;
+    // a GitHub App whose private key cannot be read, which the reader of the settings alone takes, is a fault, said with
+    // its key; and a text that is not the settings is faults and holds nothing. Fails where the page's check is
+    // looser than the engine's start, as the page's reader of the settings alone is.
+    #[test]
+    fn what_the_page_checks_of_a_file_is_what_the_engine_finds_as_it_starts() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let repo = dir.path().join("repo");
+        repository(&repo, Some(&declaration()));
+        let text = SAMPLE.replace("/path/to/the/repository", &repo.display().to_string());
+        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let flows = [engineer()];
+        let found = started_on(&text, &flows, &beside, dir.path());
+        assert_eq!((found.faults, found.held), (Vec::<String>::new(), Vec::<String>::new()));
+        let on_github = format!(
+            "{text}\n[projects.example.github]\nrepository = \"owner/name\"\n\n[github_app]\napp_id = 1\n\
+             installation_id = 2\nprivate_key = \"{}\"\n",
+            dir.path().join("missing.pem").display()
+        );
+        assert!(
+            carry::Settings::read(&on_github, &crate::programs()).is_ok(),
+            "the reader of the settings alone takes a key that cannot be read"
+        );
+        let found = started_on(&on_github, &flows, &beside, dir.path());
+        assert!(
+            found
+                .faults
+                .iter()
+                .any(|fault| fault.starts_with("github_app.private_key:")),
+            "{:?}",
+            found.faults
+        );
+        let found = started_on("[owner]\n", &flows, &beside, dir.path());
+        assert!(!found.faults.is_empty() && found.held.is_empty(), "{found:?}");
+    }
+
     // A project whose declaration cannot be used is held, and every one is said at once with its project's key and why,
     // whatever else is wrong: the declaration main does not hold, one that names no heavy commands, variables it names
     // for the agents' command line that the engine, the settings or the agents' program own, and time limits of its
@@ -2526,7 +2635,7 @@ mod tests {
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
         let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
-        let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
+        let install = installed(PathBuf::from("install.toml"), &settings, no_start_check()).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
         assert_eq!(install.running["projects"]["example"]["slots"], 2);
         assert_eq!(
@@ -2558,7 +2667,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, sample).unwrap();
-        let install = installed(file, &settings).expect("it is made");
+        let install = installed(file, &settings, no_start_check()).expect("it is made");
         let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         let known = crate::programs();
         let facts: Vec<Facts> = (page.programs.iter())
@@ -2654,7 +2763,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();
-        let install = installed(file.clone(), &settings).expect("it is made");
+        let install = installed(file.clone(), &settings, no_start_check()).expect("it is made");
         let differ = |page: &web::settings::SettingsPage| -> Vec<String> {
             let projects = page.projects.iter().flat_map(|p| p.tables.iter());
             (page.tables.iter().chain(projects))

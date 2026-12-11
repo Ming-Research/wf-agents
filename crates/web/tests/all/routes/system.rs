@@ -1250,9 +1250,14 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         ]
     );
 
-    driver.ask_to_stop(work::Time(START + 52 * S), false).unwrap();
+    driver
+        .ask_to_stop(work::Time(START + 52 * S), false, store::OnRestart::Held)
+        .unwrap();
     let engine = serde_json::to_value(web::works::Engine::of(&driver)).unwrap();
-    assert_eq!(engine["stopping"], json!({ "since": START + 52 * S, "atOnce": false }));
+    assert_eq!(
+        engine["stopping"],
+        json!({ "since": START + 52 * S, "atOnce": false, "works": "Held" })
+    );
     let new = driver::NewItem {
         title: "Plan".to_string(),
         level: "2".to_string(),

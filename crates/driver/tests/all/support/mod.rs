@@ -1770,6 +1770,31 @@ impl H {
         todos
     }
 
+    /// Opens the driver again on the store after a stop whose choice was that the works going on go on: the works are
+    /// not paused as it opens, so what it gives is what its works go on with, and the checks of [`H::reopen`], which
+    /// hold that each work was paused, do not apply.
+    pub fn reopen_with_the_works_going_on(&mut self) -> Vec<Todo> {
+        self.driver = None;
+        let policy = self.policy.map(|make| make());
+        let (opened, calls) = open_with_policy(
+            &self.db,
+            Plan::Never,
+            self.flows.clone(),
+            self.slots.clone(),
+            policy,
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
+            Time(self.clock),
+        );
+        let (driver, todos) = opened.expect("the driver opens again");
+        self.driver = Some(driver);
+        self.calls = calls;
+        self.begun = self.beginning(&todos);
+        todos
+    }
+
     /// The process stops and starts again: the driver is dropped and opened anew on a new store on the same file. It
     /// gives what was given and not yet answered, and nothing answered; opened after a stop at which nothing was
     /// left half done, it gives exactly what it said was pending. Opened while a work is going on, it pauses each such

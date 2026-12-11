@@ -262,9 +262,11 @@ pub enum Message {
     /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
     /// stopped it or the server that ended; `why` says which, in words.
     Ending { how: EndHow, why: String },
-    /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
+    /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once; with what the owner
+    /// chose for the works going on when it starts again.
     Stop {
         at_once: bool,
+        works: store::OnRestart,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The owner has the sessions of works that wait kept warm, or has them kept no longer.
@@ -1289,9 +1291,9 @@ impl Service {
                 (self.driver.end_launch(now, how, why)).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
                 return Ok(());
             }
-            Message::Stop { at_once, reply } => {
+            Message::Stop { at_once, works, reply } => {
                 let now = self.now()?;
-                match self.driver.ask_to_stop(now, at_once) {
+                match self.driver.ask_to_stop(now, at_once, works) {
                     Ok(()) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
@@ -2784,11 +2786,12 @@ impl Handle {
     }
 
     /// Asks the engine to stop: once what is under way has ended, or, where `at_once`, at once. From then no round of
-    /// any work begins; the loop ends as the stop lets it ([`Service::run`]).
-    pub async fn stop(&self, at_once: bool) -> Result<(), Refusal> {
+    /// any work begins; the loop ends as the stop lets it ([`Service::run`]). `works` is what the owner chose for the
+    /// works going on when the engine starts again.
+    pub async fn stop(&self, at_once: bool, works: store::OnRestart) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Stop { at_once, reply })
+            .send(Message::Stop { at_once, works, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }

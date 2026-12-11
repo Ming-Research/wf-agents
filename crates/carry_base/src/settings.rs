@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod keys;
+
+pub use keys::{Default as KeyDefault, Key, Kind, Takes, keys};
+
 use driver::{Budget, Policy, Warm};
 use flow::CellSpec;
 use flow::strict::Unknown;

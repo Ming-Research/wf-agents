@@ -187,7 +187,7 @@ pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideS
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
-    ItemNumber, Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
+    ItemNumber, Mains, NewObservation, OnRestart, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::{Turned, Turns};
 use versions::Installed;
@@ -853,12 +853,13 @@ fn spans_of(pauses: &[store::RetiredPause]) -> Vec<Span> {
     spans
 }
 
-/// A stop of the engine that stands ([`Driver::ask_to_stop`]): since when, and whether it was asked to stop at once,
-/// cutting off what is under way.
+/// A stop of the engine that stands ([`Driver::ask_to_stop`]): since when, whether it was asked to stop at once,
+/// cutting off what is under way, and what the owner chose for the works going on when the engine starts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopping {
     pub since: Time,
     pub at_once: bool,
+    pub works: OnRestart,
 }
 
 /// A stretch a stop of the engine stood: from when it was asked for to when the engine started again; none while it
@@ -1569,10 +1570,15 @@ impl Driver {
         // A stop that stood as the engine ended no longer stands once it starts again: that is kept before anything is
         // looked at, so that the stretch it stood ends here.
         let mut stops = store.stops().map_err(Fault::Store)?;
+        // What the owner chose for the works going on, by the stop that stood as the engine ended: read before the end
+        // of that stop is kept, since a start after the start that read it holds them again.
+        let works_go_on =
+            (stops.last()).is_some_and(|last| last.what != StopAct::Over && last.works == OnRestart::GoOn);
         if (stops.last()).is_some_and(|last| last.what != StopAct::Over) {
             let over = StopRecord {
                 what: StopAct::Over,
                 at: now,
+                works: OnRestart::Held,
             };
             store.keep_stop(&over).map_err(Fault::Store)?;
             stops.push(over);
@@ -1801,12 +1807,12 @@ impl Driver {
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
             driver.watch_as_opened(now, &anew);
-            // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before
-            // anything is looked at, so that a stop before the looks leaves them paused all the same, or, in the
-            // opening's scope, leaves them to the next opening, which pauses them again before anything is given. A
-            // pause of everything that stood as the installation kept one before the batches is turned into a batch in
-            // the same way, by whoever set it and at the time it was set, and turned off; once it has been on the
-            // installation this goes.
+            // A work going on would begin its rounds again unseen, unless the stop the engine ended on chose that they
+            // go on: each is paused, in one batch, and kept so, before anything is looked at, so that a stop before the
+            // looks leaves them paused all the same, or, in the opening's scope, leaves them to the next opening, which
+            // pauses them again before anything is given. A pause of everything that stood as the installation kept one
+            // before the batches is turned into a batch in the same way, by whoever set it and at the time it was set,
+            // and turned off; once it has been on the installation this goes.
             let mut paused = Vec::new();
             if let Some(standing) = retired.last().filter(|pause| pause.paused) {
                 driver.pause_going(now, standing.at, standing.by, None, &mut paused)?;
@@ -1815,7 +1821,7 @@ impl Driver {
                     open.until = Some(now);
                     driver.every.get_mut().changed.every_at(Some(now));
                 }
-            } else {
+            } else if !works_go_on {
                 driver.pause_going(now, now, Pauser::Engine, None, &mut paused)?;
             }
             // What was to be done is worked out before the works are looked at: looking adds to it.
@@ -3183,16 +3189,21 @@ impl Driver {
     /// The engine is asked to stop, at the time the caller's clock gives: once what is under way has ended, or, where
     /// `at_once`, at once, cutting it off. From then no round of any work begins, not even one of a run that answers a
     /// note; calls are still given their results and keep-warm pings still sent, and what is under way goes on, its end
-    /// kept as any is. It is kept in the store, and stands until the driver is opened again. Asked again while a stop
-    /// stands changes nothing, but that one asked at once while one waits for what is under way stands from then.
-    pub fn ask_to_stop(&mut self, now: Time, at_once: bool) -> Result<(), Failed> {
+    /// kept as any is. It is kept in the store, and stands until the driver is opened again. `works` is what the owner
+    /// chose for the works going on when the engine starts again: the latest request's choice is the one that holds.
+    /// Asked again while a stop stands changes nothing, but a stop at once while one waits for what is under way stands
+    /// from then, and a request never makes a stop that stands weaker: what the stop does is the stronger of the two.
+    pub fn ask_to_stop(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<(), Failed> {
         self.going()?;
-        if self.stopping().is_some_and(|stop| stop.at_once || !at_once) {
+        let standing = self.stopping();
+        let at_once = at_once || standing.is_some_and(|stop| stop.at_once);
+        if standing.is_some_and(|stop| stop.at_once == at_once && stop.works == works) {
             return Ok(());
         }
         let record = StopRecord {
             what: if at_once { StopAct::Now } else { StopAct::Asked },
             at: now,
+            works,
         };
         if let Err(fault) = self.store.keep_stop(&record) {
             return Err(self.stop(Fault::Store(fault), false));
@@ -3212,6 +3223,7 @@ impl Driver {
         Some(Stopping {
             since,
             at_once: latest.what == StopAct::Now,
+            works: latest.works,
         })
     }
 

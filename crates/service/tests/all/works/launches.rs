@@ -72,7 +72,10 @@ async fn the_stop_the_owner_asked_for_ends_the_loop_and_keeps_the_end_of_its_lau
     let (dir, service, inbox) = opened();
     let handle = service.handle();
     let ran = tokio::spawn(service.run(inbox));
-    handle.stop(false).await.expect("the stop is taken");
+    handle
+        .stop(false, store::OnRestart::Held)
+        .await
+        .expect("the stop is taken");
     let how = ran
         .await
         .expect("the loop ends")

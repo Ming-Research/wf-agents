@@ -68,6 +68,29 @@ change (`backups/before-migration-*`, the latest seven kept), and the engine kee
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
 have: to go back, put the store's copy from before the migration back with the kept program.
 
+## The settings on the Settings view, and a restart from it
+
+The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
+engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
+leaves out, what the engine takes for it. A key is changed through it as the file is: its comments and layout kept,
+written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
+committed there. A key can be left out of the file again; one
+the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
+one change. The settings the engine would not start with are never written: the page checks the file as it would be with
+the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
+the change with every fault at once; a project it would only hold is written, and the answer says which.
+
+Only a project's slots are taken by the engine at once; every other key is read as the engine starts, and the listing
+shows each key whose written value is not the one the engine runs. The engine's restart route,
+`POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
+the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
+engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
+start. The Settings view has no button or form for it. The owner chooses with the route what the works going on do when
+the engine starts again: `Held`, as every start does, pauses them in a batch of the engine's for the owner to let on with
+`wf-agents resume --all`, and `GoOn` leaves them going on. The choice is kept with the stop (the column `works` of
+`stops`), is read by the next start alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install`
+ask for `Held`.
+
 ## What the engine keeps of each run
 
 Each time the engine starts and opens its store, it keeps a launch there: the time, the program as `wf-agents --version`
@@ -121,11 +144,12 @@ picks in the form as they add it, whichever program the engine runs: the form pi
 a table of (the one the engine runs first), and the engine checks the account with that program and says its way of
 getting a token or signing in. For work pinned to no account the engine uses only the accounts of the program it runs,
 and keeps the others as they are, to be used again where their program is run again; the accounts of every program are
-listed, checked for their usage, and removed on the Settings view, and an account of another program is not taken as
-the one in use. An item pinned to an account (below) runs under that account with the program it belongs to, whichever
+listed, checked for their usage, and removed on the Settings view, and an account of another program is not taken as the
+one in use. An item pinned to an account (below) runs under that account with the program it belongs to, whichever
 program the engine runs. A name is one account's, whichever program it belongs to. Switching the program on the Settings
-view takes effect as the engine starts again, which holds every work as it starts; the program then has no account in
-use until one is added for it, which can be done at any time, and taken once the engine runs it.
+view takes effect as the engine starts again, which holds every work going on as it starts unless the restart chose that
+they go on; the program then has no account in use until one is added for it, which can be done at any time, and taken
+once the engine runs it.
 
 - A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
   `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys

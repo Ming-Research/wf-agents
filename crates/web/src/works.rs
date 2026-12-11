@@ -2884,12 +2884,14 @@ pub struct Running {
     pub since: u64,
 }
 
-/// A stop of the engine that stands: since when it was asked for, and whether at once.
+/// A stop of the engine that stands: since when it was asked for, whether at once, and what the owner chose for the
+/// works going on when the engine starts again (`Held` or `GoOn`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stopping {
     pub since: u64,
     pub at_once: bool,
+    pub works: store::OnRestart,
 }
 
 /// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
@@ -2909,7 +2911,9 @@ pub struct PausedTogether {
 
 /// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: Pause all, Start
 /// all and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
-/// command line alone, by whoever installs a new build.
+/// command line, by whoever installs a new build, which holds the works going on as every start does. The owner's
+/// restart on the Settings view is a stop of its own route (`POST /api/v1/settings/restart`), which checks the settings
+/// first and keeps the owner's choice for the works with the stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -5890,6 +5894,7 @@ impl Engine {
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,
                 at_once: stop.at_once,
+                works: stop.works,
             }),
         }
     }
