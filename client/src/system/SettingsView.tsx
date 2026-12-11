@@ -1,11 +1,9 @@
 // The Settings view: the installation's settings as their file writes them, key by key. First what the page changes
-// (the language the owner reads, the agents' program the rounds run with, each program's command, its model for each level
-// and the context at which it compacts a session of the level, the prices of each model of a program that reports no
-// cost of its rounds, and the highest level an item may be at and the highest one round may run at), each as a box; the
-// program may be any the engine knows, and choosing one the file gives no table of opens the keys of its table to be
-// written with it, with a note of when the choice takes effect and what the accounts do then; and the
-// accounts the agents run under, which are the engine's own state and change at once; then what only the file changes,
-// table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
+// (the language the owner reads, each program's command, its model for each level and the context at which it compacts
+// a session of the level, the prices of each model of a program that reports no cost of its rounds, and the highest
+// level an item may be at and the highest one round may run at), each as a box; and the accounts the agents run under,
+// which are the engine's own state and change at once, and one of which in use decides the program the rounds run with;
+// then what only the file changes, table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
 // starts again, since it reads the file as it starts, is the value it runs with; but a project's slots, which a save
 // gives the engine at once.
 // Save, the one action the view is for, writes what changed into the file, its comments and layout kept, and commits
@@ -62,14 +60,11 @@ interface Changeable {
   /// When a change of it takes effect, as the engine says: absent for a key the page opens beside one typed.
   takes?: 'atOnce' | 'atStart';
   /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
-  /// that the file gives no price of ([`opened`]), or a key of a table the file gives none of ([`fresh`]).
+  /// that the file gives no price of ([`opened`]).
   opened?: boolean;
   /// The project whose table holds it, by the project's name: it is shown in the project's section, beside the project;
   /// none for a key of the installation's own tables.
   project?: string;
-  /// The agents' program whose table the file gives none of, where this is a key of that table: it is shown and written
-  /// only while that program is the one chosen.
-  program?: string;
 }
 
 /// A value as TOML writes it, as the box shows it: a string without its quotes.
@@ -121,28 +116,6 @@ function keyText(key: string): string {
 /// The three prices of a model, as the file writes them under its program's table.
 const PRICES = ['input', 'cached', 'output'] as const;
 
-/// The keys of the table of each agents' program the engine knows and the file gives none of, after those of the file: its
-/// command, which starts as the program's name, and the model and the context of each level, to be written with the
-/// program once it is chosen. The prices of the models are opened beside the models ([`opened`]).
-export function fresh(keys: Changeable[], levels: string[], programs: ProgramFacts[]): Changeable[] {
-  const out = [...keys];
-  for (const p of programs.filter((p) => !p.tabled)) {
-    const own = (key: string, change: Change, value: string): Changeable => ({
-      key: `agents.programs.${p.name}.${key}`,
-      change,
-      value,
-      running: null,
-      leftOut: true,
-      opened: true,
-      program: p.name,
-    });
-    out.push(own('command', { kind: 'name' }, p.name));
-    for (const level of levels) out.push(own(`models.${level}`, { kind: 'name' }, ''));
-    for (const level of levels) out.push(own(`compact_at.${level}`, { kind: 'count' }, ''));
-  }
-  return out;
-}
-
 /// The keys the page opens as a level of a program that reports no cost of its rounds is given a model the file gives
 /// no prices of: the model's three prices, each to be written with the model, right after its level's key; none for a
 /// model whose prices the file gives, or that another level opened already.
@@ -164,23 +137,20 @@ export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, p
         running: null,
         leftOut: true,
         opened: true,
-        program: c.program,
       });
     }
   }
   return out;
 }
 
-/// What a key may be one of: the levels the file names and the agents' programs the engine knows.
-type Named = { levels: string[]; programs: string[] };
+/// What a key may be one of: the levels the file names.
+type Named = { levels: string[] };
 
 /// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
 export function choicesOf(c: Changeable, named: Named): string[] | null {
   switch (c.change.kind) {
     case 'level':
       return named.levels;
-    case 'program':
-      return named.programs;
     default:
       return null;
   }
@@ -196,10 +166,6 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
       return /^\d+$/.test(value) ? null : `${c.key} is a whole number`;
     case 'level':
       return named.levels.includes(value) ? null : `${c.key} is one of the levels: ${named.levels.join(', ')}`;
-    case 'program':
-      return named.programs.includes(value)
-        ? null
-        : `${c.key} is one of the agents' programs the engine knows: ${named.programs.join(', ')}`;
     case 'price':
       return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars a million tokens, none below nothing`;
     case 'dollars':
@@ -324,19 +290,13 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
 }) {
   const source = useSystemSource();
   const written = useMemo(() => changeables(page), [page]);
-  // The keys of the tables of the programs the file gives none of come after the file's. What was typed in them is kept
-  // whichever program is chosen, but they are shown and written only while their program is.
-  const candidates = useMemo(() => fresh(written, page.levels, page.programs), [written, page.levels, page.programs]);
   const priced = useMemo(() => page.programs.filter((p) => p.priced).map((p) => p.name), [page.programs]);
-  const named = useMemo(
-    () => ({ levels: page.levels, programs: page.programs.map((p) => p.name) }),
-    [page.levels, page.programs],
-  );
+  const named = useMemo(() => ({ levels: page.levels }), [page.levels]);
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
   // default: a key not typed has the value the file gives it.
-  const keys = useMemo(() => opened(candidates, (c) => typed[c.key] ?? c.value, priced), [candidates, typed, priced]);
+  const keys = useMemo(() => opened(written, (c) => typed[c.key] ?? c.value, priced), [written, typed, priced]);
   const values = useMemo(() => stillChanged(typed, keys), [typed, keys]);
   const [sending, setSending] = useState(false);
   useEffect(() => keepDraft(values), [values]);
@@ -345,18 +305,12 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const set = (key: string, value: string) => {
     const draft = { ...values, [key]: value };
     // default: a key not typed has the value the file gives it.
-    const next = stillChanged(draft, opened(candidates, (c) => draft[c.key] ?? c.value, priced));
+    const next = stillChanged(draft, opened(written, (c) => draft[c.key] ?? c.value, priced));
     setTyped(next);
     keepDraft(next);
   };
-  const program = keys.find((c) => c.key === PROGRAM);
-  const chosen = program === undefined ? null : valueOf(program);
-  // default: where nothing says another, the engine runs the program the file names.
-  const running = program === undefined ? null : unquoted(program.running ?? program.value);
-  const shown = keys.filter((c) => c.program === undefined || c.program === chosen);
-  const changed = shown.filter((c) => c.opened === true || valueOf(c) !== c.value);
+  const changed = keys.filter((c) => c.opened === true || valueOf(c) !== c.value);
   const problems = changed.map((c) => problem(c, valueOf(c), named)).filter((p): p is string => p !== null);
-  const chosenFacts = page.programs.find((p) => p.name === chosen);
   const notCommitted = page.git !== null && !page.git.committed;
   const why =
     changed.length === 0
@@ -428,7 +382,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         )}
         <PanelPart label="Changed here">
           <ViewTable heads={['Key', 'Value', 'The engine runs with']} label="The settings the page changes">
-            {shown
+            {keys
               .filter((c) => c.project === undefined)
               .map((c) => (
                 <KeyRow
@@ -459,11 +413,6 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
                 Refused: {said.why}
               </p>
             ))}
-          {chosen !== null && running !== null && chosen !== running && (
-            <p className="small program-note">
-              <Coded text={SETTINGS_PROGRAM_WORDS.takesEffect(chosen, running, chosenFacts?.logins === true)} />
-            </p>
-          )}
           <h4 className="view-sub label">The accounts the agents run under</h4>
           <Accounts />
         </PanelPart>
@@ -516,18 +465,11 @@ function KeyRow({ c, value, choices, title, onChange }: {
       >
         {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
         {c.running ?? ''}
-        {c.opened === true
-          ? c.program === undefined
-            ? 'written with the model'
-            : SETTINGS_PROGRAM_WORDS.writtenWithChoice
-          : c.leftOut && ' · left out of the file'}
+        {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
       </td>
     </tr>
   );
 }
-
-/// The key of the agents' program the rounds run with.
-const PROGRAM = 'agents.program';
 
 /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it; none for
 /// any other key.
@@ -710,9 +652,10 @@ type AccountSaid = { ok: boolean; words: string } | null;
 
 /// The accounts the agents run under, as the engine holds them, of every program: each by its name, with the program it
 /// was added for where there is more than one, and its usage, which the owner chooses the account by ([`UsageCell`]),
-/// counted down to its resets as the view stays open; the one in use marked, each other of the program the engine runs
-/// with Use, which takes it at once, and Remove, asked once beside it. An account is added for the program the owner
-/// picks (the choice stands where more than one program may have accounts, and starts at the program the engine runs),
+/// counted down to its resets as the view stays open; the one in use marked, each other with Use, which takes it at once
+/// and so changes the program the rounds run with to the account's, and Remove, asked once beside it. An account is added
+/// for the program the owner picks (the choice stands where more than one program may have accounts, and starts at the
+/// program of the account in use),
 /// by its name and its token, which the engine checks with that program before it keeps it; how to get a token is said
 /// under the form in the words of the picked program, each command in them to copy. Where the picked program has
 /// accounts that are a login (the program keeps its own sign-in in a directory of the account's own), the form also says
@@ -744,7 +687,7 @@ function Accounts() {
   const [name, setName] = useState(keptName);
   // The token is held while the page is open, and written nowhere.
   const [token, setToken] = useState('');
-  // The program the account to add is for, where the owner picked one; else the program the engine runs.
+  // The program the account to add is for, where the owner picked one; else the program of the account in use.
   const [picked, setPicked] = useState<string | null>(null);
   // The engine's time as it answered, carried on by the browser's clock, so that how long until a limit resets counts
   // down while the view is open.
@@ -794,10 +737,12 @@ function Accounts() {
       });
   };
   const programs = page.programs;
+  // default: with no account in use no program is the one the rounds run with.
+  const inUseProgram = page.accounts.find((a) => a.name === page.inUse)?.program;
   const program =
     // default: where the owner picked none, or the one picked is no longer offered, the account is added for the program
-    // the engine runs, else the first offered.
-    programs.find((p) => p.name === picked) ?? programs.find((p) => p.name === page.inUseProgram) ?? programs[0];
+    // of the account in use, else the first offered.
+    programs.find((p) => p.name === picked) ?? programs.find((p) => p.name === inUseProgram) ?? programs[0];
   // Where no program is offered nothing can be added: the form says so and its buttons are off, and this refuses the act.
   const add = () => {
     if (program === undefined) return;
@@ -1048,11 +993,9 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
   // its cell says the usage was not seen.
   const reported = facts?.usageReported ?? true;
   const signIn = a.login && facts !== undefined && facts.login !== null && a.usage.cannotRun ? facts.login : null;
-  const ofOther = a.program !== page.inUseProgram;
-  // The program is said where more than one may have accounts, so that a row of the engine's own program is not marked
-  // in a page with no other; and on a row of another program than the engine runs, which has no Use, whichever are
-  // offered.
-  const marked = page.programs.length > 1 || ofOther;
+  // The program is said where more than one may have accounts, so that a row is not marked in a page with no other; and
+  // on a row of a program the settings give no table of, which is no longer offered.
+  const marked = page.programs.length > 1 || facts === undefined;
   const busyWhy = busy ? 'An act on an account is on its way' : undefined;
   const cache = `${a.name}'s cache`;
   const use = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${cache}`;
@@ -1070,14 +1013,7 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
       >
         <span className="mono">{a.name}</span>
         {marked && (
-          <span
-            className="muted"
-            title={
-              ofOther
-                ? SETTINGS_ACCOUNT_WORDS.ofAnotherProgram(a.program, page.inUseProgram)
-                : SETTINGS_ACCOUNT_WORDS.rowProgram(a.program)
-            }
-          >
+          <span className="muted" title={facts === undefined ? SETTINGS_ACCOUNT_WORDS.noTable(a.program) : SETTINGS_ACCOUNT_WORDS.rowProgram(a.program)}>
             {' '}
             · {a.program}
           </span>
@@ -1116,13 +1052,10 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
           </span>
         ) : (
           <>
-            {/* An account of another program than the engine runs is taken by no one: the program mark says why. */}
-            {!ofOther && (
-              // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
-              <Button disabled={busy || page.closed !== null} title={busyWhy ?? page.closed ?? use} onClick={onUse}>
-                Use
-              </Button>
-            )}{' '}
+            {/* default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does. */}
+            <Button disabled={busy || page.closed !== null} title={busyWhy ?? page.closed ?? use} onClick={onUse}>
+              Use
+            </Button>{' '}
             {/* default: `busyWhy` is the hint of a button: with none, the button says what it does. */}
             <Button disabled={busy} title={busyWhy ?? `Remove ${a.name}`} onClick={() => onAsk(true)}>
               Remove

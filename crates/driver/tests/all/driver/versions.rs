@@ -332,10 +332,10 @@ fn changed_on_the_renumbered_version() -> driver::Policy {
     let renumbered = work::version_of(&renumbered().files).version;
     driver::Policy {
         samples: 1,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
-        model: Box::new(|_, _| Some("opus".to_string())),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
         changed: Some(Box::new(move |flow, _, _, _, session| {
             session == 0 && work::version_of(&flow.files).version == renumbered
         })),

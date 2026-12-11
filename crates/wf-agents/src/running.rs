@@ -69,17 +69,27 @@ enum Read {
 const SCRIPTED_PROGRAM: &str = "script";
 
 impl Read {
-    /// What the launch of an engine that runs on this is kept with: the program, the agents' program the settings name
-    /// (a script has none, [`SCRIPTED_PROGRAM`]), and the text of the settings' file as it was read where it was read;
-    /// a script reads none.
+    /// What the launch of an engine that runs on this is kept with: the program, the agents' programs it can run, those
+    /// the settings give a table of (a script runs [`SCRIPTED_PROGRAM`] alone), and the text of the settings' file as it
+    /// was read where it was read; a script reads none.
     fn launch(&self) -> driver::Launch {
         match self {
-            Read::Script(_) => driver::Launch::new(crate::VERSION, SCRIPTED_PROGRAM),
+            Read::Script(_) => driver::Launch::new(crate::VERSION, &[SCRIPTED_PROGRAM]),
             Read::Settings(settings, _, text) => {
-                driver::Launch::new(crate::VERSION, &settings.agents.program).with_settings(text)
+                let runnable = runnable(settings);
+                let runnable: Vec<&str> = runnable.iter().map(String::as_str).collect();
+                driver::Launch::new(crate::VERSION, &runnable).with_settings(text)
             }
         }
     }
+}
+
+/// The agents' programs the engine can run on these settings: those they give a table of that the binary registers, by
+/// their names.
+fn runnable(settings: &carry::Settings) -> Vec<String> {
+    (settings.programs(&crate::programs()).into_iter())
+        .map(|program| program.name().to_string())
+        .collect()
 }
 
 /// The address the works page is printed at.
@@ -635,7 +645,6 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
                 Kind::Dollars => Change::Dollars,
                 Kind::Price => Change::Price,
                 Kind::Level => Change::Level,
-                Kind::Program => Change::Program,
                 Kind::Project => Change::Project,
                 Kind::Names => Change::Names,
             },
@@ -933,8 +942,9 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
     let Some(Read::Settings(read, beside, _)) = &reading.with else {
         return checked;
     };
+    let runnable = runnable(read);
     let account = match account {
-        Some(name) => match account_named(data, name, temp, &read.agents.program) {
+        Some(name) => match account_named(data, name, temp, &runnable) {
             Named::Added(account) => Account::Named(account),
             Named::Assumed(account, why) => {
                 checked.found.push(format!(
@@ -947,8 +957,22 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
                 Account::Unreadable
             }
         },
-        None => match account_in_use(data, temp, &read.agents.program) {
-            Ok(Some(account)) => Account::Named(account),
+        None => match account_in_use(data, temp, &runnable) {
+            Ok(Some(account)) => {
+                checked.found.push(format!(
+                    "agents: the account in use is {}, added for the program {}, which the rounds run with",
+                    account.name, account.program
+                ));
+                if !runnable.contains(&account.program) {
+                    checked.wrong.push(format!(
+                        "agents.programs.{0}: the account in use, {1}, was added for {0}, which the settings give no \
+                         table [agents.programs.{0}]: no round would run under it; write the table, or take another \
+                         account as the one in use",
+                        account.program, account.name
+                    ));
+                }
+                Account::Named(account)
+            }
             Ok(None) => Account::NoneInUse,
             Err(why) => {
                 checked.wrong.push(why);
@@ -1020,15 +1044,18 @@ fn works_on_no_flow(data: &Path, temp: &Path, flows: &[Compiled]) -> Result<Vec<
         .collect())
 }
 
-/// The accounts the store of the data directory records, those added for this agents' program the ones used, read
-/// without opening the store to write, as the program's opening would leave them where the store lacks migrations the
-/// program has (the copy is made in `temp`); none where the directory holds no store yet.
-fn accounts_recorded(data: &Path, temp: &Path, program: &str) -> Result<Option<driver::Accounts>, store::Fault> {
+/// The accounts the store of the data directory records, with the agents' programs `runnable`, read without opening the
+/// store to write, as the program's opening would leave them where the store lacks migrations the program has (the copy
+/// is made in `temp`); none where the directory holds no store yet.
+fn accounts_recorded(data: &Path, temp: &Path, runnable: &[String]) -> Result<Option<driver::Accounts>, store::Fault> {
     let file = data.join(store::FILE);
     if !file.exists() {
         return Ok(None);
     }
-    Ok(Some(driver::Accounts::new(Store::read_accounts(&file, temp)?, program)))
+    Ok(Some(driver::Accounts::new(
+        Store::read_accounts(&file, temp)?,
+        runnable,
+    )))
 }
 
 /// The refusal of the store of the data directory, said in words.
@@ -1052,18 +1079,19 @@ enum Named {
 }
 
 /// The account of this name, as the store of the data directory says it was added.
-fn account_named(data: &Path, name: &str, temp: &Path, program: &str) -> Named {
-    named(data, name, program, accounts_recorded(data, temp, program))
+fn account_named(data: &Path, name: &str, temp: &Path, runnable: &[String]) -> Named {
+    named(data, name, runnable.first(), accounts_recorded(data, temp, runnable))
 }
 
 /// The account of this name, as what was read of the store of the data directory says: one added for any agents'
-/// program, with that program.
-fn named(data: &Path, name: &str, program: &str, recorded: Result<Option<driver::Accounts>, store::Fault>) -> Named {
-    let token = || service::Account {
-        name: name.to_string(),
-        kind: store::AccountKind::Token,
-        program: program.to_string(),
-    };
+/// program, with that program. Where the directory holds no store, the account is taken to be a token of `assumed`, the
+/// program the settings give a table of first; where there is none, it is wrong.
+fn named(
+    data: &Path,
+    name: &str,
+    assumed: Option<&String>,
+    recorded: Result<Option<driver::Accounts>, store::Fault>,
+) -> Named {
     match recorded {
         Ok(Some(accounts)) => match accounts.live().into_iter().find(|live| live.name == name) {
             Some(live) => Named::Added(service::Account {
@@ -1077,18 +1105,28 @@ fn named(data: &Path, name: &str, program: &str, recorded: Result<Option<driver:
                 data.join(store::FILE).display()
             )),
         },
-        Ok(None) => Named::Assumed(
-            token(),
-            "the data directory holds no store that says what it was added as".to_string(),
-        ),
+        Ok(None) => match assumed {
+            Some(program) => Named::Assumed(
+                service::Account {
+                    name: name.to_string(),
+                    kind: store::AccountKind::Token,
+                    program: program.clone(),
+                },
+                "the data directory holds no store that says what it was added as".to_string(),
+            ),
+            None => Named::Wrong(format!(
+                "{}: the settings give no agents' program a table, so no account is added",
+                data.join(store::FILE).display()
+            )),
+        },
         Err(fault) => Named::Wrong(accounts_unreadable(data, &fault)),
     }
 }
 
 /// The account the agents run under as the store of the data directory says, with what its credential is; none where
 /// the directory holds no store yet or none is in use.
-fn account_in_use(data: &Path, temp: &Path, program: &str) -> Result<Option<service::Account>, String> {
-    in_use(data, accounts_recorded(data, temp, program))
+fn account_in_use(data: &Path, temp: &Path, runnable: &[String]) -> Result<Option<service::Account>, String> {
+    in_use(data, accounts_recorded(data, temp, runnable))
 }
 
 /// The account the agents run under, as what was read of the store of the data directory says.
@@ -1103,12 +1141,16 @@ fn in_use(
     let Some(name) = accounts.in_use() else {
         return Ok(None);
     };
-    // An account in use was added, and the store keeps what its credential is on the record that added it.
-    Ok(accounts.kind_of(name).map(|kind| service::Account {
-        name: name.to_string(),
-        kind,
-        program: accounts.program().to_string(),
-    }))
+    // An account in use was added, and the store keeps what its credential is, and the program it was added for, on the
+    // record that added it.
+    Ok(accounts
+        .kind_of(name)
+        .zip(accounts.in_use_program())
+        .map(|(kind, program)| service::Account {
+            name: name.to_string(),
+            kind,
+            program: program.to_string(),
+        }))
 }
 
 /// The levels of the items of an engine whose agents follow a script, which run on no model: one, `1`, at which every
@@ -1631,20 +1673,21 @@ mod tests {
         (file, data)
     }
 
-    // An agents' program that names no table, with a project that is held, is said and does not stop the read: nothing
-    // after the settings' values is reached with a program the settings do not have. Fails with a panic where a step of
-    // the read takes the table of the program in use.
+    // A settings file that still names `agents.program`, with a project that is held, is said and does not stop the read:
+    // nothing after the settings' values is reached for the key the settings do not have. Fails with a panic where a step
+    // of the read takes the program the key names.
     #[test]
-    fn a_program_in_use_with_no_table_is_said_beside_a_held_project_and_stops_nothing() {
+    fn agents_program_is_said_beside_a_held_project_and_stops_nothing() {
         let dir = tempfile::tempdir().expect("a directory");
         let (file, data) = installation(dir.path(), |text| {
-            text.replace("program = \"claude\"", "program = \"nothing\"")
+            text.replace("highest_level = \"4\"", "highest_level = \"4\"\nprogram = \"claude\"")
         });
         let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
         assert!(
             read.faults
                 .iter()
-                .any(|fault| fault.contains("agents.program: there is no agents' program named")),
+                .any(|fault| fault
+                    .contains("agents.program: a round runs with the program of the account it runs under")),
             "{:?}",
             read.faults
         );
@@ -1653,7 +1696,7 @@ mod tests {
 
     // The text a start keeps of the settings is the file as the engine read it, a comment of it too, so that what the engine
     // ran on is known after the file is changed by hand and never committed. Fails where the text kept is the settings
-    // written again, or none, or where the launch does not name the agents' program the settings give.
+    // written again, or none, or where the launch does not name the agents' programs the settings give a table of.
     #[test]
     fn the_settings_text_a_start_keeps_is_the_file_as_it_was_read() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -1671,8 +1714,9 @@ mod tests {
         );
         assert_eq!(launch.program, crate::VERSION);
         assert_eq!(
-            launch.agents_program, "claude",
-            "the program the sample's settings name"
+            launch.agents_programs,
+            ["claude"],
+            "the program the sample's settings give a table of"
         );
     }
 
@@ -1683,7 +1727,7 @@ mod tests {
         let script = Script::read("[took]\nms = 0\n").expect("the script reads");
         assert_eq!(
             Read::Script(script).launch(),
-            driver::Launch::new(crate::VERSION, SCRIPTED_PROGRAM)
+            driver::Launch::new(crate::VERSION, &[SCRIPTED_PROGRAM])
         );
     }
 
@@ -1709,7 +1753,7 @@ mod tests {
 
     // The settings that are right, on projects whose declarations are, are read with no fault and nothing held, and the
     // engine is ready to start on them; and they say nothing wrong of themselves to the check: what it says is wrong is of
-    // the outside alone, which a data directory with no installation id cannot be read against, and that is said with
+    // the outside alone, which a data directory with no account in use cannot be read against, and that is said with
     // why. Its flows are the program's own, taken out into a directory of the check's, and the data directory is as it was
     // after the read and the check. Fails where a fault of the settings, the flows or a declaration is said of right ones,
     // where the engine is not ready on them, where the program's flows are taken out into the data directory, or where
@@ -1736,7 +1780,7 @@ mod tests {
         );
         assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
         assert!(
-            checked.wrong[0].contains("holds no installation id"),
+            checked.wrong[0].starts_with("agents: under no account: "),
             "{:?}",
             checked.wrong
         );
@@ -1774,10 +1818,7 @@ mod tests {
         let said = checked.wrong.join("\n");
         assert!(said.contains("projects.example.slots: missing or 0"), "{said}");
         assert!(said.contains("projects.lacking: held"), "{said}");
-        assert!(
-            said.contains("agents: the data directory holds no installation id"),
-            "{said}"
-        );
+        assert!(said.contains("agents: under no account: "), "{said}");
         assert_eq!(checked.wrong.len(), 3, "{said}");
     }
 
@@ -1799,17 +1840,14 @@ mod tests {
             assert_eq!(said.matches(&at).count(), 1, "{said}");
         }
         assert!(said.contains("projects.lacking: held"), "{said}");
-        assert!(
-            said.contains("agents: the data directory holds no installation id"),
-            "{said}"
-        );
+        assert!(said.contains("agents: under no account: "), "{said}");
         // Settings of a value of another kind than its shape's are not read at all.
         let other = tempfile::tempdir().expect("a directory");
         let (file, data) = installation(other.path(), |text| text.replace("slots = 2", "slots = \"two\""));
         let checked = checking(&data, &flows, &file, None);
         let said = checked.wrong.join("\n");
         assert!(said.contains("slots"), "{said}");
-        assert!(!said.contains("agents: the data directory"), "{said}");
+        assert!(!said.contains("agents: under no account"), "{said}");
         assert!(!said.contains("projects.lacking"), "{said}");
         assert!(checked.found.is_empty());
     }
@@ -1932,23 +1970,22 @@ mod tests {
             kind: store::AccountKind::Login,
             program: "codex".to_string(),
         };
+        let codex = ["codex".to_string()];
+        let claude = ["claude".to_string()];
         assert_eq!(
-            account_named(dir.path(), "work", temp.path(), "codex"),
+            account_named(dir.path(), "work", temp.path(), &codex),
             Named::Added(login.clone())
         );
+        assert_eq!(account_in_use(dir.path(), temp.path(), &codex), Ok(Some(login.clone())));
         assert_eq!(
-            account_in_use(dir.path(), temp.path(), "codex"),
-            Ok(Some(login.clone()))
+            account_in_use(dir.path(), temp.path(), &claude),
+            Ok(Some(login.clone())),
+            "the account in use is one, whichever program it was added for and whichever the settings give a table of"
         );
         assert_eq!(
-            account_in_use(dir.path(), temp.path(), "claude"),
-            Ok(None),
-            "the account in use of another program is none in use"
-        );
-        assert_eq!(
-            account_named(dir.path(), "work", temp.path(), "claude"),
+            account_named(dir.path(), "work", temp.path(), &claude),
             Named::Added(login.clone()),
-            "an account added for another program than the settings run is an account added, with its program"
+            "an account added for another program than a table the settings give is an account added, with its program"
         );
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         assert_eq!(
@@ -1960,7 +1997,7 @@ mod tests {
             store::Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
             store::Fault::NoMigrationRecord,
         ] {
-            let Named::Wrong(said) = named(dir.path(), "work", "codex", Err(fault.clone())) else {
+            let Named::Wrong(said) = named(dir.path(), "work", None, Err(fault.clone())) else {
                 panic!("{fault:?} is a fault");
             };
             assert!(
@@ -2066,7 +2103,8 @@ mod tests {
     fn the_account_in_use_is_read_from_the_store_and_a_directory_with_no_store_has_none() {
         let dir = tempfile::tempdir().expect("a directory");
         let temp = tempfile::tempdir().expect("a directory for the check");
-        assert_eq!(account_in_use(dir.path(), temp.path(), "codex"), Ok(None));
+        let codex = ["codex".to_string()];
+        assert_eq!(account_in_use(dir.path(), temp.path(), &codex), Ok(None));
         assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
         let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
         let record = |name: &str, what: store::AccountAct, at: u64| store::AccountRecord {
@@ -2084,7 +2122,7 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_in_use(dir.path(), temp.path(), "codex"),
+            account_in_use(dir.path(), temp.path(), &codex),
             Ok(Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
@@ -2104,13 +2142,14 @@ mod tests {
     fn an_account_is_named_as_the_store_says_it_was_added_and_a_directory_with_no_store_has_a_token() {
         let dir = tempfile::tempdir().expect("a directory");
         let temp = tempfile::tempdir().expect("a directory for the check");
+        let codex = ["codex".to_string()];
         let account = |name: &str, kind| service::Account {
             name: name.to_string(),
             kind,
             program: "codex".to_string(),
         };
         let token = |name: &str| account(name, store::AccountKind::Token);
-        let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path(), "codex") else {
+        let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path(), &codex) else {
             panic!("a directory with no store says nothing of the account");
         };
         assert_eq!(assumed, token("work"));
@@ -2137,11 +2176,11 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_named(dir.path(), "plan", temp.path(), "codex"),
+            account_named(dir.path(), "plan", temp.path(), &codex),
             Named::Added(account("plan", store::AccountKind::Login))
         );
         for gone in ["key", "never"] {
-            let Named::Wrong(why) = account_named(dir.path(), gone, temp.path(), "codex") else {
+            let Named::Wrong(why) = account_named(dir.path(), gone, temp.path(), &codex) else {
                 panic!("{gone} is no account added");
             };
             assert!(why.contains(&format!("no account named {gone} is added")), "{why}");
@@ -2149,7 +2188,7 @@ mod tests {
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         // A file that is no store is a fault, not an account of no kind.
         std::fs::write(dir.path().join(store::FILE), "not a database").unwrap();
-        let Named::Wrong(why) = account_named(dir.path(), "plan", temp.path(), "codex") else {
+        let Named::Wrong(why) = account_named(dir.path(), "plan", temp.path(), &codex) else {
             panic!("a file that is no store says no account");
         };
         assert!(why.contains("the accounts cannot be read"), "{why}");
@@ -2651,15 +2690,15 @@ mod tests {
         );
     }
 
-    /// A program as the page is given it: its name, whether the file gives its table, whether it reports no cost, the
-    /// range of the context it compacts at, and whether it has logins.
-    type Facts = (String, bool, bool, (u64, u64), bool);
+    /// A program as the page is given it: its name, whether it reports no cost, the range of the context it compacts at,
+    /// and whether it has logins.
+    type Facts = (String, bool, (u64, u64), bool);
 
     // The page offers every program the binary registers, each as the program itself says what it takes, and the
-    // engine's reading of the file takes the table of a program the file gave none of as the page writes it: the
-    // program in use set to it, its command, a model and a context for each level and the prices of each model, and
-    // refuses one that leaves a model unpriced or names a model the program does not take. Fails where the page is
-    // given no program the engine's binary registers, or the reading takes what the program would not.
+    // engine's reading of the file takes the table of a program the file gave none of as the page writes it: its
+    // command, a model and a context for each level and the prices of each model, and refuses one that leaves a model
+    // unpriced or names a model the program does not take. Fails where the page is given no program the engine's binary
+    // registers, or the reading takes what the program would not.
     #[test]
     fn the_page_offers_every_program_the_engine_knows_and_the_engine_reads_the_table_it_writes_of_one() {
         let sample = include_str!("../../carry/install.sample.toml");
@@ -2671,35 +2710,26 @@ mod tests {
         let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         let known = crate::programs();
         let facts: Vec<Facts> = (page.programs.iter())
-            .map(|p| {
-                (
-                    p.program.name.clone(),
-                    p.tabled,
-                    p.program.priced,
-                    p.program.compact_range,
-                    p.program.logins,
-                )
-            })
+            .map(|p| (p.name.clone(), p.priced, p.compact_range, p.logins))
             .collect();
         let expected: Vec<Facts> = (known.programs())
             .map(|p| {
                 (
                     p.name().to_string(),
-                    p.name() == "claude",
                     !p.reports_cost(),
                     p.compact_range(),
                     p.logins(p.name()).is_some(),
                 )
             })
             .collect();
-        assert_eq!(facts, expected, "the sample gives the table of `claude` alone");
+        assert_eq!(facts, expected, "each program says what it takes");
         assert_eq!(
             facts.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
             ["claude", "codex"],
             "the binary registers both"
         );
         let table = |models: &[(&str, &str)], priced: &[&str]| {
-            let mut text = sample.replacen("\nprogram = \"claude\"\n", "\nprogram = \"codex\"\n", 1);
+            let mut text = sample.to_string();
             text.push_str("\n[agents.programs.codex]\ncommand = \"codex\"\n\n[agents.programs.codex.models]\n");
             for (level, model) in models {
                 text.push_str(&format!("{level} = \"{model}\"\n"));
@@ -2720,7 +2750,7 @@ mod tests {
         ];
         let all = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
         let read = (install.read)(&table(&models, &all)).expect("the table the page writes is read");
-        assert_eq!(read["agents"]["program"], "codex");
+        assert_eq!(read["agents"]["programs"]["codex"]["command"], "codex");
         assert_eq!(read["agents"]["programs"]["codex"]["models"]["3"], "gpt-6.2-sol");
         let unpriced = (install.read)(&table(&models, &all[..3])).expect_err("a model with no prices is refused");
         assert!(

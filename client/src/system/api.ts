@@ -608,14 +608,13 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
-/// agents' programs the engine knows, a number of dollars a million tokens, a number of dollars (each none below
-/// nothing), one of the projects, or a list of names on one line each.
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, a number of
+/// dollars a million tokens, a number of dollars (each none below nothing), one of the projects, or a list of names on one
+/// line each.
 export type Change =
   | { kind: 'name' }
   | { kind: 'count' }
   | { kind: 'level' }
-  | { kind: 'program' }
   | { kind: 'price' }
   | { kind: 'dollars' }
   | { kind: 'project' }
@@ -656,7 +655,7 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
-  /// The agents' programs the engine knows, for the program the rounds run with.
+  /// The agents' programs the engine knows, with what the page says of the keys of each one's table.
   programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
@@ -667,13 +666,9 @@ export interface SettingsPage {
   projects: ProjectSettings[];
 }
 
-/// An agents' program the engine knows, with what the page needs to take it into use.
+/// An agents' program the engine knows, with what the page needs of the keys of its table.
 export interface ProgramFacts {
   name: string;
-  /// Whether the file gives its table `[agents.programs.<name>]`. Where it does not, the page asks for the table's
-  /// keys when the program is chosen: its command, the model and the context of each level, and, where the program
-  /// reports no cost, the prices of each model.
-  tabled: boolean;
   /// Whether the program reports no cost of its rounds, so that the file gives the prices of each of its levels'
   /// models: a level of one is changed to a model together with its prices, where the file gives none of it.
   priced: boolean;
@@ -771,8 +766,6 @@ export interface AccountsPage {
   accounts: Account[];
   /// The account the agents run under; none where none is in use, and no agent's round runs.
   inUse: string | null;
-  /// The agents' program the engine runs, which `inUse` is an account of.
-  inUseProgram: string;
   /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
   movingOn: boolean;
   /// The latest moves the engine made at a usage limit, newest first.

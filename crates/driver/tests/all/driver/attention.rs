@@ -1505,10 +1505,10 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
 fn a_model() -> driver::Policy {
     driver::Policy {
         samples: 2,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
-        model: Box::new(|_, _| Some("opus".to_string())),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
         changed: None,
         warm: Default::default(),
     }

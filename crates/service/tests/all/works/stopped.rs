@@ -429,7 +429,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
         vec![trial_flow(), home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
 }
 
@@ -541,7 +541,7 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
         vec![trial_flow(), home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .expect("the loop opens");
     let handle = service.handle();

@@ -544,19 +544,19 @@ pub struct Launch {
     pub program: String,
     /// The settings' text; none for an engine that runs on a script, which reads none.
     pub settings: Option<String>,
-    /// The agents' program the engine runs, by the name the settings give it: the accounts added for it are the ones
-    /// used.
-    pub agents_program: String,
+    /// The agents' programs the engine can run, by the names the settings give them: those the settings give a table of
+    /// that its binary registers. The engine moves among the accounts added for them.
+    pub agents_programs: Vec<String>,
 }
 
 impl Launch {
-    /// A launch of this program, running this agents' program, that read no settings. The driver names no agents'
-    /// program: the caller says which one the engine runs.
-    pub fn new(program: &str, agents_program: &str) -> Launch {
+    /// A launch of this program, which can run these agents' programs, that read no settings. The driver names no
+    /// agents' program: the caller says which ones the engine can run.
+    pub fn new(program: &str, agents_programs: &[&str]) -> Launch {
         Launch {
             program: program.to_string(),
             settings: None,
-            agents_program: agents_program.to_string(),
+            agents_programs: agents_programs.iter().map(|name| name.to_string()).collect(),
         }
     }
 
@@ -1379,6 +1379,9 @@ pub enum Fault {
     DependenciesTwice { flow: String },
     /// A work of the store runs on a flow the driver was not given.
     NoSuchFlow { work: WorkNumber, flow: String },
+    /// The account in use was added for an agents' program the engine cannot run, as the settings give it no table: no
+    /// round would run under it.
+    AccountInUseCannotRun { account: String, program: String },
     /// The store holds an item that has not exactly one work, or a work whose item it does not hold.
     NotOneWork(ItemNumber),
     /// The store holds the outline of this version of a flow as what does not read as one, for this reason.
@@ -1475,9 +1478,9 @@ pub enum Failed {
     /// An account was to be removed that these items, whose works have not ended, are pinned to: their works would
     /// run under none. Nothing was changed.
     Pinned { name: String, items: Vec<ItemNumber> },
-    /// An account was to be taken as the one the agents run under that was added for another agents' program than the
-    /// one the engine runs: only an item pinned to it runs under it. Nothing was changed.
-    OfAnotherProgram { name: String, program: String },
+    /// An account was to be taken as the one the agents run under that was added for an agents' program the engine
+    /// cannot run, as the settings give it no table: no round would run under it. Nothing was changed.
+    ProgramCannotRun { name: String, program: String },
 }
 
 impl Failed {
@@ -1560,7 +1563,15 @@ impl Driver {
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
         let architect_answers = store.architect_answers().map_err(Fault::Store)?;
-        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_program);
+        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_programs);
+        if let (Some(account), Some(program)) = (accounts.in_use(), accounts.in_use_program())
+            && !accounts.runs(program)
+        {
+            return Err(Fault::AccountInUseCannotRun {
+                account: account.to_string(),
+                program: program.to_string(),
+            });
+        }
         let retired = store.retired_pauses().map_err(Fault::Store)?;
         let spans = spans_of(&retired);
         let batches = (store.pause_batches().map_err(Fault::Store)?)
@@ -1618,6 +1629,13 @@ impl Driver {
             at: now,
             program: launch.program,
         };
+        // The rounds of an item pinned to none run with the program of the account in use (decision
+        // the-program-follows-the-account-in-use), whatever program the policy given names: the accounts are the one
+        // source of it, which the driver goes on to follow as accounts are taken and removed.
+        let mut policy = policy;
+        if let Some(policy) = policy.as_mut() {
+            policy.program = accounts.in_use_program().map(str::to_string);
+        }
         let mut driver = Driver {
             launched,
             store,
@@ -3484,9 +3502,9 @@ impl Driver {
 
     /// Adds an account under this name for this agents' program, at the time the caller's clock gives, whose token the
     /// caller has kept: it is refused where the name is no account's name or is one's that is added and not removed,
-    /// whichever program that one was added for. The program is the one the owner names, whichever the engine runs; the
-    /// caller has checked the token with it. An account added is not taken: the agents run under it once the owner takes
-    /// it, where it is of the program the engine runs.
+    /// whichever program that one was added for. The program is the one the owner names; the caller has checked the token
+    /// with it. An account added is not taken: the agents run under it, with its program, once the owner takes it, where
+    /// the engine can run that program.
     pub fn add_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
         self.add_account_of(now, name, program, AccountKind::Token)
     }
@@ -3564,18 +3582,14 @@ impl Driver {
     /// [`Driver::take_account`], within the scope of the store its call opened ([`Driver::open_watch`]).
     fn take_account_in_scope(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        if let Some(program) = self
-            .accounts
-            .holder(name)
-            .filter(|program| *program != self.accounts.program())
-        {
-            return Err(Failed::OfAnotherProgram {
+        let Some(program) = self.accounts.holder(name) else {
+            return Err(Failed::NoSuchAccount(name.to_string()));
+        };
+        if !self.accounts.runs(program) {
+            return Err(Failed::ProgramCannotRun {
                 name: name.to_string(),
                 program: program.to_string(),
             });
-        }
-        if !self.accounts.is_live_for_program(name) {
-            return Err(Failed::NoSuchAccount(name.to_string()));
         }
         if self.accounts.in_use() == Some(name) {
             return Ok(Vec::new());
@@ -3619,7 +3633,28 @@ impl Driver {
     fn record_account(&mut self, record: AccountRecord) -> Result<(), Fault> {
         self.store.keep_account(&record).map_err(Fault::Store)?;
         self.accounts.push(record);
+        self.follow_program();
         Ok(())
+    }
+
+    /// Makes the program the rounds of items pinned to none run with the program of the account in use, as the accounts
+    /// stand now. Where it changed, the sessions each work keeps warm are worked out again for it, and a line whose
+    /// session another program made begins a new one at its next round ([`sessions::due`]).
+    fn follow_program(&mut self) {
+        let program = self.accounts.in_use_program().map(str::to_string);
+        let Some(policy) = self.policy.as_mut() else {
+            return;
+        };
+        if policy.program == program {
+            return;
+        }
+        policy.program = program;
+        let numbers: Vec<WorkNumber> = self.works.keys().copied().collect();
+        for number in numbers {
+            if let Some(held) = self.works.get_mut(&number) {
+                held.warm_again(self.policy.as_ref());
+            }
+        }
     }
 
     /// Takes the account that moving on says to take, where the owner has let the engine move, some work goes on and a
@@ -3842,8 +3877,8 @@ impl Driver {
         };
         // A cell whose level has no model has no round to judge: the round's start is refused for it
         // (`paused.no_model`), so that none of its rounds is under way and no line is given.
-        let Some(model) =
-            ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(policy.program_of(&held.item), &model))
+        let Some(model) = (policy.model_for(&held.item, cell).zip(policy.program_of(&held.item)))
+            .map(|(model, program)| (policy.model_of)(program, &model))
         else {
             return history::Lines::default();
         };
@@ -7045,7 +7080,7 @@ fn runs_on(held: &Held, policy: Option<&Policy>, model: &str) -> bool {
         && !decide::paused(&held.work.records)
         && (held.flow.cells.iter())
             .filter(|cell| cell.kind != flow::Kind::Engine)
-            .any(|cell| (policy.model)(&held.item, cell).is_some_and(|on| on == model))
+            .any(|cell| policy.model_for(&held.item, cell).is_some_and(|on| on == model))
 }
 
 /// The write of the work's block of [`START`], where its flow has one and the owner has just started the work: the work
@@ -7355,7 +7390,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         for account in ["in-use", "pinned-to"] {
@@ -7540,21 +7575,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
@@ -7617,7 +7652,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let first = written(&mut driver, &mut now);
@@ -7697,7 +7732,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
@@ -7803,21 +7838,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);
@@ -7852,21 +7887,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
@@ -7958,10 +7993,10 @@ mod tests {
         let store = Store::in_memory().expect("the store opens");
         let policy = Policy {
             samples: 1,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| Some(1_000_000)),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| Some(1_000_000)),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: [(
                 "claude".to_string(),
@@ -7980,13 +8015,13 @@ mod tests {
             .into(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![endless()],
             [("small".to_string(), 1), ("other".to_string(), 1)].into(),
             Some(policy),
             ToolWords::default(),
             *now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         now.0 += 1_000;
@@ -8434,7 +8469,7 @@ mod tests {
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let one = added(&mut driver, &mut now);
@@ -8785,21 +8820,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);

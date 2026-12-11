@@ -15,7 +15,6 @@ const FILE: &str = r#"# The settings.
 language = "Chinese" # as the owner asked
 
 [agents]
-program = "claude"
 env = [
   "HTTPS_PROXY",
 ]
@@ -91,7 +90,6 @@ const KNOWN: [(&str, &[&str]); 3] = [
     (
         "agents",
         &[
-            "program",
             "programs",
             "env",
             "subagents",
@@ -158,13 +156,6 @@ fn read(text: &str) -> Result<JsonValue, String> {
             .entry("compact_at")
             .or_insert(serde_json::json!({ "1": 500000, "2": 500000 }));
     }
-    let in_use = json["agents"]["program"].as_str().unwrap_or_default();
-    if !json["agents"]["programs"]
-        .as_object()
-        .is_some_and(|p| p.contains_key(in_use))
-    {
-        return Err(format!("agents.program: {in_use:?} has no table"));
-    }
     json["agents"]["work_budget_usd"] = serde_json::json!(5.0);
     // A key the file leaves out is read as what the engine takes for it.
     json["agents"]
@@ -213,7 +204,6 @@ fn keys() -> Vec<KeyFacts> {
     let later = |path: &str, change: Change, default: Fallback| facts(path, change, Takes::AtStart, default);
     vec![
         later("owner.language", Change::Name, Fallback::Required),
-        later("agents.program", Change::Program, Fallback::Required),
         later("agents.highest_level", Change::Level, Fallback::Unset),
         later("items.highest_level", Change::Level, Fallback::Unset),
         later("agents.programs._.command", Change::Name, Fallback::Required),
@@ -226,9 +216,9 @@ fn keys() -> Vec<KeyFacts> {
     ]
 }
 
-/// A program as the page is given it: its name, whether the file gives its table, whether it reports no cost, the range
-/// of the context it compacts at, and whether it has logins.
-type Facts<'a> = (&'a str, bool, bool, (u64, u64), bool);
+/// A program as the page is given it: its name, whether it reports no cost, the range of the context it compacts at, and
+/// whether it has logins.
+type Facts<'a> = (&'a str, bool, (u64, u64), bool);
 
 /// What the stand-in binary says of a program it registers.
 fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool) -> Registered {
@@ -384,7 +374,11 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
         Some(Change::Name),
         "the command that starts a program is changed on the page"
     );
-    assert_eq!(key(&page, "agents", "program").change, Some(Change::Program));
+    assert!(
+        (page.tables.iter().find(|t| t.name == "agents"))
+            .is_some_and(|agents| agents.keys.iter().all(|k| k.key != "program")),
+        "no key of the file names the program the rounds run with"
+    );
     assert_eq!(
         key(&page, "agents.programs.claude.models", "2").change,
         Some(Change::Name)
@@ -410,24 +404,16 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
     );
     assert_eq!(page.levels, ["1", "2"]);
     let programs: Vec<Facts> = (page.programs.iter())
-        .map(|p| {
-            (
-                p.program.name.as_str(),
-                p.tabled,
-                p.program.priced,
-                p.program.compact_range,
-                p.program.logins,
-            )
-        })
+        .map(|p| (p.name.as_str(), p.priced, p.compact_range, p.logins))
         .collect();
     assert_eq!(
         programs,
         [
-            ("claude", true, false, (100_000, 1_000_000), false),
-            ("other", true, true, (50_000, 1_000_000), false),
-            ("third", false, true, (50_000, 500_000), true),
+            ("claude", false, (100_000, 1_000_000), false),
+            ("other", true, (50_000, 1_000_000), false),
+            ("third", true, (50_000, 500_000), true),
         ],
-        "every program the engine knows, whether the file gives its table, what it takes"
+        "every program the engine knows, what it takes"
     );
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
@@ -531,21 +517,20 @@ fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
     );
 }
 
-// A program the engine knows and the file gives no table of is taken into use in one change: its command, the model and
-// the context of each level and the prices of each model are written as the tables the engine reads, with the program
-// in use set to it, and the file is read as settings with each value as asked; a model whose name holds a dot, as the
-// names of Codex's models do, is a quoted key of the prices' table. Fails where the change is refused for a program the
-// file has no table of, where a key is written outside its table, where a name with a dot is split into tables, or
-// where what is written is not what was asked.
+// A program the engine knows and the file gives no table of is given its tables in one change: its command, the model and
+// the context of each level and the prices of each model are written as the tables the engine reads, and the file is
+// read as settings with each value as asked; a model whose name holds a dot, as the names of Codex's models do, is a
+// quoted key of the prices' table. Fails where the change is refused for a program the file has no table of, where a key
+// is written outside its table, where a name with a dot is split into tables, or where what is written is not what was
+// asked.
 #[test]
-fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_into_use_in_one_change() {
+fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_in_one_change() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
     let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let change = set(
         &page.base,
         &[
-            ("agents.program", serde_json::json!("third")),
             ("agents.programs.third.command", serde_json::json!("third")),
             ("agents.programs.third.models.1", serde_json::json!("big-1.5")),
             ("agents.programs.third.models.2", serde_json::json!("big-2")),
@@ -560,19 +545,11 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
         ],
     );
     let (saved, _) = changed(&install, &change).map_err(|r| r.1).unwrap();
-    assert!(
-        saved
-            .said
-            .starts_with("agents.program = \"third\" instead of \"claude\"; "),
-        "{}",
-        saved.said
-    );
     let text = std::fs::read_to_string(&install.file).unwrap();
     assert!(
         text.starts_with("# The settings.\n\n[owner]\n# The language the owner reads.\n"),
         "{text}"
     );
-    assert!(text.contains("program = \"third\"\n"), "{text}");
     for table in [
         "[agents.programs.third]\ncommand = \"third\"\n",
         "[agents.programs.third.models]\n1 = \"big-1.5\"\n2 = \"big-2\"\n",
@@ -596,13 +573,6 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
             .as_deref(),
         Some("1.5"),
         "the table of a model with a dot in its name is named with the name quoted"
-    );
-    let third = page.programs.iter().find(|p| p.program.name == "third").unwrap();
-    assert!(third.tabled, "the file gives its table now");
-    assert_eq!(
-        key(&page, "agents", "program").running.as_deref(),
-        Some("\"claude\""),
-        "the engine runs with the program until it starts again"
     );
 }
 
@@ -738,7 +708,7 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         ),
         (
             vec![("agents.program", serde_json::json!("codex"))],
-            "agents.program is one of the agents' programs the engine knows: claude, other, third",
+            "agents.program is changed only in the file",
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
@@ -774,51 +744,6 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         assert_eq!((status, said.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, why));
     }
     assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
-}
-
-// The program the rounds run with is chosen on the page among those the engine knows, as a level is among the levels:
-// written into the file, and taken as the engine starts again. A program the engine does not know is no choice, though
-// the file gives a table of it, which keeps the file from reading.
-#[test]
-fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let install = install(dir.path(), FILE);
-    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
-    let (saved, slots) = changed(&install, &set(&base, &[("agents.program", serde_json::json!("other"))]))
-        .map_err(|r| r.1)
-        .unwrap();
-    assert_eq!(
-        (saved.said.as_str(), slots),
-        ("agents.program = \"other\" instead of \"claude\"", no_slots())
-    );
-    let text = std::fs::read_to_string(&install.file).unwrap();
-    assert!(text.contains("[agents]\nprogram = \"other\"\n"), "{text}");
-    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
-    let row = key(&page, "agents", "program");
-    assert_eq!(
-        (row.written.as_deref(), row.running.as_deref()),
-        (Some("\"other\""), Some("\"claude\"")),
-        "until the engine starts again it runs with the program it started with"
-    );
-    let unknown = format!("{FILE}\n[agents.programs.gone]\ncommand = \"gone\"\n");
-    std::fs::write(&install.file, &unknown).unwrap();
-    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
-    assert_eq!(
-        page.unreadable.as_deref(),
-        Some("agents.programs.gone: there is no agents' program named so")
-    );
-    let (status, said) = refusal(changed(
-        &install,
-        &set(&page.base, &[("agents.program", serde_json::json!("gone"))]),
-    ));
-    assert_eq!(
-        (status, said.as_str()),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "agents.program is one of the agents' programs the engine knows: claude, other, third"
-        )
-    );
-    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), unknown);
 }
 
 #[test]
@@ -975,7 +900,6 @@ fn a_model_named_with_characters_toml_quotes_is_saved_with_its_prices_under_that
     let change = set(
         &page.base,
         &[
-            ("agents.program", serde_json::json!("third")),
             ("agents.programs.third.command", serde_json::json!("third")),
             ("agents.programs.third.models.1", serde_json::json!(model)),
             ("agents.programs.third.models.2", serde_json::json!(model)),
@@ -1012,7 +936,6 @@ fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused
         let change = set(
             &page.base,
             &[
-                ("agents.program", serde_json::json!("third")),
                 ("agents.programs.third.command", serde_json::json!("third")),
                 ("agents.programs.third.models.1", serde_json::json!(model)),
                 ("agents.programs.third.models.2", serde_json::json!(model)),

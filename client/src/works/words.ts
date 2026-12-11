@@ -1905,22 +1905,11 @@ export const SHARED_PARTS_WORDS = {
   noProjectTitle: 'Items added before items had projects belong to none',
 };
 
-/// The words of the Settings view's choice of the agents' program, which the engine takes as it starts.
+/// The words of the Settings view's boxes for the table of each agents' program.
 export const SETTINGS_PROGRAM_WORDS = {
-  /// What the column of what the engine runs with says of a key of a program's table that the file gives none of, and
-  /// that is written with the choice of the program. As wide as the column's widest word, so that it widens none.
-  writtenWithChoice: 'written with the choice',
   /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
   contextRange: (program: string, least: number, most: number): string =>
     `${program} compacts a session within ${least} and ${most} tokens`,
-  /// What follows from choosing `chosen`, the program the engine runs being `running`: when it takes effect, the works
-  /// held as the engine starts, and the accounts, which belong to the program they were added for. Names are between
-  /// backticks, for the page to set them in monospace.
-  takesEffect: (chosen: string, running: string, logins: boolean): string =>
-    `\`${chosen}\` runs the agents from the engine's next start; until then the engine runs \`${running}\`. Every work is held as the engine starts, until you let it go on. ` +
-    `No account is in use for \`${chosen}\` until one is added for it under the accounts below, which can be done now, and taken once the engine runs it: ` +
-    `\`${chosen}\` takes an account of a token${logins ? ' or of a login' : ''}. ` +
-    `The accounts added for \`${running}\` are kept, and are used again where the engine runs it.`,
 };
 
 /// The words of the accounts on the Settings view that say which agents' program an account is for.
@@ -1928,13 +1917,13 @@ export const SETTINGS_ACCOUNT_WORDS = {
   /// The label of the choice of the program an account is added for.
   programLabel: 'Program',
   /// What the choice says on pointing at it.
-  programTitle: "The agents' program the account is added for: its calls run with that program, whichever the engine runs",
+  programTitle: "The agents' program the account is added for: its calls run with that program",
   /// What a row says on pointing at the program it names.
   rowProgram: (program: string): string => `Added for ${program}.`,
-  /// What the program mark of an account of another program than the engine runs says on pointing at it, which is why
-  /// the row has no Use: only an item pinned to it runs under it.
-  ofAnotherProgram: (program: string, running: string): string =>
-    `Added for ${program}, which the engine does not run (it runs ${running}): only an item pinned to it runs under it`,
+  /// What the program mark of an account says on pointing at it where the settings give its program no table: the
+  /// engine cannot run the account until they do.
+  noTable: (program: string): string =>
+    `Added for ${program}, which the settings give no table of: the engine runs no round under it until they do`,
   /// What stands where the settings give no program a table, so that no account can be added.
   noProgram: "The settings give no agents' program a table, so no account can be added.",
 };

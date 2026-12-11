@@ -20,8 +20,9 @@ wf-agents runs coding agents through a defined flow.
   commit it was built from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that
   version, the text of the settings it read and the version of each flow, and how the run ended
   ([docs/installing.md](docs/installing.md)); `wf-agents list` says the program the engine runs and since when.
-  Its agents run with the agents' program the installation's settings name, of those the command registers (today
-  only `claude`, Claude Code's command line, in `crates/claude`, behind the interface of `crates/program`), and its
+  Its agents run with the agents' program of the account they run under, of those the command registers (today
+  `claude`, Claude Code's command line, in `crates/claude`, and `codex`, in `crates/codex`, behind the interface of
+  `crates/program`), and its
   acts with git, as the installation's settings say
   (`<data>/install.toml`, of which `crates/carry/install.sample.toml` is a sample: what is of one machine, such as the
   repositories, the tokens and the runners); what is a project's own (its files, tests, workflows, heavy and lock

@@ -35,7 +35,7 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
     let change = match what {
         AccountAct::Added => AccountChange::Add {
             kind: store::AccountKind::Token,
-            program: real.settings.agents.program.clone(),
+            program: real.program.clone(),
         },
         AccountAct::Removed => AccountChange::Remove,
         AccountAct::Taken => AccountChange::Take,

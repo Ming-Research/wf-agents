@@ -466,7 +466,7 @@ pub fn running_compiled(
         vec![flow, home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let handle = service.handle();
@@ -534,6 +534,29 @@ pub fn times() -> web::attention::Times {
 /// The projects an item is added to: `trial`, and `other`.
 pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
+}
+
+/// The store with an account added for this program and taken, as the owner does: a driver of the tests that is opened
+/// with a policy is opened on this where its rounds are to run with a program, the account in use being the one source
+/// of the program of a round.
+pub fn with_account_in_use(mut store: Store, program: &str) -> Store {
+    use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, Storage};
+    let record = |what, kind, program: Option<&str>| AccountRecord {
+        name: "in-use".to_string(),
+        what,
+        kind,
+        program: program.map(str::to_string),
+        at: work::Time(0),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    for kept in [
+        record(AccountAct::Added, Some(AccountKind::Token), Some(program)),
+        record(AccountAct::Taken, None, None),
+    ] {
+        store.keep_account(&kept).expect("the account is kept");
+    }
+    store
 }
 
 /// This many slots of each of the projects an item is added to ([`projects`]), as a driver of the tests is opened with.

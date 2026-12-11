@@ -179,7 +179,7 @@ mod tests {
                     left_resets: None,
                 })
                 .collect(),
-            "claude",
+            &["claude", "codex"],
         )
     }
 
@@ -208,18 +208,18 @@ mod tests {
     fn a_look_is_taken_under_the_accounts_of_every_program() {
         let mut records = accounts(&["work", "home"]).every_record().to_vec();
         records[1].program = Some("codex".to_string());
-        for program in ["claude", "codex", "other"] {
+        for runs in [&["claude", "codex"][..], &["claude"], &["other"]] {
             let mut usages = Usages::default();
             assert_eq!(
-                usages.looks(&Accounts::new(records.clone(), program), Time(1_000)),
+                usages.looks(&Accounts::new(records.clone(), runs), Time(1_000)),
                 ["work", "home"],
-                "the engine runs {program}"
+                "the engine can run {runs:?}"
             );
         }
         let mut usages = Usages::default();
         assert!(
             usages.heard(
-                &Accounts::new(records.clone(), "claude"),
+                &Accounts::new(records.clone(), &["claude"]),
                 Time(1_000),
                 "home",
                 week(0.1, true)

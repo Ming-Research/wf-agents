@@ -56,17 +56,16 @@ interface SettingsSource {
 
 const DONE: AccountDone = { atLimit: false, resets: null, notLetGo: null };
 
-/// An agents' program the engine knows, the file giving its table unless the test says it does not.
+/// An agents' program the engine knows.
 const known = (name: string, own: Partial<ProgramFacts> = {}): ProgramFacts => ({
   name,
-  tabled: true,
   priced: false,
   compactRange: [50_000, 1_000_000],
   logins: false,
   ...own,
 });
 
-/// The accounts page of the fixture with Claude, the program the engine runs, given this login command, and the usage it
+/// The accounts page of the fixture with Claude, the program of the account in use, given this login command, and the usage it
 /// says or not.
 function withLogin(login: string | null, usageReported = true): AccountsPage {
   const base = fixtureAccounts();
@@ -74,7 +73,7 @@ function withLogin(login: string | null, usageReported = true): AccountsPage {
 }
 
 /// The accounts page of the fixture with Codex also an agents' program an account may be added for, by a login: the
-/// engine runs Claude, and one account of Codex's, `plan`, is among the accounts.
+/// account in use is of Claude, and one account of Codex's, `plan`, is among the accounts.
 function withCodex(): AccountsPage {
   const base = fixtureAccounts();
   const usage = base.accounts[2].usage;
@@ -255,157 +254,19 @@ describe('the Settings view', () => {
     expect(save(page).title).toBe('Nothing is changed yet');
   });
 
-  it('picks the program the rounds run with among those the engine knows, and saves it as a name', async () => {
+  // The program a round runs with is the one its account was added for, so no box of the file names one: the keys the page
+  // changes are each program's own tables, and a program's context range is said on pointing at its boxes. Fails where a
+  // box for the program the rounds run with comes back, or a program's boxes stop saying what it takes of the context.
+  it('has no box for the program the rounds run with, and says what each program takes of the context on pointing at its boxes', async () => {
     const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('other')];
-    const s = settingsSource(page0);
-    const page = draw(s.source);
+    page0.programs = [known('claude', { compactRange: [100_000, 1_000_000] }), known('other')];
+    const page = draw(settingsSource(page0).source);
     await settle();
-    const program = box(page, 'agents.program');
-    expect(program.tagName).toBe('SELECT');
-    expect(program.value).toBe('claude');
-    expect([...program.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['claude', 'other']);
-    type(program, 'other');
-    expect(save(page).disabled).toBe(false);
-    act(() => save(page).click());
-    await settle();
-    expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'agents.program', value: 'other' }] }]);
-  });
-
-  it('opens the keys of the table of a program the file gives none of while it is chosen, each to be written with the program, and saves them with it in one request', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('codex', { tabled: false, priced: true, logins: true })];
-    const s = settingsSource(page0);
-    const page = draw(s.source);
-    await settle();
-    const choice = box(page, 'agents.program');
-    expect([...choice.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['claude', 'codex']);
-    expect(box(page, 'agents.programs.codex.command')).toBeNull();
+    expect(box(page, 'agents.program')).toBeNull();
     expect(page.querySelector('.program-note')).toBeNull();
-    type(choice, 'codex');
-    // The command starts as the program's name; each level's model and context are to be written, and each says what
-    // its program takes of the context on pointing.
-    expect(box(page, 'agents.programs.codex.command').value).toBe('codex');
-    expect(['1', '2', '3'].map((l) => box(page, `agents.programs.codex.models.${l}`).value)).toEqual(['', '', '']);
-    expect(box(page, 'agents.programs.codex.compact_at.2').getAttribute('inputmode')).toBe('numeric');
-    expect(box(page, 'agents.programs.codex.compact_at.1').title).toBe(
-      'codex compacts a session within 50000 and 1000000 tokens',
-    );
     expect(box(page, 'agents.programs.claude.compact_at.1').title).toBe(
-      'claude compacts a session within 50000 and 1000000 tokens',
+      'claude compacts a session within 100000 and 1000000 tokens',
     );
-    expect(box(page, 'agents.programs.codex.models.1').closest('tr')?.lastElementChild?.textContent).toBe(
-      'written with the choice',
-    );
-    expect(save(page).disabled).toBe(true);
-    expect(save(page).title).toBe('A value is not one the key may have');
-    expect(page.querySelector('.program-note')?.textContent).toBe(
-      "codex runs the agents from the engine's next start; until then the engine runs claude. Every work is held as the engine starts, until you let it go on. " +
-        'No account is in use for codex until one is added for it under the accounts below, which can be done now, and taken once the engine runs it: ' +
-        'codex takes an account of a token or of a login. The accounts added for claude are kept, and are used again where the engine runs it.',
-    );
-    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-a');
-    // A model with no prices opens its three, as a level of a program already given does, under a key quoted where the
-    // name holds a dot; a model two levels name opens them once.
-    expect(
-      box(page, 'agents.programs.codex.prices."gpt-6.2-a".input').closest('tr')?.lastElementChild?.textContent,
-    ).toBe('written with the choice');
-    type(box(page, 'agents.programs.codex.models.2'), 'gpt-b');
-    type(box(page, 'agents.programs.codex.models.3'), 'gpt-b');
-    expect(page.querySelectorAll('[aria-label="agents.programs.codex.prices.gpt-b.input"]').length).toBe(1);
-    for (const [key, value] of [
-      ['prices."gpt-6.2-a".input', '1.5'],
-      ['prices."gpt-6.2-a".cached', '0.15'],
-      ['prices."gpt-6.2-a".output', '6'],
-      ['prices.gpt-b.input', '2'],
-      ['prices.gpt-b.cached', '0.2'],
-      ['prices.gpt-b.output', '8'],
-      ['compact_at.1', '100000'],
-      ['compact_at.2', '200000'],
-      ['compact_at.3', '200000'],
-    ]) {
-      type(box(page, `agents.programs.codex.${key}`), value);
-    }
-    expect(save(page).disabled).toBe(false);
-    act(() => save(page).click());
-    await settle();
-    const set = (key: string, value: string | number) => ({ key: `agents.programs.codex.${key}`, value });
-    expect(s.sent).toEqual([
-      {
-        base: 'fixture',
-        set: [
-          { key: 'agents.program', value: 'codex' },
-          set('command', 'codex'),
-          set('models.1', 'gpt-6.2-a'),
-          set('prices."gpt-6.2-a".input', 1.5),
-          set('prices."gpt-6.2-a".cached', 0.15),
-          set('prices."gpt-6.2-a".output', 6),
-          set('models.2', 'gpt-b'),
-          set('prices.gpt-b.input', 2),
-          set('prices.gpt-b.cached', 0.2),
-          set('prices.gpt-b.output', 8),
-          set('models.3', 'gpt-b'),
-          set('compact_at.1', 100000),
-          set('compact_at.2', 200000),
-          set('compact_at.3', 200000),
-        ],
-      },
-    ]);
-  });
-
-  it('opens no prices for a program that reports its cost, and says no login where it has none', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('plain', { tabled: false })];
-    const page = draw(settingsSource(page0).source);
-    await settle();
-    type(box(page, 'agents.program'), 'plain');
-    type(box(page, 'agents.programs.plain.models.1'), 'small');
-    expect(page.querySelector('[aria-label^="agents.programs.plain.prices"]')).toBeNull();
-    expect(page.querySelector('.program-note')?.textContent).toContain('plain takes an account of a token. The accounts');
-  });
-
-  it('keeps what was typed for a program through choosing another and a reload, and shows and writes only the chosen one', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('codex', { tabled: false, priced: true })];
-    const s = settingsSource(page0);
-    const page = draw(s.source);
-    await settle();
-    type(box(page, 'agents.program'), 'codex');
-    type(box(page, 'agents.programs.codex.models.1'), 'gpt-a');
-    type(box(page, 'agents.programs.codex.prices.gpt-a.input'), '1.5');
-    // Chosen back, the program's keys and the note go, nothing is changed, and what was typed is kept.
-    type(box(page, 'agents.program'), 'claude');
-    expect(box(page, 'agents.programs.codex.models.1')).toBeNull();
-    expect(box(page, 'agents.programs.codex.prices.gpt-a.input')).toBeNull();
-    expect(page.querySelector('.program-note')).toBeNull();
-    expect(save(page).title).toBe('Nothing is changed yet');
-    expect(JSON.parse(localStorage.getItem('settings-draft') ?? '{}')).toEqual({
-      'agents.programs.codex.models.1': 'gpt-a',
-      'agents.programs.codex.prices.gpt-a.input': '1.5',
-    });
-    type(box(page, 'agents.program'), 'codex');
-    expect(box(page, 'agents.programs.codex.models.1').value).toBe('gpt-a');
-    expect(box(page, 'agents.programs.codex.prices.gpt-a.input').value).toBe('1.5');
-    // A reload of the page draws the keys again with what was typed.
-    const again = draw(s.source);
-    await settle();
-    expect(box(again, 'agents.program').value).toBe('codex');
-    expect(box(again, 'agents.programs.codex.models.1').value).toBe('gpt-a');
-    expect(box(again, 'agents.programs.codex.prices.gpt-a.input').value).toBe('1.5');
-  });
-
-  it('says nothing of a choice the engine already runs, and the note names the program the engine runs, not the file\'s', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('other')];
-    const agents = page0.tables.find((t) => t.name === 'agents')!;
-    // The file says `other`, which the engine, started before, does not run yet.
-    agents.keys = agents.keys.map((k) => (k.key === 'program' ? { ...k, written: '"other"', running: '"claude"' } : k));
-    const page = draw(settingsSource(page0).source);
-    await settle();
-    expect(box(page, 'agents.program').value).toBe('other');
-    expect(page.querySelector('.program-note')?.textContent).toContain('until then the engine runs claude');
-    type(box(page, 'agents.program'), 'claude');
-    expect(page.querySelector('.program-note')).toBeNull();
   });
 
   it('saves only what changed, a count as a number, and says what was done', async () => {
@@ -805,11 +666,12 @@ describe('the Settings view', () => {
     expect(accountBox(page, 'name').value).toBe('');
   });
 
-  // The program an account is added for is picked in the form, which starts at the program the engine runs: the words under
-  // the form, the login command and the button follow the pick, what is asked names it, and an account of the program the
-  // engine does not run is marked with it and has no Use, its mark saying why. Fails where the account is added for the program
-  // the engine runs whatever is picked, or the words stay those of the engine's program.
-  it('adds an account for the program picked, whichever the engine runs, and marks the account of the other program', async () => {
+  // The program an account is added for is picked in the form, which starts at the program of the account in use: the
+  // words under the form, the login command and the button follow the pick, what is asked names it, and every account,
+  // of whichever program, has Use, which takes it and so the program it was added for. Fails where the account is added
+  // for the program of the account in use whatever is picked, the words stay those of that program, or an account of
+  // another program has no Use.
+  it('adds an account for the program picked, and offers Use on the account of the other program too', async () => {
     const s = settingsSource();
     s.accounts = withCodex();
     const page = draw(s.source);
@@ -835,15 +697,14 @@ describe('the Settings view', () => {
     act(() => button(page.querySelector('.account-add')!, 'Add').click());
     expect(s.asked[1]).toEqual({ kind: 'add', program: 'codex', name: 'key', token: 'sk-proj-secret' });
     await settle();
-    // The rows say their program, and the row of the program the engine does not run has no Use: its program mark says why.
+    // The rows say their program, and each has Use, whichever program it is of.
     const rows = accountRows(page);
     expect(rows[0].children[0].textContent).toBe('work · claude');
     expect((rows[0].children[0] as HTMLElement).title).toContain('Added for claude.');
     expect(rows[3].children[0].textContent).toBe('plan · codex · login');
-    expect(buttons(rows[3] as HTMLElement)).toEqual(['Remove']);
-    expect((rows[3].children[0].querySelector('span.muted') as HTMLElement).title).toBe(
-      'Added for codex, which the engine does not run (it runs claude): only an item pinned to it runs under it',
-    );
+    expect(buttons(rows[3] as HTMLElement)).toEqual(['Use', 'Remove']);
+    expect((rows[3].children[0].querySelector('span.muted') as HTMLElement).title).toBe('Added for codex.');
+    expect(button(rows[3] as HTMLElement, 'Use').disabled).toBe(false);
     expect(button(rows[1] as HTMLElement, 'Use').disabled).toBe(false);
     expect(button(rows[3] as HTMLElement, 'Remove').disabled).toBe(false);
   });
@@ -1456,7 +1317,7 @@ describe("the Settings view's accent", () => {
   });
 });
 
-describe("the Settings view's keys of a program taken into use, for model names the owner may type", () => {
+describe("the Settings view's keys of a program that reports no cost, for model names the owner may type", () => {
   // What the engine reads of a saved file is the prices of the model by the name its models key gives, so a model typed
   // with spaces round it must reach the engine as one name in both the model's key and its prices' keys. The reference is
   // the TOML quoting of a key (a key is bare only of letters, digits, dashes and underscores) and the engine's reader,
@@ -1464,15 +1325,18 @@ describe("the Settings view's keys of a program taken into use, for model names 
   // are sent under.
   it('sends a model typed with spaces round it under the same name in its key and in its prices', async () => {
     const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('codex', { tabled: false, priced: true })];
+    page0.programs = [known('claude'), known('codex', { priced: true })];
+    page0.tables.push({
+      name: 'agents.programs.codex.models',
+      leftOut: false,
+      keys: ['1', '2', '3'].map((level) => ({ key: level, written: '"gpt-6-luna"', running: null, change: { kind: 'name' } })),
+    });
     const s = settingsSource(page0);
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.program'), 'codex');
     type(box(page, 'agents.programs.codex.models.1'), '  big  ');
     type(box(page, 'agents.programs.codex.models.2'), 'big');
     type(box(page, 'agents.programs.codex.models.3'), 'big');
-    for (const level of ['1', '2', '3']) type(box(page, `agents.programs.codex.compact_at.${level}`), '100000');
     const priced = [...page.querySelectorAll('[aria-label]')]
       .map((e) => e.getAttribute('aria-label') ?? '')
       .filter((label) => label.startsWith('agents.programs.codex.prices.'));

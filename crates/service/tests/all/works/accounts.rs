@@ -51,7 +51,7 @@ fn opened(store: Store, carriers: Carriers) -> Result<(), Fault> {
         vec![trial_flow(), home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .map(drop)
 }

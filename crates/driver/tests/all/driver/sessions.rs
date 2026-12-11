@@ -249,7 +249,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         Some(policy),
         driver::ToolWords::default(),
         now,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude", "codex"]),
     )
     .expect("the driver opens again");
     if driver.paused_together().by_engine > 0 {
@@ -282,10 +282,10 @@ fn policy(model: &str) -> Policy {
     let model = model.to_string();
     Policy {
         samples: 1,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| Some(COMPACT_AT)),
-        model: Box::new(move |_, _| Some(model.clone())),
+        compact_at: Box::new(|_, _, _| Some(COMPACT_AT)),
+        model: Box::new(move |_, _, _| Some(model.clone())),
         changed: None,
         warm: Default::default(),
     }
@@ -340,7 +340,17 @@ impl S {
 
     /// A driver on the flow with the policy, whose rounds' tries begin under the account.
     fn on_flow(flow: Compiled, policy: Policy, account: Option<&str>) -> S {
+        S::opened(flow, policy, account, true)
+    }
+
+    /// A driver on the flow with the policy, whose rounds' tries begin under the account, the owner having taken an
+    /// account of the policy's program first where `in_use` says so, as the program of every round comes from the
+    /// account in use.
+    fn opened(flow: Compiled, policy: Policy, account: Option<&str>, in_use: bool) -> S {
         let db = Db::new();
+        if let Some(program) = policy.program.as_deref().filter(|_| in_use) {
+            support::take_an_account_of(&mut db.open(), program);
+        }
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
             support::with_homes(vec![flow.clone()]),
@@ -348,7 +358,7 @@ impl S {
             Some(policy),
             driver::ToolWords::default(),
             Time(START),
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude", "codex"]),
         )
         .unwrap();
         let home = NewItem {
@@ -1326,11 +1336,15 @@ fn a_line_whose_session_another_program_made_begins_a_new_session_and_that_sessi
         "kept warm by its own program"
     );
     let other = || Policy {
-        program: "other".to_string(),
+        program: Some("codex".to_string()),
         ..warm("opus")
     };
     assert!(kept_warm_on(&s, &other()).is_empty(), "kept warm by another program");
-    let todos = reopened(&mut s, other());
+    // The owner takes an account added for the other program: the engine opens on it, and runs with that program.
+    let now = Time(s.clock);
+    (s.driver.add_account(now, "other-key", "codex")).expect("the account is added");
+    s.driver.take_account(now, "other-key").expect("the account is taken");
+    let todos = reopened(&mut s, warm("opus"));
     let was = Why::Program {
         was: "claude".to_string(),
     };
@@ -1365,7 +1379,7 @@ fn a_session_is_kept_warm_as_the_program_its_item_runs_with_says_and_not_the_one
         driver::warm::of_records(held.flow, s.work, (held.work, &tally, &learned), item, policy, 0.0).len()
     };
     let in_use_keeps_none = Policy {
-        program: "other".to_string(),
+        program: Some("other".to_string()),
         warm: [("claude".to_string(), hour())].into(),
         ..policy("opus")
     };
@@ -1375,7 +1389,7 @@ fn a_session_is_kept_warm_as_the_program_its_item_runs_with_says_and_not_the_one
         "its item runs with the program that keeps a cache"
     );
     let in_use_keeps_one = Policy {
-        program: "other".to_string(),
+        program: Some("other".to_string()),
         warm: [("other".to_string(), hour())].into(),
         ..policy("opus")
     };
@@ -1617,7 +1631,8 @@ fn a_session_is_kept_warm_only_while_its_last_call_ran_under_the_account_in_use(
 // Milliseconds, nothing run: the one test that a ping is never handed out to fail for want of an account.
 #[test]
 fn no_session_is_kept_warm_while_no_account_is_in_use() {
-    let mut s = S::with(warm("opus"), None);
+    let mut s = S::opened(flow(), warm("opus"), None, false);
+    assert_eq!(s.driver.accounts().in_use(), None);
     s.hands_in(100, true);
     s.asks(100);
     assert!(
@@ -1794,12 +1809,12 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
     // Level 1 runs on opus, which the service does not have; level 2 on sonnet.
     let by_level = Policy {
         samples: 1,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
+        compact_at: Box::new(|_, _, _| None),
         changed: None,
         warm: Default::default(),
-        model: Box::new(|item, _| {
+        model: Box::new(|_, item, _| {
             let model = if item.level.as_deref() == Some("2") {
                 "sonnet"
             } else {
@@ -2067,7 +2082,7 @@ fn opened_again(s: &mut S, policy: Policy) {
         Some(policy),
         driver::ToolWords::default(),
         Time(s.clock),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude", "codex"]),
     )
     .expect("the driver opens again");
     s.driver = driver;
@@ -2365,7 +2380,7 @@ fn a_wake_goes_through_no_works_sessions_again_while_nothing_changed() {
 #[test]
 fn a_line_whose_item_was_put_at_another_model_is_kept_warm_no_more() {
     let by_level = || Policy {
-        model: Box::new(|item: &store::Item, _: &flow::CellSpec| {
+        model: Box::new(|_: &str, item: &store::Item, _: &flow::CellSpec| {
             Some(
                 if item.level.as_deref() == Some("2") {
                     "sonnet"
@@ -2985,6 +3000,28 @@ fn a_session_is_pinged_while_the_engine_holds_the_work_it_paused_as_it_opened() 
     );
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// The program of the rounds of an item pinned to none is the program of the account in use, whatever program the policy
+// the engine opens with names: the accounts are the one source of it. Fails where the program the policy names is the
+// one the engine goes on with, as the session of the engine's own program is then not kept warm and nothing wakes the
+// driver for its ping. Milliseconds, in memory.
+#[test]
+fn the_program_a_policy_names_at_the_opening_does_not_decide_the_program_of_the_rounds_the_account_in_use_does() {
+    let (mut s, at) = waiting(warm("opus"));
+    assert_eq!(s.driver.accounts().in_use_program(), Some("claude"));
+    opened_again(
+        &mut s,
+        Policy {
+            program: Some("codex".to_string()),
+            ..warm("opus")
+        },
+    );
+    assert_eq!(
+        s.driver.wake().map(|wake| wake.at.0),
+        Some(at),
+        "the session of the account in use's program is still kept warm"
+    );
 }
 
 #[test]

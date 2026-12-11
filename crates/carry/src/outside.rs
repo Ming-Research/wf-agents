@@ -292,18 +292,19 @@ impl Check {
 }
 
 /// The checks of the outside of every agents' program the settings name, by the program's name: a check under an
-/// account is the check of the program the account was added for, whichever the engine runs.
+/// account is the check of the program the account was added for.
 pub struct Checks {
-    in_use: String,
+    /// What is said where no account is in use, in the words beside the flows.
+    no_account: String,
     by_program: BTreeMap<String, Check>,
 }
 
 impl Checks {
-    /// The check of each program, `in_use` being the name of the one the installation names, which says that no account
-    /// is in use.
-    pub fn new(in_use: &str, by_program: BTreeMap<String, Check>) -> Checks {
+    /// The check of each program, and the words that say no account is in use, with which a check under none is a
+    /// command line that cannot run, nothing run.
+    pub fn new(no_account: &str, by_program: BTreeMap<String, Check>) -> Checks {
         Checks {
-            in_use: in_use.to_string(),
+            no_account: no_account.to_string(),
             by_program,
         }
     }
@@ -326,15 +327,14 @@ impl Checks {
 
 impl Outside for Checks {
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        // The check of an account is its program's; where no account is in use, the check that says so is the program in
-        // use's.
-        let program = match &account {
-            Some(account) => account.program.clone(),
-            None => self.in_use.clone(),
+        // The check of an account is its program's; where no account is in use, no program is, and nothing is run.
+        let Some(account) = account else {
+            let no_account = Check::cannot(self.no_account.clone());
+            return Box::pin(async move { no_account });
         };
-        match self.of(&program) {
-            Some(check) => check.check(account),
-            None => Checks::no_table(&program),
+        match self.of(&account.program) {
+            Some(check) => check.check(Some(account)),
+            None => Checks::no_table(&account.program),
         }
     }
 
@@ -750,12 +750,12 @@ mod tests {
     // settings give no table is a command line that cannot run, naming it. Fails where the program in use is run for
     // another program's account. A few milliseconds: a shell script run a few times.
     #[tokio::test]
-    async fn the_check_of_an_account_is_that_of_the_program_it_is_for_whichever_program_is_in_use() {
+    async fn the_check_of_an_account_is_that_of_the_program_it_is_for_and_none_is_run_where_no_account_is_in_use() {
         let (claude_dir, codex_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let claude = check(claude_dir.path(), &answering(ANSWERED), true);
         let (codex, logins) = check_codex(codex_dir.path(), &answering(CODEX_ANSWERED));
         let checks = Checks::new(
-            "claude",
+            "No account is in use.",
             BTreeMap::from([("claude".to_string(), claude), ("codex".to_string(), codex)]),
         );
         std::fs::create_dir_all(logins.dir("plan")).unwrap();

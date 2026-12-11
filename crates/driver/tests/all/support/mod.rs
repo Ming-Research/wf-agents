@@ -1062,6 +1062,9 @@ pub fn open_with_policy(
     tools: driver::ToolWords,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
+    if let Some(program) = policy.as_ref().and_then(|policy| policy.program.clone()) {
+        take_an_account_of(&mut db.open(), &program);
+    }
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
     // The flow of the homes the items of a store stand under, where the test brings none.
@@ -1074,11 +1077,38 @@ pub fn open_with_policy(
             policy,
             tools,
             now,
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude", "codex"]),
         ),
         calls,
     )
 }
+
+/// What the driver is opened on where the rounds of an item pinned to none are to run with this program: the owner has
+/// added an account for it and taken it, so that it is the account in use, the one source of the program of a round.
+/// Nothing is kept where the store holds an account already.
+pub fn take_an_account_of(store: &mut Store, program: &str) {
+    if !store.accounts().expect("the accounts").is_empty() {
+        return;
+    }
+    let record = |what, kind, program: Option<&str>| store::AccountRecord {
+        name: IN_USE.to_string(),
+        what,
+        kind,
+        program: program.map(str::to_string),
+        at: Time(0),
+        taker: store::AccountTaker::Owner,
+        left_resets: None,
+    };
+    for kept in [
+        record(store::AccountAct::Added, Some(store::AccountKind::Token), Some(program)),
+        record(store::AccountAct::Taken, None, None),
+    ] {
+        store.keep_account(&kept).expect("the account is kept");
+    }
+}
+
+/// The name of the account [`take_an_account_of`] adds and takes.
+pub const IN_USE: &str = "in-use";
 
 /// The slots of the driver in the tests that do not count them: more than any of them has works.
 pub const SLOTS: usize = 1000;

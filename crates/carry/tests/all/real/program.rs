@@ -600,7 +600,7 @@ fn starts_that_run_at_once_each_take_a_number_of_their_own() {
 fn stand_in() -> Real {
     Real::open_as(On::Trial, Fake::default(), None, "true", |before| {
         beside_claude(before);
-        before.settings.agents.program = NAME.to_string();
+        before.program = NAME.to_string();
     })
 }
 
@@ -613,7 +613,7 @@ fn priced() -> Real {
             carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(PRICED)], claude::NAME).expect("two programs");
         let table = (before.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
         table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
-        before.settings.agents.program = NAME.to_string();
+        before.program = NAME.to_string();
     })
 }
 
@@ -1152,11 +1152,10 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
     let mut settings = carry::Settings::read(include_str!("../../../install.sample.toml"), &crate::real::programs())
         .expect("the sample reads");
     settings.projects.clear();
-    let mut table = settings.program().clone();
+    let mut table = settings.program_named(claude::NAME).expect("claude's table").clone();
     table.command = "/the/stand-in".to_string();
     table.compact_at = table.compact_at.keys().map(|level| (level.clone(), 50_000)).collect();
     table.warm_minutes = 5;
-    settings.agents.program = NAME.to_string();
     settings.agents.programs.insert(NAME.to_string(), table);
     let programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
@@ -1177,13 +1176,13 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
     );
 }
 
-// The owner takes another program into use while a work goes on (the Settings view writes `agents.program`, and the
-// engine reads it as it starts), and takes an account added for it, as no round of it runs under an account added for
-// Claude. A session holds what its own program kept of it, under that program's id, which no
+// The owner takes an account added for another program as the one in use while a work goes on: the line's next round
+// runs with that program, the engine not starting again. A session holds what its own program kept of it, under that program's id, which no
 // other program can go on in: the stand-in knows only the sessions it named itself, as a second program such as Codex
 // knows nothing of a session of Claude's command line (#447, section 5). So the line's next round, under the stand-in,
 // begins a new session, recorded as begun for the change of program (`Why::Program`), and is not handed the id of the
-// session Claude's command line ran; a fork of that session is refused, saying which program made it. And every agent
+// session Claude's command line ran; a fork of that session, which could run under no account but the stand-in's, is
+// refused, saying which program made it. And every agent
 // is refused the command of each agents' program the installation names, not only the one in use, so that no round
 // starts a program where nothing counts it (`flow/agents/refused.toml`): the plan's round under Claude's command line
 // is refused the stand-in, and the build's round under the stand-in is refused Claude's command line. Fails where a
@@ -1211,10 +1210,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         "the round is not refused the stand-in: {:?}",
         plan_call.args
     );
-    // The owner takes the stand-in into use, and the engine starts again with it.
-    real.settings.agents.program = NAME.to_string();
-    real.restart();
-    // Claude's account is run under by no round of the stand-in, so the owner adds one for the stand-in and takes it.
+    // The owner adds an account for the stand-in and takes it: the rounds run with the stand-in from now on.
     real.take_account_of("stand-in-tests", NAME);
     real.answer(work);
     // The answer runs the build again, under the stand-in, until that run has finished: its cost, which the stand-in
@@ -1281,7 +1277,17 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         .find(|said| said.run == build_run)
         .map(|said| said.id.clone());
     assert_eq!(said, Some(format!("stand-in-{build}")));
-    // A fork of the plan's round, in the session Claude's command line made, is refused, saying so.
+    // The account the plan's round ran under is removed: a fork of the plan's round, in the session Claude's command line
+    // made, would run under the account in use, which is the stand-in's, and is refused, saying so.
+    let (reply, mut answer) = oneshot::channel();
+    real.service
+        .take(Message::Account {
+            name: ACCOUNT.to_string(),
+            change: AccountChange::Remove,
+            reply,
+        })
+        .expect("the loop takes it");
+    answer.try_recv().expect("answered").expect("the account is removed");
     let carriers = carry::carriers_keeping(
         real.settings.clone(),
         real.programs.clone(),
@@ -1329,7 +1335,6 @@ fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
             carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(SIGNED)], claude::NAME).expect("two programs");
         let table = (before.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
         table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
-        before.settings.agents.program = NAME.to_string();
     });
     let program: Arc<dyn program::Program> = Arc::new(SIGNED);
     let logins = carry::account::Logins::new(&real.data, &program, &command).expect("the program has logins");
@@ -1342,7 +1347,7 @@ fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
     std::fs::write(logins.dir("plan").join("auth.json"), "{}").expect("the sign-in is written");
     let added = AccountChange::Add {
         kind: store::AccountKind::Login,
-        program: real.settings.agents.program.clone(),
+        program: NAME.to_string(),
     };
     for change in [added, AccountChange::Take] {
         let (reply, mut answer) = oneshot::channel();

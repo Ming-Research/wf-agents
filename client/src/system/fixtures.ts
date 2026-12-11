@@ -299,7 +299,7 @@ export function fixtureSettings(): SettingsPage {
     base: 'fixture',
     unreadable: null,
     levels: ['1', '2', '3'],
-    programs: [{ name: 'claude', tabled: true, priced: false, compactRange: [100_000, 1_000_000], logins: false }],
+    programs: [{ name: 'claude', priced: false, compactRange: [100_000, 1_000_000], logins: false }],
     git: { committed: true },
     declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
@@ -309,7 +309,6 @@ export function fixtureSettings(): SettingsPage {
         name: 'agents',
         leftOut: false,
         keys: [
-          key('program', '"claude"', null, { kind: 'program' }),
           { key: 'highest_level', written: null, running: null, change: { kind: 'level' } },
           key('env', '["HTTPS_PROXY"]'),
           key('work_budget_usd', '5.0'),
@@ -545,7 +544,6 @@ export function fixtureAccounts(): AccountsPage {
     inUse: 'work',
     movingOn: false,
     moves: [],
-    inUseProgram: 'claude',
     programs: [
       {
         name: 'claude',

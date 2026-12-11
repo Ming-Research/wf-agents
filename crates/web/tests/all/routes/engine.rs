@@ -257,7 +257,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
             None,
             driver::ToolWords::default(),
             work::Time(START),
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude"]),
         )
         .unwrap();
         let new = driver::NewItem {

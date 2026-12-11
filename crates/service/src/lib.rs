@@ -3969,7 +3969,7 @@ mod tests {
                 vec![trial, deliver],
                 carriers,
                 clock,
-                Launch::new("test", "claude"),
+                Launch::new("test", &["claude"]),
             )
             .expect("it opens");
             let home = NewItem {

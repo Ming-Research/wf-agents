@@ -22,7 +22,6 @@ fn opened() -> (tempfile::TempDir, Service, service::Inbox) {
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
         &Scripted::halts(),
-        "claude",
     );
     (dir, service, inbox)
 }

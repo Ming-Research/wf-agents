@@ -462,6 +462,8 @@ pub struct Real {
     pub keeper: Option<Arc<dyn service::Tokens>>,
     /// The agents' programs the carriers are made with, as the engine's binary registers its own.
     pub programs: carry::Registry,
+    /// The program the account [`ACCOUNT`] is added for.
+    pub program: String,
     /// The clock the loop reads, which [`Real::pass_the_wait`] moves.
     clock: Arc<Moved>,
 }
@@ -1193,6 +1195,9 @@ fn open(
     if flow.name != "deliver" {
         flows.push(deliver_flow());
     }
+    let runnable: Vec<String> = (settings.programs(programs).iter())
+        .map(|program| program.name().to_string())
+        .collect();
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1206,7 +1211,7 @@ fn open(
         flows,
         carriers,
         clock,
-        driver::Launch::new("test", &settings.agents.program),
+        driver::Launch::new("test", &runnable.iter().map(String::as_str).collect::<Vec<_>>()),
     )
     .expect("the loop opens")
 }
@@ -1253,7 +1258,8 @@ pub const TOKEN: &str = "sk-ant-oat01-the-tests";
 fn program(command: &Path) -> carry::settings::Program {
     let mut sample = (Settings::read(include_str!("../../../install.sample.toml"), &programs()))
         .expect("the sample reads")
-        .program()
+        .program_named(claude::NAME)
+        .expect("the sample gives claude's table")
         .clone();
     sample.command = command.display().to_string();
     sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
@@ -1301,6 +1307,8 @@ pub struct Before<'a> {
     /// Whether the loop's agents drop every stop they are given, as those of a process of the engine that ends before
     /// it stops a round.
     pub deaf: bool,
+    /// The program the account the loop takes ([`ACCOUNT`]) is added for: Claude's, unless a test names another.
+    pub program: String,
     check: &'a str,
 }
 
@@ -1326,8 +1334,7 @@ impl Real {
     /// The loop as [`Real::open`] opens it, on the installation as `before` sets it.
     pub fn open_as(on: On, answers: Fake, budget: Option<f64>, check: &str, before: impl FnOnce(&mut Before)) -> Real {
         let mut real = Real::with_no_account_as(on, answers, budget, check, before);
-        let program = real.settings.agents.program.clone();
-        real.take_account_of(ACCOUNT, &program);
+        real.take_account_of(ACCOUNT, &real.program.clone());
         real
     }
 
@@ -1383,7 +1390,6 @@ impl Real {
             commits: tester(),
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
-                program: claude::NAME.to_string(),
                 programs: [(claude::NAME.to_string(), program(&command))].into(),
                 levels: ["1", "2"]
                     .map(|name| {
@@ -1421,10 +1427,11 @@ impl Real {
             settings: &mut settings,
             programs: &mut programs,
             deaf: false,
+            program: claude::NAME.to_string(),
             check,
         };
         before(&mut set);
-        let deaf = set.deaf;
+        let (deaf, program) = (set.deaf, set.program);
         let clock = Arc::new(Moved::default());
         let (service, inbox) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock);
         Real {
@@ -1444,6 +1451,7 @@ impl Real {
             tokens,
             keeper: None,
             programs,
+            program,
             clock,
         }
     }

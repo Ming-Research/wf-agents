@@ -24,9 +24,11 @@ the one before it held; the first three change nothing:
 1. It asks GitHub, as the engine's GitHub App, which commit the engine's own project's main is at, and finds the run of
    `build.yml` that built it. Only a run that completed and succeeded is installed: where the head has no run yet (one is
    made within seconds of a push), it is still going, or it ended red, the command says which, with the run's address,
-   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings, to
-   find the repository and the App: a key that only the new program knows does not stop it here, since the new program's
-   check, in step 3, has the last word on the settings.
+   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings (the
+   engine's own project, its main branch, its repository on GitHub and the App), to find the repository and the App: a
+   key that only the new program knows, one that it has dropped, or one that only it requires does not stop it here,
+   since the new program's check, in step 3, has the last word on the settings. A settings format may therefore change
+   between two builds without a manual crossing.
 2. It downloads the run's artifact into a new directory of its own and unpacks it there, and says how long the build took
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
 3. It runs that new program's `settings check`, which checks every flow the new program carries and that the store holds
@@ -140,16 +142,17 @@ fault. A red run of the head is one: the commit does not build on macOS, and the
 
 The agents' program runs under no credential but the accounts added on the Settings view (decision
 no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the owner
-picks in the form as they add it, whichever program the engine runs: the form picks among the programs the settings give
-a table of (the one the engine runs first), and the engine checks the account with that program and says its way of
-getting a token or signing in. For work pinned to no account the engine uses only the accounts of the program it runs,
-and keeps the others as they are, to be used again where their program is run again; the accounts of every program are
-listed, checked for their usage, and removed on the Settings view, and an account of another program is not taken as the
-one in use. An item pinned to an account (below) runs under that account with the program it belongs to, whichever
-program the engine runs. A name is one account's, whichever program it belongs to. Switching the program on the Settings
-view takes effect as the engine starts again, which holds every work going on as it starts unless the restart chose that
-they go on; the program then has no account in use until one is added for it, which can be done at any time, and taken
-once the engine runs it.
+picks in the form as they add it: the form picks among the programs the settings give a table of (the program of the
+account in use first), and the engine checks the account with that program and says its way of getting a token or
+signing in. A round runs with the program of the account it runs under: an item pinned to an account (below) runs under
+that account, any other under the one account in use, whichever program either belongs to, with that program's model for
+the item's level, its compact point and its prices. The accounts of every program are listed, checked for their usage,
+and taken or removed on the Settings view, and taking one as the one in use changes the program the rounds run with, from
+the line's next round: no setting names the program, and no restart is needed. A line whose session was begun under
+another program begins a new session there, since a session belongs to its program; one whose account changes within a
+program goes on with its session. A name is one account's, whichever program it belongs to. A program the settings give
+no table of cannot run: an account added for it is refused as the one in use, and the engine does not start, nor does
+`settings check` pass, with such an account in use.
 
 - A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
   `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys
@@ -200,8 +203,8 @@ architect's own acts set neither:
   question is asked by the check, so an item set to hold after its work's check has passed asks nothing and its work
   merges: set it while the work is still paused, before it goes on.
 
-A login account of a program other than the one in use is run in the login directory of its own program, which is
-`logins/<name>/` as for the program in use, and removing it deletes that directory.
+A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
+that directory.
 
 ## The engine's GitHub App
 

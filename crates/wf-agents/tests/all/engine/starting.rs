@@ -675,8 +675,7 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
 }
 
 // The installation's sample, its Codex table taken in as the sample says (the first `#` of each of its lines taken
-// out, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
-// programs the binary registers, each level given the model and the context to compact at the sample gives it. The
+// out, and each price written in place of `<dollars>`), reads under the programs the binary registers, each level given the model and the context to compact at the sample gives it. The
 // reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
 // installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
 // is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
@@ -697,22 +696,14 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             uncommented.replace("<dollars>", "1.25")
         })
         .collect();
-    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]).replacen(
-        "\nprogram = \"claude\"\n",
-        "\nprogram = \"codex\"\n",
-        1,
-    );
-    assert!(
-        text.contains("\nprogram = \"codex\"\n"),
-        "the sample names the program in use"
-    );
+    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]);
     let programs = carry::Registry::new(
         vec![std::sync::Arc::new(claude::Claude), std::sync::Arc::new(codex::Codex)],
         claude::NAME,
     )
     .expect("two programs");
     let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
-    let codex = settings.program();
+    let codex = settings.program_named(codex::NAME).expect("the Codex table is given");
     for (level, model, at) in [
         ("1", "gpt-6-luna", 230_000),
         ("2", "gpt-6.1-terra", 430_000),
@@ -724,11 +715,7 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             Some(model),
             "level {level}"
         );
-        assert_eq!(
-            settings.compact_at(&settings.agents.program, level),
-            Ok(at),
-            "level {level}"
-        );
+        assert_eq!(settings.compact_at(codex::NAME, level), Ok(at), "level {level}");
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

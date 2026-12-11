@@ -1033,7 +1033,6 @@ mod tests {
             prices: Default::default(),
         };
         Agents {
-            program: "claude".to_string(),
             programs: [("claude".to_string(), program)].into(),
             levels: Default::default(),
             highest_level: None,

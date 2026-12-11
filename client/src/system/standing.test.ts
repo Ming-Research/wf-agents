@@ -166,7 +166,6 @@ describe('the settings the page changes', () => {
     const keys = changeables(fixtureSettings());
     expect(keys.map((k) => [k.key, k.value, k.running, k.leftOut])).toEqual([
       ['owner.language', 'Chinese', null, false],
-      ['agents.program', 'claude', null, false],
       ['agents.highest_level', '', null, true],
       ['agents.programs.claude.command', 'claude', null, false],
       ['agents.programs.claude.compact_at.1', '500000', null, false],
@@ -203,7 +202,7 @@ describe('the settings the page changes', () => {
   it("refuse a value of another kind than the key's, and leave the rest to the engine", () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
-    const named = { levels: ['1', '2', '3'], programs: ['claude', 'other'] };
+    const named = { levels: ['1', '2', '3'] };
     expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
     // No slots at all is the engine's to refuse, as the change is saved.
@@ -214,10 +213,6 @@ describe('the settings the page changes', () => {
     expect(problem(of('items.highest_level'), '9', named)).toBe('items.highest_level is one of the levels: 1, 2, 3');
     expect(problem(of('agents.highest_level'), '9', named)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
     expect(problem(of('agents.highest_level'), '3', named)).toBeNull();
-    expect(problem(of('agents.program'), 'other', named)).toBeNull();
-    expect(problem(of('agents.program'), 'codex', named)).toBe(
-      "agents.program is one of the agents' programs the engine knows: claude, other",
-    );
     const price = { key: 'agents.programs.codex.prices.m.input', change: { kind: 'price' as const }, value: '', running: null, leftOut: true };
     expect(problem(price, '2.5', named)).toBeNull();
     expect(problem(price, '3', named)).toBeNull();

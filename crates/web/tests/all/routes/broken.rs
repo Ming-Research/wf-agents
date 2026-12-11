@@ -347,7 +347,7 @@ fn kept(path: &Path) {
         None,
         driver::ToolWords::default(),
         at(0),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     for title in ["First", "Second"] {

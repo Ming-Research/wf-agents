@@ -79,13 +79,11 @@ and those of its look.
 15. In a form written as a whole by one saving, nothing takes effect before it is saved, so what can be on or off
     there is a box to tick and not a switch that acts when pressed; and a list the owner edits row by row is a table.
 
-16. The program the rounds run with is picked among every program the engine knows, the file giving its table or not.
-    Picking one the file gives no table of opens the keys of its table in the same form, to be written with the pick,
-    and a note under the form says when the pick takes effect and what follows for the accounts. What was typed in a
-    program's keys stays while another is picked, and comes back when it is picked again.
+16. No box of the settings names the program the rounds run with: a round runs with the program of the account it runs
+    under, so the owner takes an account as the one in use, with Use, to change it. What the page changes of a program
+    is the keys of the table the file gives it, each program's together.
 
-17. An account is added for the program the owner picks in the accounts' form, which starts at the program the engine
-    runs and stands only where more than one program may have accounts; the words under the form, the sign-in command
-    and the buttons are those of the picked program. The accounts of every program are listed, each marked with its
-    program where more than one may have accounts, and an account of a program the engine does not run has no Use,
-    its program mark saying why.
+17. An account is added for the program the owner picks in the accounts' form, which starts at the program of the
+    account in use and stands only where more than one program may have accounts; the words under the form, the sign-in
+    command and the buttons are those of the picked program. The accounts of every program are listed, each marked with
+    its program where more than one may have accounts, and each has Use, whichever program it is of.

@@ -102,8 +102,8 @@ fn a_key_beside_a_retired_key_in_the_same_table_is_named_as_well_as_the_notice()
 // The same for a retired key and a stray key under `[agents]`, a table the settings do have.
 #[test]
 fn a_key_beside_a_retired_key_in_a_table_the_settings_have_is_named_as_well() {
-    let more = "program = \"claude\"\nmodel = \"claude-haiku-5-5\"\nstray_key = 1";
-    let text = SAMPLE.replace("program = \"claude\"", more);
+    let more = "highest_level = \"4\"\nmodel = \"claude-haiku-5-5\"\nstray_key = 1";
+    let text = SAMPLE.replace("highest_level = \"4\"", more);
     let faults = faults_of(&text);
     assert!(says(&faults, "agents.model: "), "{faults:?}");
     assert!(
@@ -231,8 +231,8 @@ fn a_commits_identity_the_settings_take_is_one_git_writes_as_it_is() {
 // round's commits as the engine's environment says.
 #[test]
 fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
-    let at = "program = \"claude\"\n";
-    assert!(SAMPLE.contains(at), "the sample names the program in use");
+    let at = "highest_level = \"4\"\n";
+    assert!(SAMPLE.contains(at), "the sample names the highest level of a round");
     for variable in [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
@@ -400,12 +400,12 @@ fn a_key_left_out_reads_as_its_default_in_the_table_or_is_refused_where_the_tabl
     }
 }
 
-/// Whether a value as JSON writes it is of the shape a key's kind says, given the names the file gives of levels,
-/// programs and projects.
+/// Whether a value as JSON writes it is of the shape a key's kind says, given the names the file gives of levels and
+/// projects.
 fn is_of_kind(
     kind: carry::settings::Kind,
     value: &serde_json::Value,
-    (levels, programs, projects): (&[String], &[String], &[String]),
+    (levels, projects): (&[String], &[String]),
 ) -> bool {
     use carry::settings::Kind;
     let line = |text: &str| !text.trim().is_empty() && !text.contains(['\n', '\r']);
@@ -414,7 +414,6 @@ fn is_of_kind(
         (Kind::Count, serde_json::Value::Number(n)) => n.as_u64().is_some(),
         (Kind::Dollars | Kind::Price, serde_json::Value::Number(n)) => n.as_f64().is_some_and(|n| n >= 0.0),
         (Kind::Level, serde_json::Value::String(text)) => levels.contains(text),
-        (Kind::Program, serde_json::Value::String(text)) => programs.contains(text),
         (Kind::Project, serde_json::Value::String(text)) => projects.contains(text),
         (Kind::Names, serde_json::Value::Array(items)) => items.iter().all(|item| item.as_str().is_some_and(line)),
         _ => false,
@@ -439,20 +438,13 @@ fn each_key_of_the_table_is_of_the_kind_of_its_value_in_the_settings_and_so_is_i
             .map(|members| members.keys().cloned().collect())
             .unwrap_or_default()
     };
-    let named = (
-        names_in(&["agents", "levels"]),
-        names_in(&["agents", "programs"]),
-        names_in(&["projects"]),
-    );
-    assert!(
-        !named.0.is_empty() && !named.1.is_empty() && !named.2.is_empty(),
-        "{named:?}"
-    );
+    let named = (names_in(&["agents", "levels"]), names_in(&["projects"]));
+    assert!(!named.0.is_empty() && !named.1.is_empty(), "{named:?}");
     let (_, leaves) = every_leaf();
     let mut wrong = Vec::new();
     for key in carry::settings::keys() {
         if let carry::settings::KeyDefault::Value(value) = &key.default
-            && !is_of_kind(key.kind, value, (&named.0, &named.1, &named.2))
+            && !is_of_kind(key.kind, value, (&named.0, &named.1))
         {
             wrong.push(format!("{}: its default {value} is not a {:?}", key.path, key.kind));
         }
@@ -461,7 +453,7 @@ fn each_key_of_the_table_is_of_the_kind_of_its_value_in_the_settings_and_so_is_i
                 .iter()
                 .try_fold(&json, |at, step| at.get(step))
                 .expect("the leaf is there");
-            if !value.is_null() && !is_of_kind(key.kind, value, (&named.0, &named.1, &named.2)) {
+            if !value.is_null() && !is_of_kind(key.kind, value, (&named.0, &named.1)) {
                 wrong.push(format!("{}: {value} is not a {:?}", leaf.join("."), key.kind));
             }
         }

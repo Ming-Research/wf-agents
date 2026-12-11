@@ -6,7 +6,7 @@
 
 use crate::support;
 
-mod accounts_by_program;
+mod accounts_of_any_program;
 mod acting;
 mod adding;
 mod answering;

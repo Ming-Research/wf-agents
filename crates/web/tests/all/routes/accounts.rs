@@ -243,7 +243,7 @@ fn serving_for(
         vec![flow],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude", "codex"]),
     )
     .unwrap();
     let handle = service.handle();
@@ -301,7 +301,11 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     assert_eq!(page["accounts"], json!([]));
     assert_eq!(page["inUse"], Value::Null);
     assert_eq!(page.get("directory"), None, "no directory's sign-in is shown");
-    assert_eq!(page["inUseProgram"], "claude");
+    assert_eq!(
+        page.get("inUseProgram"),
+        None,
+        "no setting and no field names a program for every round"
+    );
     assert_eq!(
         page["programs"],
         json!([{
@@ -450,8 +454,9 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
 // the program cannot run in is refused with its words and records nothing, one at its usage limit is added saying its
 // reset, one well is added; it is listed as a login, lasting until no time since the program renews it, beside a token's
 // account that lasts a year; the page gives the command that signs the program in and says that the program reports
-// no usage; and the account can be removed, and taken only where its program is the one the engine runs. Fails where a
-// login is given a token's end, or is listed as a token, or is added though its check fails.
+// no usage; and the account can be removed, and taken as the one in use whichever program it was added for. Fails
+// where a login is given a token's end, or is listed as a token, or is added though its check fails, or a login of
+// another program is not taken.
 #[tokio::test(start_paused = true)]
 async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed_without_an_end() {
     let command = "mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login";
@@ -527,18 +532,16 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(kinds[2].0, json!(false));
     assert!(kinds[2].1.is_u64(), "a token lasts a year");
     assert_eq!(tokens.names(), ["key"], "no token was kept for a login");
-    let (status, said) = post(&router, PATH, &act("take", "plan")).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        said["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("was added for codex, which the engine does not run")),
-        "{said}"
+    assert_eq!(
+        post(&router, PATH, &act("take", "plan")).await,
+        (StatusCode::OK, nothing()),
+        "an account of a login is taken whichever program it was added for"
     );
+    assert_eq!(get_json(&router, PATH).await["inUse"], "plan");
     assert_eq!(
         post(&router, PATH, &act("take", "key")).await,
         (StatusCode::OK, nothing()),
-        "an account of the program the engine runs is taken"
+        "an account of a token is taken as well"
     );
     assert_eq!(
         post(&router, PATH, &act("remove", "limited")).await,
@@ -547,12 +550,12 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(names(&get_json(&router, PATH).await), ["plan", "key"]);
 }
 
-// The program an account is added for is the one the owner names, whichever program the engine runs: a token and a login
-// for Codex are checked with Codex while the engine runs Claude, are recorded and listed as Codex's, cannot be taken as
-// the account the engine runs under, are looked under with Codex, and are removed with their token; a program the
-// carriers do not offer is refused naming those that are. Fails where the check or the record takes the program the
-// engine runs, an account of another program is not listed or not removed, or what keeps the tokens is not told the
-// program each removed account was added for.
+// The program an account is added for is the one the owner names: a token and a login for Codex are checked with Codex
+// while the account in use is Claude's, are recorded and listed as Codex's, are looked under with Codex, may be taken as
+// the account in use, which is then of Codex, and are removed with their token; a program the carriers do not offer is
+// refused naming those that are. Fails where the check or the record takes the program of the account in use, an
+// account of another program is not listed, taken or removed, or what keeps the tokens is not told the program each
+// removed account was added for.
 #[tokio::test(start_paused = true)]
 async fn an_account_is_added_for_the_program_the_owner_names_whichever_the_engine_runs() {
     let tokens = Arc::new(KeptTokens::new());
@@ -591,7 +594,7 @@ async fn an_account_is_added_for_the_program_the_owner_names_whichever_the_engin
         "Codex says its token has no end"
     );
     assert_eq!(tokens.names(), ["api"]);
-    // The account of a program the engine does not run is looked under, with its program.
+    // The account of a program other than the account in use's is looked under, with its program.
     tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
     let (status, looking) = post(&router, "/api/v1/settings/accounts/look", &json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -608,22 +611,33 @@ async fn an_account_is_added_for_the_program_the_owner_names_whichever_the_engin
         page = get_json(&router, PATH).await;
     }
     assert_eq!(outside.asked()[2..], ["look codex", "look codex"]);
-    let (status, said) = post(&router, PATH, &act("take", "api")).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        said["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("was added for codex, which the engine does not run")),
-        "{said}"
+    // Either is taken as the account in use, whichever program it is of, and the account in use is the latest taken.
+    assert_eq!(
+        post(&router, PATH, &act("take", "api")).await,
+        (StatusCode::OK, nothing())
     );
+    assert_eq!(get_json(&router, PATH).await["inUse"], "api");
+    assert_eq!(
+        post(&router, PATH, &act("take", "plan")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(get_json(&router, PATH).await["inUse"], "plan");
     assert_eq!(
         post(&router, PATH, &act("remove", "api")).await,
         (StatusCode::OK, nothing())
     );
     assert_eq!(names(&get_json(&router, PATH).await), ["plan"]);
     assert_eq!(tokens.names(), Vec::<String>::new(), "its token is let go of");
-    // What keeps the tokens is told each removed account's program, which is not the program the engine runs: a login's
-    // directory is the one of the program it was added for.
+    // What keeps the tokens is told each removed account's program, which is not Claude's: a login's directory is the one
+    // of the program it was added for. The account in use is first changed to one that is Claude's.
+    assert_eq!(
+        post(&router, PATH, &add("key", "sk-ant-oat01-good")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(
+        post(&router, PATH, &act("take", "key")).await,
+        (StatusCode::OK, nothing())
+    );
     assert_eq!(
         post(&router, PATH, &act("remove", "plan")).await,
         (StatusCode::OK, nothing())

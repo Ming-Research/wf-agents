@@ -151,34 +151,57 @@ async fn a_work_whose_item_is_pinned_to_an_account_of_another_program_is_handed_
     );
 }
 
-// Where the engine runs another agents' program than the one the account taken was added for, that account is in use
-// for none of the engine's rounds and its sessions are kept warm under none: the round runs under no account and no
-// ping is handed out; run again for the program the account was added for, it is in use again. Milliseconds of the
-// paused clock, nothing run.
+// The program a round runs with is that of the account in use: where the owner takes an account added for Codex, the
+// rounds of an item pinned to none run under it with Codex, and its session is kept warm under it, as Codex says; taking
+// Claude's account again runs them with Claude again. Fails where the rounds go on with the program of the account
+// taken first. Milliseconds of the paused clock, nothing run.
 #[tokio::test(start_paused = true)]
-async fn an_account_added_for_another_program_is_run_under_by_no_round_and_no_ping_and_again_where_its_program_runs() {
+async fn the_account_in_use_decides_the_program_of_the_rounds_and_the_pings_of_an_item_pinned_to_none() {
     let mut trial = Trial::warm();
-    trial.restart_as("codex");
-    assert_eq!(
-        trial.service.driver().accounts().in_use(),
-        None,
-        "work was added for claude"
-    );
+    trial.account_for("gpt", store::AccountAct::Added, "codex");
+    trial.account_for("gpt", store::AccountAct::Taken, "codex");
+    assert_eq!(trial.service.driver().accounts().in_use(), Some("gpt"));
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     let ran = trial.work(work).ran;
     assert!(!ran.is_empty(), "the work's rounds ran");
     assert!(
-        ran.iter().all(|ran| ran.on.account.is_none()),
-        "no round ran under an account of another program: {ran:?}"
+        ran.iter()
+            .all(|ran| (ran.on.account.as_deref(), ran.on.program.as_str()) == (Some("gpt"), "codex")),
+        "every round ran under the account in use, with its program: {ran:?}"
     );
-    while trial.step().await.is_some() {
-        assert!(
-            trial.pinged().is_empty(),
-            "no session is kept warm under an account of another program"
-        );
+    while trial.pinged().is_empty() {
+        trial.step().await.expect("the ping is due within the hour");
     }
-    trial.restart_as("claude");
+    assert_eq!(
+        trial.ping_accounts(),
+        [Some(Account {
+            name: "gpt".to_string(),
+            kind: store::AccountKind::Token,
+            program: "codex".to_string(),
+        })]
+    );
+    trial.account_for("work", store::AccountAct::Taken, "claude");
+    assert_eq!(trial.service.driver().accounts().in_use(), Some("work"));
+}
+
+// An account added for a program the settings give no table of cannot be the one in use: taking it is refused, saying
+// which table is missing, and the account in use stays. Fails where it is taken, or is refused without naming the table.
+// Milliseconds of the paused clock, nothing run.
+#[tokio::test(start_paused = true)]
+async fn an_account_of_a_program_the_settings_give_no_table_of_is_not_taken_and_the_refusal_names_the_table() {
+    let mut trial = Trial::warm();
+    trial.account_for("odd", store::AccountAct::Added, "gemini");
+    let (reply, mut answer) = oneshot::channel();
+    trial.take(Message::Account {
+        name: "odd".to_string(),
+        change: service::AccountChange::Take,
+        reply,
+    });
+    let refused = (answer.try_recv())
+        .expect("the loop answers at once")
+        .expect_err("it is refused");
+    assert!(refused.to_string().contains("[agents.programs.gemini]"), "{refused}");
     assert_eq!(trial.service.driver().accounts().in_use(), Some("work"));
 }

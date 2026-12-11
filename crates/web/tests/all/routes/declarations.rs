@@ -109,7 +109,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         vec![flow],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let handle = service.handle();

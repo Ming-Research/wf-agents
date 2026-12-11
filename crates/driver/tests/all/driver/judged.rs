@@ -16,10 +16,10 @@ use super::*;
 fn policy() -> driver::Policy {
     driver::Policy {
         samples: 2,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
-        model: Box::new(|_, _| Some(on().model)),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(on().model)),
         changed: None,
         warm: Default::default(),
     }
@@ -269,7 +269,7 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
 /// The policy where no level has a model.
 fn no_model() -> driver::Policy {
     driver::Policy {
-        model: Box::new(|_, _| None),
+        model: Box::new(|_, _, _| None),
         ..policy()
     }
 }

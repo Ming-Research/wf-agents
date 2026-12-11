@@ -1,5 +1,5 @@
 //! The real carriers of what the engine gives to be done: the engine's own acts with plain `git` in the project's
-//! repository and its host, the agents' rounds with the agents' program the installation names in each work's
+//! repository and its host, the agents' rounds with the agents' program of their account in each work's
 //! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what
 //! `wf-agents run` carries the works out with where no script is given, as the installation's settings say.
 //!
@@ -97,7 +97,7 @@ pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE, building};
 pub use process::{STOP_WAIT, TAIL};
-pub use settings::{Programs, Settings, Wait};
+pub use settings::{InstallNeeds, Programs, Settings, Wait};
 pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
@@ -186,10 +186,17 @@ pub fn unmade(settings: &Settings, programs: &Registry, data: &Path) -> Vec<Stri
     if on_github && let Some(fault) = settings.github_app.as_ref().and_then(settings::GitHubApp::key_fault) {
         faults.push(fault);
     }
-    if let Some(program) = programs.get(&settings.agents.program) {
-        faults.extend(program.directory_faults(&account::profile(data)));
-    }
+    faults.extend(directory_faults(settings, programs, &account::profile(data)));
     faults
+}
+
+/// What is wrong with the agents' programs' own settings in their directory, `profile` in the data directory, for each
+/// program the settings give a table of that the binary registers: a round runs with the program of the account it runs
+/// under, whichever that is.
+fn directory_faults(settings: &Settings, programs: &Registry, profile: &Path) -> Vec<String> {
+    (settings.programs(programs).into_iter())
+        .flat_map(|program| program.directory_faults(profile))
+        .collect()
 }
 
 /// The engine's GitHub App the settings name, for a project on GitHub: the one made for the first such project, which
@@ -263,8 +270,7 @@ fn carry_keeping(
     flows: &[flow::Compiled],
     tokens: Option<Arc<dyn service::Tokens>>,
 ) -> Result<Carried, String> {
-    let programs = settings.in_use(programs)?;
-    let program = programs.in_use().clone();
+    let programs = Programs::new(programs);
     let words = beside.acts.clone();
     // The worktrees are given to git by their path, which git would read against the repository's directory were it
     // relative.
@@ -285,7 +291,7 @@ fn carry_keeping(
     // The program reads its own settings there with every command: one that gives it a credential of no account's, or
     // names a permission mode it would ignore, keeps the engine from starting (decision
     // the-programs-directory-is-the-engines).
-    let faults = program.directory_faults(&profile);
+    let faults = directory_faults(&settings, programs.registered(), &profile);
     if !faults.is_empty() {
         return Err(faults.join("; "));
     }
@@ -453,7 +459,7 @@ fn carry_keeping(
     let children = Some(settings.items.children());
     let engine_project = settings.engine.project.clone();
     // A check of the outside is the check of the program an account was added for: one for each program the settings
-    // name a table of, and the one in use is among them.
+    // name a table of.
     let mut checks = BTreeMap::new();
     for named in settings.programs(programs.registered()) {
         checks.insert(
@@ -461,7 +467,7 @@ fn carry_keeping(
             outside::Check::of(&settings, &beside, tokens.clone(), &data, named.clone())?,
         );
     }
-    let outside = outside::Checks::new(program.name(), checks);
+    let outside = outside::Checks::new(&beside.cost.check.no_account, checks);
     let account_programs = account_programs(&data, &named_programs(&settings, programs.registered()));
     let carriers = Carriers {
         slots,

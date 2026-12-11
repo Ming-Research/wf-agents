@@ -33,16 +33,10 @@ impl Real {
     /// engine's own project. Why not, where the settings do not read or name no such project or App.
     pub(super) fn new(data: &Path, settings: &Path, program: &Path, port: u16) -> Result<Real, String> {
         // The new program has the last word on the settings, by its check. What this program reads of them is what it
-        // needs to find the build: a key only the new program knows, or a value it refuses, is for that check to say, and
-        // does not stop the install here. The settings are there whenever their file fits their shape.
-        let reading = carry::Settings::load_reading(settings, &crate::programs());
-        let Some(read) = reading.settings else {
-            return Err(bounded(
-                &reading.faults,
-                "the settings are read as the new program reads them",
-            ));
-        };
-        let github = Github::of_settings(&read, data, Arc::new(service::SystemClock))?;
+        // needs to find the build: a key only the new program knows, a key it has dropped, or a value it refuses is for
+        // that check to say, and does not stop the install here.
+        let needs = carry::InstallNeeds::load(settings)?;
+        let github = Github::of_settings(&needs, data, Arc::new(service::SystemClock))?;
         let runtime = (tokio::runtime::Builder::new_multi_thread().enable_all().build())
             .map_err(|e| format!("the command cannot start: {e}"))?;
         Ok(Real {

@@ -153,8 +153,9 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             format!("an account named {name} is added already, for {program}: give the new one another name")
         }
         Failed::NoSuchAccount(name) => format!("there is no account named {name}"),
-        Failed::OfAnotherProgram { name, program } => format!(
-            "{name} was added for {program}, which the engine does not run: only an item pinned to it runs under it"
+        Failed::ProgramCannotRun { name, program } => format!(
+            "{name} was added for {program}, which the settings give no table [agents.programs.{program}]: no round \
+             would run under it, so it is not taken; write the table in the settings first"
         ),
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
@@ -474,6 +475,10 @@ fn driver_fault(fault: &driver::Fault) -> String {
             driver::DEPENDENCIES
         ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
+        F::AccountInUseCannotRun { account, program } => format!(
+            "the account in use, {account}, was added for {program}, which the settings give no table \
+             [agents.programs.{program}]: no round would run under it; write the table in the settings"
+        ),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),
         F::NoSuchVersion { work, version } => {

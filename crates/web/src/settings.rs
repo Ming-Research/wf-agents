@@ -24,22 +24,22 @@
 //! The owner changes on the page each key the engine's table of them names (`carry_base::settings::keys`, handed in as
 //! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
 //! and when a change takes effect. Each key of the table is listed, a key of a table the file leaves out as well, so
-//! that the owner may give it, and a key may be left out of the file again. The agents' program the rounds run with may
-//! be any program the engine's binary registers, the file giving no table of it yet, in which case its table is written
-//! with the choice (the command that starts it, the model and the context of each level, and what each model's tokens
-//! cost for a program that reports no cost). A project is added by writing its tables in one change. What the file
-//! holds beyond the table's keys, as which levels and programs it names, only the file changes. The accounts the
-//! agents' programs run under are no key of the file: they are the engine's own state, which takes a change at once. A
-//! value is checked here only for its kind; what the engine refuses of it, the engine's own reading of the file
-//! refuses, and the page runs that check, as the engine runs it as it starts ([`Install::start`]), on the file a change
-//! would make: one the engine would not start with is not written. A change is written into the file with its comments
-//! and its layout kept, only where the file it makes reads as settings, holds each value as asked, and has not changed
-//! since the page read it; where the directory the file is in keeps it in git, the change is committed there, saying
-//! what changed, and nothing is written onto a file whose changes are not committed. The engine reads the file as it
-//! starts, and runs with what it read until it starts again, but for the slots of each project: once a change of a
-//! project's slots is written, the engine takes them at once, as the file then gives them. Each key the engine runs at
-//! another value than the file gives, as the engine reads the file, is shown with that value beside it, the slots of
-//! each project with those the engine holds now and how many of them are taken.
+//! that the owner may give it, and a key may be left out of the file again. No key of the file names the program the
+//! rounds run with: a round runs with the program of the account it runs under, so a program's table is written in the
+//! file, from the sample, before an account is added for it. A project is added by writing its tables in one change.
+//! What the file holds beyond the table's keys, as which levels and programs it names, only the file changes. The
+//! accounts the agents' programs run under are no key of the file: they are the engine's own state, which takes a
+//! change at once, and taking one as the one in use changes the program the rounds run with. A value is checked here
+//! only for its kind; what the engine refuses of it, the engine's own reading of the file refuses, and the page runs
+//! that check, as the engine runs it as it starts ([`Install::start`]), on the file a change would make: one the engine
+//! would not start with is not written. A change is written into the file with its comments and its layout kept, only
+//! where the file it makes reads as settings, holds each value as asked, and has not changed since the page read it;
+//! where the directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing
+//! is written onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what
+//! it read until it starts again, but for the slots of each project: once a change of a project's slots is written, the
+//! engine takes them at once, as the file then gives them. Each key the engine runs at another value than the file
+//! gives, as the engine reads the file, is shown with that value beside it, the slots of each project with those the
+//! engine holds now and how many of them are taken.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds
@@ -184,9 +184,9 @@ pub struct SettingsPage {
     /// The names of the levels the file gives, for the highest level an item may be at and the highest one round may
     /// run at.
     pub levels: Vec<String>,
-    /// The agents' programs the engine's binary registers, for the program the rounds are run with; each says whether
-    /// the file gives a table of it, and what it takes in the table.
-    pub programs: Vec<ProgramFacts>,
+    /// The agents' programs the engine's binary registers, each with what the page says of the keys of its table: the
+    /// context its sessions may be compacted at, and whether it reports no cost of its rounds.
+    pub programs: Vec<Registered>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The file each project declares what is its own in, at the root of its repository.
@@ -194,18 +194,6 @@ pub struct SettingsPage {
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
     /// runs that it leaves out.
     pub projects: Vec<ProjectSettings>,
-}
-
-/// An agents' program the engine's binary registers, as the page is given it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProgramFacts {
-    #[serde(flatten)]
-    pub program: Registered,
-    /// Whether the file gives a table `[agents.programs.<name>]` of it. One it does not is given when the program is
-    /// chosen: its command, the model and the context of each level, and, where the program reports no cost, the
-    /// prices of each model.
-    pub tabled: bool,
 }
 
 /// A project's settings: what the installation's file holds of it, and what it declares itself.
@@ -280,8 +268,6 @@ pub enum Change {
     Count,
     /// One of the levels.
     Level,
-    /// One of the agents' programs the engine knows.
-    Program,
     /// A number of dollars a million tokens, none below nothing.
     Price,
     /// A number of dollars, none below nothing.
@@ -342,10 +328,9 @@ pub struct AccountsPage {
     pub now: u64,
     /// The accounts added and not removed, of every program, in the order they were added.
     pub accounts: Vec<Account>,
-    /// The account the agents run under, by its name; none where none is in use, and no agent's round runs.
+    /// The account the agents run under, by its name; none where none is in use, and no agent's round runs. Its program
+    /// is the one the rounds run with.
     pub in_use: Option<String>,
-    /// The agents' program the engine runs, the one `in_use` is an account of.
-    pub in_use_program: String,
     /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
     pub moving_on: bool,
     /// The latest moves the engine made at a usage limit, newest first, at most [`MOVES_SHOWN`].
@@ -667,14 +652,14 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         (
             now,
             accounts.live(),
-            (in_use, accounts.program().to_string()),
+            in_use,
             driver.limits(),
             usage,
             driver.moving_on(),
             moves,
         )
     });
-    let (now, live, (in_use, in_use_program), limits, usage, moving_on, moves) = match read.await {
+    let (now, live, in_use, limits, usage, moving_on, moves) = match read.await {
         Ok(read) => read,
         Err(refusal) => return refused(&refusal),
     };
@@ -714,7 +699,6 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         now: now.0,
         accounts,
         in_use,
-        in_use_program,
         moving_on,
         moves,
         programs,
@@ -930,21 +914,11 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         unreadable: read.err(),
         tables,
         levels: named_under(&doc, "levels"),
-        programs: programs_of(install, &named_under(&doc, "programs")),
+        programs: install.programs.clone(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
     })
-}
-
-/// The agents' programs the engine knows, each with whether the file gives a table of it.
-fn programs_of(install: &Install, tabled: &[String]) -> Vec<ProgramFacts> {
-    (install.programs.iter())
-        .map(|program| ProgramFacts {
-            tabled: tabled.contains(&program.name),
-            program: program.clone(),
-        })
-        .collect()
 }
 
 /// The table of the file that names the projects, each by a table of its own under it.
@@ -1330,10 +1304,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e| refused(format!("the file is not TOML: {e}")))?;
-    let (levels, programs) = (
-        named_under(&doc, "levels"),
-        install.programs.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-    );
+    let levels = named_under(&doc, "levels");
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);
@@ -1349,7 +1320,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
                 )));
             }
             (JsonValue::Null, _) => None,
-            (value, _) => Some(valued(&set.key, &facts.change, value, (&levels, &programs)).map_err(refused)?),
+            (value, _) => Some(valued(&set.key, &facts.change, value, &levels).map_err(refused)?),
         };
         sets.push((path, value));
     }
@@ -1379,14 +1350,9 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     Ok((saved, slots))
 }
 
-/// The value asked for a key, checked against what the key may be, of the levels the file names and the programs the
-/// engine knows; or why it may not be that.
-fn valued(
-    key: &str,
-    kind: &Change,
-    value: &JsonValue,
-    (levels, programs): (&[String], &[String]),
-) -> Result<Value, String> {
+/// The value asked for a key, checked against what the key may be, of the levels the file names; or why it may not be
+/// that.
+fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Result<Value, String> {
     match (kind, value) {
         (Change::Name, JsonValue::String(name)) if !name.trim().is_empty() && !name.contains(['\n', '\r']) => {
             Ok(Value::from(name.as_str()))
@@ -1400,13 +1366,6 @@ fn valued(
         (Change::Count, _) => Err(format!("{key} is a whole number")),
         (Change::Level, JsonValue::String(level)) if levels.contains(level) => Ok(Value::from(level.as_str())),
         (Change::Level, _) => Err(format!("{key} is one of the levels: {}", levels.join(", "))),
-        (Change::Program, JsonValue::String(program)) if programs.contains(program) => {
-            Ok(Value::from(program.as_str()))
-        }
-        (Change::Program, _) => Err(format!(
-            "{key} is one of the agents' programs the engine knows: {}",
-            programs.join(", ")
-        )),
         (Change::Price, JsonValue::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {
             // default: the value is known to be a finite number that is not negative from the arm's own test, so the
             // default is never taken.

@@ -27,8 +27,6 @@ pub enum Kind {
     Price,
     /// One of the levels the file names.
     Level,
-    /// One of the agents' programs the engine's binary registers.
-    Program,
     /// One of the projects the file names.
     Project,
     /// A list of texts on one line each.
@@ -85,7 +83,7 @@ fn by_default(path: &'static str, kind: Kind, value: Value) -> Key {
 /// Every key of the settings that the page may change. What the file writes beyond them, the levels and the programs it
 /// names and the models and prices they hold, is the file's own: a table of one is added or taken out in the file.
 pub fn keys() -> Vec<Key> {
-    use Kind::{Count, Dollars, Level, Name, Names, Price, Program, Project};
+    use Kind::{Count, Dollars, Level, Name, Names, Price, Project};
     let mut keys = vec![
         required("owner.language", Name),
         required("engine.project", Project),
@@ -106,7 +104,6 @@ pub fn keys() -> Vec<Key> {
         required("github_app.app_id", Count),
         required("github_app.installation_id", Count),
         required("github_app.private_key", Name),
-        required("agents.program", Program),
         key("agents.highest_level", Level, Default::Unset),
         by_default("agents.env", Names, json!([])),
         by_default("agents.subagents.most", Count, json!(most_subagents())),

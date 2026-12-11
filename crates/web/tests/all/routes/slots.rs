@@ -55,7 +55,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         vec![flow, home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let handle = service.handle();
