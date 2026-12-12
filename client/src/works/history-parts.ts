@@ -16,7 +16,6 @@ export const PART_RUNS = 50;
 /// run read, as the oldest part with a run of it says, and every call each names. It rests on a cell having one open run
 /// at a time, as the walk starts a cell's run only once its run before has ended: a run still open that the latest part
 /// holds at an old place then has no later run of its cell among the parts read, and is its cell's latest run there.
-/// The verdicts on its lots are joined as its steps are: each part gives those whose places lie in it.
 export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkPage {
   if (before.length === 0) return latest;
   // Oldest first, so that a later read of a step or a version takes the place of an earlier one.
@@ -55,12 +54,8 @@ export function joinParts(latest: WorkPage, before: readonly StepsPart[]): WorkP
     }
     earlier = { ...oldest, began, halts: [...halts.values()].sort((a, b) => a.halt - b.halt) };
   }
-  // Each verdict is in one part of the history, the latest first in each part: the parts read give each once.
-  // default: a part from an engine that does not give verdicts holds none.
-  const lots = [...latest.lots ?? [], ...before.flatMap((part) => part.lots ?? [])].sort((a, b) => b.at - a.at);
   return {
     ...latest,
-    lots,
     steps: [...steps.values()].sort((a, b) => a.at - b.at),
     blocks: [...blocks.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     earlier,

@@ -2892,42 +2892,7 @@ describe('a round asked for from outside the window', () => {
   });
 });
 
-describe("a work's lots in the item's window", () => {
-  /// The page of item 16's work with these verdicts and this lot it is in now.
-  const withLots = (extra: Pick<Partial<WorkPage>, 'lots' | 'lotNow'>): PageState => {
-    const p = pageOf(itemOf(16));
-    if (p === null || !('page' in p)) throw new Error('no page');
-    return { page: { ...p.page, ...extra } };
-  };
-  const lot = {
-    run: 4,
-    at: 40,
-    time: Date.now() - 3_600_000,
-    works: [
-      { work: 5, share: 'waits' as const },
-      { work: 16, share: 'failed' as const },
-    ],
-    result: { kind: 'failed' as const, red: 16 },
-    steps: 1,
-  };
-  const heads = (el: HTMLElement) =>
-    [...el.querySelectorAll('.cw-fold-head')].map((h) => h.textContent ?? '').filter((t) => t !== '');
-
-  // The window draws the part under Agents and above the record of changes, with the verdicts the page holds, and the
-  // lot the work is in now; a work in no lot has no part. Fails where the part is not wired into the window, or is drawn
-  // for a work with no lot.
-  it('draws the lots of the work between Agents and Changes, and none for a work in no lot', () => {
-    const none = draw(16, answered([]));
-    expect(heads(none).some((h) => h.startsWith(WINDOW_SECTIONS.lots))).toBe(false);
-    const el = draw(16, answered([]), withLots({ lots: [lot], lotNow: { works: [5, 16], since: Date.now() - 60_000 } }));
-    const names = heads(el).map((h) => h.replace(/\d+$/, '').trim());
-    const at = (name: string) => names.findIndex((h) => h.startsWith(name));
-    expect(at(WINDOW_SECTIONS.lots)).toBeGreaterThan(-1);
-    expect(at(WINDOW_SECTIONS.lots)).toBeLessThan(at(WINDOW_SECTIONS.changes));
-    expect(text(el, '[data-lot-now]')).toHaveLength(1);
-    expect(text(el, '[data-lot-run] td:nth-child(2)')).toEqual(['W5 stays; W16 red, sent back']);
-  });
-
+describe("the lots on a work's bar in the item's window", () => {
   // A block of the work's bar that lay in a lot says it on pointing at it. Fails where the window gives the page's lots
   // of the bar no way into the track.
   it("says the lot a block of the work's bar lay in, on pointing at it", () => {

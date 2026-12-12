@@ -150,7 +150,6 @@ import { type CardDatum, type CardEntry, cardData, cardEntries, versionsShown } 
 import { DidPart, EarlierVersions, VersionLine } from './CardParts';
 import { DID_MOST, DID_PAGE, type DidHeld, firstHeld, heldBefore, heldSince, sinceOf } from './did';
 import { ChangesPart } from './Changes';
-import { LotsPart } from './Lots';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
@@ -2248,7 +2247,6 @@ function ItemView({
                   sent={sent}
                 />
               )}
-              <LotsPart page={read} {...folds(WINDOW_SECTIONS.lots, false)} />
               {/* The record of changes is read now and then, so it starts folded, a press away. */}
               <ChangesPart
                 work={work.number}
