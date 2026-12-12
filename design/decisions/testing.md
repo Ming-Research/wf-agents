@@ -98,7 +98,7 @@ The tests' and the lint's cold build is the measurement `cold-build` on the NUC 
 - rejected: an agent proposed measuring it on the build machine alone; the owner rejected it, because each try would hold the machine's other jobs 8 to 11 minutes, and the NUC's processor seconds, undisturbed by other jobs, would not be seen.
 
 ### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate
-The tests take the repository's deliver flow, compiled once for a process, and the root flows derived from it from the crate `repo_flows`; its tests hold the derived flow equal to a compiled one.
+The tests take the repository's deliver flow, the root flows derived from it and the files beside the flows, each read once for a process, from the crate `repo_flows`, whose tests check each.
 - rejected: an agent proposed a cached helper in the tests of each crate that uses the flow, each deriving its own home; the owner rejected it, because the derivation and its guard test would stay in 5 to 8 copies that drift apart.
 
 ### decision a-tests-instructions-are-counted-by-a-declared-measurement-on-the-nuc
