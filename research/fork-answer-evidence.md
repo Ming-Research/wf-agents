@@ -82,6 +82,14 @@ For W962 start 3 and W567 and W589 start 1, the available records cannot say whi
 what error the program reported, or whether the question produced a structured return. The same limits apply to
 the other empty-block replies. Their individual causes remain unknown.
 
-After installation, check a new reply against what that call reports about the question, separately from any
-opening message. A retry can diagnose its own result only. The original streams are unnecessary for checking
-whether the tool now preserves a reason the reader supplies.
+## Check after installation
+
+Use the first recheck of W962 run 3 round 1 on the installed change that asks about
+`program-flow-in-the-transition` in `plan_owner`. Use the call from #997 if it meets those conditions. Otherwise
+use the question from W1091's first fork (`fork_runs` entry 117). Keep the result with the work that asks it.
+
+Check what that reply establishes about the question separately from any opening message. For a failure, look
+for the stage and the reported reason, with any missing evidence called out. For a structured outcome without
+usable text, check that the reply identifies what was missing or invalid. A usable answer checks only delivery
+of the requested text. A retry can diagnose its own result only. The original streams are unnecessary for
+checking whether the tool now preserves a reason the reader supplies.
