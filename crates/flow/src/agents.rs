@@ -99,8 +99,6 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "not_merged",
             "answering_off",
             "owners_only",
-            "not_recommended",
-            "no_recommended",
             "no_such_add",
             "add_refused",
             "too_many",

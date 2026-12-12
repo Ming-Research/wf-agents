@@ -812,16 +812,6 @@ impl Words<'_> {
             OutOfReach::Unmerged(pull) => self.said("not_merged", &[("pull", &pull.to_string())]),
             OutOfReach::AnsweringOff(question) => self.said("answering_off", &[("question", question)]),
             OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
-            OutOfReach::NotRecommended { question, recommended } => {
-                let recommended = match recommended {
-                    Some(n) => n.to_string(),
-                    None => self.said("no_recommended", &[]),
-                };
-                self.said(
-                    "not_recommended",
-                    &[("question", question), ("recommended", &recommended)],
-                )
-            }
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {

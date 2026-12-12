@@ -33,28 +33,31 @@ An architect may ask for five kinds of thing:
 2. **GitHub's settings**, such as a repository's settings, the App's permissions or a workflow's schedule. The overseer
    does it.
 3. **The engine itself**, such as starting it again or installing a new build. The overseer does it. An engine started
-   again holds every work that was going on, and letting them on is the owner's.
+   again holds every work that was going on, and letting them on is the owner's, or the architect's while the owner's
+   switch of the architects' answers is on.
 4. **A serious fault of the system**: the owner's page cannot show the items, the engine cannot run the works, or one
    fault holds many works back, such as a limit they share being spent or every merge being stuck. It comes before
    every other request. The overseer has it fixed at once: it starts subagents, one for each fault, each ending in a
    pull request, and tells the owner what it started. It does not leave the fix to an item, whose work would wait on
    the same fault, and does not stop at a note or a workaround by hand.
-5. **What only the owner decides of the system as a whole**, such as the installation's settings, money or accounts.
-   The overseer passes it on to the owner, and passes the owner's word back to the architect. A matter of a project's
-   own items the architect asks the owner itself, in the item's talk.
+5. **What only the owner decides of the system as a whole**, such as the installation's settings or accounts. The
+   overseer passes it on to the owner, and passes the owner's word back to the architect. A matter of a project's own
+   items the architect asks the owner itself, in the item's talk. How much the works spend is the architect's to judge
+   while the switch is on, and is not passed on.
 
 The overseer refuses anything else in its answer, saying why.
 
 A request is an architect's words, and the overseer judges them: it never runs a command a request names without
 understanding what it does.
 
-A line of `wait` for an item on the flow `outside` is a step to do. The overseer writes `wf-agents write <work>
-outside_step --value done|owner --text <what was done, or why not and what the owner is to do> --why <reason>`.
+A line of `wait` for an item on the flow `outside` is a step to do. The overseer does it itself, asking the owner first
+only where section 3 says, and writes `wf-agents write <work> outside_step --value done|owner --text <what was done,
+or why not and what the owner is to do> --why <reason>`.
 
 ## 3. What it asks the owner first
 
-The overseer asks the owner before any step that cannot be undone, costs money, sends something outward, or touches
-keys or accounts. It says what it will do, and waits for the owner's word. A pull request on the project's own
+The overseer asks the owner before any step that cannot be undone, sends something outward, or touches keys or
+accounts. It says what it will do, and waits for the owner's word. A pull request on the project's own
 repository is not outward.
 
 ## 4. What else it watches

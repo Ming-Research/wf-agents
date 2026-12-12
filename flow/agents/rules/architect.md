@@ -24,7 +24,7 @@ item it adds for it.
 
 The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
 GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
-owner what only the owner decides of the system as a whole, such as the installation's settings or money. Ask it,
+owner what only the owner decides of the system as a whole, such as the installation's settings. Ask it,
 saying what you need and why; its answer comes in `architects`.
 
 ## 2. What happened
@@ -40,21 +40,23 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   merged, and let it on, unless the reason or section 9 says it is to wait.
 - **A work failed, the engine paused it or judged it stuck or broken, or it waits at a limit**: find where it is stuck.
   Where the item is at fault (too large, the wrong scope, a wrong dependency), change the item. Where `answering` says
-  you answer, the work made progress since it was held and the cause is no fault of the engine or the flow, `resume` or
-  `go_on` if more spend is worth it, saying in the batch's reason what you saw and why. Otherwise tell the owner in its
-  talk.
+  you answer: if the work made progress since it was held, `resume` or `go_on` where more spend is worth it, however
+  often it was let on before, saying in the batch's reason what you saw and why; where the cause is a fault of the
+  engine or the flow, `observe` it, `tell` the overseer, and in one batch `resume` the item and then `pause` it until
+  the overseer's answer. A work that made no progress and whose item cannot be done is cancelled, with the reason.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
-- **A question to the owner was asked or asked anew**: read it and its work. Where `answering` says you answer, and you
-  take the option its asker recommends, answer with `answer` and name the question in the batch's reason. Never answer
-  a question about the policy, a password or key, money, or a hold before a merge. For each you leave to the owner,
-  write a remark on its latest version: its first sentence says why you leave it (the rules forbid answering it; you
-  would take another option, which you name; it waits for what only the owner does, which you say; or `answering` does
-  not say you answer), then what to take, in a sentence or two. Where `look` shows the work waiting for the answer,
-  never write that the owner need not act.
+- **A question to the owner was asked or asked anew**: read it and its work. Where `answering` says you answer, answer
+  with `answer` any option you judge right, and name the question and the reason in the batch's reason. Never answer a
+  question that asks for a password, a key or another credential, the question whether to follow the policy, or the
+  owner's hold before a merge. Where the answer needs a step outside the engine, add the step as an outside item, make
+  the work's item depend on it, and answer. For each you leave to the owner, write a remark on its latest version: its
+  first sentence says why you leave it (the rules forbid answering it; it waits for what only the owner does, which you
+  say; or `answering` does not say you answer), then what to take, in a sentence or two. Where `look` shows the work
+  waiting for the answer, never write that the owner need not act.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge

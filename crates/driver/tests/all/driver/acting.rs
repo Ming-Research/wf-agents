@@ -741,12 +741,17 @@ fn merged_outside_is_refused_for_a_pull_request_the_watch_of_main_has_not_seen_m
     assert!(batched.made(), "{batched:?}");
 }
 
-/// A question the cell asks, with two options, waiting for the answer.
+/// A question the cell asks, with two options, waiting for the answer, recommending the first.
 fn asked(name: &str) -> Question {
+    asked_recommending(name, Some(1))
+}
+
+/// A question the cell asks, with two options, waiting for the answer, recommending this one, or none.
+fn asked_recommending(name: &str, recommends: Option<u64>) -> Question {
     Question::Asked {
         name: name.to_string(),
         waits: true,
-        recommends: Some(1),
+        recommends,
         ask: format!("Which way for {name}?"),
         options: vec![
             Way {
@@ -767,6 +772,11 @@ fn asked(name: &str) -> Question {
 /// as the question in which it asks how its work is to be split, and `other`, both waiting for the answer: the item, its
 /// work, the root's work, and the version of each question, in that order.
 fn asking(h: &mut H) -> (ItemNumber, WorkNumber, WorkNumber, u64, u64) {
+    asking_with(h, asked("other"))
+}
+
+/// As [`asking`], with this question in the place of the question `other`.
+fn asking_with(h: &mut H, other: Question) -> (ItemNumber, WorkNumber, WorkNumber, u64, u64) {
     let (root, keeper) = root(h);
     let (planned, work) = h.add(NewItem {
         under: vec![root],
@@ -774,7 +784,7 @@ fn asking(h: &mut H) -> (ItemNumber, WorkNumber, WorkNumber, u64, u64) {
     });
     h.let_on(work);
     let mut came = hands_in(&[("text", None)]);
-    came.said.questions = vec![asked("split"), asked("other")];
+    came.said.questions = vec![asked("split"), other];
     h.returns(work, came);
     let kept = h.d().work(work).expect("the work");
     let version = |name: &str| {
@@ -855,27 +865,43 @@ fn with_the_switch_on_answer_takes_the_recommended_option_for_the_batchs_reason_
     );
 }
 
-// With the switch on, an answer that takes another option than the one its asker recommends is refused, naming the
-// recommended one: the architect disagrees by writing a remark, and the question stays the owner's. Fails where such an
-// answer is made.
+// With the switch on, the architect answers with another option than the one its asker recommends, for the batch's
+// reason, as it does with the recommended one: the answer is kept with the reason and the architect as its maker.
+// Fails where such an answer is refused.
 #[test]
-fn with_the_switch_on_answer_refuses_an_option_the_asker_does_not_recommend() {
+fn with_the_switch_on_answer_takes_an_option_the_asker_does_not_recommend() {
     let mut h = harness();
     let (planned, work, keeper, _, other) = asking(&mut h);
     h.set_architect_answers(true);
     let call = asks(&mut h, keeper);
-    let batched = h.act_batch(keeper, call, "The long way.", answering(planned, "other", other, 2));
-    assert_eq!(
-        refusals(&batched),
-        [out(
-            0,
-            OutOfReach::NotRecommended {
-                question: "other".to_string(),
-                recommended: Some(1)
-            }
-        )]
+    let why = "The long way is what the item needs.";
+    let batched = h.act_batch(keeper, call, why, answering(planned, "other", other, 2));
+    assert!(batched.made(), "{batched:?}");
+    let kept = h.d().work(work).expect("the work");
+    let answers = &kept.work.records.answers;
+    assert_eq!(answers.len(), 1);
+    assert_eq!((answers[0].option, answers[0].why.as_deref()), (2, Some(why)));
+    assert!(matches!(
+        kept.work.acted_for(answers[0].at).map(|acted| &acted.by),
+        Some(Actor::Architect { .. })
+    ));
+}
+
+// With the switch on, the architect answers a question whose asker recommends no option. Fails where it is refused.
+#[test]
+fn with_the_switch_on_answer_takes_an_option_of_a_question_that_recommends_none() {
+    let mut h = harness();
+    let (planned, work, keeper, _, other) = asking_with(&mut h, asked_recommending("other", None));
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(
+        keeper,
+        call,
+        "The short way reads best.",
+        answering(planned, "other", other, 1),
     );
-    assert!(h.d().work(work).expect("the work").work.records.answers.is_empty());
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(h.d().work(work).expect("the work").work.records.answers.len(), 1);
 }
 
 // A question the files beside the flows say the owner alone answers is refused with the switch on, and another question
@@ -1846,6 +1872,54 @@ fn with_the_switch_on_go_on_gives_a_run_at_its_limit_the_result_that_lets_it_go_
         matches!(&acted.by, Actor::Architect { work: by, .. } if *by == keeper.0),
         "{acted:?}"
     );
+}
+
+// With the switch on, a work the engine paused for a fault of the engine is let on and paused again in one batch, the
+// pause waiting for the overseer's answer: the work then waits on nothing of the owner's, where before the batch it
+// waited on the owner for the engine's pause. Fails where the work still waits on the owner after the batch, or the
+// batch is refused.
+#[test]
+fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_off_what_waits_on_the_owner() {
+    let mut h = harness();
+    // The engine's pause is made by hand, apart from a restart's batch, which is no one work's wait on the owner.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    // The work's round has ended, asking for a tool: a round under way goes on under a pause and waits on the owner for
+    // none, so the engine's pause comes after it, as a failed round's does.
+    h.returns(work, Came::asks(vec![tool("ci")]));
+    let call = asks(&mut h, keeper);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("A round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    h.checking = true;
+    h.set_architect_answers(true);
+    let waits = |h: &H| {
+        let at_once = h.d().at_once();
+        let view = h.d().view(work).expect("the work is shown");
+        let held = h.d().held(work);
+        h.d().waits_on_owner_at(work, &view, held, &at_once)
+    };
+    assert_eq!(waits(&h).len(), 1, "the engine's pause waits on the owner");
+    let acts = vec![
+        BatchAct::Resume { item: Named::Item(own) },
+        BatchAct::Pause {
+            item: Named::Item(own),
+            why: "Wait for the overseer to mend the engine.".to_string(),
+            waits_for: Vec::new(),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The engine failed the round.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(decide::paused(&h.d().work(work).expect("the work").work.records));
+    assert_eq!(waits(&h), []);
 }
 
 // `go_on` and `resume` answer no question and write no block: with the switch on, a work that waits only for the

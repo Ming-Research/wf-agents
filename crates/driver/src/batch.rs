@@ -44,8 +44,9 @@
 //! owner has switched on that the architects answer; the same switch lets the architect let a work go on past a limit
 //! it waits at ([`BatchAct::GoOn`]). An item ends as merged outside the engine only by a pull request the watch of the
 //! project's main has seen merged into it.
-//! Of the questions to the owner, the one answered is the one in which a cell asks how its work is to be split, as the
-//! cell's file names it (`split_question`); no other is answered here.
+//! Of the questions to the owner, the one in which a cell asks how its work is to be split, as the cell's file names it
+//! (`split_question`), is answered always; any other is answered only while the owner has switched on that the
+//! architects answer, and never one that the flow's files say the owner alone answers.
 //!
 //! Beside the items, an act may tell another project's architect something, as an entry of what other projects'
 //! architects said to it written into that project's root ([`ARCHITECTS`]); ask the overseer for something, a request
@@ -171,9 +172,9 @@ pub enum BatchAct {
         version: u64,
         text: String,
     },
-    /// Answers this version of the question, taking this option, counted from one, for the batch's reason: any option
-    /// of the question in which a cell asks how its work is to be split; of any other, only while the owner has
-    /// switched on that the architects answer, and only the option its asker recommends.
+    /// Answers this version of the question, taking this option, counted from one, for the batch's reason: the
+    /// question in which a cell asks how its work is to be split, always; any other, only while the owner has
+    /// switched on that the architects answer.
     Answer {
         item: Named,
         question: String,
@@ -273,8 +274,6 @@ pub enum OutOfReach {
     AnsweringOff(String),
     /// The question is one the engine asks that the owner alone answers.
     OwnersOnly(String),
-    /// The option is not the one the question's asker recommends; none where it recommends none.
-    NotRecommended { question: String, recommended: Option<u64> },
     /// The act names the item of the add at this place among the batch's adds, and the batch has no such add before
     /// the act.
     NoSuchAdd(usize),
@@ -1209,7 +1208,7 @@ impl OnCopies<'_> {
                 option,
             } => {
                 let item = self.reached(copies, adds, item)?;
-                self.may_answer(copies, item, &question, option)?;
+                self.may_answer(copies, item, &question)?;
                 let answer = Event::Answer {
                     question,
                     version,
@@ -1262,13 +1261,12 @@ impl OnCopies<'_> {
         }
     }
 
-    /// Whether the architect may answer the question of the item's work with this option. The question the work's flow
-    /// names for splitting its work (`split_question` of a cell) is answered with any option, always. Any other is
-    /// answered only while the owner has switched on that the architects answer, never where the flow's files say the
-    /// owner alone answers it (`owner_only_questions`), and only with the option its asker recommends: it
-    /// agrees with the asker, and where it does not it writes a remark and the question is left to the owner. A
-    /// question the work does not have is left to the engine to refuse, as it refuses an answer to one.
-    fn may_answer(&self, copies: &Copies, item: ItemNumber, question: &str, option: u64) -> Result<(), BatchRefused> {
+    /// Whether the architect may answer the question of the item's work, with any option. The question the work's flow
+    /// names for splitting its work (`split_question` of a cell) is answered always. Any other is answered only while
+    /// the owner has switched on that the architects answer, and never where the flow's files say the owner alone
+    /// answers it (`owner_only_questions`). A question the work does not have is left to the engine to refuse, as it
+    /// refuses an answer to one.
+    fn may_answer(&self, copies: &Copies, item: ItemNumber, question: &str) -> Result<(), BatchRefused> {
         let Some(held) = self.held_of(copies, item) else {
             return Ok(());
         };
@@ -1282,19 +1280,6 @@ impl OnCopies<'_> {
         }
         if held.flow.owner_only_questions.iter().any(|name| name == question) {
             return refused(OutOfReach::OwnersOnly(question.to_string()));
-        }
-        let Some(latest) = held.work.records.latest_asked(question) else {
-            return Ok(());
-        };
-        let recommended = match held.work.question(latest) {
-            Some(work::Question::Asked { recommends, .. }) => *recommends,
-            _ => None,
-        };
-        if recommended != Some(option) {
-            return refused(OutOfReach::NotRecommended {
-                question: question.to_string(),
-                recommended,
-            });
         }
         Ok(())
     }
