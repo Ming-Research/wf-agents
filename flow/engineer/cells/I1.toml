@@ -13,8 +13,7 @@ rules record. If main's tree has changed since, an entry may follow its wording 
 
 Where a test can show what the change is for, start from one that is red on the code before the change: use the
 research's test where it left one. Run each test you add or extend both on the change and on the code before it. A test
-that you remove, skip or weaken needs a technical reason. Where the cost per operation or request can change, measure
-what could get slower as well as what the change is for.
+that you remove, skip or weaken needs a technical reason.
 
 If the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the
 tree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as
