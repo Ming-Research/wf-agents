@@ -373,8 +373,8 @@ pub struct LineFile {
     /// compacts at that number leaves it out.
     #[serde(default)]
     pub anew_at_limit: bool,
-    /// How many levels above its item's the line's rounds run at, none above the highest level the installation lets
-    /// one round run at; none where it is left out.
+    /// How many levels above its item's level the line's file writes, as written; none where it is left out. It is not
+    /// the level a round really runs at: the work's `cell_level` and `raise` say that.
     #[serde(default)]
     pub levels_above: u32,
     /// The sets of rules for the agents that the system prompt of the line's session holds, each by its name in

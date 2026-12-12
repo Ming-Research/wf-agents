@@ -16,7 +16,8 @@ export interface Line {
   name: string;
   /// In the order of the walk.
   cells: string[];
-  /// How many levels above its item's its rounds run at, never above the highest one round may run at.
+  /// How many levels above its item's level the line's file writes, as written. It is not the level a round really
+  /// runs at: the work's `cellLevel` and `raise` say that.
   levelsAbove: number;
   /// The file it is written in, from the flow's directory.
   file: string;

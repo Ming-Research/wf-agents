@@ -252,7 +252,8 @@ pub struct Line {
     pub follows_main: bool,
     /// Its session is not compacted: the engine begins a new one once its context reaches the installation's number.
     pub anew_at_limit: bool,
-    /// How many levels above its item's its rounds run at.
+    /// How many levels above its item's level the line's file writes, as written. It is not the level a round really
+    /// runs at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
     /// Its `rules`, as written.
     pub rules: Vec<String>,
@@ -374,7 +375,8 @@ pub struct CellSpec {
     pub calls: u32,
     /// The reasoning effort an agent cell's rounds run at; an engine cell has none.
     pub effort: Option<Effort>,
-    /// How many levels above its item's the cell's rounds run at, as its line says; none for an engine cell.
+    /// How many levels above its item's level its line's file writes, as written; none for an engine cell. It is not
+    /// the level the cell's rounds really run at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
     /// The work's branch takes the latest main in as each run of the cell starts, as an agent cell that changes the
     /// code says; an engine cell's never does.

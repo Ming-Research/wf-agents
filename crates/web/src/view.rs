@@ -145,7 +145,8 @@ pub struct Line {
     pub name: String,
     /// In the order of the walk.
     pub cells: Vec<String>,
-    /// How many levels above its item's its rounds run at, never above the highest one round may run at.
+    /// How many levels above its item's level the line's file writes, as written. It is not the level a round really
+    /// runs at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
     /// The file it is written in, from the flow's directory.
     pub file: String,
