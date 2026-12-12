@@ -260,6 +260,9 @@ fn a_new_work_loads_with_nothing_kept_of_it() {
 
 #[test]
 fn a_write_said_to_a_cell_loads_back_said_to_it() {
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    instruction_probe::run();
+
     // As the owner's entry of the record of what is said is kept: with the cell the words were given to, beside a write
     // said to none.
     let mut store = Store::in_memory().expect("the store opens");
@@ -1375,4 +1378,29 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
     let kept = old.open().load(WorkNumber(1)).expect("the work loads");
     assert_eq!(kept, d.work);
     assert_eq!((kept.lot_checks.len(), kept.waited.len()), (1, 1));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[allow(unsafe_code)]
+mod instruction_probe {
+    core::arch::global_asm!(
+        ".global w948_instruction_loop",
+        ".type w948_instruction_loop,@function",
+        "w948_instruction_loop:",
+        "mov rax, 25000000",
+        "2: dec rax",
+        "nop",
+        "nop",
+        "jnz 2b",
+        "ret",
+        ".size w948_instruction_loop, . - w948_instruction_loop",
+    );
+
+    unsafe extern "C" {
+        fn w948_instruction_loop();
+    }
+
+    pub(super) fn run() {
+        unsafe { w948_instruction_loop() };
+    }
 }

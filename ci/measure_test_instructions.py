@@ -44,6 +44,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # The environment variable of Cargo that names the runner of the tests of x86-64 Linux, the platform this counts on.
@@ -289,18 +290,58 @@ class Measurement:
         self.build(names)
         for name in names:
             self.recorded(name)
+        if self.side == "candidate":
+            cmd = self.recorded("store::round_trip::a_write_said_to_a_cell_loads_back_said_to_it")
+            # CI strips symbols. Search the disassembly for the unique bound and loop body.
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as out:
+                subprocess.run(["objdump", "-d", "--no-show-raw-insn", "--section=.text", cmd["argv"][0]],
+                               stdout=out, check=True)
+                out.seek(0)
+                bodies = []
+                instruction = re.compile(r"^ *([0-9a-f]+):[ 	]+([a-z]+)[ 	]*(.*)$")
+                recent = []
+                for line in out:
+                    match = instruction.match(line)
+                    if not match:
+                        continue
+                    recent.append(match.groups())
+                    recent = recent[-6:]
+                    if len(recent) != 6 or "$0x17d7840,%rax" not in recent[0][2]:
+                        continue
+                    ops = [row[1] for row in recent]
+                    if ops[0] in ("mov", "movabs") and ops[1:] == ["dec", "nop", "nop", "jne", "ret"]:
+                        if recent[1][2] == "%rax" and recent[4][2].split()[0] == recent[1][0]:
+                            bodies.append(tuple(recent[1:5]))
+            if len(bodies) != 1:
+                raise Refused(f"objdump found {len(bodies)} copies of the calibration loop")
+            count = 25_000_000 * len(bodies[0])
+            (self.scratch / "loop_prediction").write_text(str(count))
+        subprocess.run(
+            ["cc", "-x", "assembler", "-nostdlib", "-static", "-o", str(self.scratch / "exit-only"), "-"],
+            input=".global _start\n.text\n_start: xor %edi, %edi\nmov $60, %eax\nsyscall\n",
+            text=True,
+            check=True,
+        )
 
     def time(self, piece: str, core: int) -> list:
         """The metrics of `piece`, as (metric, value), where the value is millions of instructions."""
         record = self.recorded(piece)
-        with tempfile.TemporaryFile() as out:
-            code, count = count_instructions(record["argv"], record["cwd"], record["env"], core, out.fileno())
-            if code != 0:
-                raise Refused(f"{piece} ended with {code} in the {self.side} checkout; the end of its output:\n"
-                              f"{tail_of(out)}")
-        if count <= 0:
-            raise Refused(f"{piece} counted no instructions in the {self.side} checkout")
-        return [(METRIC, count / 1e6)]
+        def sample(argv):
+            started = time.monotonic()
+            with tempfile.TemporaryFile() as out:
+                code, count = count_instructions(argv, record["cwd"], record["env"], core, out.fileno())
+                if code != 0 or count <= 0:
+                    raise Refused(f"{piece}: {argv[0]} ended with {code}, counted {count}: {tail_of(out)}")
+            return count / 1e6, time.monotonic() - started
+
+        count, took = sample(record["argv"])
+        repeat, repeat_took = sample(record["argv"])
+        exit_only, _ = sample([str(self.scratch / "exit-only")])
+        python, _ = sample([sys.executable, "-I", "-c", "pass"])
+        predicted = self.scratch / "loop_prediction"
+        loop = int(predicted.read_text()) / 1e6 if predicted.exists() else 0
+        return [(METRIC, count), ("repeat", repeat), ("count_seconds", took), ("repeat_seconds", repeat_took),
+                ("exit_only", exit_only), ("python_start", python), ("loop_prediction", loop)]
 
 
 def main(argv=None, environ=None) -> int:
