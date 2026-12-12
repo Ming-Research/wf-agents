@@ -274,9 +274,35 @@
   text-decoration: underline;
 }
 
+/* The Works summary and the filter's button share one line. The filter panel opens over the list. */
+.works-list-line {
+  height: var(--view-line);
+  flex-wrap: nowrap;
+  padding-block: 0;
+}
+
+.works-list-line .view-end {
+  min-width: 0;
+  align-self: flex-start;
+}
+
+.works-filter {
+  flex: none;
+  z-index: 2;
+}
+
+.works-filter .hover-panel-body {
+  top: 100%;
+  right: 0;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-12));
+  max-height: calc(100vh - var(--bar) - var(--view-line) - var(--space-12));
+}
+
 /* The legend of the strip's marks stays on one line. */
 .works-legend {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .works-legend .legend {

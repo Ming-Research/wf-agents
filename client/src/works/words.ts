@@ -1293,14 +1293,16 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
 export const worksCounted = (n: number): string => `${n} ${n === 1 ? 'work' : 'works'}`;
 
 /// The words of the list of works' filter by state: the name of its buttons together; what a button says on pointing
-/// at it, the state, how many works are in it and what a press does; how many works it hides, after the count of the
-/// works; what the head of a project's group says on pointing at its count and at its cost, where the filter hides some
-/// of its works; and what the group says where it hides them all.
+/// at it, the state, how many works are in it, whether they are shown and what a press does; how many works it hides,
+/// after the count of the works; what a project's group says when some or all of its works are hidden.
 export const HIDDEN_WORDS = {
+  trigger: 'Filter by state',
   label: 'The states whose works the list shows or hides',
+  shown: 'Shown',
+  hidden: 'Hidden',
   button: (state: ListedState, n: number, hidden: boolean): string => {
     const them = n === 1 ? 'it' : 'them';
-    return `${STATE[state]}: ${worksCounted(n)}${hidden ? `, hidden. Press to show ${them}` : `. Press to hide ${them}`}`;
+    return `${STATE[state]}: ${worksCounted(n)}, ${hidden ? `hidden. Press to show ${them}` : `shown. Press to hide ${them}`}`;
   },
   count: (n: number): string => `${n} hidden by state`,
   groupCount: (shown: number, hidden: number): string => `${worksCounted(shown)} shown, ${hidden} hidden by state`,
