@@ -111,8 +111,11 @@ fn only_confirmed_restoration_spares_the_next_round_the_same_bodies() {
         let next = sim.round().expect("the implementation continues");
         let entered = sim.enter(&next, sim.begins(&next));
         assert!(entered.text.contains("a fresh result"));
+        // The cell is still given the very same versions. A version it has already worked from can have no
+        // heading at all where the session holds it, so compare the versions themselves.
         for block in ["background", "plan_owner", "plan_agent", "acceptance"] {
-            assert!(entered.text.contains(&format!("## `{block}`, version 1")));
+            let key = BlockId::from(block);
+            assert_eq!(entered.run.data[&key].latest, anew.run.data[&key].latest, "{block}");
         }
         bodies.iter().filter(|body| entered.text.contains(**body)).count()
     };
