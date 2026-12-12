@@ -475,6 +475,96 @@ async fn a_search_tried_again_dispatches_nothing_new() {
     );
 }
 
+// The same prefix can need a different test on a later round of the check. Its old result only answers the old
+// selection. The results contain exactly the test each run was set up to answer.
+#[tokio::test]
+async fn a_search_of_the_same_prefix_uses_the_tests_that_failed_the_new_tail() {
+    let hub = Hub::new();
+    let [first, second, old_tail, new_tail] = four(&hub).await;
+    let main = hub.main_on_github();
+    let a: Case = ("carry", "tools::tests::a", true, 10);
+    let b: Case = ("carry", "tools::tests::b", true, 10);
+    let red_a: Case = (a.0, a.1, false, a.3);
+    let red_b: Case = (b.0, b.1, false, b.3);
+    full(&hub, &old_tail, &[red_a]);
+    full(&hub, &new_tail, &[red_b]);
+    fast_in_turn(&hub, &old_tail, &[&[red_a]]);
+    fast_in_turn(&hub, &new_tail, &[&[red_b]]);
+    fast_in_turn(&hub, &second, &[&[a], &[red_b]]);
+    fast_in_turn(&hub, &first, &[&[b]]);
+    fast_in_turn(&hub, &main, &[&[a], &[b]]);
+
+    let run = RunId(1);
+    let old = [first.clone(), second.clone(), old_tail];
+    let new = [first, second.clone(), new_tail];
+    let judged = lot_judged(&hub, &old, Asking::Round(run, 1)).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    let judged = lot_judged(&hub, &new, Asking::Round(run, 2)).await;
+    let selected = |commit: &str| {
+        runs(&hub)
+            .into_iter()
+            .filter(|(_, ran, _, _)| ran == commit)
+            .map(|(_, _, tests, _)| tests)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&second), ["tools::tests::a\n", "tools::tests::b\n"]);
+    assert_eq!(selected(&main), ["tools::tests::a\n", "tools::tests::b\n"]);
+    assert_eq!(judged.red.map(|(at, _)| at), Some(1));
+    let asked = hub.dispatched().len();
+    let judged = lot_judged(&hub, &new, Asking::Round(run, 3)).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(1));
+    assert_eq!(hub.dispatched().len(), asked, "the same selection is reused");
+}
+
+// A declaration refreshed as the tail begins must not change the inputs of a whole fallback in the same lot.
+#[tokio::test]
+async fn a_lot_uses_one_declaration_even_when_a_search_falls_back_to_the_whole_check() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().full.work_input = "original_work".to_string();
+    });
+    let [first, second, tail, next] = four(&hub).await;
+    fails(&hub, &tail);
+    hub.github()
+        .of_workflow_in_turn("fast.yml", &second, vec![(vec![passed("test")], None)]);
+    let green = [("carry", "tools::tests::a", true, 10)];
+    full(&hub, &second, &green);
+    full(&hub, &next, &green);
+    let main = hub.main_on_github();
+    fast_in_turn(&hub, &main, &[&green]);
+    let cell = hub.host.given_cell();
+    hub.github().on_dispatch(move || {
+        let mut given = (*cell.get()).clone();
+        given.ci.as_mut().unwrap().full.work_input = "changed_work".to_string();
+        cell.set(given);
+    });
+
+    let judged = lot_judged(&hub, &[first, second.clone(), tail.clone()], hub.round()).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    assert_eq!(hub.host.given().ci.as_ref().unwrap().full.work_input, "changed_work");
+    let judged = lot_judged(&hub, std::slice::from_ref(&next), hub.round()).await;
+    assert!(judged.red.is_none());
+    let seen: Vec<_> = hub
+        .dispatched()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. } if workflow == "ci.yml" => {
+                let value = |want: &str| inputs.iter().find(|(name, _)| name == want).unwrap().1.clone();
+                let input = inputs.iter().find(|(name, _)| name.ends_with("_work")).unwrap();
+                Some((value("commit"), input.0.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (tail, "original_work".to_string()),
+            (second, "original_work".to_string()),
+            (next, "changed_work".to_string()),
+        ]
+    );
+}
+
 /// Two works of a lot, each with its pull request open at its head, and the commits the check made of them, the first on
 /// main's head and the second on the first, each made ready to land: the places, the commits and what each ready gave.
 async fn two_ready(hub: &Hub) -> ([Place; 2], [String; 2], [Ready; 2]) {
