@@ -229,8 +229,15 @@ pub enum Line {
         items: Vec<u64>,
         now: Now,
     },
-    /// The owner paused the work, at this time, and said no reason.
-    Unexplained { of: Of, since: u64, now: Now },
+    /// A person paused the work, at this time, and said no reason. `actor` is who paused it, where it was kept; `now` is
+    /// what the work does now, which may be a round under way.
+    Unexplained {
+        of: Of,
+        since: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<work::Actor>,
+        now: Now,
+    },
     /// Of so many slots of the project, so many are free, while so many items of the project could be let on, the first
     /// of them since this time.
     Slots {
@@ -1095,10 +1102,11 @@ pub(crate) fn gather(
                 things.push(thing(line, 2, work));
             }
         }
-        if let Some(since) = unexplained(driver, work) {
+        if let Some((since, actor)) = unexplained(driver, work) {
             let line = Line::Unexplained {
                 of: of_item(item),
                 since: since.0,
+                actor,
                 now: s.now.clone(),
             };
             things.push(thing(line, 5, work));
@@ -1372,13 +1380,17 @@ fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
         .collect())
 }
 
-/// When the owner paused the work and said no reason, where that is its pause.
-fn unexplained(driver: &Driver, work: u64) -> Option<Time> {
+/// When a person paused the work and said no reason, where that is its pause, and who paused it, where it was kept.
+fn unexplained(driver: &Driver, work: u64) -> Option<(Time, Option<work::Actor>)> {
     let kept = driver.work(WorkNumber(work))?;
     let pause = decide::pause(&kept.work.records)?;
     let said = pause.why.as_deref().is_some_and(|why| !why.trim().is_empty());
     (pause.by == decide::Pauser::Person && !said)
-        .then(|| kept.work.time_of(pause.at))
+        .then(|| {
+            kept.work
+                .time_of(pause.at)
+                .map(|at| (at, crate::works::person_actor(kept.work, pause.by, pause.at)))
+        })
         .flatten()
 }
 
@@ -2816,16 +2828,19 @@ mod tests {
                     of: of(3, "Greet"),
                     since: 100,
                     now: merged(1),
+                    actor: None,
                 },
                 Some(Line::Unexplained {
                     of: of(3, "Greeted"),
                     since: 100,
                     now: merged(2),
+                    actor: None,
                 }),
                 Line::Unexplained {
                     of: of(3, "Greet"),
                     since: 101,
                     now: merged(1),
+                    actor: None,
                 },
             ),
             (

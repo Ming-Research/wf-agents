@@ -14,7 +14,7 @@ import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
-import { ARCHITECT_ANSWERS_WORDS, SERVED_WORDS, clock } from './works/words';
+import { ARCHITECT_ANSWERS_WORDS, PERSON_KINDS, SERVED_WORDS, clock } from './works/words';
 import { useEngine, useItems, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -125,7 +125,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
     ? ['pausing', running > 0 ? `Stopping: ${rounds} finishing` : 'Stopping']
     : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? 'Running' : `Running: ${rounds}`];
   const words = together > 0 ? `${base}, ${together} paused together` : base;
-  const mine = byOwner > 0 ? `${byOwner} by you with Pause all` : null;
+  const mine = byOwner > 0 ? `${byOwner} by ${PERSON_KINDS} with Pause all` : null;
   const engines = byEngine > 0 ? `${byEngine} by the engine as it started again on works that were going on` : null;
   const togetherTitle = `${together} ${together === 1 ? 'work stands' : 'works stand'} paused together: ${[mine, engines]
     .filter((part) => part !== null)

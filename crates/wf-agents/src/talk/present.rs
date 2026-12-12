@@ -4,11 +4,28 @@
 use flow::agents::{capital, sentence};
 use web::works::{Checked, Failure, Found, Halt, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
 
-use super::said::{Fit, duration, numbers, utc};
+use super::said::{Fit, duration, numbers, utc, who};
 use super::{clock, work_number};
 
 /// What the work does now, as a clause.
 pub(super) fn now(now: &Now, fit: Fit) -> String {
+    now_clause(now, fit, Naming::InClause)
+}
+
+/// What the work does now, as a clause, for a line that already says who paused the work. A person's pause then says
+/// where it is and until what, without the maker again.
+pub(super) fn now_after_the_pauser(now: &Now, fit: Fit) -> String {
+    now_clause(now, fit, Naming::Elsewhere)
+}
+
+/// Where a person's pause names who made it: in its own clause, or in the line the clause is in.
+#[derive(Clone, Copy)]
+enum Naming {
+    InClause,
+    Elsewhere,
+}
+
+fn now_clause(now: &Now, fit: Fit, naming: Naming) -> String {
     match now {
         Now::Fault { words } => format!(
             "it cannot go on, for its records are not those of a work: {}",
@@ -32,10 +49,11 @@ pub(super) fn now(now: &Now, fit: Fit) -> String {
             why,
             waits_for,
             open,
+            actor,
         } => format!(
             "{}{}",
             not_started(*ran),
-            owner_paused(at, why.as_deref(), waits_for, open, fit)
+            owner_paused(at, actor.as_ref(), why.as_deref(), waits_for, open, fit, naming)
         ),
         Now::Paused {
             at,
@@ -81,9 +99,18 @@ pub(super) fn reason_clause(why: Option<&str>, fit: Fit) -> String {
     }
 }
 
-/// The owner's pause, as a clause: where it is, until which items have merged or been cancelled where it waits for
-/// items, or that what it waited for is over, and why where the owner said.
-fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], fit: Fit) -> String {
+/// A person's pause, as a clause: where it is, who made it (unless the line says it, see `Naming`), until which items
+/// have merged or been cancelled where it waits for items, or that what it waited for is over, and why where the person
+/// said.
+fn owner_paused(
+    at: &str,
+    actor: Option<&service::Actor>,
+    why: Option<&str>,
+    waits_for: &[u64],
+    open: &[u64],
+    fit: Fit,
+    naming: Naming,
+) -> String {
     let each = |items: &[u64]| match items {
         [_] => numbers(items),
         _ => format!("each of {}", numbers(items)),
@@ -96,7 +123,11 @@ fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], fi
             each(waits_for)
         ),
     };
-    format!("paused at {at}{waits}{}", reason_clause(why, fit))
+    let by = match naming {
+        Naming::InClause => format!(" by {}", who(actor)),
+        Naming::Elsewhere => String::new(),
+    };
+    format!("paused at {at}{by}{waits}{}", reason_clause(why, fit))
 }
 
 /// What a work waits for, as a clause.
@@ -423,11 +454,12 @@ mod tests {
     use super::*;
     use crate::talk::fixtures::long_text;
 
-    // The owner's pause is said with why, and with the items it waits for until each has merged or been cancelled, and that
-    // what it waited for is over once each has; one with neither is said as it always was, and the engine's keeps its words.
+    // The person's pause is said with who made it, its reason, and the items it waits for until each has merged or been
+    // cancelled, and that what it waited for is over once each has; one with neither is said as it always was, and the
+    // engine's keeps its words. Fails where a person's pause is said without who made it.
     #[test]
     fn the_owners_pause_is_said_with_its_reason_and_the_items_it_waits_for_until_they_end() {
-        let paused = |by, why: Option<&str>, waits_for: &[u64], open: &[u64]| {
+        let paused = |by, actor: Option<service::Actor>, why: Option<&str>, waits_for: &[u64], open: &[u64]| {
             now(
                 &Now::Paused {
                     at: "plan".to_string(),
@@ -436,40 +468,126 @@ mod tests {
                     why: why.map(str::to_string),
                     waits_for: waits_for.to_vec(),
                     open: open.to_vec(),
+                    actor,
                 },
                 Fit::Excerpt(7),
             )
         };
         let owner = Pauser::Owner;
-        assert_eq!(paused(owner, None, &[], &[]), "paused at plan");
+        let me = || Some(service::Actor::Owner);
+        assert_eq!(paused(owner, me(), None, &[], &[]), "paused at plan by the owner");
         assert_eq!(
-            paused(owner, Some("After the base."), &[], &[]),
-            "paused at plan: After the base."
+            paused(owner, me(), Some("After the base."), &[], &[]),
+            "paused at plan by the owner: After the base."
         );
         assert_eq!(
-            paused(owner, None, &[12], &[12]),
-            "paused at plan until #12 merges or is cancelled"
+            paused(owner, me(), None, &[12], &[12]),
+            "paused at plan by the owner until #12 merges or is cancelled"
         );
         assert_eq!(
-            paused(owner, Some("After both."), &[12, 14], &[12, 14]),
-            "paused at plan until each of #12 and #14 merges or is cancelled: After both."
+            paused(owner, me(), Some("After both."), &[12, 14], &[12, 14]),
+            "paused at plan by the owner until each of #12 and #14 merges or is cancelled: After both."
         );
         assert_eq!(
-            paused(owner, Some("After both."), &[12, 14], &[14]),
-            "paused at plan until #14 merges or is cancelled: After both."
+            paused(owner, me(), Some("After both."), &[12, 14], &[14]),
+            "paused at plan by the owner until #14 merges or is cancelled: After both."
         );
         assert_eq!(
-            paused(owner, None, &[12, 14], &[]),
-            "paused at plan, and what it waited for is over: each of #12 and #14 merged or was cancelled"
+            paused(owner, me(), None, &[12, 14], &[]),
+            "paused at plan by the owner, and what it waited for is over: each of #12 and #14 merged or was cancelled"
         );
         assert_eq!(
-            paused(Pauser::Engine, Some("A round failed"), &[], &[]),
+            paused(Pauser::Engine, None, Some("A round failed"), &[], &[]),
             "paused at plan by the engine. A round failed."
         );
         // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
         assert_eq!(
-            paused(owner, Some("After the base.\nThen the page."), &[], &[]),
-            "paused at plan: After the base. (cut; more in `wf-agents show 7`)"
+            paused(owner, me(), Some("After the base.\nThen the page."), &[], &[]),
+            "paused at plan by the owner: After the base. (cut; more in `wf-agents show 7`)"
+        );
+    }
+
+    // On a line that already says who paused the work, a person's pause says where it is and until what, and not its maker
+    // again; what it waits for stays. Fails where the maker is said twice on the line, or where the wait is dropped.
+    #[test]
+    fn a_line_that_names_the_pauser_says_a_pause_without_its_maker_again() {
+        let paused = |ran: bool, waits_for: &[u64], open: &[u64]| {
+            now_after_the_pauser(
+                &Now::Paused {
+                    at: "plan".to_string(),
+                    by: Pauser::Owner,
+                    ran,
+                    why: None,
+                    waits_for: waits_for.to_vec(),
+                    open: open.to_vec(),
+                    actor: Some(service::Actor::Session("architect".to_string())),
+                },
+                Fit::Excerpt(7),
+            )
+        };
+        assert_eq!(paused(true, &[], &[]), "paused at plan");
+        assert_eq!(paused(false, &[], &[]), "not started, paused at plan");
+        assert_eq!(
+            paused(true, &[12], &[12]),
+            "paused at plan until #12 merges or is cancelled"
+        );
+    }
+
+    // A person's pause says who made it in each form a person takes: the owner, a session by its name, the architect of
+    // a project by the project's name, and a pause whose maker was not kept, which is never said as the owner's. Fails
+    // where a form is said as another, or where the maker is left out.
+    #[test]
+    fn a_pause_names_the_person_who_made_it_in_each_form_a_person_takes() {
+        let paused = |actor: Option<service::Actor>, ran: bool| {
+            now(
+                &Now::Paused {
+                    at: "plan".to_string(),
+                    by: Pauser::Owner,
+                    ran,
+                    why: None,
+                    waits_for: Vec::new(),
+                    open: Vec::new(),
+                    actor,
+                },
+                Fit::Excerpt(7),
+            )
+        };
+        assert_eq!(
+            paused(Some(service::Actor::Session("architect".to_string())), true),
+            "paused at plan by the session architect"
+        );
+        let architect: service::Actor = serde_json::from_value(serde_json::json!({
+            "Architect": { "project": "wf-agents", "work": 7, "run": 12, "call": 30 }
+        }))
+        .expect("the architect is an actor");
+        assert_eq!(
+            paused(Some(architect), true),
+            "paused at plan by the architect of wf-agents"
+        );
+        assert_eq!(
+            paused(Some(service::Actor::Owner), false),
+            "not started, paused at plan by the owner"
+        );
+        assert_eq!(paused(None, true), "paused at plan by someone who was not kept");
+        assert_eq!(
+            paused(Some(service::Actor::Session("architect".to_string())), false),
+            "not started, paused at plan by the session architect"
+        );
+        // A session's pause with its reason names the session before the reason, as the owner's pause does.
+        assert_eq!(
+            now(
+                &Now::Paused {
+                    at: "plan".to_string(),
+                    by: Pauser::Owner,
+                    ran: true,
+                    why: Some("After the base.".to_string()),
+                    waits_for: Vec::new(),
+                    open: Vec::new(),
+                    actor: Some(service::Actor::Session("architect".to_string())),
+                },
+                Fit::Excerpt(7),
+            ),
+            "paused at plan by the session architect: After the base."
         );
     }
 

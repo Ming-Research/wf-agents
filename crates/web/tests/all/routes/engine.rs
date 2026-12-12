@@ -10,7 +10,7 @@ use crate::routes::{
 };
 
 /// An item of the trial flow.
-fn item(title: &str) -> Value {
+pub(crate) fn item(title: &str) -> Value {
     json!({
         "title": title,
         "dependsOn": [],

@@ -856,11 +856,12 @@ pub enum Now {
         #[serde(default)]
         queued_for: Option<String>,
     },
-    /// It is paused at this cell, by the owner, or by the engine itself for this reason, as when a round failed: what
+    /// It is paused at this cell, by a person or by the engine itself for this reason, as when a round failed: what
     /// it would do next is begin a round there, or, where it is stalled and its own pause holds it, it stands there. An
-    /// engine of a build before the cell was said gives none, read as empty. The owner's pause may say why, and the
+    /// engine of a build before the cell was said gives none, read as empty. A person's pause may say why, and the
     /// items it waits for to merge or be cancelled, `waits_for`, of which `open` are those that have not yet: with
-    /// `waits_for` and no `open`, what it waited for is over, and only the owner lets the work on. `ran` is whether a
+    /// `waits_for` and no `open`, what it waited for is over, and only a person lets the work on. `actor` is the person
+    /// who paused it, where a person did and it was kept: the same as the summary's `paused_by`. `ran` is whether a
     /// round of it has begun, which is when the work has begun; a record of a build before it was said reads as run.
     Paused {
         #[serde(default)]
@@ -873,6 +874,8 @@ pub enum Now {
         waits_for: Vec<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         open: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<work::Actor>,
     },
     /// It waits at this cell, for each of these.
     Waits { at: String, on: Vec<Waited> },
@@ -1065,7 +1068,7 @@ pub enum Maker {
 }
 
 /// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
-/// owner, a session or the architect of a project; which one is `Summary::paused_by` and the step's `actor`. The name
+/// owner, a session or the architect of a project; which one is `Summary::paused_by`, the state's `actor` and the step's `actor`. The name
 /// stays until the page shows who made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -3598,9 +3601,7 @@ impl Summary {
             root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
-            paused_by: decide::pause(&work.records)
-                .filter(|pause| pause.by == decide::Pauser::Person)
-                .and_then(|pause| actor_of(work, pause.at)),
+            paused_by: pause_actor(work),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
@@ -3656,9 +3657,7 @@ impl Summary {
             root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
-            paused_by: decide::pause(&work.records)
-                .filter(|pause| pause.by == decide::Pauser::Person)
-                .and_then(|pause| actor_of(work, pause.at)),
+            paused_by: pause_actor(work),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             state,
@@ -4421,6 +4420,7 @@ impl Now {
             why: pause.why.clone(),
             waits_for: pause.waits_for.clone(),
             open: open.iter().map(|item| item.0).collect(),
+            actor: person_actor(work, pause.by, pause.at),
         })
     }
 }
@@ -4504,7 +4504,7 @@ fn key_of(kept: &Kept<'_>, key: &Applies) -> Result<CellKey, Broken> {
 impl Pauser {
     pub(crate) fn of(by: PauserOf) -> Pauser {
         match by {
-            // The wire's `Owner` means a person; who it was is said beside it, in `paused_by`.
+            // The wire's `Owner` means a person; who it was is said beside it, as `actor` or `paused_by`.
             PauserOf::Person => Pauser::Owner,
             PauserOf::Engine => Pauser::Engine,
         }
@@ -6291,6 +6291,24 @@ pub(crate) fn actor_of(work: &Work, at: Seq) -> Option<work::Actor> {
     work.acted_for(at).map(|acted| acted.by.clone())
 }
 
+/// The person who paused the work, where a person did and it was kept: the owner, a session or the architect of a
+/// project. None where the engine paused it, and where the person who paused it was not kept. The summary's `paused_by`
+/// reads it from here; the state's `actor` and the attention line read the same pause with `person_actor`, so all of
+/// them name the same person.
+pub(crate) fn pause_actor(work: &Work) -> Option<work::Actor> {
+    decide::pause(&work.records).and_then(|pause| person_actor(work, pause.by, pause.at))
+}
+
+/// The person who made a pause, where the pause was a person's and was kept. Given the pause, so that a caller that has it
+/// already reads the records once for it.
+pub(crate) fn person_actor(work: &Work, by: decide::Pauser, at: Seq) -> Option<work::Actor> {
+    if by == decide::Pauser::Person {
+        actor_of(work, at)
+    } else {
+        None
+    }
+}
+
 /// How long the content of the version of the block written at this place is, in characters.
 fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<usize, Broken> {
     (work.contents.get(&(block.clone(), at)))
@@ -7390,6 +7408,7 @@ pub(crate) mod tests {
             why: None,
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: None,
         };
         let nothing: Vec<Wait> = Vec::new();
         let at = |now: &Now, cells: &[CellNow]| State::of(now, &nothing, cells);
@@ -11299,8 +11318,13 @@ pub(crate) mod tests {
     }
 
     /// A driver over a store in memory holding a home and, under it, a work of the plain writer that turns its project
-    /// ([`flow_with`]), added and not let on; with the work's number and the levels its rounds run at.
+    /// ([`flow_with`]), added by the owner and not let on; with the work's number and the levels its rounds run at.
     fn held_work() -> (Driver, WorkNumber, Levels) {
+        held_work_by(&work::Actor::Owner)
+    }
+
+    /// [`held_work`], with the work added paused by this actor, so that the pause the add makes is this actor's.
+    fn held_work_by(by: &work::Actor) -> (Driver, WorkNumber, Levels) {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
@@ -11346,9 +11370,7 @@ pub(crate) mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, number, _, _) = driver
-            .add(Time(1000), new, &work::Actor::Owner)
-            .expect("the item is added");
+        let (_, number, _, _) = driver.add(Time(1000), new, by).expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),
@@ -11360,6 +11382,86 @@ pub(crate) mod tests {
         )
         .expect("the levels are made");
         (driver, number, levels)
+    }
+
+    // The state of a paused work names the person who paused it as its summary does: both are read from the same
+    // pause, so the page and the command line cannot give two makers. Read for a work the owner, a session and the
+    // architect of a project each added paused, and with no maker the state leaves its `actor` out of the wire; a copy of
+    // the work whose pause has no acted entry names no one. Fails where the state names another person, or none where the
+    // summary names one, or where a maker is left in the wire of a state with none, or where a pause with no acted entry
+    // names someone.
+    #[test]
+    fn a_paused_work_states_the_person_who_paused_it_as_its_summary_does() {
+        let architect: work::Actor = serde_json::from_value(serde_json::json!({
+            "Architect": { "project": "small", "work": 1, "run": 1, "call": 1 }
+        }))
+        .expect("the architect is an actor");
+        for by in [
+            work::Actor::Owner,
+            work::Actor::Session("architect".to_string()),
+            architect,
+        ] {
+            let (driver, number, levels) = held_work_by(&by);
+            let at_once = driver.at_once();
+            let kept = driver.work(number).expect("the work is held");
+            let view = driver.view_at(number, &at_once).expect("the work has a view");
+            let every = EveryWork::with(&driver, at_once);
+            let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
+            assert_eq!(
+                read.paused_by,
+                Some(by.clone()),
+                "the summary names the maker that added the work paused"
+            );
+            assert!(
+                matches!(&read.now, Now::Paused { actor, .. } if *actor == read.paused_by),
+                "{:?} against {:?}",
+                read.now,
+                read.paused_by
+            );
+        }
+        // A person's pause whose acted entry is gone names no one, in the summary and in the state alike. The copy
+        // drops the entry that acted_for reads for the pause: the one kept under the key of the moment covering it.
+        let (driver, number, levels) = held_work_by(&work::Actor::Owner);
+        let mut changed = driver.work(number).expect("the work is held").work.clone();
+        let paused_at = decide::pause(&changed.records).expect("the work is paused").at;
+        assert!(
+            changed.acted_for(paused_at).is_some(),
+            "the pause has its acted entry before the copy drops it"
+        );
+        let after = changed.moments.partition_point(|moment| moment.from <= paused_at);
+        let covering = changed.moments.get(after - 1).expect("a moment covers the pause").from;
+        assert!(
+            changed.acted.remove(&covering).is_some(),
+            "the copy drops the pause's entry"
+        );
+        assert!(pause_actor(&changed).is_none(), "the copy's pause names no one");
+        let at_once = driver.at_once();
+        let kept = driver.work(number).expect("the work is held");
+        let copy = Kept { work: &changed, ..kept };
+        let view = driver.view_at(number, &at_once).expect("the work has a view");
+        let every = EveryWork::with(&driver, at_once);
+        let read = Summary::of(copy, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
+        assert_eq!(read.paused_by, None, "the summary names no one");
+        assert!(
+            matches!(&read.now, Now::Paused { actor: None, .. }),
+            "{:?} names no one",
+            read.now
+        );
+        let bare = Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: true,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+            actor: None,
+        };
+        assert!(
+            !serde_json::to_string(&bare)
+                .expect("the state is given as JSON")
+                .contains("actor"),
+            "a state with no maker leaves its actor out"
+        );
     }
 
     // A work's summary, read at each change of it, passes over neither the records of every run nor every call beside

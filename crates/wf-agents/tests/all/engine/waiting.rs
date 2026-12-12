@@ -36,17 +36,16 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
         "--write",
         "request=Greet the user, please.",
     ]);
-    // With no mark, what stands: the owner paused the item and said no reason.
+    // With no mark, what stands: the session architect paused the item with no reason, and the work's state follows it.
     let said = engine.says(&["wait"]);
     let (lines, _) = split(&said);
     let mut stands = lines.lines();
     assert_eq!(stands.next(), Some(WHOLE), "{said}");
     let stands: Vec<&str> = stands.collect();
     assert!(
-        stands.iter().any(
-            |line| line.starts_with("Item #3 \"Greet the user\", work W3: the owner paused it ")
-                && line.contains(" ago and said no reason: ")
-        ),
+        stands.iter().any(|line| line
+            .starts_with("Item #3 \"Greet the user\", work W3: the session architect paused it ")
+            && line.contains(" ago and said no reason; now not started, paused at plan.")),
         "{said}"
     );
     assert!(
@@ -126,7 +125,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     ]);
     let shown = engine.says(&["show", "5"]);
     assert!(
-        shown.contains("paused at plan until #3 merges or is cancelled: After the greeting."),
+        shown.contains("paused at plan by the session architect until #3 merges or is cancelled: After the greeting."),
         "{shown}"
     );
     let candidates = engine.says(&["candidates"]);
@@ -167,7 +166,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     let shown = engine.says(&["show", "5"]);
     assert!(
         shown.contains(
-            "paused at plan, and what it waited for is over: #3 merged or was cancelled: After the greeting."
+            "paused at plan by the session architect, and what it waited for is over: #3 merged or was cancelled: After the greeting."
         ),
         "{shown}"
     );

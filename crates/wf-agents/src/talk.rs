@@ -399,14 +399,15 @@ fn standing(engine: &Engine) -> String {
     let held = &engine.paused_together;
     let paused = match (held.by_owner, held.by_engine) {
         (0, 0) => "Works go on".to_string(),
-        (owner, 0) => {
-            format!("{owner} paused together by you; each is let on by `wf-agents resume --all` or by itself")
-        }
+        (owner, 0) => format!(
+            "{owner} paused together by the owner, a session or an architect of a project; each is let on by \
+             `wf-agents resume --all` or by itself"
+        ),
         (owner, engine) => format!(
             "{engine} paused together by the engine as it started with works going on{}; none begins a round but to \
              answer a note, until `wf-agents resume --all` or each is let on",
             if owner > 0 {
-                format!(", and {owner} by you")
+                format!(", and {owner} paused together by the owner, a session or an architect of a project")
             } else {
                 String::new()
             }
@@ -489,6 +490,21 @@ mod tests {
         assert_eq!(
             running(&new),
             "Runs wf-agents 0.1.0 (abc1234) since 2026-12-03 08:15 UTC."
+        );
+    }
+
+    // The engine's batch and a person's batch stand together, and the line says each in the words the wait's line uses:
+    // the engine's as it started, a person's as the owner, a session or an architect of a project. Fails where a person's
+    // batch is said as paused by you, or where the two are said in other words.
+    #[test]
+    fn the_engines_batch_and_a_persons_batch_stand_together_each_said_in_its_own_words() {
+        let answer = r#"{"slots":[{"project":"wf","slots":3,"taken":1}],"going":0,"pausedTogether":{"byOwner":1,"byEngine":1,"since":null},"keepWarm":true}"#;
+        let both: Engine = serde_json::from_str(answer).expect("the engine's answer is read");
+        assert_eq!(
+            standing(&both),
+            "1 paused together by the engine as it started with works going on, and 1 paused together by the owner, \
+             a session or an architect of a project; none begins a round but to answer a note, until `wf-agents resume \
+             --all` or each is let on; slots taken: wf 1 of 3."
         );
     }
 
@@ -720,6 +736,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: Some(service::Actor::Owner),
         };
         let engine = |ran: bool| Now::Paused {
             at: "plan".to_string(),
@@ -728,6 +745,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: None,
         };
         for (before, after) in [(pause(false), pause(true)), (engine(false), engine(true))] {
             let said = listed_doing(before.clone());
@@ -745,6 +763,7 @@ mod tests {
                     title: "Greet".to_string(),
                 },
                 since: 0,
+                actor: Some(service::Actor::Owner),
                 now,
             };
             assert!(heed(&line(before), 0).contains("not started, "));

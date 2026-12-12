@@ -91,7 +91,7 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
     );
     assert_eq!(
         first["work"]["now"],
-        json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null })
+        json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null, "actor": "Owner" })
     );
 }
 

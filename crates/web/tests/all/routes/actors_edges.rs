@@ -14,8 +14,8 @@ use store::{Storage, Store, WorkNumber};
 use tower::ServiceExt;
 use work::Actor;
 
-use crate::routes::engine::add_let_on;
-use crate::routes::{Running, get_json, post, post_as, running, running_on};
+use crate::routes::engine::{add_let_on, item};
+use crate::routes::{Running, add_item, get_json, home, post, post_as, running, running_on};
 
 const ENGINE_ACTS: &str = "/api/v1/engine/acts";
 const CHANGES: &str = "/api/v1/items/changes";
@@ -56,6 +56,11 @@ async fn actors_of(router: &Router, work: u64, kind: &str) -> Vec<Value> {
 
 async fn paused_by(router: &Router, work: u64) -> Value {
     get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["pausedBy"].clone()
+}
+
+/// Who the state of the work names as its pause: the `actor` of its `now`, where the state is paused.
+async fn state_pauser(router: &Router, work: u64) -> Value {
+    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"]["actor"].clone()
 }
 
 /// A running engine over a store at a path of its own, so that a test can read the file again once the acts are done.
@@ -245,6 +250,29 @@ async fn a_batch_of_sessions_leaves_a_work_the_owner_paused_by_itself_as_the_own
         "Start all does not let on a work paused by itself"
     );
     assert_eq!(actors_of(router, 4, "resumed").await, [json!("Owner")]);
+}
+
+// The state of a paused work names who paused it as its summary does: a work a session adds paused is paused by that
+// session, and one the owner adds paused by the owner, each read from the same record. A round under way has no pause
+// in its state, so the works here are added paused and nothing is let on. Fails where the state names no one, or names
+// another than the summary.
+#[tokio::test(start_paused = true)]
+async fn a_paused_work_states_who_paused_it_as_its_summary_does() {
+    let running = running();
+    let router = &running.router;
+    let mut placed = item("First");
+    placed["under"] = json!([home(router, "trial").await]);
+    assert_eq!(
+        post_as(router, "/api/v1/items", &placed, Some("session:assistant"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(state_pauser(router, 2).await, json!({ "Session": "assistant" }));
+    assert_eq!(state_pauser(router, 2).await, paused_by(router, 2).await);
+    assert_eq!(add_item(router, &item("Second")).await.0, StatusCode::OK);
+    assert_eq!(state_pauser(router, 4).await, json!("Owner"));
+    assert_eq!(state_pauser(router, 4).await, paused_by(router, 4).await);
 }
 
 // A follow, a word in the item's talk, a mark of the message read, a clear and an unfollow are each kept with the

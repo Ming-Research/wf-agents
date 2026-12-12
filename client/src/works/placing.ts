@@ -34,6 +34,7 @@ import { type RunState } from './state-marks';
 import {
   LISTED_STATES,
   type Part,
+  actorSaid,
   haltWords,
   causeWords,
   listedState,
@@ -285,12 +286,12 @@ export function placeSteps(
         return divide(
           'paused',
           step.by === 'owner'
-            ? ['paused by the owner']
+            ? [`paused by ${actorSaid(step.actor)}`]
             // default: an engine that pauses with no reason says it gave none.
             : [`the engine paused: ${plain(sentence(step.why ?? 'it gave no reason'))}`],
         );
       case 'resumed':
-        return divide('resumed', ['let on again']);
+        return divide('resumed', [`let on again by ${actorSaid(step.actor)}`]);
       case 'cancelled':
         return divide('cancelled', [step.why ? `cancelled: ${step.why}` : 'cancelled']);
       case 'mergedOutside':

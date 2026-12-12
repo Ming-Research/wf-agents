@@ -149,7 +149,9 @@ describe("the bar's engine part", () => {
     expect(owners.querySelector('.engine-words')?.textContent).toBe(`${base}, 3 paused together`);
     expect(owners.querySelector('.engine-dot-paused')).not.toBeNull();
     expect(owners.querySelector('.engine-dot-held')).toBeNull();
-    expect(owners.querySelector('.engine-state')?.getAttribute('title')).toContain('3 works stand paused together: 3 by you');
+    expect(owners.querySelector('.engine-state')?.getAttribute('title')).toContain(
+      '3 works stand paused together: 3 by the owner, a session or an architect of a project',
+    );
 
     const engines = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 } }));
     expect(engines.querySelector('.engine-words')?.textContent).toMatch(/, 93 paused together$/);
@@ -161,7 +163,7 @@ describe("the bar's engine part", () => {
     expect(mixed.querySelector('.engine-words')?.textContent).toBe(`${base}, 92 paused together`);
     expect(mixed.querySelector('.engine-dot-held')).not.toBeNull();
     const title = mixed.querySelector('.engine-state')?.getAttribute('title') ?? '';
-    expect(title).toContain('2 by you');
+    expect(title).toContain('2 by the owner, a session or an architect of a project');
     expect(title).toContain('90 by the engine');
   });
 

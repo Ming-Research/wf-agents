@@ -9,7 +9,7 @@ use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use web::works::{Now, Pauser};
 
 use super::present::{self, reason_clause, shared_wait};
-use super::said::{Fit, cut_title, duration, excerpt, numbers, utc};
+use super::said::{Fit, cut_title, duration, excerpt, numbers, utc, who};
 use super::{clock, item_number, send, work_number};
 
 /// Waits for what needs whoever plans the work.
@@ -87,7 +87,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             }
             if *by_owner > 0 {
                 said.push(format!(
-                    "The owner paused {by_owner} works together: none begins a round but to answer a person's words to its cell."
+                    "The owner, a session or an architect of a project paused {by_owner} works together: none begins a round but to answer a person's words to its cell."
                 ));
             }
             return format!("{} For {}.", said.join(" "), duration(now.saturating_sub(*since)));
@@ -245,12 +245,18 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 format!("has {them} the owner may answer ahead: {}", asked.join(", ")),
             )
         }
-        Line::Unexplained { of, since, now: is } => (
+        Line::Unexplained {
+            of,
+            since,
+            actor,
+            now: is,
+        } => (
             of,
             format!(
-                "the owner paused it {} ago and said no reason: {}",
+                "{} paused it {} ago and said no reason; now {}",
+                who(actor.as_ref()),
                 duration(now.saturating_sub(*since)),
-                present::now(is, Fit::Excerpt(of.work))
+                present::now_after_the_pauser(is, Fit::Excerpt(of.work))
             ),
         ),
         Line::Slots {
@@ -719,6 +725,79 @@ mod tests {
             "{said}"
         );
         assert_eq!(said.matches("Choose an account").count(), 1, "{said}");
+    }
+
+    // A pause with no reason names its maker in the line's lead, whatever the work is doing, a round under way included:
+    // the state it is in follows after. Fails where the lead says the owner, or names no one.
+    #[test]
+    fn a_pause_with_no_reason_names_its_maker_whatever_the_work_is_doing() {
+        let hour = 3_600_000;
+        let of = |work| web::attention::Of {
+            work,
+            item: work,
+            title: format!("item {work}"),
+        };
+        let said = |now: Now| {
+            heed(
+                &Line::Unexplained {
+                    of: of(4),
+                    since: hour,
+                    actor: Some(service::Actor::Session("architect".to_string())),
+                    now,
+                },
+                3 * hour,
+            )
+        };
+        let round = Now::Round {
+            cell: "plan".to_string(),
+            run: 5,
+            round: 2,
+            since: hour,
+            at: None,
+            queued_for: None,
+        };
+        assert!(
+            said(round).starts_with(
+                "Item #4 \"item 4\", work W4: the session architect paused it 2h 00m ago and said no reason; now a round of plan is under way, round 2 of run 5"
+            ),
+            "{}",
+            said(Now::Merged { time: None })
+        );
+        // Nothing under way, the work is paused: the state names the maker again, as the summary does.
+        let not_started = Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: false,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+            actor: Some(service::Actor::Session("architect".to_string())),
+        };
+        assert_eq!(
+            said(not_started),
+            "Item #4 \"item 4\", work W4: the session architect paused it 2h 00m ago and said no reason; now not started, paused at plan."
+        );
+    }
+
+    // The batch line says who paused the works together, the owner, a session or an architect, and that none of them
+    // begins a round. Fails where the line says the owner alone paused them.
+    #[test]
+    fn the_batch_line_says_who_paused_the_works_together() {
+        let hour = 3_600_000;
+        let said = heed(
+            &Line::Together {
+                since: 0,
+                by_owner: 3,
+                by_engine: 0,
+            },
+            hour,
+        );
+        assert!(
+            said.starts_with(
+                "The owner, a session or an architect of a project paused 3 works together: none begins a round but to answer a person's words to its cell."
+            ),
+            "{said}"
+        );
     }
 
     // `wait` says that every work goes on once the check finds the account at its usage limit well, and, for any other
@@ -1209,11 +1288,12 @@ mod tests {
         let unexplained = Line::Unexplained {
             of: of(4),
             since: hour,
+            actor: Some(service::Actor::Owner),
             now: paused,
         };
         assert!(
             heed(&unexplained, 3 * hour)
-                .starts_with("Item #4 \"item 4\", work W4: the owner paused it 2h 00m ago and said no reason: "),
+                .starts_with("Item #4 \"item 4\", work W4: the owner paused it 2h 00m ago and said no reason; now "),
             "{}",
             heed(&unexplained, 3 * hour)
         );
@@ -1399,6 +1479,7 @@ mod tests {
         let engine = Line::Unexplained {
             of: of(6),
             since: 0,
+            actor: None,
             now: Now::Paused {
                 at: "plan".to_string(),
                 by: Pauser::Engine,
@@ -1406,6 +1487,7 @@ mod tests {
                 why: Some(long_text()),
                 waits_for: Vec::new(),
                 open: Vec::new(),
+                actor: None,
             },
         };
         let said = heed(&engine, 0);

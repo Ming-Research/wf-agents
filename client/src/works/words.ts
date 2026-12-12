@@ -7,6 +7,7 @@
 
 import { byAPerson } from '../works-api';
 import type {
+  Actor,
   Ends,
   HaltRow,
   Cause,
@@ -903,6 +904,21 @@ export const ACTOR_WORDS = {
   run: (work: string, run: number): string => `Open the run ${run} of ${work} that made it`,
   unknown: 'Who did it was not kept',
 } as const;
+
+/// Who did a thing, as a sentence names them: the owner, the session by its name, the architect of a project by the
+/// project's name, or someone who was not kept, where who did it was not kept. The words the command line gives too,
+/// and `start` capitals the first letter for a sentence that begins with them.
+export function actorSaid(actor: Actor | null | undefined, start = false): string {
+  const words =
+    actor === undefined || actor === null
+      ? 'someone who was not kept'
+      : actor === 'Owner'
+        ? 'the owner'
+        : 'Session' in actor
+          ? `the session ${actor.Session}`
+          : `the architect of ${actor.Architect.project}`;
+  return start ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : words;
+}
 
 /// A piece of a line of the item's record of changes: words, a name or a value in the monospace, or an item by its
 /// number, which the window draws as a link to it.
@@ -1947,6 +1963,9 @@ export const OUTSIDE_WORDS = {
   pulls: (pulls: number[]): string => (pulls.length === 0 ? 'none' : pulls.map((pull) => `pull request ${pull}`).join(', ')),
 };
 
+/// The kind of person who can pause or let on a work or press a batch, as the page and the command line say it.
+export const PERSON_KINDS = 'the owner, a session or an architect of a project';
+
 /// The words of a standing: the tile's name and what it counts, for each standing the view draws a tile of. The running
 /// standing has none: the view draws no tile for the rounds under way, which are in their own list.
 export const STANDING_WORDS: Record<
@@ -1964,7 +1983,7 @@ export const STANDING_WORDS: Record<
   idle: { name: STATE.idle, title: 'Nothing new to do: the work stands at its last cell until something new comes' },
   paused: {
     name: STATE.paused,
-    title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on',
+    title: `Paused by ${PERSON_KINDS}, or together with the others: only a note to a cell is answered until it is let on`,
   },
   notStarted: {
     name: STATE.notStarted,
