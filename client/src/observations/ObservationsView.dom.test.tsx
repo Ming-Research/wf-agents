@@ -3,7 +3,7 @@ import '../dom-setup';
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import type { Observation } from '../observations-api';
@@ -18,6 +18,7 @@ afterEach(() => {
   unmounts = [];
   document.body.innerHTML = '';
   localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 /// The engine as the view reaches it: the observations it holds, and the way to say that a work changed. The projects
@@ -26,8 +27,10 @@ function engine(projects?: string[]) {
   const held: Observation[] = fixtureObservations().observations.map((o) => ({ ...o }));
   // Every part that listens to the stream: the view, and its reading of the projects.
   const listening = new Set<(c: Changed) => void>();
+  const opening = new Set<() => void>();
   const observations: ObservationsSource = {
-    load: async () => ({ observations: held.map((o) => ({ ...o })) }),
+    load: async () => ({ observations: held.map((o) => ({ ...o })), kept: held.length, matching: held.length, next: null }),
+    loadTags: async () => ({ tags: [], next: null }),
   };
   const never = () => Promise.reject(new Error('not read'));
   // The works' source, of which the view reads only the projects and listens only to the stream of changes.
@@ -48,12 +51,20 @@ function engine(projects?: string[]) {
     loadTalk: never,
     sayInTalk: never,
     act: async () => null,
-    changes: (onChanged) => {
+    changes: (onChanged, onOpened) => {
       listening.add(onChanged);
-      return () => listening.delete(onChanged);
+      if (onOpened !== undefined) opening.add(onOpened);
+      return () => {
+        listening.delete(onChanged);
+        if (onOpened !== undefined) opening.delete(onOpened);
+      };
     },
   };
-  return { held, observations, works, changed: (c: Changed) => listening.forEach((on) => on(c)) };
+  return {
+    held, observations, works,
+    changed: (c: Changed) => listening.forEach((on) => on(c)),
+    reopened: () => opening.forEach((on) => on()),
+  };
 }
 
 /// Lets what was set going (reads) come to its end.
@@ -63,7 +74,7 @@ async function settle() {
   });
 }
 
-async function drawn(e: ReturnType<typeof engine>, items: Item[] = []): Promise<HTMLElement> {
+async function drawn(e: ReturnType<typeof engine>, items: Item[] = [], production = false): Promise<HTMLElement> {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -71,7 +82,7 @@ async function drawn(e: ReturnType<typeof engine>, items: Item[] = []): Promise<
     root.render(
       <SourceContext.Provider value={e.works}>
         <ItemTitlesProvider items={{ items }}>
-          <ObservationsView source={e.observations} />
+          <ObservationsView source={production ? undefined : e.observations} />
         </ItemTitlesProvider>
       </SourceContext.Provider>,
     ),
@@ -337,15 +348,27 @@ describe('the observations', () => {
 
   it('says that the list could not be read again, with why, and that what is shown is from before', async () => {
     const e = engine([]);
-    const page = await drawn(e);
-    e.observations.load = async () => {
-      throw new Error('the server went away');
-    };
-    act(() => e.changed({ works: [], items: false, copies: false, accounts: false, observations: true }));
+    const [open, handled] = e.held;
+    let fail = false;
+    const requests = observationFetch((query) => {
+      if (query.get('handled') !== 'false') return pageReply([open, handled]);
+      return fail ? new Response('the server went away', { status: 500 }) : pageReply([open]);
+    }, () => tagCatalogue());
+    const page = await drawn(e, [], true);
+    await press(page, 'Open');
+    expect(row(page, open.number)).not.toBeNull();
+    expect(row(page, handled.number)).toBeNull();
+    fail = true;
+    act(() => e.changed(OBSERVATIONS_CHANGED));
     await settle();
+    const lastPage = requests.filter((url) => url.pathname === '/api/v1/observations').at(-1);
+    expect(lastPage?.searchParams.get('handled')).toBe('false');
     expect(page.querySelector('.read-failed')?.textContent).toBe(
-      'The observations could not be read again: the server went away. What is shown is from before.',
+      'The observations could not be read again: /api/v1/observations?limit=50&handled=false answered 500: ' +
+      'the server went away. What is shown is from before.',
     );
+    expect(row(page, open.number)).not.toBeNull();
+    expect(row(page, handled.number)).toBeNull();
   });
 
   it('draws the number of an item in the text as a link to the item, where the page has read the item', async () => {
@@ -370,5 +393,260 @@ describe('the observations', () => {
     const page = await drawn(e);
     expect(page.querySelector('.list-view')?.textContent).toBe('No observation yet');
     expect(page.querySelector('.view-facts')?.textContent).toBe('0 observations');
+  });
+});
+
+const KEPT_FILTERS = 'wf-agents.observations-filters';
+const OBSERVATIONS_CHANGED: Changed = { works: [], items: false, copies: false, accounts: false, observations: true };
+const jsonReply = (data: unknown) => new Response(JSON.stringify(data));
+const tagCatalogue = (...tags: string[]) => jsonReply({ tags: tags.map((tag) => ({ tag })), next: null });
+const pageReply = (observations: Observation[], next: number | null = null, matching = 52, down = matching) =>
+  jsonReply({ observations, next, kept: 52, matching, down });
+
+type FetchPage = (query: URLSearchParams) => Response | Promise<Response>;
+
+function observationFetch(load: FetchPage, tags: FetchPage) {
+  const requests: URL[] = [];
+  vi.stubGlobal('fetch', async (path: string) => {
+    const url = new URL(path, 'https://example.test');
+    requests.push(url);
+    if (url.pathname === '/api/v1/observations/tags') return tags(url.searchParams);
+    if (url.pathname === '/api/v1/observations') return load(url.searchParams);
+    throw new Error(`Unexpected request to ${path}`);
+  });
+  return requests;
+}
+
+function control(page: HTMLElement, name: string) {
+  return [...page.querySelectorAll('button')].find((b) =>
+    (b.querySelector('.state-choice-name')?.textContent ?? b.getAttribute('aria-label') ?? b.textContent) === name);
+}
+
+async function press(page: HTMLElement, name: string) {
+  const button = control(page, name);
+  expect(button, `button ${name}`).toBeDefined();
+  act(() => {
+    if (button!.closest('.state-choices') !== null) control(page, 'Filter by status')!.focus();
+    button!.click();
+  });
+  await settle();
+}
+
+describe('the requests of the Observations page', () => {
+  it('pages through the tag catalogue and keeps selected tags removable during a refresh failure', async () => {
+    const e = engine(['wf-agents']);
+    const [newest, older] = e.held;
+    older.tags = ['z+&'];
+    const first = [...Array.from({ length: 23 }, (_, i) => 'tag-' + String(i).padStart(2, '0')), 'x&y'];
+    const names = (tags: string[], next: string | null) => jsonReply({ tags: tags.map((tag) => ({ tag })), next });
+    let failed = false;
+    let holdFirst = false;
+    let finishFirst: ((response: Response) => void) | undefined;
+    const requests = observationFetch(
+      (query) => query.get('tags') === 'z+&' ? pageReply([older]) : pageReply([newest]),
+      (query) => {
+        if (query.get('after') !== 'x&y') {
+          return holdFirst ? new Promise((resolve) => { finishFirst = resolve; }) : names(first, 'x&y');
+        }
+        return failed ? new Response('catalogue unavailable', { status: 500 }) : names(['z+&'], null);
+      },
+    );
+    const catalogueRequests = () => requests.filter((url) => url.pathname.endsWith('/tags'));
+    const catalogue = () => catalogueRequests().at(-1)!;
+    const catalogueQueriesSince = (count: number) => catalogueRequests().slice(count)
+      .map((url) => Object.fromEntries(url.searchParams));
+    const page = await drawn(e, [], true);
+    expect(Object.fromEntries(catalogue().searchParams)).toEqual({ limit: '24' });
+    await press(page, 'Filter by tag');
+    expect(page.querySelectorAll('.observation-tag-options [aria-pressed]')).toHaveLength(24);
+    expect(control(page, 'z+&')).toBeUndefined();
+    holdFirst = true;
+    act(() => e.changed(OBSERVATIONS_CHANGED));
+    await settle();
+    expect(finishFirst).toBeDefined();
+    await press(page, 'Next tags');
+    expect(Object.fromEntries(catalogue().searchParams)).toEqual({ limit: '24', after: 'x&y' });
+    expect(catalogue().search).toContain('after=x%26y');
+    expect(control(page, first[0])).toBeUndefined();
+    expect(control(page, 'z+&')).toBeDefined();
+    holdFirst = false;
+    finishFirst!(names(first, 'x&y'));
+    await settle();
+    expect(control(page, first[0])).toBeUndefined();
+    await press(page, 'z+&');
+    expect(row(page, older.number)).not.toBeNull();
+    expect(row(page, newest.number)).toBeNull();
+    const beforeChange = catalogueRequests().length;
+    act(() => e.changed(OBSERVATIONS_CHANGED));
+    await settle();
+    expect(catalogueQueriesSince(beforeChange)).toEqual([{ limit: '24', after: 'x&y' }]);
+    failed = true;
+    const beforeReconnect = catalogueRequests().length;
+    act(e.reopened);
+    await settle();
+    expect(catalogueQueriesSince(beforeReconnect)).toEqual([{ limit: '24', after: 'x&y' }]);
+    expect(page.textContent).toContain('catalogue unavailable');
+    expect(control(page, 'z+&')?.getAttribute('aria-pressed')).toBe('true');
+    await press(page, 'Previous tags');
+    expect(control(page, 'z+&')).toBeUndefined();
+    await press(page, 'Selected tags');
+    expect(control(page, 'z+&')?.getAttribute('aria-pressed')).toBe('true');
+    await press(page, 'z+&');
+    expect(control(page, 'Clear filters')).toBeUndefined();
+    expect(row(page, newest.number)).not.toBeNull();
+  });
+
+  it('encodes the selected tags and status, keeps them on a bounded page, and clears the cursor with the filters', async () => {
+    const e = engine(['wf-agents']);
+    const newest = e.held[0];
+    const older = e.held[1];
+    const requests = observationFetch(
+      (query) => query.has('from') ? pageReply([older], null, 51, 1) : pageReply([newest], older.number, 51),
+      () => tagCatalogue('a+b', 'x&y'),
+    );
+    const sent = () => requests.filter((url) => url.pathname === '/api/v1/observations').at(-1);
+    const page = await drawn(e, [], true);
+    expect(Object.fromEntries(sent()!.searchParams)).toEqual({ limit: '50' });
+    await press(page, 'Filter by tag');
+    await press(page, 'a+b');
+    await press(page, 'x&y');
+    await press(page, 'Open');
+    expect(Object.fromEntries(sent()!.searchParams)).toEqual({ limit: '50', tags: 'a+b,x&y', handled: 'false' });
+    expect(sent()!.search).toContain('a%2Bb%2Cx%26y');
+    await press(page, 'Open');
+    await press(page, 'Handled');
+    expect(sent()!.searchParams.get('handled')).toBe('true');
+    await press(page, 'Older');
+    expect(Object.fromEntries(sent()!.searchParams)).toEqual({
+      limit: '50', tags: 'a+b,x&y', handled: 'true', from: String(older.number),
+    });
+    expect(row(page, older.number)).not.toBeNull();
+    expect(row(page, newest.number)).toBeNull();
+    expect(page.querySelector('.view-facts')?.textContent).toBe('51 of 52 observations');
+    const group = row(page, older.number)?.closest<HTMLElement>('.project-group');
+    expect(group).not.toBeNull();
+    expect(groupOf(group!).count).toBe('1 (1 observation on this page)');
+    await press(page, 'Newer');
+    expect(sent()!.searchParams.has('from')).toBe(false);
+    expect(row(page, newest.number)).not.toBeNull();
+    await press(page, 'Older');
+    await press(page, 'x&y');
+    expect(Object.fromEntries(sent()!.searchParams)).toEqual({ limit: '50', tags: 'a+b', handled: 'true' });
+    expect(row(page, newest.number)).not.toBeNull();
+    expect(row(page, older.number)).toBeNull();
+    await press(page, 'Older');
+    await press(page, 'Clear filters');
+    expect(Object.fromEntries(sent()!.searchParams)).toEqual({ limit: '50' });
+    expect(row(page, newest.number)).not.toBeNull();
+  });
+
+  it('reads the tag catalogue again on changes and reconnect and reports failures separately', async () => {
+    localStorage.setItem(KEPT_FILTERS, JSON.stringify({ tags: ['saved'], hidden: null }));
+    const e = engine([]);
+    const [newest, older] = e.held;
+    newest.tags = ['flow'];
+    let catalogue = () => new Response('catalogue unavailable', { status: 500 });
+    observationFetch(
+      (query) => {
+        const tag = query.get('tags');
+        if (tag === null) return pageReply([newest], older.number);
+        const matches = [newest, older].filter((observation) => observation.tags.includes(tag));
+        return pageReply(matches, null, matches.length);
+      },
+      () => catalogue(),
+    );
+    const page = await drawn(e, [], true);
+    expect(page.querySelector('.list-view')?.textContent).toBe('No observations match the filters');
+    expect(page.textContent).toContain('catalogue unavailable');
+    expect(page.textContent).not.toContain('What is shown is from before');
+    await press(page, 'Filter by tag');
+    await press(page, 'Selected tags');
+    await press(page, 'saved');
+    expect(control(page, 'Clear filters')).toBeUndefined();
+    expect(row(page, newest.number)).not.toBeNull();
+    await press(page, 'All tags');
+
+    newest.tags = ['flow', 'saved'];
+    catalogue = () => tagCatalogue('flow', 'saved');
+    act(e.reopened);
+    await settle();
+    expect(control(page, 'flow')).toBeDefined();
+    expect(control(page, 'older')).toBeUndefined();
+    await press(page, 'saved');
+    newest.tags = ['flow'];
+    catalogue = () => tagCatalogue('flow');
+    act(() => e.changed(OBSERVATIONS_CHANGED));
+    await settle();
+    catalogue = () => new Response('catalogue unavailable again', { status: 500 });
+    act(() => e.changed(OBSERVATIONS_CHANGED));
+    await settle();
+    expect(control(page, 'flow')).toBeDefined();
+    expect(page.textContent).toContain('catalogue unavailable again');
+    expect(page.textContent).toContain('What is shown is from before');
+    await press(page, 'Selected tags');
+    expect(control(page, 'saved')?.getAttribute('aria-pressed')).toBe('true');
+    await press(page, 'saved');
+    expect(control(page, 'saved')).toBeUndefined();
+    expect(row(page, newest.number)).not.toBeNull();
+    await press(page, 'All tags');
+    expect(control(page, 'older')).toBeUndefined();
+
+    older.tags = [...older.tags, 'older'];
+    catalogue = () => tagCatalogue('flow', 'older');
+    act(() => e.changed(OBSERVATIONS_CHANGED));
+    await settle();
+    expect(row(page, older.number)).toBeNull();
+    expect(page.textContent).not.toContain('catalogue unavailable');
+    await press(page, 'older');
+    expect(row(page, older.number)).not.toBeNull();
+    expect(row(page, newest.number)).toBeNull();
+  });
+
+  it('restores hidden statuses and distinguishes explicit all from no status selected', async () => {
+    const e = engine();
+    const requests = observationFetch(() => pageReply(e.held), () => tagCatalogue('flow'));
+    const pressed = (page: HTMLElement) => ['Open', 'Handled'].map((name) => control(page, name)?.getAttribute('aria-pressed'));
+    const saved = (hidden: string[] | null) => localStorage.setItem(KEPT_FILTERS, JSON.stringify({ tags: [], hidden }));
+    expect(pressed(await drawn(e, [], true))).toEqual(['false', 'false']);
+    saved(['handled', 'retired']);
+    expect(pressed(await drawn(e, [], true))).toEqual(['true', 'false']);
+    saved(['retired']);
+    const all = await drawn(e, [], true);
+    expect(pressed(all)).toEqual(['true', 'true']);
+    await press(all, 'Open');
+    expect(JSON.parse(localStorage.getItem(KEPT_FILTERS)!).hidden).toContain('open');
+    const handled = await drawn(e, [], true);
+    expect(pressed(handled)).toEqual(['false', 'true']);
+    await press(handled, 'Open');
+    expect(JSON.parse(localStorage.getItem(KEPT_FILTERS)!).hidden).toEqual([]);
+    const tagged = await drawn(e, [], true);
+    expect(pressed(tagged)).toEqual(['true', 'true']);
+    await press(tagged, 'Filter by tag');
+    await press(tagged, 'flow');
+    const reopened = await drawn(e, [], true);
+    await press(reopened, 'Filter by tag');
+    expect(control(reopened, 'flow')?.getAttribute('aria-pressed')).toBe('true');
+    const lastPage = requests.filter((url) => url.pathname === '/api/v1/observations').at(-1);
+    expect(lastPage?.searchParams.get('tags')).toBe('flow');
+  });
+
+  it('keeps a late response for the original filter out of the current page', async () => {
+    const e = engine();
+    const [newest, older] = e.held;
+    let finishOriginal: (() => void) | undefined;
+    observationFetch(
+      (query) => query.get('handled') === 'false'
+        ? pageReply([older])
+        : new Promise<Response>((resolve) => { finishOriginal = () => resolve(pageReply([newest])); }),
+      () => tagCatalogue(),
+    );
+    const page = await drawn(e, [], true);
+    await press(page, 'Open');
+    expect(row(page, older.number)).not.toBeNull();
+    expect(finishOriginal).toBeDefined();
+    finishOriginal!();
+    await settle();
+    expect(row(page, newest.number)).toBeNull();
+    expect(row(page, older.number)).not.toBeNull();
   });
 });

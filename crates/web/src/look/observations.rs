@@ -6,7 +6,7 @@
 
 use driver::Driver;
 use serde_json::json;
-use store::{Observation, Selection};
+use store::{Observation, ObservationStatus, Selection};
 
 use super::{Said, char_start, cut_at, fit};
 
@@ -39,8 +39,8 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>
         ],
     );
     let selection = Selection {
-        all: false,
-        tag: tag.map(str::to_string),
+        status: ObservationStatus::Open,
+        tags: tag.into_iter().map(str::to_string).collect(),
         project: said.project.map(str::to_string),
         from: match order {
             Order::Newest { to } => to,

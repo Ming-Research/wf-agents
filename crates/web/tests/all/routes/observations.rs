@@ -186,6 +186,99 @@ async fn a_list_asked_for_by_project_or_without_the_handled_gives_what_that_asks
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_observation_page_applies_tags_and_handled_before_the_page_cut() {
+    let running = planned().await;
+    let router = &running.router;
+    for tags in [
+        &["tests"][..],
+        &["flow", "x&y"],
+        &["docs", "tests", "a+b"],
+        &["other"],
+        &["flow", "tests"],
+    ] {
+        let mut observation = architects("trial", "other");
+        observation["tags"] = json!(tags);
+        assert_eq!(
+            post(router, "/api/v1/observations", &observation).await.0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        changing(
+            &running,
+            "Taking in.",
+            json!([
+                { "kind": "takenIn", "observation": 3, "item": 2 },
+                { "kind": "takenIn", "observation": 6, "item": 2 },
+            ]),
+        )
+        .await,
+        (StatusCode::OK, json!({ "changed": [true, true] }))
+    );
+
+    let first = "tags=flow%2Ctests&handled=false&limit=1";
+    assert_eq!(listed(router, first).await, (vec![7], [7, 3, 3], Some(5)));
+    assert_eq!(
+        listed(router, &format!("{first}&from=5")).await,
+        (vec![5], [7, 3, 2], Some(4))
+    );
+    assert_eq!(
+        listed(router, &format!("{first}&from=4")).await,
+        (vec![4], [7, 3, 1], None)
+    );
+    assert_eq!(
+        listed(router, "tags=flow%2Ctests").await,
+        (vec![7, 5, 4, 3], [7, 4, 4], None)
+    );
+    assert_eq!(
+        listed(router, "tags=flow%2Ctests&handled=true").await,
+        (vec![3], [7, 1, 1], None)
+    );
+    assert_eq!(
+        listed(router, "handled=true&limit=1").await,
+        (vec![6], [7, 2, 2], Some(3))
+    );
+    assert_eq!(
+        listed(router, "tags=a%2Bb%2Cx%26y").await,
+        (vec![5, 4], [7, 2, 2], None)
+    );
+    let catalogue = get_json(router, "/api/v1/observations/tags").await;
+    assert!(
+        catalogue["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag["tag"] == "docs")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_observation_list_refuses_alternative_query_parameters_used_together() {
+    let running = planned().await;
+    let statuses = "`handled` and `unhandled` cannot be used together";
+    let tags = "`tags` must be a comma-separated list of tag names";
+    for (query, message) in [
+        ("tag=flow&tags=tests", "`tag` and `tags` cannot be used together"),
+        ("handled=true&unhandled=true", statuses),
+        ("handled=false&unhandled=false", statuses),
+        ("handled=true&unhandled=false", statuses),
+        ("handled=false&unhandled=true", statuses),
+        ("tags=flow,,tests", tags),
+        ("tags=flow,needs%20tests", tags),
+    ] {
+        let (status, _, body) = crate::routes::ask(
+            &running.router,
+            axum::http::Method::GET,
+            &format!("/api/v1/observations?{query}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        let reason = String::from_utf8_lossy(&body);
+        assert!(reason.contains(message), "{query}: {reason}");
+    }
+}
+
 // No route marks an observation read: the page has no such mark.
 #[tokio::test(start_paused = true)]
 async fn no_route_marks_an_observation_read() {
@@ -392,6 +485,82 @@ async fn the_tags_route_counts_observations() {
             { "tag": "tests", "carrying": 2, "unhandled": 1 },
         ] })
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tag_catalogue_gives_one_page_and_reaches_tags_carried_by_earlier_observations() {
+    let running = planned().await;
+    let router = &running.router;
+    assert_eq!(
+        post(router, "/api/v1/observations", &architects("trial", "trial"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        changing(
+            &running,
+            "Classifying the earlier observations.",
+            json!([
+                { "kind": "tag", "observation": 1, "tag": "x&y" },
+                { "kind": "tag", "observation": 1, "tag": "tests" },
+                { "kind": "tag", "observation": 2, "tag": "retired" },
+            ]),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        changing(
+            &running,
+            "No longer useful.",
+            json!([{ "kind": "delete", "observation": 2 }])
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // The catalogue pages names, so the two observations carrying `tests` take one place.
+    let first = get_json(router, "/api/v1/observations/tags?limit=2").await;
+    assert_eq!(
+        first,
+        json!({ "tags": [{ "tag": "flow" }, { "tag": "tests" }], "next": "tests" })
+    );
+    let later = get_json(router, "/api/v1/observations/tags?limit=2&after=tests").await;
+    assert_eq!(later, json!({ "tags": [{ "tag": "x&y" }], "next": null }));
+    assert_eq!(
+        get_json(router, "/api/v1/observations/tags?limit=2&after=retired").await,
+        json!({ "tags": [{ "tag": "tests" }, { "tag": "x&y" }], "next": null })
+    );
+    assert_eq!(
+        get_json(router, "/api/v1/observations/tags?limit=2&after=x%26y").await,
+        json!({ "tags": [], "next": null })
+    );
+    assert_eq!(listed(router, "tags=x%26y&limit=1").await, (vec![1], [2, 1, 1], None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tag_catalogue_refuses_a_bad_page_bound_or_cursor() {
+    let running = planned().await;
+    for (query, reason) in [
+        ("limit=0", "`limit` must be between 1 and 50"),
+        ("limit=51", "`limit` must be between 1 and 50"),
+        ("after=flow", "`after` requires `limit`"),
+        ("limit=1&after=", "`after` must be a tag name"),
+        ("limit=1&after=two%20words", "`after` must be a tag name"),
+    ] {
+        let (status, _, body) = crate::routes::ask(
+            &running.router,
+            axum::http::Method::GET,
+            &format!("/api/v1/observations/tags?{query}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(reason), "{query}: {body}");
+    }
 }
 
 // The tests below are the testing's own. Their references: the tag rule the owner chose for observations (the item

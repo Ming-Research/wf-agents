@@ -58,6 +58,8 @@ export const CHOICE_KEYS = {
   /// The projects whose group the owner folded in the list of works, and in the observations.
   worksFolded: 'wf-agents.works-folded',
   observationsFolded: 'wf-agents.observations-folded',
+  /// The selected observation tags and the statuses hidden by an active status filter.
+  observationsFilters: 'wf-agents.observations-filters',
   /// The span the system's view counts over.
   systemPeriod: 'wf-agents.system-period',
   /// The address each tab of the bar was last at, after this key and the tab's own address.

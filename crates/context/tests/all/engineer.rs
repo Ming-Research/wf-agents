@@ -1048,7 +1048,9 @@ fn holds(entered: &context::Entered) -> Option<Vec<String>> {
 }
 
 /// R1's lines of what its return holds, in the words beside the flows.
-const R1_HOLDS: [&str; 1] = ["- With `deep_needed` `yes`, the return holds nothing but `found`."];
+const R1_HOLDS: [&str; 1] = [
+    "- With `deep_needed` `yes`, the return holds nothing but `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`.",
+];
 
 /// P1's lines of what its return holds, in the words beside the flows.
 const P1_HOLDS: [&str; 2] = [
@@ -1287,14 +1289,16 @@ fn the_page_shows_the_rules_of_a_return_for_a_cell_held_to_any() {
 
 // A value of a choice that stands with nothing beside it (`with_nothing_but` naming no block) is told so, in the words
 // of `alone`: no flow beside the engine's has one, so the engineer's flow is compiled with `deep_needed` at `yes`
-// standing with nothing, and R1 is told that line in place of the one naming `found`.
+// standing with nothing, and R1 is told that line in place of the list of allowed blocks.
 #[test]
 fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
     let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
     let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
     let file = (source.files.get_mut("blocks/plan/deep_needed.toml")).expect("the choice's own file");
-    let declared = r#"with_nothing_but = { yes = ["found"] }"#;
-    assert!(file.contains(declared), "{file}");
+    let declared = file
+        .lines()
+        .find(|line| line.starts_with("with_nothing_but = "))
+        .expect("the choice declares what may be handed in beside it");
     *file = file.replace(declared, "with_nothing_but = { yes = [] }");
     let flow = support::compiled_as("engineer", &source);
     let (place, research) = (flow.cells.iter().enumerate())
@@ -1822,10 +1826,8 @@ fn a_group_is_told_by_the_versions_of_each_block_that_ran_the_round_by_its_own_n
     );
 }
 
-// The research hands the work to the deep research with what it found and nothing else: a return of it that writes
-// `deep_needed` yes and asks a question the work waits for, as one was seen to, is sent back, and its next round is
-// told why in the words beside the flows; the question is not asked. Its next return, with what it found alone, is
-// taken, and the deep research runs.
+// A handover to deep research can carry replies. A handover with a plan and a question is sent back naming both.
+// The next return, with the findings alone beside the choice, is taken and deep research runs.
 #[test]
 fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_held() {
     let (mut sim, research) = until("R1");
@@ -1837,13 +1839,15 @@ fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_
         ]
     };
     let mut came = Came::hands_in(hand_over());
+    came.writes
+        .push(handed("plan_agent", "Use the name from the request.", None));
     came.said.questions = vec![naming()];
     sim.returns(&research, came, 0);
     let again = sim.round().expect("the research is entered again");
     assert_eq!((again.cell.as_str(), again.run, again.number), ("R1", research.run, 2));
     assert!(sim.versions("r1_questions").is_empty(), "the question was asked");
     let entered = sim.enter(&again, sim.begins(&again));
-    let said = "- `deep_needed` is `yes`, and a return with that value must hold none of `r1_questions`.";
+    let said = "- `deep_needed` is `yes`, and a return with that value must hold none of `plan_agent`, `r1_questions`.";
     assert!(
         entered.text.contains(said),
         "{}",
@@ -1864,6 +1868,7 @@ fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_
     sim.returns(&again, Came::hands_in(hand_over()), 0);
     let deep = sim.round().expect("the deep research is given a round");
     assert_eq!(deep.cell.as_str(), "D1");
+    assert!(sim.versions("plan_agent").is_empty(), "the handover wrote a plan");
     assert!(!decide::applies(&sim.flow.flow, &sim.work.records, &CellId::from("R1")));
 }
 

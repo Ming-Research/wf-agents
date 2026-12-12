@@ -8,7 +8,7 @@
 
 use decide::{Decision, Outsider, Writer};
 use driver::{Driver, Kept};
-use store::Selection;
+use store::{ObservationStatus, Selection};
 
 use super::{Said, fit};
 use crate::plan::{mention, people_write};
@@ -204,7 +204,11 @@ fn observations(
     (project, ended): (&str, bool),
 ) -> Result<Vec<String>, String> {
     let selection = Selection {
-        all: ended,
+        status: if ended {
+            ObservationStatus::Any
+        } else {
+            ObservationStatus::Open
+        },
         project: Some(project.to_string()),
         ..Selection::default()
     };

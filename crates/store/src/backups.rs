@@ -1,9 +1,8 @@
 //! The records of the copies of the database: which were taken, which were uploaded off the machine, and what failed in
 //! keeping them.
 //!
-//! They belong to no work, no decision of the engine reads them, and their tables are only inserted into like every
-//! other, so they are kept by the backup itself through connections of its own, not through the loop that owns the
-//! [`Store`](crate::Store). A connection is opened for
+//! They belong to no work and no decision of the engine reads them. The backup keeps these append-only records through
+//! connections of its own, beside the loop that owns the [`Store`](crate::Store). A connection is opened for
 //! each call, on a file the store has opened already, so its migrations are done; it waits for a lock another
 //! connection holds rather than failing. Held across an await, [`Backups`] is therefore `Sync`.
 

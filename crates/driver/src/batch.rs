@@ -339,6 +339,8 @@ pub struct Batched {
     /// Each work the batch, made, let on, in the order of their numbers: what was held back for one as it was paused is
     /// given again, as when the owner lets it on.
     pub resumed: Vec<WorkNumber>,
+    /// Whether the batch kept a new observation or changed a kept one.
+    pub observations_changed: bool,
 }
 
 impl Batched {
@@ -623,8 +625,12 @@ impl Driver {
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         copies.effects.extend(todos);
         let observation_acts = copies.observation_acts.clone();
+        let observations_changed = !copies.observed.is_empty() || !copies.observations.is_empty();
         match self.keep_batch(now, (asking, call), (why, &by), copies)? {
-            Keeping::Kept(todos) => Ok((batched, todos)),
+            Keeping::Kept(todos) => {
+                batched.observations_changed = observations_changed;
+                Ok((batched, todos))
+            }
             // The store refused a change the batch judged it would take: nothing of the batch was kept, and the call is
             // answered with the store's refusals, each at its act, as any refusal of the batch is.
             Keeping::Refused(refused) => {
@@ -675,11 +681,10 @@ impl Driver {
         let mut found = BTreeMap::new();
         for number in named {
             let selection = Selection {
-                all: true,
                 project: Some(project.to_string()),
                 from: Some(number),
                 limit: Some(1),
-                ..Selection::default()
+                ..Selection::everything()
             };
             let listing = self.store.observations(&selection)?;
             if let Some(observation) = listing

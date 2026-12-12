@@ -682,13 +682,35 @@ fn a_job_seen_beside_a_measurement_is_said_at_once_and_once_until_it_is_handled(
     assert_eq!(takes_the_turn(&mut h, a, began, "rebuild"), 0);
     let seen = Time(began.0 + 90_000);
     let runners = vec!["nuc-2".to_string()];
+    let beside = |runners| Seen::Beside {
+        runners,
+        listed: RunnersSeen {
+            source: "owner/measurement".to_string(),
+            online: 2,
+            busy: 2,
+            unread: Vec::new(),
+        },
+    };
+    let other = RunnersSeen {
+        source: "owner/other".to_string(),
+        online: 5,
+        busy: 1,
+        unread: Vec::new(),
+    };
     assert_eq!(
-        h.dm()
-            .machine_seen(seen, ENGINE, a, MACHINE, Seen::Beside(runners.clone())),
+        h.dm().machine_seen(seen, ENGINE, a, MACHINE, Seen::Runners(other)),
+        Ok(0)
+    );
+    assert_eq!(
+        h.dm().machine_seen(seen, ENGINE, a, MACHINE, beside(runners.clone())),
         Ok(1)
     );
     let said_first = said(&h);
     assert_eq!(said_first.len(), 1);
+    assert!(
+        said_first[0].1.contains("2 of the 2 online ones were busy"),
+        "{said_first:?}"
+    );
     for part in [MACHINE, "nuc-2", "the measurement rebuild of", &a.to_string(), "90 s"] {
         assert!(
             said_first[0].0.contains(part) || said_first[0].1.contains(part),
@@ -703,7 +725,7 @@ fn a_job_seen_beside_a_measurement_is_said_at_once_and_once_until_it_is_handled(
             ENGINE,
             a,
             MACHINE,
-            Seen::Beside(vec!["nuc-1".to_string(), "nuc-2".to_string()])
+            beside(vec!["nuc-1".to_string(), "nuc-2".to_string()])
         ),
         Ok(0)
     );
@@ -711,10 +733,7 @@ fn a_job_seen_beside_a_measurement_is_said_at_once_and_once_until_it_is_handled(
     // Handled, and a runner is seen busy beside the measurement once more: it is said again.
     handle(&mut h, 1);
     let later = Time(again.0 + 60_000);
-    assert_eq!(
-        h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beside(runners)),
-        Ok(1)
-    );
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, beside(runners)), Ok(1));
     // The handled one is no more listed: the one said now is the second observation.
     let numbers: Vec<u64> = (h.reader.engine_observations())
         .expect("the observations are read")

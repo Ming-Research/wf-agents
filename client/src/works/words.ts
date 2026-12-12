@@ -84,6 +84,63 @@ export function readAgainWords(what: keyof typeof AGAIN_SUBJECTS, why: string): 
   return `${AGAIN_SUBJECTS[what]} could not be read again: ${why}. What is shown is from before.`;
 }
 
+/// The Observations list, its filters and its page controls.
+export const OBSERVATION_WORDS = {
+  name: 'Observations',
+  number: (n: number) => `O${n}`,
+  list: 'observations',
+  reading: 'Reading the observations',
+  failed: (why: string) => `The page could not read the observations: ${why}`,
+  count: (kept: number, matching: number) => kept === matching ? `${kept} observations` : `${matching} of ${kept} observations`,
+  groupCount: (count: number, partial: boolean) => `${count} ${count === 1 ? 'observation' : 'observations'}${partial ? ' on this page' : ''}`,
+  groupOpen: (count: number) => `${count} open`,
+  groupOpenTitle: (count: number, partial: boolean) => `${count} not handled yet${partial ? ' on this page' : ''}`,
+  none: 'No observation yet',
+  noMatch: 'No observations match the filters',
+  noneHere: 'No observations on this page',
+  noneOf: (project: string | null) => `No observation of project ${project} yet`,
+  status: 'Observation status',
+  statusFilter: 'Filter by status',
+  statuses: (count: number) => count === 0 ? 'Status' : `Status (${count})`,
+  statusSelected: 'Selected',
+  statusUnselected: 'Not selected',
+  open: 'Open',
+  openWhy: 'No item took it in yet, or only one whose work was cancelled',
+  handled: 'Handled',
+  handledWhy: 'An item whose work is not cancelled took it in',
+  chooseFilter: (name: string, selected: boolean) => selected ? `Remove ${name} from the filter` : `Filter by ${name}`,
+  filterByTag: 'Filter by tag',
+  tags: (count: number) => count === 0 ? 'Tags' : `Tags (${count})`,
+  readingTags: 'Reading observation tags',
+  noTags: 'No observation tags',
+  noTagsHere: 'No observation tags on this page',
+  allTags: 'All tags',
+  allTagsTitle: 'Browse all observation tags by name',
+  selectedTags: 'Selected tags',
+  selectedTagsTitle: 'Show the tags in the filter',
+  noSelectedTags: 'No tags selected',
+  previousTags: 'Previous tags',
+  previousTagsTitle: 'Show the preceding page of tags',
+  nextTags: 'Next tags',
+  nextTagsTitle: 'Show the following page of tags',
+  tagsFailed: (why: string, hadTags: boolean) => hadTags
+    ? `Observation tags could not be read again: ${why}. What is shown is from before.`
+    : `The page could not read observation tags: ${why}`,
+  clear: 'Clear filters',
+  newer: 'Newer',
+  newerTitle: 'Read the newer page of observations',
+  older: 'Older',
+  olderTitle: 'Read the older page of observations',
+  addedBy: 'added by',
+  engine: 'engine',
+  engineWork: 'The work it was added for',
+  reportedBy: 'reported by',
+  takenInBy: 'taken in by',
+  cancelled: 'Its work was cancelled',
+  kept: 'kept',
+  cell: 'cell',
+} as const;
+
 /// What an agent is sent that could not be read, with why: the flow is shown without it.
 export const agentSentUnreadable = (why: string): string =>
   `What an agent is sent could not be read, and the flow is shown without it: ${why}`;

@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::api::{
     Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW, Window,
@@ -102,6 +103,8 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    /// How long to keep the next jobs response after taking its snapshot.
+    jobs_delay: Option<Duration>,
     /// The looks at a run by its number, in order.
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
@@ -462,6 +465,11 @@ impl Fake {
     /// Lets the questions of the runners be answered, those held and those to come.
     pub(crate) fn release_runners(&self) {
         self.kept().holds_runners = false;
+    }
+
+    /// Waits before returning the next jobs response, with the jobs as they were when asked for.
+    pub(crate) fn delay_next_jobs(&self, delay: Duration) {
+        self.kept().jobs_delay = Some(delay);
     }
 
     /// The runs asked to be cancelled, in order, each with when it was asked.
@@ -1205,52 +1213,59 @@ impl Api for Fake {
     }
 
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
-        self.kept().calls.push("jobs");
-        let mut kept = self.kept();
-        let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
-            None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
-            Some(asked) if asked.another || asked.run.cancelled => {
-                let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
-                vec![Check {
-                    id: 0,
-                    name: "test".to_string(),
-                    outcome: super::api::Outcome::Broken(how.to_string()),
-                    url: None,
-                    took: None,
-                    queued: None,
-                    labels: Vec::new(),
-                    runner: None,
-                    created: None,
-                    failed_step: None,
-                    unsettled: None,
-                }]
-            }
-            Some(asked) => {
-                let given = (kept.given(asked)).map_or_else(Vec::new, |(jobs, _)| jobs.clone());
-                (given.into_iter())
-                    .map(|job| match asked.taken {
-                        true => job,
-                        false => Check {
-                            outcome: super::api::Outcome::Queued,
-                            ..job
-                        },
-                    })
-                    .collect()
-            }
+        let (reply, delay) = {
+            let mut kept = self.kept();
+            kept.calls.push("jobs");
+            let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
+                None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
+                Some(asked) if asked.another || asked.run.cancelled => {
+                    let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
+                    vec![Check {
+                        id: 0,
+                        name: "test".to_string(),
+                        outcome: super::api::Outcome::Broken(how.to_string()),
+                        url: None,
+                        took: None,
+                        queued: None,
+                        labels: Vec::new(),
+                        runner: None,
+                        created: None,
+                        failed_step: None,
+                        unsettled: None,
+                    }]
+                }
+                Some(asked) => {
+                    let given = (kept.given(asked)).map_or_else(Vec::new, |(jobs, _)| jobs.clone());
+                    (given.into_iter())
+                        .map(|job| match asked.taken {
+                            true => job,
+                            false => Check {
+                                outcome: super::api::Outcome::Queued,
+                                ..job
+                            },
+                        })
+                        .collect()
+                }
+            };
+            // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
+            let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+            let counted = tag != Some(now.as_str());
+            kept.jobs_looked.push(Looked {
+                counted,
+                at: tokio::time::Instant::now(),
+            });
+            let reply = match counted {
+                true => Jobs::Listed { jobs, tag: Some(now) },
+                false => Jobs::Unchanged,
+            };
+            (reply, kept.jobs_delay.take())
         };
-        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
-        let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
-        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
-        let counted = tag != Some(now.as_str());
-        kept.jobs_looked.push(Looked {
-            counted,
-            at: tokio::time::Instant::now(),
-        });
-        Ok(match counted {
-            true => Jobs::Listed { jobs, tag: Some(now) },
-            false => Jobs::Unchanged,
-        })
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        Ok(reply)
     }
 
     async fn runners(&self) -> Runners {

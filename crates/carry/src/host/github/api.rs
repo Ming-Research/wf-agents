@@ -102,6 +102,8 @@ pub enum Outcome {
     Failed(String),
     /// It ended without judging the code, with GitHub's word for how: it was cancelled, say.
     Broken(String),
+    /// GitHub did not give a usable status, with the unrecognised status if it gave one.
+    Unknown(Option<String>),
 }
 
 impl Outcome {
@@ -109,6 +111,14 @@ impl Outcome {
     /// ended without judging, as one cancelled, may have ended before any runner took it.
     pub fn started(&self) -> bool {
         matches!(self, Outcome::Pending | Outcome::Passed | Outcome::Failed(_))
+    }
+
+    /// Whether GitHub confirmed that the job ended, even when it gave no verdict.
+    pub(super) fn ended(&self) -> bool {
+        matches!(
+            self,
+            Outcome::Skipped | Outcome::Passed | Outcome::Failed(_) | Outcome::Broken(_)
+        )
     }
 }
 

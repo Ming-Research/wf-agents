@@ -5396,7 +5396,7 @@ impl Driver {
         // every job on such a machine and holds it for the measurement alone, so a busy runner that is none of the
         // measurement's has no cause the engine knows.
         let mut said_beside: BTreeSet<String> = BTreeSet::new();
-        for (machine, _, runners) in self.loads.take_beside() {
+        for (machine, at, runners, listed) in self.loads.take_beside() {
             if !said_beside.insert(machine.clone()) {
                 continue;
             }
@@ -5411,7 +5411,7 @@ impl Driver {
                 holding,
                 runners,
             };
-            let said = load::say_beside(&words, now, self.loads.runners_of(&machine), &beside);
+            let said = load::say_beside(&words, now, (at, listed), &beside);
             added += self.say_load(now, engine_project, &machine, "beside", said)?;
         }
         // A machine whose runners a listing could not read in full is said whether or not a run waits for it, since a run

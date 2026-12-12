@@ -438,6 +438,8 @@ struct Ran<T = results::Run> {
     /// uploaded none or its results could not be read.
     steps: Vec<results::Seconds>,
     ends: Vec<StepEnd>,
+    /// An unread runner check or a busy runner whose job still could not be attributed when the slice ended.
+    runner_check_problem: Option<String>,
     /// Whether the engine cancelled the run for taking longer than it may, and so judged nothing.
     cut: Cut,
 }
@@ -969,7 +971,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
         return None;
     };
     let concluded =
-        (one.jobs.iter()).all(|j| !matches!(j.outcome, Outcome::Broken(_) | Outcome::Pending | Outcome::Queued));
+        (one.jobs.iter()).all(|j| matches!(j.outcome, Outcome::Skipped | Outcome::Passed | Outcome::Failed(_)));
     if !concluded {
         return None;
     }
@@ -1755,49 +1757,8 @@ impl<A: Api> GitHub<A> {
     /// organisation's list them. Why GitHub could not say, where a layer of the runners could not be read or a runner
     /// does not say whether it is busy: what is not known is no sign that the machine is free.
     pub(super) async fn busy_on(&self, machine: &str) -> Result<Vec<String>, Failed> {
-        let runners = self.runners_of(machine).await?;
-        if let Some((name, _)) = runners.iter().find(|(_, busy)| busy.is_none()) {
-            return Err(Failed::passing(format!(
-                "GitHub did not say whether the runner {name} of the machine {machine} is busy"
-            )));
-        }
-        Ok(runners
-            .into_iter()
-            .filter(|(_, busy)| *busy == Some(true))
-            .map(|(name, _)| name)
-            .collect())
-    }
-
-    /// The runners of this machine's label busy with a job that is none of the run whose jobs these are: those that took
-    /// a job of the run, whether it is under way or ended, are the run's own. None where a job of the run that is under
-    /// way names no runner, since which runner is the run's own cannot be told then.
-    async fn beside_of(&self, machine: &str, jobs: &[Check]) -> Result<Vec<String>, Failed> {
-        if jobs
-            .iter()
-            .any(|job| job.outcome == Outcome::Pending && job.runner.is_none())
-        {
-            return Ok(Vec::new());
-        }
-        let own: BTreeSet<&str> = jobs.iter().filter_map(|job| job.runner.as_deref()).collect();
-        let mut beside: Vec<String> = (self.busy_on(machine).await?.into_iter())
-            .filter(|runner| !own.contains(runner.as_str()))
-            .collect();
-        beside.sort();
-        Ok(beside)
-    }
-
-    /// The online runners of the machine's label as GitHub lists them, each once by its name with whether it is busy;
-    /// why GitHub could not say where a layer of the runners could not be read, since what part of the lists say is no
-    /// count of the machine.
-    async fn runners_of(&self, machine: &str) -> Result<Vec<(String, Option<bool>)>, Failed> {
-        let on_label = online_with_label(&self.api.runners().await, machine);
-        match on_label.unread.is_empty() {
-            true => Ok(on_label.runners),
-            false => Err(Failed::passing(format!(
-                "GitHub did not list the runners of the machine {machine}: {}",
-                on_label.reasons()
-            ))),
-        }
+        let listed = online_with_label(&self.api.runners().await, machine);
+        Ok(listed.busy(machine)?.map(str::to_string).collect())
     }
 
     /// What GitHub lists of the runners of each machine declared that is not GitHub's own: read once for all of them, and
@@ -4012,6 +3973,12 @@ impl<A: Api> GitHub<A> {
         // When the runners of the machine were last listed for a job beside the run, and the runners said busy with one.
         let mut looked: Option<tokio::time::Instant> = None;
         let mut said_beside: BTreeSet<String> = BTreeSet::new();
+        let mut runner_check_unreadable = None;
+        let mut unresolved_runners = BTreeMap::new();
+        let engine_only_measurement = plan.beside.is_some() && self.config.machines.is_engine_only(plan.runner);
+        let mut jobs_before = Vec::new();
+        let mut active_before = false;
+        let mut measurement_jobs = MeasurementJobs::default();
         // When the engine cancelled the run for taking longer than it may, and whether GitHub had not ended it a time the
         // run may take after.
         let mut cancelled_at: Option<tokio::time::Instant> = None;
@@ -4046,15 +4013,27 @@ impl<A: Api> GitHub<A> {
             if under_way && let Some(placed) = plan.placed {
                 placed.started();
             }
-            // GitHub says a run queued only while none of its jobs runs, so that alone says it waits for a runner. Its
-            // jobs are read at every look, a run not yet started as well: the jobs, which GitHub answers unchanged at no
-            // cost where nothing changed, give from when the oldest of them that has not started has waited, as the
-            // waits the history of the machine is made of are counted.
-            let (queued, queued_since, jobs) = match &mine {
+            // The jobs can show an active job while the run still says queued. Revalidate them after the runner
+            // snapshot so a cached response cannot miss a runner assignment already reflected in it.
+            let listing = if engine_only_measurement
+                && mine.as_ref().is_some_and(|run| !run.completed)
+                && active_before
+                && looked.is_none_or(|at| at.elapsed() >= slow)
+            {
+                looked = Some(tokio::time::Instant::now());
+                Some(self.runners_on(plan.runner).await)
+            } else {
+                None
+            };
+            // The run's queued status contributes to wait accounting. Its jobs are read at every look, even while
+            // it says queued. They show which jobs are active and how long the oldest queued job has waited. GitHub
+            // answers unchanged at no cost where nothing changed.
+            let (queued, queued_since, mut jobs) = match &mine {
                 None => (false, None, Vec::new()),
                 Some(run) if run.completed => (false, None, Vec::new()),
                 Some(run) => {
-                    let Some(jobs) = self.jobs_of(run.id, poll, stop).await? else {
+                    let within = if listing.is_some() { Duration::ZERO } else { poll };
+                    let Some(jobs) = self.jobs_of(run.id, within, stop).await? else {
                         return Ok(None);
                     };
                     (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs), jobs)
@@ -4063,24 +4042,40 @@ impl<A: Api> GitHub<A> {
             if let Some(notes) = plan.notes {
                 note_red(notes.red, notes.checks, &jobs);
             }
+            if engine_only_measurement {
+                if let Some(listing) = &listing {
+                    measurement_jobs.note_runners(listing);
+                }
+                measurement_jobs.note_jobs(&jobs);
+            }
+            resolve_runner_assignments(&mut unresolved_runners, &jobs);
             let first_failed = first_red.as_ref().is_some_and(|red| !red.borrow().is_empty());
             let now = tokio::time::Instant::now();
-            // A measurement on a machine only the engine dispatches to is the only job there while it runs: a runner of
-            // the machine busy with a job that is none of the run's is a job that began beside it. The runners are
-            // listed no oftener than the slow poll, and what is seen is said once for each runner.
-            if let Some(beside) = plan.beside
-                && under_way
-                && self.config.machines.is_engine_only(plan.runner)
-                && looked.is_none_or(|at| now.saturating_duration_since(at) >= slow)
-            {
-                looked = Some(now);
-                let seen = self.beside_of(plan.runner, &jobs).await?;
-                if seen.iter().any(|runner| !said_beside.contains(runner)) {
-                    beside.store(true, Ordering::Relaxed);
-                    said_beside.extend(seen);
-                    stop.machine(plan.runner, OfMachine::Beside(said_beside.iter().cloned().collect()));
-                }
-            }
+            let machine_seen = if let (Some(beside), Some(listing)) = (plan.beside, listing.as_ref()) {
+                let runners = match listing.beside(plan.runner, &jobs, &jobs_before, &measurement_jobs) {
+                    Ok(Some(Attribution::Checked(runners))) => runners,
+                    Ok(Some(Attribution::Incomplete { runners, active_jobs })) => {
+                        unresolved_runners.entry(active_jobs).or_default().extend(runners);
+                        Vec::new()
+                    }
+                    Ok(None) => Vec::new(),
+                    Err(why) => {
+                        runner_check_unreadable.get_or_insert(why.why);
+                        Vec::new()
+                    }
+                };
+                listing.seen().map(|listed| {
+                    if runners.iter().any(|runner| !said_beside.contains(runner)) {
+                        beside.store(true, Ordering::Relaxed);
+                        said_beside.extend(runners.iter().cloned());
+                        OfMachine::Beside { runners, listed }
+                    } else {
+                        OfMachine::Runners(listed)
+                    }
+                })
+            } else {
+                None
+            };
             // A run on a machine a measurement holds may wait in the machine's gate, and that wait is the
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
             let measured_beside = !plan.measures
@@ -4091,7 +4086,8 @@ impl<A: Api> GitHub<A> {
             // What the machine's load is judged by is said at every look: how long a run has waited for a runner of it,
             // and, while a measurement runs on it, how long measurements have held it.
             if plan.runner != HOSTED && (queued || plan.measures) {
-                stop.machine(plan.runner, OfMachine::Beat);
+                // default: without runner news, the workflow's wait alone still gives the driver a look at its load.
+                stop.machine(plan.runner, machine_seen.unwrap_or(OfMachine::Beat));
             }
             // Once its run is found, the call or the act runs as it, at its link, and says the runner it waits for.
             if let Some(run) = &mine {
@@ -4136,13 +4132,32 @@ impl<A: Api> GitHub<A> {
                     ));
                 }
                 Some(run) if cancelled_at.is_none() && queued && waiting.due(now, start) => {
-                    if !under_way {
-                        let Some(jobs) = self.jobs_of(run.id, poll, stop).await? else {
+                    if !under_way && listing.is_none() {
+                        let Some(latest_jobs) = self.jobs_of(run.id, poll, stop).await? else {
                             return Ok(None);
                         };
+                        jobs = latest_jobs;
+                        if engine_only_measurement {
+                            measurement_jobs.note_jobs(&jobs);
+                            resolve_runner_assignments(&mut unresolved_runners, &jobs);
+                        }
                         under_way = jobs.iter().any(|job| job.outcome.started());
                     }
-                    let (online, listed) = self.online_seen(plan.runner).await;
+                    let (online, listed) = if let Some(listing) = listing {
+                        // This poll already read both lists and reported what the runner listing could tell.
+                        under_way |= jobs.iter().any(|job| job.outcome.started());
+                        (listing.online(), None)
+                    } else if engine_only_measurement {
+                        let listing = self.runners_on(plan.runner).await;
+                        // The queue check reads its runner list after the latest jobs response.
+                        measurement_jobs.note_runners(&listing);
+                        if let Err(why) = listing.busy_for_attribution(plan.runner) {
+                            runner_check_unreadable.get_or_insert(why.why);
+                        }
+                        (listing.online(), listing.seen())
+                    } else {
+                        self.online_seen(plan.runner).await
+                    };
                     if let Some(listed) = listed {
                         stop.machine(plan.runner, OfMachine::Runners(listed));
                     }
@@ -4165,6 +4180,7 @@ impl<A: Api> GitHub<A> {
                     };
                     let never = match online {
                         Online::Yes => None,
+                        Online::Unknown(_) if engine_only_measurement => None,
                         _ if under_way => None,
                         Online::No => Some(never(&said.no_runner, "")),
                         Online::Unknown(why) => Some(never(&said.runner_unknown, &why)),
@@ -4183,8 +4199,14 @@ impl<A: Api> GitHub<A> {
                 _ => {}
             }
             near = near_from;
+            if engine_only_measurement {
+                active_before = jobs.iter().any(|job| job.outcome == Outcome::Pending);
+                jobs_before = jobs;
+            }
+            // When the first active job appears, check for interference on a fast poll even early in a usual run.
+            let first_sample_due = looked.is_none() && active_before;
             let next = match near {
-                Some(near) if now < near => (at + slow).min(near),
+                Some(near) if now < near && !first_sample_due => (at + slow).min(near),
                 _ => at + fast,
             };
             tokio::select! {
@@ -4202,6 +4224,7 @@ impl<A: Api> GitHub<A> {
         let Some(jobs) = jobs else {
             return Ok(None);
         };
+        resolve_runner_assignments(&mut unresolved_runners, &jobs);
         if let Some(notes) = plan.notes {
             note_red(notes.red, notes.checks, &jobs);
         }
@@ -4249,6 +4272,19 @@ impl<A: Api> GitHub<A> {
             (true, false, true) => Cut::Unended,
             (true, false, false) => Cut::OverLimit,
         };
+        let runner_check_problem = if unresolved_runners.is_empty() {
+            runner_check_unreadable
+        } else {
+            let runners: BTreeSet<String> = unresolved_runners.into_values().flatten().collect();
+            let runners = runners.into_iter().collect::<Vec<_>>().join(", ");
+            let attribution = format!(
+                "GitHub did not give all its job runner assignments while it listed these runners as busy ({runners})"
+            );
+            Some(match runner_check_unreadable {
+                Some(why) => format!("{why}, and {attribution}"),
+                None => attribution,
+            })
+        };
         Ok(Some(Ran {
             machine: plan.runner.to_string(),
             why: plan.why,
@@ -4257,6 +4293,7 @@ impl<A: Api> GitHub<A> {
             results,
             steps,
             ends,
+            runner_check_problem,
             cut,
         }))
     }
@@ -4273,14 +4310,12 @@ impl<A: Api> GitHub<A> {
         if runner == HOSTED {
             return (Online::Yes, None);
         }
-        let on_label = online_with_label(&self.api.runners().await, runner);
-        let seen = on_label.seen();
-        let online = match (!on_label.runners.is_empty(), on_label.unread.is_empty()) {
-            (true, _) => Online::Yes,
-            (false, true) => Online::No,
-            (false, false) => Online::Unknown(on_label.reasons()),
-        };
-        (online, seen)
+        let listing = self.runners_on(runner).await;
+        (listing.online(), listing.seen())
+    }
+
+    async fn runners_on(&self, runner: &str) -> OnLabel {
+        online_with_label(&self.api.runners().await, runner)
     }
 
     /// What the log of each job of a run that failed with nothing in what it uploaded to say why, by its id, says of
@@ -4830,6 +4865,18 @@ fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> St
             ],
         ));
     }
+    for (number, slice) in ran.iter().enumerate() {
+        if let Some(why) = slice.ran.runner_check_problem.as_deref() {
+            parts.push(fill(
+                &said.runner_check_unreadable,
+                &[
+                    ("slice", &(number + 1).to_string()),
+                    ("machine", &slice.ran.machine),
+                    ("why", why),
+                ],
+            ));
+        }
+    }
     parts.push(stopped);
     parts.join(" ")
 }
@@ -5073,6 +5120,8 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         Outcome::Passed => words.job_passed.clone(),
         Outcome::Failed(how) => fill(&words.job_failed, &[("how", how)]),
         Outcome::Broken(how) => fill(&words.job_broken, &[("how", how)]),
+        Outcome::Unknown(Some(status)) => fill(&words.job_status_unrecognised, &[("status", status)]),
+        Outcome::Unknown(None) => words.job_status_missing.clone(),
         Outcome::Pending | Outcome::Queued => match job.unsettled {
             Some(waited) => fill(
                 &words.job_unsettled,
@@ -5294,10 +5343,185 @@ struct OnLabel {
     unread: Vec<Unread>,
 }
 
+/// The busy runners the known assignments leave unaccounted for. With incomplete assignments, keep the unassigned
+/// jobs active on both sides of this sample so a later assignment can explain it.
+enum Attribution {
+    Checked(Vec<String>),
+    Incomplete {
+        runners: Vec<String>,
+        active_jobs: Vec<u64>,
+    },
+}
+
+/// Jobs already seen for this measurement slice, including those a later response leaves out.
+/// The last listing that saw each runner idle can be compared with the job's end once its runner is known.
+#[derive(Default)]
+struct MeasurementJobs {
+    listing: usize,
+    jobs: BTreeMap<u64, JobAssignment>,
+    idle_at: BTreeMap<String, usize>,
+}
+
+#[derive(Default)]
+struct JobAssignment {
+    runner: Option<String>,
+    /// The first runner listing that can follow the job's confirmed end.
+    ended_before: Option<usize>,
+}
+
+impl MeasurementJobs {
+    fn note_jobs(&mut self, jobs: &[Check]) {
+        for job in jobs {
+            if job.outcome == Outcome::Skipped {
+                self.jobs.remove(&job.id);
+                continue;
+            }
+            let assignment = self.jobs.entry(job.id).or_default();
+            if let Some(runner) = job.runner.as_deref().filter(|name| !name.trim().is_empty())
+                && assignment.runner.as_deref() != Some(runner)
+            {
+                assignment.runner = Some(runner.to_owned());
+            }
+            if job.outcome.ended() {
+                assignment.ended_before.get_or_insert(self.listing + 1);
+            } else if matches!(job.outcome, Outcome::Pending | Outcome::Queued) {
+                assignment.ended_before = None;
+            }
+        }
+    }
+
+    /// Both queue checks and interference checks can show a runner idle, including in a partial listing.
+    fn note_runners(&mut self, listing: &OnLabel) {
+        self.listing += 1;
+        for (name, busy) in &listing.runners {
+            if *busy == Some(false) && !name.trim().is_empty() {
+                self.idle_at.insert(name.clone(), self.listing);
+            }
+        }
+    }
+
+    fn released(&self, assignment: &JobAssignment, runner: &str) -> bool {
+        assignment
+            .ended_before
+            .zip(self.idle_at.get(runner))
+            .is_some_and(|(ended, idle)| ended <= *idle)
+    }
+}
+
+/// Each set of job IDs belongs to the samples those jobs spanned. A later assignment explains a sample only if it
+/// puts a job from that set on its busy runner. An empty set has no jobs that can explain those samples later.
+fn resolve_runner_assignments(unresolved: &mut BTreeMap<Vec<u64>, BTreeSet<String>>, jobs: &[Check]) {
+    unresolved.retain(|active_jobs, runners| {
+        for job in jobs {
+            if active_jobs.contains(&job.id)
+                && let Some(runner) = &job.runner
+            {
+                runners.remove(runner);
+            }
+        }
+        !runners.is_empty()
+    });
+}
+
 impl OnLabel {
+    /// Whether any runner is online, even if the listing is incomplete.
+    fn online(&self) -> Online {
+        match (self.runners.is_empty(), self.unread.is_empty()) {
+            (false, _) => Online::Yes,
+            (true, true) => Online::No,
+            (true, false) => Online::Unknown(self.reasons()),
+        }
+    }
+
     /// Whether every runner says whether it is busy.
     fn known(&self) -> bool {
         self.runners.iter().all(|(_, busy)| busy.is_some())
+    }
+
+    /// The busy runners, or why the listing cannot say which are busy.
+    fn busy(&self, machine: &str) -> Result<impl Iterator<Item = &str>, Failed> {
+        if !self.unread.is_empty() {
+            return Err(Failed::passing(format!(
+                "GitHub did not list the runners of the machine {machine}: {}",
+                self.reasons()
+            )));
+        }
+        if let Some((name, _)) = self.runners.iter().find(|(_, busy)| busy.is_none()) {
+            return Err(Failed::passing(format!(
+                "GitHub did not say whether the runner {name} of the machine {machine} is busy"
+            )));
+        }
+        Ok(self
+            .runners
+            .iter()
+            .filter_map(|(name, busy)| (*busy == Some(true)).then_some(name.as_str())))
+    }
+
+    /// The busy runners whose names can be compared with job assignments, or why the listing cannot name them all.
+    fn busy_for_attribution(&self, machine: &str) -> Result<impl Iterator<Item = &str>, Failed> {
+        let busy = self.busy(machine)?;
+        if self
+            .runners
+            .iter()
+            .any(|(name, busy)| *busy == Some(true) && name.trim().is_empty())
+        {
+            return Err(Failed::passing(format!(
+                "GitHub did not name a busy runner on the machine {machine}"
+            )));
+        }
+        Ok(busy)
+    }
+
+    /// Busy runners with no known assignment to the measurement's run, where the sample overlaps it. An unassigned
+    /// job that may have run or may be starting leaves attribution incomplete. A completed job may still explain a
+    /// busy runner until a runner read has seen it idle after the job was seen finished.
+    fn beside(
+        &self,
+        machine: &str,
+        jobs: &[Check],
+        jobs_before: &[Check],
+        measurement_jobs: &MeasurementJobs,
+    ) -> Result<Option<Attribution>, Failed> {
+        let busy = self.busy_for_attribution(machine)?;
+        let active_during = |job: &Check| {
+            job.outcome == Outcome::Pending
+                && jobs_before
+                    .iter()
+                    .any(|before| before.id == job.id && before.outcome == Outcome::Pending)
+        };
+        if !jobs.iter().any(active_during) {
+            return Ok(None);
+        }
+        let mut own = BTreeSet::new();
+        let mut complete = true;
+        for assignment in measurement_jobs.jobs.values() {
+            if let Some(name) = assignment.runner.as_deref() {
+                if !measurement_jobs.released(assignment, name) {
+                    own.insert(name);
+                }
+            } else {
+                complete = false;
+            }
+        }
+        let mut runners: Vec<String> = busy.filter(|name| !own.contains(name)).map(str::to_string).collect();
+        runners.sort();
+        if complete || runners.is_empty() {
+            Ok(Some(Attribution::Checked(runners)))
+        } else {
+            let mut active_jobs: Vec<_> = jobs
+                .iter()
+                .filter(|job| {
+                    active_during(job)
+                        && measurement_jobs
+                            .jobs
+                            .get(&job.id)
+                            .is_some_and(|assignment| assignment.runner.is_none())
+                })
+                .map(|job| job.id)
+                .collect();
+            active_jobs.sort_unstable();
+            Ok(Some(Attribution::Incomplete { runners, active_jobs }))
+        }
     }
 
     /// How many runners are known to be idle: at least that many where a list could not be read, and none counted among
@@ -5469,6 +5693,7 @@ mod machines {
                 ..results::Run::default()
             }),
             ends: Vec::new(),
+            runner_check_problem: None,
         };
         let request = Request {
             work: WorkNumber(1),

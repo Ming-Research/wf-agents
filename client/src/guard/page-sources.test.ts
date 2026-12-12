@@ -85,7 +85,6 @@ const NOT_YET_MOVED: [string, string[]][] = [
     ],
   ],
   ['the flow chart', ['client/src/graph/FlowChart.tsx', 'client/src/graph/Viewer.tsx', 'client/src/graph/draw.tsx']],
-  ['the observations', ['client/src/observations/ObservationsView.tsx']],
   [
     'the works view',
     [

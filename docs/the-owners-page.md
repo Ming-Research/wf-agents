@@ -46,18 +46,6 @@ and those of its look.
 9. The buttons of states are one part for every list, and one list has one choice for all that is in it, kept in the
    browser. Each state has a button in the same place even when nothing matches it, so the choice can be taken back.
 
-## The observations
-
-10. The observations are narrowed by picking tags and by picking those still to handle or those handled: with nothing
-    picked all are shown; a row is shown when it matches any of what is picked within a group, and does so in each
-    group; clearing takes every choice back. There will be many, each with the project's tags, and the owner starts
-    from all of them and picks a few. Listing every tag at first with the handled ones hidden, and picking one tag
-    only beside a search, were turned down.
-
-11. A row of an observation begins with its title, with its content under it cut to a few lines, and a line between
-    rows. One recorded with no title keeps the start of its words and is given no title it was not recorded with. With
-    a row cut to one line of its first words the owner had to open each to know what it was.
-
 ## The system
 
 12. The view of the system shows how the whole system stands, in parts: what goes on now, what was produced, what the

@@ -1,91 +1,298 @@
-// The observations: what agents came across beyond their works, each a text of a return its run kept as it finished,
-// and what an architect added. They stand in a group for each project, in the order the owner gave the projects in the
-// console and then in order of their names (projects.ts), read again at each drawing, each observation in the group of
-// the project it is of, the newest first. A group's head stands outside its rows, as the works' groups' heads do: the
-// project's name, which folds the group away and opens it again, with how many observations it holds and how many of
-// them are still open (parts.tsx, `ProjectGroup`); which groups are folded is kept in the browser. A row is the text, cut
-// to three lines and whole on pointing at it, the number of an item in it a link to the item (`itemNumbers.tsx`), with
-// where it came from on the line under it: its number; for one a run kept, the work, which opens it with that run and
-// round chosen, the cell and the item; for one the engine added, that the engine added it, with the work it added it
-// for, which a work that had ended or is being stopped, or whose records the engine could not read as it started, has
-// no pause to say; where another project than its own reported it, that project; the item that took it in, where one
-// did; and when it was kept. At its right it says whether it is handled: an item whose work is not cancelled took it
-// in. The list is read again on each change the stream tells of, since a run that finishes keeps the observations of
-// its return and an architect adds and changes them, and whenever the stream of changes opens again, the projects with
-// it; a read that fails keeps the list as it was and says so.
+// The Observations view reads one newest-first result page and one page of tag names separately.
+// The engine applies the filters across all observations before paging. The browser keeps the filter choices.
 
-import { useCallback, useMemo } from 'react';
+import { type RefObject, useCallback, useId, useMemo, useRef, useState } from 'react';
 
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
-import { CHOICE_KEYS, useKeptFoldedGroups, useKeptProjectOrder } from '../kept';
+import { CHOICE_KEYS, read, useKeptFoldedGroups, useKeptProjectOrder, write } from '../kept';
 import { projectsAsked, usesFixtures } from '../mock-data';
-import { type Observation, type ObservationsPage, loadObservations } from '../observations-api';
-import { Attr, ProjectGroup, ReadFailed, RoundLink } from '../parts';
+import {
+  type Observation, type ObservationSelection, type ObservationsPage, type ObservationTags,
+  loadObservations, loadObservationTags, OBSERVATION_TAG_PAGE_SIZE,
+} from '../observations-api';
+import { Attr, Button, HoverPanel, ProjectGroup, ReadFailed, RoundLink, StateButtons } from '../parts';
 import { groupByProject } from '../projects';
 import { WorkLink } from '../system/parts';
 import { useChanges, useProjects, useReading } from '../works/source';
-import { clock, fullTime, itemName, projectsUnreadable, readAgainWords } from '../works/words';
+import { clock, fullTime, itemName, OBSERVATION_WORDS as WORDS, projectsUnreadable, readAgainWords } from '../works/words';
 
-/// Where the view reads the observations from.
 export interface ObservationsSource {
-  load(): Promise<ObservationsPage>;
+  load(selection: ObservationSelection): Promise<ObservationsPage>;
+  loadTags(after: string | null): Promise<ObservationTags>;
 }
 
-/// The interface.
-export const INTERFACE: ObservationsSource = { load: loadObservations };
+const INTERFACE: ObservationsSource = { load: loadObservations, loadTags: loadObservationTags };
 
-/// The fixtures, of as many projects as the address asks for or else of their own number of them, loaded only when
-/// asked for.
 export const fixturesOf = (projects: number | null): ObservationsSource => ({
-  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-  load: async () => (await import('./fixtures')).fixtureObservations(projects ?? undefined),
+  // default: the fixture set uses its own project count when the address leaves it out.
+  load: async (selection) => (await import('./fixtures')).fixtureObservations(projects ?? undefined, selection),
+  loadTags: async (after) => {
+    const { fixtureObservations } = await import('./fixtures');
+    // default: the fixture set uses its own project count when the address leaves it out.
+    const names = new Set(fixtureObservations(projects ?? undefined).observations.flatMap((o) => o.tags));
+    const page = [...names].sort().filter((tag) => after === null || tag > after).slice(0, OBSERVATION_TAG_PAGE_SIZE + 1);
+    const hasMore = page.length > OBSERVATION_TAG_PAGE_SIZE;
+    if (hasMore) page.pop();
+    return { tags: page.map((tag) => ({ tag })), next: hasMore ? page[page.length - 1] : null };
+  },
 });
 
-/// The source the page's address names.
 function sourceOfPage(): ObservationsSource {
   return typeof window !== 'undefined' && usesFixtures(window.location.search)
     ? fixturesOf(projectsAsked(window.location.search))
     : INTERFACE;
 }
 
-/// Whether an observation is handled, drawn with the dot and the word of an item's standing, as the item's window and
-/// the console's search draw it (console/ItemWindow.tsx, `DOT` and `STANDING_WORDS`): the green dot of what is done
-/// for one handled, and the dot and the word of what is open for one not handled yet; each says on pointing at it what
-/// it means.
-const HANDLED = {
-  handled: { dot: 'dot dot-added', word: 'Handled', title: 'An item whose work is not cancelled took it in' },
-  open: { dot: 'dot dot-running', word: 'Open', title: 'No item took it in yet, or only one whose work was cancelled' },
+const STATUS = {
+  open: { dot: 'dot-running', word: WORDS.open, title: WORDS.openWhy },
+  handled: { dot: 'dot-added', word: WORDS.handled, title: WORDS.handledWhy },
 } as const;
+const STATES = ['open', 'handled'] as const;
+type Status = typeof STATES[number];
 
-export function ObservationsView({ source: given }: { source?: ObservationsSource }) {
-  // The page's own source is made once for the view, so that it is not read again for each drawing.
-  // default: the page's own source stands where none is given.
-  const source = useMemo(() => given ?? sourceOfPage(), [given]);
-  const load = useCallback(() => source.load(), [source]);
-  const { value: page, failed, read } = useReading(load);
-  useChanges(read, read);
-  // Where the projects cannot be read, or are not yet, the groups are those of the projects the observations are of.
-  const { names: projects, failed: projectsFailed } = useProjects();
-  if (!page) {
-    return failed ? (
-      <p className="message">The page could not read the observations: {failed}</p>
-    ) : (
-      <p className="message muted">Reading the observations</p>
-    );
-  }
-  return <ObservationsList page={page} projects={projects} projectsFailed={projectsFailed} failed={failed} />;
+interface Filters {
+  tags: string[];
+  // Null means no selection. An empty list of hidden statuses means all statuses were explicitly selected.
+  hidden: string[] | null;
 }
 
-export function ObservationsList({ page, projects, projectsFailed = null, failed = null }: {
-  page: ObservationsPage;
-  /// The projects the installation names, in order of their names.
-  projects: string[];
-  /// Why the projects could not be read, where they could not: the list then holds only the projects of the observations.
-  projectsFailed?: string | null;
-  /// Why the last read of the observations failed, where it did: what is shown is from before.
-  failed?: string | null;
+const CLEAR: Filters = { tags: [], hidden: null };
+const names = (value: unknown): value is string[] => Array.isArray(value) && value.every((name) => typeof name === 'string');
+
+function keptFilters(): Filters {
+  const saved = read(CHOICE_KEYS.observationsFilters);
+  if (saved === null) return CLEAR;
+  try {
+    const data: unknown = JSON.parse(saved);
+    if (typeof data !== 'object' || data === null || !('tags' in data) || !('hidden' in data)) return CLEAR;
+    if (!names(data.tags) || (data.hidden !== null && !names(data.hidden))) return CLEAR;
+    return { tags: data.tags, hidden: data.hidden };
+  } catch { // default: an invalid browser choice is treated as a fresh view.
+    return CLEAR;
+  }
+}
+
+// Hand focus back before a focused button leaves the DOM, including during a background refresh.
+function useFocusOnRemoval(fallback: RefObject<HTMLElement | null>) {
+  return useCallback((control: HTMLButtonElement | null) => {
+    if (control === null) return;
+    return () => {
+      if (control === control.ownerDocument.activeElement) fallback.current?.focus({ preventScroll: true });
+    };
+  }, [fallback]);
+}
+
+export function ObservationsView({ source: given }: { source?: ObservationsSource }) {
+  // default: use the page's selected source when no source is supplied.
+  const source = useMemo(() => given ?? sourceOfPage(), [given]);
+  const [filters, setFilters] = useState(keptFilters);
+  const [cursors, setCursors] = useState<number[]>([]);
+  const heading = useRef<HTMLSpanElement>(null);
+  const keepListFocus = useFocusOnRemoval(heading);
+  const from = cursors.length === 0 ? null : cursors[cursors.length - 1];
+  const { tags, hidden } = filters;
+  const chosen = hidden === null ? [] : STATES.filter((status) => !hidden.includes(status));
+  const handled = chosen.length === 1 ? chosen[0] === 'handled' : null;
+  const load = useCallback(() => source.load({ tags, handled, from }), [source, tags, handled, from]);
+  const { value: page, failed, read: readPage } = useReading(load, false);
+  const [tagCursors, setTagCursors] = useState<string[]>([]);
+  const after = tagCursors.length === 0 ? null : tagCursors[tagCursors.length - 1];
+  const loadTags = useCallback(() => source.loadTags(after), [source, after]);
+  const catalogue = useReading(loadTags, false);
+  const nextTag = catalogue.value === null ? null : catalogue.value.next;
+  const readBoth = () => {
+    readPage();
+    catalogue.read();
+  };
+  useChanges((changed) => {
+    if (changed.observations || changed.items || changed.works.length > 0) readPage();
+    if (changed.observations) catalogue.read();
+  }, readBoth);
+  const { names: projects, failed: projectsFailed } = useProjects();
+  const next = page === null ? null : page.next;
+
+  function choose(nextFilters: Filters) {
+    setFilters(nextFilters);
+    setCursors([]);
+    write(CHOICE_KEYS.observationsFilters, JSON.stringify(nextFilters));
+  }
+
+  function turnStatus(status: Status, pressed: boolean) {
+    const selection = pressed ? [...chosen, status] : chosen.filter((current) => current !== status);
+    choose({ tags, hidden: selection.length === 0 ? null : STATES.filter((current) => !selection.includes(current)) });
+  }
+
+  function turnTag(tag: string) {
+    choose({ hidden, tags: tags.includes(tag) ? tags.filter((name) => name !== tag) : [...tags, tag] });
+  }
+
+  return (
+    <>
+      <div className="view-line observations-line">
+        <span className="view-name" ref={heading} tabIndex={-1}>{WORDS.name}</span>
+        {page !== null && <span className="view-facts">{WORDS.count(page.kept, page.matching)}</span>}
+        <div className="view-end observation-controls">
+          <TagPicker
+            catalogue={catalogue.value}
+            failed={catalogue.failed !== null}
+            tags={tags}
+            onTurn={turnTag}
+            previous={after === null ? null : () => setTagCursors(tagCursors.slice(0, -1))}
+            next={nextTag === null ? null : () => setTagCursors([...tagCursors, nextTag])}
+          />
+          {(tags.length > 0 || hidden !== null) && (
+            <Button ref={keepListFocus} onClick={() => choose(CLEAR)}>{WORDS.clear}</Button>
+          )}
+          {from !== null && (
+            <Button ref={keepListFocus} title={WORDS.newerTitle} onClick={() => setCursors(cursors.slice(0, -1))}>
+              {WORDS.newer}
+            </Button>
+          )}
+          {next !== null && (
+            <Button ref={keepListFocus} title={WORDS.olderTitle} onClick={() => setCursors([...cursors, next])}>
+              {WORDS.older}
+            </Button>
+          )}
+          <HoverPanel className="observation-status-filter" label={WORDS.statusFilter} mark={WORDS.statuses(chosen.length)}>
+            <StateButtons
+              label={WORDS.status}
+              states={STATES.map((value) => ({
+                value,
+                name: STATUS[value].word,
+                says: WORDS.chooseFilter(STATUS[value].word, chosen.includes(value)),
+                pressed: chosen.includes(value),
+                sign: <span className={`dot ${STATUS[value].dot}`} aria-hidden="true" />,
+              }))}
+              selected={WORDS.statusSelected}
+              unselected={WORDS.statusUnselected}
+              onTurn={turnStatus}
+            />
+          </HoverPanel>
+        </div>
+      </div>
+      {projectsFailed !== null && <ReadFailed>{projectsUnreadable(projectsFailed)}</ReadFailed>}
+      {catalogue.failed !== null && <ReadFailed>{WORDS.tagsFailed(catalogue.failed, catalogue.value !== null)}</ReadFailed>}
+      {failed !== null && <ReadFailed>{page === null ? WORDS.failed(failed) : readAgainWords('observations', failed)}</ReadFailed>}
+      {page !== null
+        ? <ObservationsList page={page} projects={projects} partial={from !== null || next !== null} />
+        : failed === null && <p className="message muted">{WORDS.reading}</p>}
+    </>
+  );
+}
+
+function TagPicker({ catalogue, failed, tags, onTurn, previous, next }: {
+  catalogue: ObservationTags | null;
+  failed: boolean;
+  tags: string[];
+  onTurn: (tag: string) => void;
+  previous: (() => void) | null;
+  next: (() => void) | null;
 }) {
-  const { observations } = page;
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState(false);
+  const [selectedPage, setSelectedPage] = useState(0);
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const keepPickerFocus = useFocusOnRemoval(button);
+  const lastSelectedPage = Math.max(0, Math.ceil(tags.length / OBSERVATION_TAG_PAGE_SIZE) - 1);
+  const page = Math.min(selectedPage, lastSelectedPage);
+  const start = page * OBSERVATION_TAG_PAGE_SIZE;
+  const offered = selected ? tags.slice(start, start + OBSERVATION_TAG_PAGE_SIZE)
+    : catalogue === null ? [] : catalogue.tags.map(({ tag }) => tag);
+  const previousPage = selected ? page > 0 ? () => setSelectedPage(page - 1) : null : previous;
+  const nextPage = selected ? page < lastSelectedPage ? () => setSelectedPage(page + 1) : null : next;
+  const catalogueMessage = catalogue === null ? WORDS.readingTags : previous === null ? WORDS.noTags : WORDS.noTagsHere;
+
+  return (
+    <div
+      className="observation-tag-picker"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="button"
+        ref={button}
+        aria-label={WORDS.filterByTag}
+        title={WORDS.filterByTag}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        {WORDS.tags(tags.length)}
+      </button>
+      {open && (
+        <div className="observation-tag-options" id={id}>
+          {(tags.length > 0 || selected || previousPage !== null || nextPage !== null) && (
+            <div className="observation-tag-navigation">
+              {(selected || tags.length > 0) && (
+                <Button
+                  ref={keepPickerFocus}
+                  title={selected ? WORDS.allTagsTitle : WORDS.selectedTagsTitle}
+                  onClick={() => {
+                    setSelected(!selected);
+                    setSelectedPage(0);
+                  }}
+                >{selected ? WORDS.allTags : WORDS.selectedTags}</Button>
+              )}
+              {previousPage !== null && (
+                <Button ref={keepPickerFocus} title={WORDS.previousTagsTitle} onClick={previousPage}>
+                  {WORDS.previousTags}
+                </Button>
+              )}
+              {nextPage !== null && (
+                <Button ref={keepPickerFocus} title={WORDS.nextTagsTitle} onClick={nextPage}>{WORDS.nextTags}</Button>
+              )}
+            </div>
+          )}
+          {offered.map((tag) => {
+            const pressed = tags.includes(tag);
+            return (
+              <button
+                type="button"
+                key={tag}
+                ref={keepPickerFocus}
+                className={pressed ? 'button button-taken' : 'button'}
+                aria-pressed={pressed}
+                title={WORDS.chooseFilter(tag, pressed)}
+                onClick={(event) => {
+                  const option = event.currentTarget;
+                  if (selected && option === document.activeElement) {
+                    // default: on the last option, try the preceding option on the same page.
+                    const neighbor = option.nextElementSibling ?? option.previousElementSibling;
+                    if (neighbor instanceof HTMLButtonElement) neighbor.focus();
+                  }
+                  onTurn(tag);
+                }}
+              >
+                {tag}
+              </button>
+            );
+          })}
+          {offered.length === 0 && (
+            selected ? <p className="muted">{WORDS.noSelectedTags}</p>
+              : (!failed || catalogue !== null) && <p className="muted">{catalogueMessage}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ObservationsList({ page, projects, partial = false }: {
+  page: ObservationsPage;
+  projects: string[];
+  partial?: boolean;
+}) {
+  const { kept, matching, observations } = page;
   const order = useKeptProjectOrder();
   const groups = useMemo(
     () => groupByProject(projects, observations, (o) => o.project, order),
@@ -93,72 +300,61 @@ export function ObservationsList({ page, projects, projectsFailed = null, failed
   );
   const [folded, turn] = useKeptFoldedGroups(CHOICE_KEYS.observationsFolded);
   return (
-    <>
-      <div className="view-line">
-        <span className="view-name">Observations</span>
-        <span className="view-facts">{observations.length} observations</span>
-      </div>
-      {projectsFailed !== null && (
-        <ReadFailed>{projectsUnreadable(projectsFailed)}</ReadFailed>
+    <main className="list-view">
+      {kept > 0 && matching === 0 ? (
+        <p className="message muted">{WORDS.noMatch}</p>
+      ) : groups.length === 0 ? (
+        <p className="message muted">{kept === 0 ? WORDS.none : WORDS.noneHere}</p>
+      ) : (
+        groups.map(({ project, rows }) => {
+          const open = rows.filter((o) => !o.handled).length;
+          return (
+            <ProjectGroup
+              key={JSON.stringify(project)}
+              project={project}
+              what={WORDS.list}
+              count={rows.length}
+              countTitle={WORDS.groupCount(rows.length, partial)}
+              note={open > 0 ? WORDS.groupOpen(open) : undefined}
+              noteTitle={WORDS.groupOpenTitle(open, partial)}
+              open={!folded.has(project)}
+              onToggle={() => turn(project)}
+            >
+              {rows.length === 0 ? (
+                <p className="message muted">{partial || matching !== kept ? WORDS.noneHere : WORDS.noneOf(project)}</p>
+              ) : (
+                <ul className="observations">
+                  {rows.map((o) => <Row key={o.number} o={o} />)}
+                </ul>
+              )}
+            </ProjectGroup>
+          );
+        })
       )}
-      {failed !== null && (
-        <ReadFailed>{readAgainWords('observations', failed)}</ReadFailed>
-      )}
-      <main className="list-view">
-        {groups.length === 0 ? (
-          <p className="message muted">No observation yet</p>
-        ) : (
-          groups.map(({ project, rows }) => {
-            const open = rows.filter((o) => !o.handled).length;
-            return (
-              <ProjectGroup
-                key={JSON.stringify(project)}
-                project={project}
-                what="observations"
-                count={rows.length}
-                countTitle={`${rows.length} ${rows.length === 1 ? 'observation' : 'observations'}`}
-                note={open > 0 ? `${open} open` : undefined}
-                noteTitle={`${open} not handled yet`}
-                open={!folded.has(project)}
-                onToggle={() => turn(project)}
-              >
-                {rows.length === 0 ? (
-                  <p className="message muted">No observation of project {project} yet</p>
-                ) : (
-                  <ul className="observations">
-                    {rows.map((o) => (
-                      <Row key={o.number} o={o} />
-                    ))}
-                  </ul>
-                )}
-              </ProjectGroup>
-            );
-          })
-        )}
-      </main>
-    </>
+    </main>
   );
 }
 
-/// One observation: its text, where it came from, and at its right whether it is handled. Where it came from leaves
+/// One observation: its title where recorded, its text, its source and its handling status. Where it came from leaves
 /// out the project it is of, which its group's head says, and names the project that reported it only where that is
 /// another. The item that took it in leads to it; one whose work was cancelled, which leaves the observation open, has
 /// its title grey and struck through, as a cancelled item's title is on the console's cards.
 function Row({ o }: { o: Observation }) {
   const titles = useItemTitles();
-  const standing = o.handled ? HANDLED.handled : HANDLED.open;
+  const standing = o.handled ? STATUS.handled : STATUS.open;
   return (
     <li className="observation" data-observation={o.number}>
       <div className="observation-body">
+        {o.title !== null && <p className="observation-title">{o.title}</p>}
         <p className="observation-text" title={o.text}>
           {linkItemNumbers(o.text, titles)}
         </p>
         <p className="observation-facts">
-          <span className="mono">O{o.number}</span>
+          <span className="mono">{WORDS.number(o.number)}</span>
           {o.round !== null && (
             <>
               <RoundLink work={o.round.work} run={o.round.run} round={o.round.round} />
-              <Attr name="cell" value={o.round.cell} />
+              <Attr name={WORDS.cell} value={o.round.cell} />
               <span className="observation-item" title={o.round.itemTitle}>
                 <span className="mono">{itemName(o.round.item)}</span> {o.round.itemTitle}
               </span>
@@ -166,22 +362,22 @@ function Row({ o }: { o: Observation }) {
           )}
           {o.engineWork !== null && (
             <>
-              <Attr name="added by" value="engine" />
-              <span title="The work it was added for">
+              <Attr name={WORDS.addedBy} value={WORDS.engine} />
+              <span title={WORDS.engineWork}>
                 <WorkLink work={o.engineWork} />
               </span>
             </>
           )}
-          {o.reportedBy !== null && o.reportedBy !== o.project && <Attr name="reported by" value={o.reportedBy} />}
+          {o.reportedBy !== null && o.reportedBy !== o.project && <Attr name={WORDS.reportedBy} value={o.reportedBy} />}
           {o.takenInBy !== null && (
             <span className="observation-item">
-              <span className="muted mono">taken in by</span> <ItemLink item={o.takenInBy} title={titles.get(o.takenInBy)} />
+              <span className="muted mono">{WORDS.takenInBy}</span> <ItemLink item={o.takenInBy} title={titles.get(o.takenInBy)} />
               {titles.has(o.takenInBy) && (
                 <>
                   {' '}
                   <span
                     className={o.handled ? 'observation-taken-title' : 'observation-taken-title title-cancelled'}
-                    title={o.handled ? undefined : 'Its work was cancelled'}
+                    title={o.handled ? undefined : WORDS.cancelled}
                   >
                     {titles.get(o.takenInBy)}
                   </span>
@@ -190,12 +386,12 @@ function Row({ o }: { o: Observation }) {
             </span>
           )}
           <span title={fullTime(o.kept)}>
-            <Attr name="kept" value={clock(o.kept)} />
+            <Attr name={WORDS.kept} value={clock(o.kept)} />
           </span>
         </p>
       </div>
       <span className="observation-end" title={standing.title}>
-        <span className={standing.dot} aria-hidden="true" />
+        <span className={`dot ${standing.dot}`} aria-hidden="true" />
         {standing.word}
       </span>
     </li>

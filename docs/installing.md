@@ -384,10 +384,20 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   dispatches. The machine opens again when the slice's run has been read, or has failed or been stopped, so that between
   two slices of one measurement a run may be placed there. A run that would go to the machine meanwhile goes to the next
   declared machine, or waits and says behind whom.
-- A runner of the machine busy with a job that is none of the slice's own run, while the slice times, is a job that
-  began beside it. The engine lists the runners no oftener than once in the slow poll for that, keeps the slice's turn as
-  disturbed (`machine_holds.disturbed`), tells the agent that asked which slices were timed so and that what they
-  measured may be disturbed, and adds one observation of the engine's own, which says the machine and the runners.
+- After seeing the first active job of a slice, the engine checks for interference by the next fast poll, even if
+  GitHub still says the run is queued. It lists runners, then reads jobs by the slice's GitHub run number. Later
+  checks are at least a slow poll apart. The engine reports a busy runner only when the same job was active before
+  and after the runner read and none of the slice's jobs accounts for the busy runner. A job already seen for the
+  slice can still account for a busy runner if a later jobs response omits the job. Once a runner is seen idle
+  after GitHub confirmed that its job ended, that job cannot account for the runner being busy again. A queue
+  check or a partial listing that shows the runner idle can establish this, even if a later jobs response first
+  names the runner the finished job used. The observation gives the machine, runner names and counts from the
+  reading that confirmed interference.
+  The engine records the turn as disturbed (`machine_holds.disturbed`) and warns the agent that asked. After
+  dispatch, an incomplete runner check while the slice is queued or running leaves the machine reserved and gives
+  the slice and reason in the result. If a busy runner's job could not be attributed because assignments were
+  missing, the result says so unless a later job response assigns a job that was active on both sides of that
+  runner read to that runner.
 
 Nothing of the gate is installed on such a machine, and no workflow of the repository other than `fast.yml`, `ci.yml`
 and `measure.yml` may name its label; the tests of `.github/workflows` hold both. A machine that is not named, such as

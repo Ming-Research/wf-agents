@@ -1530,9 +1530,50 @@ fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the
 fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
-    let old = an_observation(&mut h, PROJECT, "old");
+    let path = h.db.path.clone();
+    let observations = Observations::open(&path).expect("the observations open");
+    let old = observations
+        .add(
+            &NewObservation {
+                title: Some("Old".to_string()),
+                text: "Old.".to_string(),
+                tags: vec!["old-tag".to_string()],
+                project: PROJECT.to_string(),
+                reported_by: PROJECT.to_string(),
+                engine_work: None,
+            },
+            h.now(),
+        )
+        .expect("the observation is added");
     let call = asks(&mut h, keeper);
     let works = h.reader.works().expect("the works are read").len();
+    let records_and_indexes = || {
+        let db = rusqlite::Connection::open(&path).expect("the database opens");
+        [
+            "observations",
+            "observation_tagged",
+            "observation_changes",
+            "current_observations",
+            "current_observation_tags",
+        ]
+        .map(|table| {
+            let mut query = db
+                .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+                .expect("the table is read");
+            let columns = query.column_count();
+            let rows = query
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|column| row.get::<_, rusqlite::types::Value>(column))
+                        .collect()
+                })
+                .expect("the rows are read")
+                .collect::<rusqlite::Result<Vec<Vec<_>>>>()
+                .expect("the rows are valid");
+            (table, rows)
+        })
+    };
+    let before = records_and_indexes();
     h.arm(Plan::Fail {
         op: Some(Op::PullClosing),
         n: 1,
@@ -1543,6 +1584,7 @@ fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
         BatchAct::Observe(Observing {
             title: "Seen".to_string(),
             text: "Seen.".to_string(),
+            tags: vec!["new-tag".to_string()],
             ..Observing::default()
         }),
         BatchAct::Delete { observation: old },
@@ -1563,13 +1605,13 @@ fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
         works,
         "the add is kept"
     );
-    let all = Observations::open(&h.db.path).expect("the observations open").all();
-    let numbers: Vec<u64> = all
-        .expect("the observations are read")
-        .iter()
-        .map(|o| o.number)
-        .collect();
-    assert_eq!(numbers, [old], "an observation the batch added or deleted is kept");
+    let all = observations.all().expect("the observations are read");
+    assert_eq!(all.len(), 1, "an observation the batch added or deleted is kept");
+    assert_eq!(all[0].number, old);
+    assert_eq!(all[0].tags, ["old-tag"]);
+    for ((table, before), (_, after)) in before.into_iter().zip(records_and_indexes()) {
+        assert_eq!(after, before, "the batch left changes in {table}");
+    }
     assert_eq!(h.reader.pull_closings().expect("the closes are read"), Vec::new());
     let kept = h
         .reader

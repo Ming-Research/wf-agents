@@ -1,10 +1,7 @@
 // The observations as the Observations view reads them, as `crates/web/src/observations.rs` gives them: the types here
 // follow those, field for field. Every time is in milliseconds since the start of 1970.
 //
-// The route the page reads:
-// - `GET  /api/v1/observations`: every observation not deleted, the newest first (`ObservationsPage`). The page asks for
-//   none of what the command line asks for (what is left out, a bound, where to begin), so the counts the answer holds of
-//   what was left out are not read here and not typed.
+// A page of newest-first observations and a page of tag names across all observations.
 
 import { read } from './api';
 
@@ -42,6 +39,35 @@ export interface Round {
 
 export interface ObservationsPage {
   observations: Observation[];
+  kept: number;
+  matching: number;
+  next: number | null;
 }
 
-export const loadObservations = () => read<ObservationsPage>('/api/v1/observations');
+export interface ObservationSelection {
+  tags: readonly string[];
+  handled: boolean | null;
+  from: number | null;
+}
+
+export interface ObservationTags {
+  tags: { tag: string }[];
+  next: string | null;
+}
+
+export const OBSERVATION_PAGE_SIZE = 50;
+export const OBSERVATION_TAG_PAGE_SIZE = 24;
+
+export function loadObservations({ tags, handled, from }: ObservationSelection): Promise<ObservationsPage> {
+  const query = new URLSearchParams({ limit: String(OBSERVATION_PAGE_SIZE) });
+  if (tags.length > 0) query.set('tags', tags.join(','));
+  if (handled !== null) query.set('handled', String(handled));
+  if (from !== null) query.set('from', String(from));
+  return read<ObservationsPage>(`/api/v1/observations?${query}`);
+}
+
+export function loadObservationTags(after: string | null): Promise<ObservationTags> {
+  const query = new URLSearchParams({ limit: String(OBSERVATION_TAG_PAGE_SIZE) });
+  if (after !== null) query.set('after', after);
+  return read<ObservationTags>(`/api/v1/observations/tags?${query}`);
+}

@@ -2894,6 +2894,9 @@ pub struct ResultWords {
     pub job_passed: String,
     pub job_failed: String,
     pub job_broken: String,
+    /// A job whose status is missing, or one whose `{status}` the engine does not recognise.
+    pub job_status_missing: String,
+    pub job_status_unrecognised: String,
     pub job_pending: String,
     /// A job GitHub still lists as not ended, with no conclusion, after the time the engine waited for it in a run it
     /// had listed as completed: `{state}` one of the two words that follow, and `{waited}` how long after the run was
@@ -3050,6 +3053,8 @@ pub struct MeasurementWords {
     /// their runs while they were timed, so that what they read may be disturbed: `{machine}`, and `{slices}` their
     /// numbers.
     pub disturbed: String,
+    /// Where a runner check could not tell whether another job ran beside `{slice}` on `{machine}`, and `{why}`.
+    pub runner_check_unreadable: String,
     /// Why it stopped, after what it held: `{end}`, one of the three `end_` words.
     pub stopped: String,
     /// Every piece ended.

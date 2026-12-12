@@ -12,8 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import { fixtureObservations } from '../observations/fixtures';
-import { ObservationsView } from '../observations/ObservationsView';
+import { fixturesOf, ObservationsView } from '../observations/ObservationsView';
 import { fixtureCopies, fixtureItems } from './fixtures';
 import { type Source, SourceContext } from './source';
 import { WorksList } from './WorksList';
@@ -91,7 +90,7 @@ describe("the lists that group by project, where the installation's projects can
   });
 
   it('says so, and why, in the observations list, which is drawn all the same', async () => {
-    const host = draw(<ObservationsView source={{ load: async () => fixtureObservations() }} />);
+    const host = draw(<ObservationsView source={fixturesOf(null)} />);
     await expect.poll(() => seen(host)).toEqual({ said: SAID, shown: true });
     expect(host.querySelectorAll('.observation').length).toBeGreaterThan(0);
   });

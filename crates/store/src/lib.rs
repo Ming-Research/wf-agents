@@ -17,7 +17,7 @@
 //! waits for the scope's lock, so what writes in a scope adds and changes observations through the store's own
 //! connection ([`Storage::add_observation`], [`Storage::change_observations`]).
 //!
-//! Every table is only inserted into (decision `tables-only-added-to`): a work is saved by inserting the entries it has
+//! Records are only inserted (decision `tables-only-added-to`): a work is saved by inserting the entries it has
 //! that the store does not hold yet, after checking that what the store holds is where the work begins. A work changed
 //! where it may only be added to is a fault of the engine, and is refused rather than written over what was kept
 //! (principle `nothing-passes-for-normal`). The schema is [`SCHEMA`], kept in SQLite. A database made before a
@@ -27,6 +27,8 @@
 //! Before that it is copied whole, so that a migration that goes wrong loses nothing ([`before_migration`]). A
 //! migration that gives the rows kept before a value makes the table anew and carries each row across whole, with the
 //! value, in SQL.
+//! The current observation index is rebuilt from these records and kept by the schema's triggers as records are added.
+//! It is private to the store. Only its two tables have rows changed or removed.
 //!
 //! The store also keeps what is the installation's and no work's: the batches of pauses (a press of Pause all, or the
 //! engine's pause of the works going on as it started, each pause of which is a work's own); the pause of everything
@@ -104,7 +106,7 @@ pub use nightly::{
 pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
 pub use observations::{
     FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
-    Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
+    ObservationStatus, Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
 };
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,

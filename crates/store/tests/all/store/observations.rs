@@ -4,7 +4,7 @@
 
 use store::{
     FromRound, ItemNumber, LayerKind, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
-    Observations, Refusal, RunnerLayer, Selection, TagCount,
+    ObservationStatus, Observations, Refusal, RunnerLayer, Selection, TagCount,
 };
 use work::Said;
 
@@ -1033,6 +1033,127 @@ fn changes_given_together_are_judged_in_the_order_given_each_against_those_befor
 }
 
 #[test]
+fn the_current_observation_rows_agree_after_migration_and_live_writes() {
+    let old = Db::new();
+    let new = Db::new();
+    drop(new.open());
+    let file = Connection::open(&old.path).expect("the old database opens");
+    file.execute_batch(super::opening::SCHEMA_1)
+        .expect("the first schema is made");
+    file.execute("INSERT INTO schema_version VALUES (1)", [])
+        .expect("its version is written");
+    store::bring(&file, &store::known(), Some("202612121500")).expect("the earlier migrations run");
+    drop(file);
+
+    for db in [&old, &new] {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(
+            r#"INSERT INTO items (number, title, added, project) VALUES (1, 'First', 1, 'one'), (2, 'Second', 1, 'one');
+               INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'trial', 1), (2, 2, 'trial', 1);
+               INSERT INTO observations (number, text, project, reported_by, added_at, title) VALUES
+                   (1, 'live', 'one', 'one', 1, 'Original'), (2, 'gone', 'one', 'one', 1, NULL);
+               INSERT INTO observation_tagged VALUES (1, 'flow'), (1, 'retired'), (2, 'gone');
+               INSERT INTO observation_changes VALUES
+                   (1, 1, 2, '{"Titled":"First title"}', 'test'),
+                   (1, 2, 3, '{"Untagged":"flow"}', 'test'),
+                   (1, 3, 4, '{"TakenIn":1}', 'test'),
+                   (1, 4, 5, '{"Untagged":"retired"}', 'test'),
+                   (1, 5, 6, '{"Tagged":"flow"}', 'test'),
+                   (1, 6, 7, '{"Titled":"Latest title"}', 'test'),
+                   (1, 7, 8, '{"TakenIn":2}', 'test'),
+                   (2, 1, 9, '"Deleted"', 'test');
+               INSERT INTO cancelled VALUES (2, 1, 'cancelled');"#,
+        )
+        .expect("the history is kept");
+    }
+    drop(old.open());
+    for db in [&old, &new] {
+        let observations = Observations::open(&db.path).expect("the observations open");
+        let check = |handled: bool| {
+            let rows = observations.all().expect("the current observations are read");
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(
+                (row.number, row.title.as_deref(), row.taken_in_by),
+                (1, Some("Latest title"), Some(ItemNumber(2)))
+            );
+            assert_eq!(row.tags, ["flow"]);
+            assert_eq!(row.handled, handled);
+            assert_eq!(
+                observations.tags(),
+                Ok(vec![TagCount {
+                    tag: "flow".to_string(),
+                    carrying: 1,
+                    unhandled: usize::from(!handled)
+                }])
+            );
+        };
+        check(false);
+        let file = Connection::open(&db.path).expect("the database opens");
+        let live: u64 = file
+            .query_row("SELECT count(*) FROM current_observations", [], |r| r.get(0))
+            .expect("there is an index of live observations");
+        assert_eq!(live, 1);
+        assert_eq!(
+            file.execute("INSERT INTO reopened VALUES (2, 2, 'reopened')", []),
+            Ok(1)
+        );
+        check(true);
+        let bad = [
+            (1, ObservationChange::Untagged("flow".to_string())),
+            (2, ObservationChange::Titled("Gone".to_string())),
+        ];
+        assert!(
+            observations
+                .change("Refused.", &bad, Time(10))
+                .expect("judged")
+                .is_err()
+        );
+        check(true);
+        assert_eq!(kept_changes(&db.path, 1).len(), 7);
+
+        let added = NewObservation {
+            title: Some("New title".to_string()),
+            tags: vec!["initial".to_string(), "new".to_string()],
+            ..adding("Added after opening.")
+        };
+        assert_eq!(observations.add(&added, Time(11)), Ok(3));
+        let rows = observations.all().expect("the current observations are read");
+        assert_eq!(rows.iter().map(|row| row.number).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(rows[0].title.as_deref(), Some("New title"));
+        assert_eq!(rows[0].tags, ["initial", "new"]);
+        assert_eq!(
+            observations.tag_names(None, 24),
+            Ok((vec!["flow".to_string(), "initial".to_string(), "new".to_string()], None))
+        );
+
+        let changes = [
+            (1, ObservationChange::Untagged("flow".to_string())),
+            (1, ObservationChange::Tagged("reviewed".to_string())),
+            (1, ObservationChange::Titled("Revised title".to_string())),
+            (1, ObservationChange::TakenIn(ItemNumber(1))),
+            (3, ObservationChange::Deleted),
+        ];
+        assert_eq!(
+            observations.change("Revised.", &changes, Time(12)),
+            Ok(Ok(vec![true; 5]))
+        );
+        let rows = observations.all().expect("the current observations are read");
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(
+            (row.number, row.title.as_deref(), row.taken_in_by, row.handled),
+            (1, Some("Revised title"), Some(ItemNumber(1)), true)
+        );
+        assert_eq!(row.tags, ["reviewed"]);
+        assert_eq!(
+            observations.tag_names(None, 24),
+            Ok((vec!["reviewed".to_string()], None))
+        );
+    }
+}
+
+#[test]
 fn an_observation_a_run_kept_takes_a_title_tags_and_a_deletion_as_an_added_one_does() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
@@ -1240,7 +1361,7 @@ fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_
 // A list decodes what came back only for the observations it gives: one the selection leaves out, whose return cannot
 // be read, is counted and no fault, while a list that gives it, and every one of them, is a fault that names it. The row
 // is made to disagree with its return by hand, since the engine never writes it so. Fails where a list reads the text of
-// every observation, as `all` does.
+// every observation, as `all` does. The tag catalogue needs no text from any of these observations.
 #[test]
 fn a_list_reads_the_return_only_of_the_observations_it_gives() {
     let mut d = Driver::saved();
@@ -1252,6 +1373,12 @@ fn a_list_reads_the_return_only_of_the_observations_it_gives() {
     file.execute_batch("UPDATE observations SET n = 7 WHERE number = 1")
         .expect("the row is changed by hand");
     let observations = Observations::open(&path).expect("the observations open");
+    assert!(
+        observations
+            .tags()
+            .expect("tag counts need no observation text")
+            .is_empty()
+    );
     let one = Selection {
         limit: Some(1),
         ..Selection::everything()
@@ -1327,8 +1454,12 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
                 for from in [None, Some(4)] {
                     for limit in [None, Some(0), Some(2)] {
                         let selection = Selection {
-                            all: every,
-                            tag: tag.map(str::to_string),
+                            status: if every {
+                                ObservationStatus::Any
+                            } else {
+                                ObservationStatus::Open
+                            },
+                            tags: tag.into_iter().map(str::to_string).collect(),
                             project: project.map(str::to_string),
                             from,
                             limit,
@@ -1370,8 +1501,12 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
             for (from, after) in [(None, None), (None, Some(2)), (Some(4), Some(2))] {
                 for limit in [None, Some(2)] {
                     let selection = Selection {
-                        all: every,
-                        tag: tag.map(str::to_string),
+                        status: if every {
+                            ObservationStatus::Any
+                        } else {
+                            ObservationStatus::Open
+                        },
+                        tags: tag.into_iter().map(str::to_string).collect(),
                         project: None,
                         from,
                         limit,

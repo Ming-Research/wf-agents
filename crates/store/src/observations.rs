@@ -9,10 +9,14 @@
 //! change is a title, a tag come or gone, the item that took it in, or its being deleted, after which no change is
 //! made. It is handled while an item whose work is not cancelled has taken it in.
 //!
-//! The owner reads them on the page. Nothing the engine decides reads them and their tables are only added to, so they
-//! are read, added to and changed through connections of their own beside the engine's turn, as the records of the
-//! copies are. A connection is opened for each call, on a file the store has opened already, so the schema is at its
-//! version; it waits for a lock another connection holds rather than failing. The engine adds and changes observations
+//! The observations, their initial tags and their changes are append-only records. The two tables used for page
+//! reads, `current_observations` and `current_observation_tags`, are private to the store and can be rebuilt from
+//! those records. Triggers maintain both tables in the transaction that adds a source record, including updating
+//! or removing rows as needed.
+//!
+//! The owner reads observations on the page. Reads and writes beside the engine's turn open a connection of their
+//! own on a file the store has already brought to the current schema. The connection waits for a lock another
+//! connection holds. The engine adds and changes observations
 //! on the store's own connection instead ([`crate::Storage::add_observation`],
 //! [`crate::Storage::change_observations`]), so that what it writes joins a scope of the store's that is open, which a
 //! connection of its own would wait for; and the engine's loop reads them there for a view an agent asks for
@@ -23,7 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use decide::RunId;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use work::{Back, Time};
 
@@ -108,14 +113,12 @@ pub struct Observation {
     pub handled: bool,
 }
 
-/// Which observations a list gives, in the order they were kept, the newest first, or the oldest first where `oldest`:
-/// those an item that is not cancelled took in only where `all`, those carrying the tag alone where one is given, those
-/// of the project alone where one is given, those numbered `from` or lower, those numbered above `after`, and the first
-/// `limit` of them.
+/// Which observations a list gives, newest first unless `oldest`: those of the status and project asked for and
+/// carrying any of the tags asked for. Of these it gives the first `limit` numbered from `from` down and above `after`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
-    pub all: bool,
-    pub tag: Option<String>,
+    pub status: ObservationStatus,
+    pub tags: Vec<String>,
     pub project: Option<String>,
     pub from: Option<u64>,
     pub limit: Option<usize>,
@@ -125,11 +128,20 @@ pub struct Selection {
     pub after: Option<u64>,
 }
 
+/// Which handling status a list selects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ObservationStatus {
+    #[default]
+    Open,
+    Handled,
+    Any,
+}
+
 impl Selection {
     /// Every observation not deleted.
     pub fn everything() -> Selection {
         Selection {
-            all: true,
+            status: ObservationStatus::Any,
             ..Selection::default()
         }
     }
@@ -142,7 +154,7 @@ pub struct Listing {
     pub shown: Vec<Observation>,
     /// How many observations are kept and not deleted.
     pub kept: usize,
-    /// How many of them are of the tag, of the project, and not handled unless `all`.
+    /// How many match the tags, project and status, before applying either cursor or the limit.
     pub matching: usize,
     /// How many of those are numbered `from` or lower and above `after`.
     pub down: usize,
@@ -301,11 +313,12 @@ struct LeanRound {
     n: usize,
 }
 
-/// A row of the observations, as the first read has it: all but its text and what came back.
+/// A selected observation before reading its text.
 struct Row {
     number: u64,
     work: Option<u64>,
     item: Option<u64>,
+    item_held: bool,
     cell: Option<String>,
     run: Option<u64>,
     round: Option<usize>,
@@ -316,7 +329,30 @@ struct Row {
     project: Option<String>,
     reported_by: Option<String>,
     title: Option<String>,
+    title_change: Option<u64>,
+    title_record: Option<String>,
     engine_work: Option<u64>,
+    taken_in_by: Option<u64>,
+    handled: bool,
+}
+
+/// The handling state of the observation indexed as `c`, read from the taking item's last cancellation or reopening.
+const HANDLED: &str = "(c.taken_in_by IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM works taking
+    WHERE taking.item = c.taken_in_by
+      AND (SELECT max(at) FROM cancelled WHERE work = taking.number)
+          > coalesce((SELECT max(at) FROM reopened WHERE work = taking.number), -1)
+))";
+
+/// Appends value parameters to the selection's SQL in the order the conditions are added.
+fn bind(values: &mut Vec<Value>, value: impl Into<Value>) -> String {
+    values.push(value.into());
+    format!("?{}", values.len())
+}
+
+fn sqlite_number(number: u64) -> i64 {
+    // default: no stored observation or page can exceed SQLite's signed integer range.
+    i64::try_from(number).unwrap_or(i64::MAX)
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
@@ -408,225 +444,218 @@ impl Observations {
     /// [`Observations::list`] on a connection of the caller's, the store's own, through which the engine reads the
     /// observations it added: only those, as `engine` says, which are not read at all where there are none.
     ///
-    /// It reads in two passes. The first reads what every observation not deleted is: its row, its tags and its changes,
-    /// and the project of its item, with which the selection is made. The second reads, for the observations the
-    /// selection gives alone, the text of each and the title of its item: what came back of a round is decoded once for
-    /// the observations given that it carries.
+    /// The counts and page come from the same read snapshot, or from the caller's transaction where one is open.
     pub(crate) fn read_kept(db: &Connection, engine: bool, selection: &Selection) -> Result<Listing, Fault> {
-        let empty = Listing {
-            shown: Vec::new(),
-            kept: 0,
-            matching: 0,
-            down: 0,
-            next: None,
-        };
+        let snapshot = db.is_autocommit().then(|| db.unchecked_transaction()).transpose()?;
+        let listing = Self::read_page(db, engine, selection)?;
+        if let Some(snapshot) = snapshot {
+            snapshot.commit()?;
+        }
+        Ok(listing)
+    }
+
+    /// Counts and selects the current keys before reading the returned observations.
+    fn read_page(db: &Connection, engine: bool, selection: &Selection) -> Result<Listing, Fault> {
+        let mut from = String::from("FROM current_observations c WHERE 1");
         if engine {
-            let any: bool = db.query_row(
-                &format!("SELECT EXISTS (SELECT 1 FROM observations WHERE {ENGINE_OBSERVATION})"),
-                [],
-                |row| row.get(0),
-            )?;
-            if !any {
-                return Ok(empty);
-            }
+            from.push_str(&format!(
+                " AND c.observation IN (SELECT number FROM observations WHERE {ENGINE_OBSERVATION})"
+            ));
         }
-        let lean = Observations::read_lean(db, engine)?;
-        let kept = lean.len();
-        let matching: Vec<Lean> = (lean.into_iter())
-            .filter(|o| selection.all || !o.handled)
-            .filter(|o| selection.tag.as_ref().is_none_or(|tag| o.tags.contains(tag)))
-            .filter(|o| {
-                selection
-                    .project
-                    .as_ref()
-                    .is_none_or(|project| o.project.as_ref() == Some(project))
+        let count = |from: &str, args: &[Value]| {
+            db.query_row(&format!("SELECT count(*) {from}"), params_from_iter(args), |row| {
+                row.get(0)
             })
-            .collect();
-        let matched = matching.len();
-        let mut down: Vec<Lean> = (matching.into_iter())
-            .filter(|o| selection.from.is_none_or(|from| o.number <= from))
-            .filter(|o| selection.after.is_none_or(|after| o.number > after))
-            .collect();
-        if selection.oldest {
-            // The lean list is the newest first, so the oldest first is its reverse.
-            down.reverse();
+        };
+        let kept = count(&from, &[])?;
+        let unfiltered = from.len();
+        let mut args = Vec::new();
+        match selection.status {
+            ObservationStatus::Any => {}
+            ObservationStatus::Open => from.push_str(&format!(" AND NOT {HANDLED}")),
+            ObservationStatus::Handled => from.push_str(&format!(" AND {HANDLED}")),
         }
-        let counted = down.len();
-        // default: no limit asked means every observation down to `from` is given, which no count of them exceeds.
-        let limit = selection.limit.unwrap_or(usize::MAX);
-        let next = down.get(limit).map(|o| o.number);
-        let given: Vec<Lean> = down.into_iter().take(limit).collect();
+        if !selection.tags.is_empty() {
+            let names = serde_json::to_string(&selection.tags).map_err(|fault| Fault::Value {
+                table: "current_observation_tags",
+                message: fault.to_string(),
+            })?;
+            let tags = bind(&mut args, names);
+            from.push_str(&format!(
+                " AND c.observation IN (SELECT observation FROM current_observation_tags
+                                        WHERE tag IN (SELECT value FROM json_each({tags})))"
+            ));
+        }
+        if let Some(project) = &selection.project {
+            let project = bind(&mut args, project.clone());
+            from.push_str(&format!(
+                " AND (SELECT CASE WHEN o.work IS NULL THEN o.project ELSE i.project END
+                       FROM observations o LEFT JOIN works w ON w.number = o.work
+                       LEFT JOIN items i ON i.number = w.item WHERE o.number = c.observation) = {project}"
+            ));
+        }
+        let matching = if from.len() == unfiltered {
+            kept
+        } else {
+            count(&from, &args)?
+        };
+        if let Some(cursor) = selection.from {
+            from.push_str(&format!(
+                " AND c.observation <= {}",
+                bind(&mut args, sqlite_number(cursor))
+            ));
+        }
+        if let Some(cursor) = selection.after {
+            from.push_str(&format!(
+                " AND c.observation > {}",
+                bind(&mut args, sqlite_number(cursor))
+            ));
+        }
+        let down = if selection.from.is_some() || selection.after.is_some() {
+            count(&from, &args)?
+        } else {
+            matching
+        };
+        let direction = if selection.oldest { "ASC" } else { "DESC" };
+        let mut sql = format!("SELECT c.observation {from} ORDER BY c.observation {direction}");
+        if let Some(limit) = selection.limit {
+            sql.push_str(&format!(
+                " LIMIT {}",
+                bind(&mut args, sqlite_number(limit.saturating_add(1) as u64))
+            ));
+        }
+        let mut query = db.prepare(&sql)?;
+        let mut numbers = query
+            .query_map(params_from_iter(&args), |row| row.get(0))?
+            .collect::<Result<Vec<u64>, _>>()?;
+        let next = if selection.limit.is_some_and(|limit| numbers.len() > limit) {
+            numbers.pop()
+        } else {
+            None
+        };
+        let lean = Self::read_lean(db, &numbers)?;
         Ok(Listing {
-            shown: Observations::fill(db, given)?,
+            shown: Self::fill(db, lean)?,
             kept,
-            matching: matched,
-            down: counted,
+            matching,
+            down,
             next,
         })
     }
 
-    /// What every observation not deleted is, the newest first, but its text and the title of its item: the first pass
-    /// of [`Observations::read_kept`].
-    fn read_lean(db: &Connection, engine: bool) -> Result<Vec<Lean>, Fault> {
-        let mut cancelled: Option<BTreeSet<u64>> = None;
-        let mut tags: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
-        let mut query = db.prepare(&format!(
-            "SELECT observation, tag FROM observation_tagged
-             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE {ENGINE_OBSERVATION})"
-        ))?;
-        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
-            let (observation, tag) = row?;
-            tags.entry(observation).or_default().insert(tag);
+    /// The selected observations with their current tags, title and provenance, before their texts are read.
+    fn read_lean(db: &Connection, numbers: &[u64]) -> Result<Vec<Lean>, Fault> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut changes: BTreeMap<u64, Vec<ObservationChange>> = BTreeMap::new();
-        let mut query = db.prepare(&format!(
-            "SELECT observation, change FROM observation_changes
-             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE {ENGINE_OBSERVATION})
-             ORDER BY observation, n"
-        ))?;
-        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
-            let (observation, change) = row?;
-            changes.entry(observation).or_default().push(parse(&change)?);
-        }
-        let mut query = db.prepare(
-            "SELECT o.number, o.work, w.item, s.cell, o.run, o.round, o.n, b.round IS NOT NULL,
+        let mut row_query = db.prepare(&format!(
+            "SELECT o.number, o.work, w.item, i.number IS NOT NULL, s.cell, o.run, o.round, o.n, b.round IS NOT NULL,
                  CASE WHEN o.work IS NULL THEN o.added_at
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
                  END,
-                 o.project, o.reported_by, o.title, o.engine_work
-             FROM observations o
+                 CASE WHEN o.work IS NULL THEN o.project ELSE i.project END,
+                 CASE WHEN o.work IS NULL THEN o.reported_by ELSE i.project END,
+                 o.title, c.title_change, title.change, o.engine_work, c.taken_in_by, {HANDLED}
+             FROM current_observations c
+             JOIN observations o ON o.number = c.observation
              LEFT JOIN works w ON w.number = o.work
+             LEFT JOIN items i ON i.number = w.item
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
-             WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps)
-                 OR o.number IN (SELECT observation FROM reported_loads)
-                 OR o.number IN (SELECT observation FROM reported_machine_faults)
-                 OR o.number IN (SELECT observation FROM reported_runner_layers)
-                 OR o.number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))
-             ORDER BY o.number DESC",
-        )?;
-        let rows = query
-            .query_map([engine], |row| {
+             LEFT JOIN observation_changes title ON title.observation = c.observation AND title.n = c.title_change
+             WHERE c.observation = ?1"
+        ))?;
+        let mut tag_query =
+            db.prepare("SELECT tag FROM current_observation_tags WHERE observation = ?1 ORDER BY tag")?;
+        let mut out = Vec::with_capacity(numbers.len());
+        for &number in numbers {
+            let row = row_query.query_row([number], |row| {
                 Ok(Row {
                     number: row.get(0)?,
                     work: row.get(1)?,
                     item: row.get(2)?,
-                    cell: row.get(3)?,
-                    run: row.get(4)?,
-                    round: row.get(5)?,
-                    n: row.get(6)?,
-                    has_back: row.get(7)?,
-                    kept: row.get(8)?,
-                    project: row.get(9)?,
-                    reported_by: row.get(10)?,
-                    title: row.get(11)?,
-                    engine_work: row.get(12)?,
+                    item_held: row.get(3)?,
+                    cell: row.get(4)?,
+                    run: row.get(5)?,
+                    round: row.get(6)?,
+                    n: row.get(7)?,
+                    has_back: row.get(8)?,
+                    kept: row.get(9)?,
+                    project: row.get(10)?,
+                    reported_by: row.get(11)?,
+                    title: row.get(12)?,
+                    title_change: row.get(13)?,
+                    title_record: row.get(14)?,
+                    engine_work: row.get(15)?,
+                    taken_in_by: row.get(16)?,
+                    handled: row.get(17)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        // What the engine added is no run's, and says no item: the projects of the items are read for the observations
-        // of runs alone, and only where there is one, and each is read as the item's row holds it.
-        let mut projects: Option<BTreeMap<u64, Option<String>>> = None;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let mut standing = Standing {
-                title: row.title.clone(),
-                // default: an observation with no rows of tags has none, which is a legal list.
-                tags: tags.remove(&row.number).unwrap_or_default(),
-                taken_in_by: None,
-                deleted: false,
-            };
-            // default: an observation with no rows of changes has none, which is a legal list.
-            for change in changes.remove(&row.number).unwrap_or_default() {
-                standing.made(&change);
-            }
-            if standing.deleted {
-                continue;
-            }
-            let (round, project, reported_by, kept) =
-                match row.work {
-                    None => {
-                        let kept = row.kept.ok_or_else(|| Fault::Value {
+            })?;
+            let round = match row.work {
+                None => None,
+                Some(work) => {
+                    let (Some(item), Some(cell), Some(run), Some(round), Some(n), true) =
+                        (row.item, row.cell, row.run, row.round, row.n, row.has_back)
+                    else {
+                        return Err(Fault::Value {
                             table: "observations",
-                            message: format!("O{}: it is no run's and has no time it was added", row.number),
-                        })?;
-                        (None, row.project.clone(), row.reported_by.clone(), kept)
-                    }
-                    Some(work) => {
-                        let (Some(item), Some(cell), Some(run), Some(round), Some(n), true) =
-                            (row.item, row.cell.clone(), row.run, row.round, row.n, row.has_back)
-                        else {
-                            return Err(Fault::Value {
-                                table: "observations",
-                                message: format!(
-                                    "O{}: {} holds no item, run or return it is of",
-                                    row.number,
-                                    WorkNumber(work)
-                                ),
-                            });
-                        };
-                        let kept = row.kept.ok_or_else(|| Fault::Value {
+                            message: format!("O{number}: {} holds no item, run or return it is of", WorkNumber(work)),
+                        });
+                    };
+                    if !row.item_held {
+                        return Err(Fault::Value {
                             table: "observations",
-                            message: format!(
-                                "O{}: {} has no time for its run {run}'s finish",
-                                row.number,
-                                WorkNumber(work)
-                            ),
-                        })?;
-                        if projects.is_none() {
-                            projects = Some(Observations::item_projects(db)?);
-                        }
-                        let project = (projects.as_ref().and_then(|projects| projects.get(&item)).cloned())
-                            .ok_or_else(|| Fault::Value {
-                                table: "observations",
-                                message: format!("O{}: its item {item} is not held", row.number),
-                            })?;
-                        let from = LeanRound {
-                            work: WorkNumber(work),
-                            item: ItemNumber(item),
-                            cell,
-                            run: RunId(run),
-                            round,
-                            n,
-                        };
-                        (Some(from), project.clone(), project, kept)
+                            message: format!("O{number}: its item {item} is not held"),
+                        });
                     }
-                };
-            // Which items are cancelled is read once, and only where an observation was taken in.
-            let handled = match standing.taken_in_by {
-                None => false,
-                Some(item) => {
-                    if cancelled.is_none() {
-                        cancelled = Some(cancelled_items(db)?);
-                    }
-                    !cancelled.as_ref().is_some_and(|cancelled| cancelled.contains(&item.0))
+                    Some(LeanRound {
+                        work: WorkNumber(work),
+                        item: ItemNumber(item),
+                        cell,
+                        run: RunId(run),
+                        round,
+                        n,
+                    })
                 }
             };
+            let kept = row.kept.ok_or_else(|| Fault::Value {
+                table: "observations",
+                message: match &round {
+                    Some(r) => format!("O{number}: {} has no time for its run {}'s finish", r.work, r.run.0),
+                    None => format!("O{number}: it is no run's and has no time it was added"),
+                },
+            })?;
+            let title = match row.title_change {
+                None => row.title,
+                Some(n) => match row.title_record.as_deref().map(parse).transpose()? {
+                    Some(ObservationChange::Titled(title)) => Some(title),
+                    _ => {
+                        return Err(Fault::Value {
+                            table: "observation_changes",
+                            message: format!("O{number}: its change {n} holds no title"),
+                        });
+                    }
+                },
+            };
+            let tags = tag_query
+                .query_map([number], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             out.push(Lean {
                 number: row.number,
-                title: standing.title,
-                tags: standing.tags.into_iter().collect(),
-                project,
-                reported_by,
+                title,
+                tags,
+                project: row.project,
+                reported_by: row.reported_by,
                 round,
                 engine_work: row.engine_work.map(WorkNumber),
                 kept: Time(kept),
-                taken_in_by: standing.taken_in_by,
-                handled,
+                taken_in_by: row.taken_in_by.map(ItemNumber),
+                handled: row.handled,
             });
         }
         Ok(out)
-    }
-
-    /// The project each item's row holds, which is the project of the observations a run of its work kept.
-    fn item_projects(db: &Connection) -> Result<BTreeMap<u64, Option<String>>, Fault> {
-        let mut query = db.prepare("SELECT number, project FROM items")?;
-        let projects = query
-            .query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, Option<String>>(1)?)))?
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        Ok(projects)
     }
 
     /// These observations with their text and the title of their items: the second pass of
@@ -1059,22 +1088,49 @@ impl Observations {
     /// Each tag some observation not deleted carries, in the order of the names, with how many carry it and how many
     /// of those are not handled.
     pub fn tags(&self) -> Result<Vec<TagCount>, Fault> {
-        let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-        for observation in self.all()? {
-            for tag in observation.tags {
-                let count = counts.entry(tag).or_default();
-                count.0 += 1;
-                count.1 += usize::from(!observation.handled);
+        let db = self.connect()?;
+        let mut query = db.prepare(&format!(
+            "SELECT t.tag, count(*), sum(NOT {HANDLED})
+             FROM current_observation_tags t JOIN current_observations c ON c.observation = t.observation
+             GROUP BY t.tag ORDER BY t.tag"
+        ))?;
+        Ok(query
+            .query_map([], |row| {
+                Ok(TagCount {
+                    tag: row.get(0)?,
+                    carrying: row.get(1)?,
+                    unhandled: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Up to `limit` current tag names after the given name, in name order, and the last name shown if more follow.
+    pub fn tag_names(&self, after: Option<&str>, limit: usize) -> Result<(Vec<String>, Option<String>), Fault> {
+        let db = self.connect()?;
+        let snapshot = db.unchecked_transaction()?;
+        let mut names = Vec::new();
+        {
+            // A strict seek skips every observation carrying the previous name in one step.
+            let mut seek =
+                snapshot.prepare("SELECT tag FROM current_observation_tags WHERE tag > ?1 ORDER BY tag LIMIT 1")?;
+            for _ in 0..=limit {
+                // default: the empty string sorts before all allowed tag names.
+                let after = names.last().map(String::as_str).or(after).unwrap_or("");
+                let Some(name) = seek.query_row([after], |row| row.get(0)).optional()? else {
+                    break;
+                };
+                names.push(name);
             }
         }
-        Ok(counts
-            .into_iter()
-            .map(|(tag, (carrying, unhandled))| TagCount {
-                tag,
-                carrying,
-                unhandled,
-            })
-            .collect())
+        snapshot.commit()?;
+        let next = if names.len() > limit {
+            names.pop();
+            names.last().cloned()
+        } else {
+            None
+        };
+        Ok((names, next))
     }
 }
 

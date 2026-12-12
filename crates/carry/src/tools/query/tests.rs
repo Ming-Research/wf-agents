@@ -914,6 +914,31 @@ fn the_talk_and_the_remarks_of_the_architect_are_hidden_from_agents_and_a_query_
     }
 }
 
+#[test]
+fn the_current_observation_index_is_private_to_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let schema = tables(store::SCHEMA);
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
+    for name in ["current_observations", "current_observation_tags"] {
+        assert!(schema.iter().any(|table| table.name == name), "the schema keeps {name}");
+        assert!(!querying.words().contains(name), "{}", querying.words());
+        let described = ask(
+            &querying,
+            &format!("SELECT name FROM table_descriptions WHERE name = '{name}'"),
+        );
+        assert_eq!(rows(&described), Vec::<Value>::new(), "{described}");
+        for fields in ["*", "count(*)"] {
+            let sql = format!("SELECT {fields} FROM {name}");
+            let said = ask(&querying, &sql);
+            assert!(
+                said.starts_with("The query failed: ") && !said.contains("no such table"),
+                "{sql}: {said}"
+            );
+        }
+    }
+}
+
 // The bounds every installation has are fixed: 200 rows, 5 seconds, a megabyte of rows and 64 KiB for one value. They
 // are the bounds the installation's settings gave by default before they were fixed. Reference: those numbers.
 #[test]

@@ -132,7 +132,7 @@ pub struct Service {
     /// of the tool `act`, lets the work on, so that a round that ended is not left under way for ever. Lost in a stop,
     /// when the driver gives what is to be done again.
     held_events: BTreeMap<WorkNumber, Vec<Event>>,
-    /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
+    /// Whether the loop added or changed an observation while taking what it takes now, which whoever listens is told.
     observed: bool,
     /// Whether a batch of the tool `act` changed the items while the loop took what it takes now, which whoever listens
     /// is told.
@@ -2459,6 +2459,7 @@ impl Service {
         match batch {
             Ok((batched, mut todos)) => {
                 self.acted |= batched.made();
+                self.observed |= batched.observations_changed;
                 if batched.closing {
                     self.close_pulls()?;
                 }
@@ -2549,8 +2550,8 @@ impl Service {
             .collect()
     }
 
-    /// Tells whoever listens which works grew since `before`, whether an item was added, whether the engine added an
-    /// observation of its own, and whether the accounts changed, as `accounts` says or as the usage limits that stand
+    /// Tells whoever listens which works grew since `before`, whether an item was added, whether an observation was
+    /// added or changed, and whether the accounts changed, as `accounts` says or as the usage limits that stand
     /// did. The limits are worked out from every work's rounds and the rounds the service answered, so they are worked
     /// out again only where a work grew or, as `answered` says, the service answered a round. Where `engine` says the
     /// engine's own state changed, whoever listens is told even where nothing else changed: the notice says that

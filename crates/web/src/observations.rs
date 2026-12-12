@@ -3,10 +3,10 @@
 //! `wf-agents add-observation`, `wf-agents change-observations` and `wf-agents tags` ask for them:
 //!
 //! - `GET /api/v1/observations`: every observation not deleted, the newest first ([`ObservationsPage`]); with
-//!   `?unhandled=true` those an item that is not cancelled took in are left out, with `tag=` those that carry the tag,
-//!   with `project=` those of the project, with `from=` those numbered that or lower, and with `limit=` only the first
-//!   that many are given, with the counts of what each left out ([`Asked`]). The text of an observation is read only
-//!   for those given. A query that cannot be read is answered with 400.
+//!   `handled=` selects handled or open observations and `tags=` selects those carrying any of the comma-separated
+//!   tags. The command's `unhandled=true` and `tag=` select open observations and a single tag respectively. Use only
+//!   one argument from each pair. `project=` selects the project, `from=` includes that number and lower ones, and
+//!   `limit=` gives only the first that many. Only their texts are read. An invalid query is answered with 400.
 //! - `POST /api/v1/observations`: an architect adds one ([`NewObservation`]): answers with its number
 //!   ([`ObservationAdded`]); 422 where the project it is of or the one that reported it is none the settings name,
 //!   where its text has no words, or where its title or a tag is none that may be given.
@@ -14,6 +14,7 @@
 //!   ([`ObservationChanges`]): answers whether each changed its observation ([`ObservationsChanged`]), or, with 422,
 //!   every change refused, each named by its place among them, none having been made.
 //! - `GET /api/v1/observations/tags`: each tag an observation carries, with how many carry it ([`TagsPage`]).
+//!   With `limit=` (1 to 50), gives a page of names in order, after `after=` where supplied.
 //!
 //! They are read, added to and changed through connections of their own to the store's file, beside the engine's loop;
 //! the time of each is the one the loop's clock gives, since the loop alone reads the clock. What is added or changed
@@ -32,7 +33,7 @@ use axum::routing::{get, post};
 use flow::agents::capital;
 use serde::{Deserialize, Serialize};
 use service::{Handle, Levels, Projects};
-use store::{ItemNumber, ObservationChange, Observations, Refusal, Selection, tag_is_bad};
+use store::{ItemNumber, ObservationChange, ObservationStatus, Observations, Refusal, Selection, tag_is_bad};
 
 use crate::fail;
 
@@ -61,9 +62,8 @@ pub fn router(handle: Handle, store: PathBuf, levels: Levels, projects: Projects
 }
 
 /// The observations asked for, the newest first, with what each step of the asking left out: how many are kept and not
-/// deleted, how many of them are of the tag and the project and, where asked, not handled, how many of those are
-/// numbered `from` or lower, and the number of the first that `limit` left out. The page asks for none of them and is
-/// given every observation not deleted; the command line says what was left out from the counts.
+/// deleted, how many match the tags, project and status, how many of those are numbered `from` or lower, and the
+/// number of the first that `limit` left out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservationsPage {
     pub observations: Vec<Observation>,
@@ -77,28 +77,45 @@ pub struct ObservationsPage {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Asked {
-    /// Leave out those an item that is not cancelled took in. It is `unhandled` and not `all` so that a request with no
-    /// query value gives every observation not deleted, those handled too, which is what the page reads; the command
-    /// line asks for it unless it is given `--all`.
-    #[serde(default)]
-    pub unhandled: bool,
+    pub unhandled: Option<bool>,
+    pub handled: Option<bool>,
     pub tag: Option<String>,
+    pub tags: Option<String>,
     pub project: Option<String>,
     pub from: Option<u64>,
     pub limit: Option<usize>,
 }
 
 impl Asked {
-    fn selection(self) -> Selection {
-        Selection {
-            all: !self.unhandled,
-            tag: self.tag,
+    fn selection(self) -> Result<Selection, &'static str> {
+        if self.handled.is_some() && self.unhandled.is_some() {
+            return Err("`handled` and `unhandled` cannot be used together");
+        }
+        let status = match (self.handled, self.unhandled) {
+            (Some(true), _) => ObservationStatus::Handled,
+            (Some(false), _) | (None, Some(true)) => ObservationStatus::Open,
+            (None, _) => ObservationStatus::Any,
+        };
+        let tags = match (self.tag, self.tags) {
+            (Some(_), Some(_)) => return Err("`tag` and `tags` cannot be used together"),
+            (None, Some(names)) => {
+                let tags: Vec<_> = names.split(',').map(str::to_string).collect();
+                if tags.iter().any(|tag| tag_is_bad(tag)) {
+                    return Err("`tags` must be a comma-separated list of tag names");
+                }
+                tags
+            }
+            (tag, None) => tag.into_iter().collect(),
+        };
+        Ok(Selection {
+            status,
+            tags,
             project: self.project,
             from: self.from,
             limit: self.limit,
             oldest: false,
             after: None,
-        }
+        })
     }
 }
 
@@ -266,6 +283,41 @@ pub struct TagCount {
     pub unhandled: usize,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TagsAsked {
+    limit: Option<usize>,
+    after: Option<String>,
+}
+
+impl TagsAsked {
+    fn checked(self) -> Result<Self, &'static str> {
+        if self.limit.is_some_and(|limit| !(1..=50).contains(&limit)) {
+            return Err("`limit` must be between 1 and 50");
+        }
+        if let Some(after) = &self.after {
+            if self.limit.is_none() {
+                return Err("`after` requires `limit`");
+            }
+            if tag_is_bad(after) {
+                return Err("`after` must be a tag name");
+            }
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Serialize)]
+struct TagNamesPage {
+    tags: Vec<TagName>,
+    next: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TagName {
+    tag: String,
+}
+
 /// What came of work on the store's file off the loop's thread: what it gave, or why it failed, in words.
 async fn on_store<T: Send + 'static>(
     inner: &Inner,
@@ -285,13 +337,13 @@ async fn on_store<T: Send + 'static>(
 }
 
 async fn all(State(inner): State<Inner>, asked: Result<Query<Asked>, QueryRejection>) -> Response {
-    let selection = match asked {
-        Ok(Query(asked)) => asked.selection(),
-        Err(rejection) => {
-            return fail(
-                StatusCode::BAD_REQUEST,
-                format!("The request cannot be read: {}.", rejection.body_text()),
-            );
+    let selection = match asked
+        .map_err(|rejection| rejection.body_text())
+        .and_then(|Query(asked)| asked.selection().map_err(str::to_owned))
+    {
+        Ok(selection) => selection,
+        Err(why) => {
+            return fail(StatusCode::BAD_REQUEST, format!("The request cannot be read: {why}."));
         }
     };
     match on_store(&inner, move |observations| observations.list(&selection)).await {
@@ -310,18 +362,43 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Asked>, QueryReject
     }
 }
 
-async fn tags(State(inner): State<Inner>) -> Response {
-    match on_store(&inner, |observations| observations.tags()).await {
-        Ok(tags) => Json(TagsPage {
-            tags: (tags.into_iter())
-                .map(|tag| TagCount {
-                    tag: tag.tag,
-                    carrying: tag.carrying,
-                    unhandled: tag.unhandled,
-                })
-                .collect(),
+async fn tags(State(inner): State<Inner>, asked: Result<Query<TagsAsked>, QueryRejection>) -> Response {
+    let TagsAsked { limit, after } = match asked
+        .map_err(|rejection| rejection.body_text())
+        .and_then(|Query(asked)| asked.checked().map_err(str::to_owned))
+    {
+        Ok(asked) => asked,
+        Err(why) => return fail(StatusCode::BAD_REQUEST, format!("The request cannot be read: {why}.")),
+    };
+    let page = if let Some(limit) = limit {
+        on_store(&inner, move |observations| {
+            observations.tag_names(after.as_deref(), limit)
         })
-        .into_response(),
+        .await
+        .map(|(names, next)| {
+            Json(TagNamesPage {
+                tags: names.into_iter().map(|tag| TagName { tag }).collect(),
+                next,
+            })
+            .into_response()
+        })
+    } else {
+        on_store(&inner, |observations| observations.tags()).await.map(|tags| {
+            Json(TagsPage {
+                tags: tags
+                    .into_iter()
+                    .map(|tag| TagCount {
+                        tag: tag.tag,
+                        carrying: tag.carrying,
+                        unhandled: tag.unhandled,
+                    })
+                    .collect(),
+            })
+            .into_response()
+        })
+    };
+    match page {
+        Ok(page) => page,
         Err(words) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The tags of the observations cannot be shown: {words}."),
