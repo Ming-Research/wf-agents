@@ -1808,6 +1808,7 @@ fn limited_flow() -> Compiled {
         ("blocks/text.toml", ""),
         ("blocks/opinions.toml", ""),
         ("blocks/write_questions.toml", QUESTIONS),
+        ("blocks/write_words.toml", WORDS),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
         READY_TEST,
@@ -1831,14 +1832,15 @@ fn limited_flow() -> Compiled {
         effort = "high"
         line = "main"
         task = "Write the greeting."
-        watches = ["start", "opinions", "write_questions"]
+        watches = ["start", "opinions", "write_questions", "write_words"]
         reads = ["preparation"]
-        outputs = ["text", "write_questions"]
+        outputs = ["text", "write_questions", "write_words"]
 
         [kinds]
         start = "last_and_latest"
         opinions = "last_and_latest"
         write_questions = "all"
+        write_words = "all"
         preparation = "latest"
     "#;
     let review = r#"
