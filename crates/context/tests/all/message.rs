@@ -315,6 +315,52 @@ fn reviewed_then(anew: Option<&str>) -> Sim {
     sim
 }
 
+/// What a round is told of who wrote a version, of a version written by this session.
+fn by_session(name: &str) -> String {
+    told().given.by_session.replace("{name}", name)
+}
+
+// A version a person wrote, such as an item's background, is told as written by whom the work kept for it: the owner,
+// the architect a project's engine runs, a session by its name, the session named `architect` too, only by its name,
+// and, where the work kept no one, as written by no one it knows, not as the owner's and not as nothing. Fails where
+// every person's version is told as the owner's, where a session is told as the architect, or where a version with no
+// one kept is told as the owner's or told with no writer.
+#[test]
+fn a_version_a_person_wrote_is_told_as_written_by_who_the_work_kept_for_it() {
+    let architect = work::Actor::Architect {
+        project: "wf-agents".to_string(),
+        work: 1,
+        run: decide::RunId(1),
+        call: HaltId(1),
+    };
+    let session = |name: &str| work::Actor::Session(name.to_string());
+    let cases = [
+        (Some(work::Actor::Owner), by_owner()),
+        (Some(architect), told().given.by_architect.clone()),
+        (Some(session("architect")), by_session("architect")),
+        (Some(session("assistant")), by_session("assistant")),
+        (None, told().given.by_unknown.clone()),
+    ];
+    for (actor, by) in cases {
+        let mut sim = support::small();
+        if let Some(actor) = &actor {
+            sim.acting(actor.clone());
+        }
+        sim.writes("request", "Greet the user.");
+        if actor.is_none() {
+            sim.work.acted = Default::default();
+        }
+        let round = sim.round().expect("the plan is entered");
+        let entered = sim.enter(&round, false);
+        let request = given("request", 1, &by, &fence("Greet the user."));
+        assert!(
+            entered.text.contains(&request),
+            "{actor:?}: {}",
+            test_support::cut(&entered.text, 2_000)
+        );
+    }
+}
+
 #[test]
 fn a_first_round_is_sent_its_heading_each_datum_written_whole_what_it_returns_its_task_and_what_ran_it() {
     let mut sim = support::small();

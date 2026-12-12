@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { keyed } from '../testing';
-import type { Now, RanOn, Round, StateOf, Summary, Wait, Waited } from '../works-api';
+import type { Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
 import {
   SETTINGS_RUNNING_WORDS,
   SPAN_WORDS,
@@ -41,6 +41,7 @@ import {
   stateOf,
   stateSaid,
   stateWords,
+  steppedPieces,
   stoppedAt,
   tokens,
   toolFileUnreadable,
@@ -51,6 +52,8 @@ import {
   waitedWords,
   waitsItsTurn,
   workName,
+  writerSign,
+  writerWords,
 } from './words';
 
 const precondition: Waited = {
@@ -81,6 +84,47 @@ const limit: Wait = {
   why: '`review` sent the cell back, 3 in a row, which is its limit.',
   ends: { kind: 'letGo', cell: 'merge' },
 };
+
+describe('who wrote a version, in words', () => {
+  it("names a person's version by who the engine kept for it, and the owner only where the owner wrote it", () => {
+    expect(writerWords({ kind: 'owner' })).toBe('the owner');
+    expect(writerWords({ kind: 'architect' })).toBe('the architect, for the owner');
+    expect(writerWords({ kind: 'session', name: 'architect' })).toBe('the session architect');
+    expect(writerWords({ kind: 'unknown' })).toBe('someone not recorded');
+    expect(writerWords({ kind: 'outside' })).toBe('the outside');
+    expect(writerWords({ kind: 'run', run: 3, cell: 'plan' })).toBe('plan');
+  });
+
+  it('marks every person with the people sign, the outside with its own, and a cell with none', () => {
+    const people: Writer[] = [
+      { kind: 'owner' },
+      { kind: 'architect' },
+      { kind: 'session', name: 'architect' },
+      { kind: 'unknown' },
+    ];
+    expect(people.map(writerSign)).toEqual(['people', 'people', 'people', 'people']);
+    expect(writerSign({ kind: 'outside' })).toBe('outside');
+    expect(writerSign({ kind: 'run', run: 3, cell: 'plan' })).toBeNull();
+  });
+
+  it("says a person's write in the item's record of changes whoever the person was, and says nothing of the outside's or a cell's", () => {
+    const wrote = (by: Writer): Step => ({
+      kind: 'wrote',
+      at: 4,
+      time: 4000,
+      block: 'request',
+      by,
+      changed: true,
+      value: null,
+      chars: 5,
+    });
+    for (const by of [{ kind: 'owner' }, { kind: 'architect' }, { kind: 'session', name: 'assistant' }, { kind: 'unknown' }] as Writer[]) {
+      expect(steppedPieces(wrote(by))).toEqual(['Wrote ', { name: 'request' }]);
+    }
+    expect(steppedPieces(wrote({ kind: 'outside' }))).toBeNull();
+    expect(steppedPieces(wrote({ kind: 'run', run: 3, cell: 'plan' }))).toBeNull();
+  });
+});
 
 describe('when what a view shows was read', () => {
   // Fails where a reading of another day reads as one of today, as its minute alone would.

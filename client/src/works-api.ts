@@ -820,9 +820,20 @@ export interface CellDetail {
   inputs: Input[];
 }
 
-/// Who wrote a version, as a round is told it: the owner, by a person's write, by words to a cell or by an answer; the
-/// outside, or an act of the engine; or a cell, by a run of it, a question it asked included.
-export type Writer = { kind: 'owner' } | { kind: 'outside' } | { kind: 'run'; run: number; cell: string };
+/// Who wrote a version, as a round is told it: by a person's write, by words to a cell or by an answer, the owner, the
+/// architect (who writes for the owner), a session by its name, or no one, where the engine kept none; the outside, or
+/// an act of the engine; or a cell, by a run of it, a question it asked included.
+export type Writer =
+  | { kind: 'owner' }
+  | { kind: 'architect' }
+  | { kind: 'session'; name: string }
+  | { kind: 'unknown' }
+  | { kind: 'outside' }
+  | { kind: 'run'; run: number; cell: string };
+
+/// Whether a person wrote it, the owner or another: the architect, a session, or one the engine kept no one for.
+export const byAPerson = (by: Writer): boolean =>
+  by.kind === 'owner' || by.kind === 'architect' || by.kind === 'session' || by.kind === 'unknown';
 
 /// A version of a block: one write of it, at the place `at` among the steps, named by its `number` among the block's
 /// versions.

@@ -1941,7 +1941,7 @@ impl Block {
         let holding: Vec<&Version> = versions.iter().filter(|version| !version.empty).collect();
         let cell = |version: &&Version| match &version.by {
             Writer::Run { cell, .. } => Some(cell.clone()),
-            Writer::Owner | Writer::Outside => None,
+            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown | Writer::Outside => None,
         };
         let writers: BTreeSet<Option<String>> = holding.iter().map(cell).collect();
         let writer = match writers.len() {
@@ -1959,18 +1959,36 @@ impl Block {
     }
 }
 
-/// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
-/// answer; the outside, or an act of the engine; or a cell.
+/// Who wrote a version of a block, as a round is told it: of a person's write, by words to a cell or by an answer, the
+/// owner, the architect (who writes for the owner), a session by its name, or no one, where the work kept none; the
+/// outside, or an act of the engine; or a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
     Owner,
+    /// The architect of a project, in the engine; no session's name makes it the architect.
+    Architect,
+    Session {
+        name: String,
+    },
+    /// A person wrote it, and the work kept no one for it: a thing done before who did it was kept.
+    Unknown,
     Outside,
     /// A cell, by this run of it.
     Run {
         run: u64,
         cell: String,
     },
+}
+
+impl Writer {
+    /// Whether a person wrote it: the owner, the architect, a session, or one the work kept no one for.
+    pub fn by_a_person(&self) -> bool {
+        matches!(
+            self,
+            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown
+        )
+    }
 }
 
 /// One thing that happened to a work.
@@ -6285,7 +6303,12 @@ fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<usize, Broken> {
 fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<Writer, Broken> {
     let from = |block: &BlockId| kept.from(block).map(str::to_string);
     Ok(match context::author_from(&from, &kept.work.records, block, version) {
-        Author::Owner => Writer::Owner,
+        Author::Person => match actor_of(kept.work, version.at) {
+            Some(work::Actor::Owner) => Writer::Owner,
+            Some(work::Actor::Architect { .. }) => Writer::Architect,
+            Some(work::Actor::Session(name)) => Writer::Session { name },
+            None => Writer::Unknown,
+        },
         Author::Nobody => Writer::Outside,
         Author::Run(run) => Writer::Run {
             run: run.0,
@@ -8181,6 +8204,13 @@ pub(crate) mod tests {
 
         let flow = asking();
         let mut work = Work::default();
+        // The owner did all that a person did in it, as the driver keeps it.
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let r = &mut work.records;
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
@@ -8279,6 +8309,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -8369,6 +8401,7 @@ pub(crate) mod tests {
                 at,
             });
             self.work.contents.insert((block.into(), at), "Words.".into());
+            self.work.acted.insert(at, work::Acted::by(work::Actor::Owner));
         }
 
         /// The run of `write` runs a round with a try, what was filled into its session, a call of a tool that has its
@@ -9127,6 +9160,66 @@ pub(crate) mod tests {
         .expect("the history is read")
     }
 
+    // A version a person wrote is named by who the work kept for it: the owner, the architect, a session by its name
+    // (the name `architect` included), and no one where the work kept none, as a round is told it. Fails where the page
+    // names the architect's or a session's version the owner's, or one with no one kept the owner's.
+    #[test]
+    fn a_version_a_person_wrote_is_named_by_who_the_work_kept_for_it() {
+        let flow = asking();
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let architect = work::Actor::Architect {
+            project: "one".to_string(),
+            work: 7,
+            run: RunId(3),
+            call: HaltId(5),
+        };
+        let session = |name: &str| work::Actor::Session(name.to_string());
+        let kept_for = [
+            (Some(work::Actor::Owner), Writer::Owner),
+            (Some(architect), Writer::Architect),
+            (
+                Some(session("architect")),
+                Writer::Session {
+                    name: "architect".to_string(),
+                },
+            ),
+            (
+                Some(session("assistant")),
+                Writer::Session {
+                    name: "assistant".to_string(),
+                },
+            ),
+            (None, Writer::Unknown),
+        ];
+        for (actor, expected) in kept_for {
+            let mut work = Work::default();
+            work.moments.push(work::Moment {
+                from: Seq(0),
+                at: Time(1000),
+                launch: None,
+            });
+            work.records.push_written(Written {
+                block: "request".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at: Seq(1),
+            });
+            work.contents.insert(("request".into(), Seq(1)), "Write.".into());
+            if let Some(actor) = &actor {
+                work.acted.insert(Seq(0), work::Acted::by(actor.clone()));
+            }
+            let kept = stored.kept(&flow, &on, &work);
+            let request = BlockId::from("request");
+            let versions = decide::ruled_versions_of_blocks(&flow.flow, &work.records, std::slice::from_ref(&request));
+            let by = writer_of(kept, &request, &versions[&request][0]).expect("the writer is read");
+            assert_eq!(by, expected, "kept for it: {actor:?}");
+        }
+    }
+
     // A cell let go on at its limit is a step of the history with who let it go on and the reason kept with it: one an
     // architect let go on for the batch's reason says both, and one the work kept no reason for says none. Fails where
     // the step leaves out the reason or the maker, or gives one thing's reason to another.
@@ -9264,6 +9357,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let started = |run: u64, at: u64| Started {
             run: RunId(run),
             cell: "write".into(),
@@ -9534,6 +9629,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -10224,6 +10321,8 @@ pub(crate) mod tests {
             at: Time(0),
             launch: None,
         });
+        // The owner said the words, as the driver keeps it.
+        work.acted.insert(Seq(1), work::Acted::by(work::Actor::Owner));
         (flow(), earlier(outline), work)
     }
 
@@ -11758,6 +11857,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -12000,7 +12101,7 @@ pub(crate) mod tests {
         (all.iter())
             .filter(|version| {
                 replies.contains(&(block.clone(), version.at))
-                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Owner)
+                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Person)
             })
             .map(|version| WordsVersion {
                 version: version_of(kept, &told, block, all, version).expect("the version is read"),
@@ -12126,6 +12227,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         work.records.push_follows(decide::Follow {
             at: Seq(1),
             followed: true,

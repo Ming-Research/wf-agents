@@ -3392,9 +3392,13 @@ pub struct Given {
     /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
     pub since: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
-    /// run wrote it, `{line}`; or the owner. Nothing where neither did (design document `data-and-context`, 29).
+    /// run wrote it, `{line}`; of a person, the owner, the architect, a session by its name `{name}`, or no one the
+    /// work kept (`by_unknown`). Nothing where none of them did (design document `data-and-context`, 29).
     pub by_line: String,
     pub by_owner: String,
+    pub by_architect: String,
+    pub by_session: String,
+    pub by_unknown: String,
     /// How a block whose lines name entries of the design tree (`names_tree_entries`) is given in place of its names.
     pub entries: Entries,
     /// How much of a version's content a round is given.

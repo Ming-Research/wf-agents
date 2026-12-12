@@ -34,7 +34,7 @@ use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, Write
 use flow::agents::{Agents, Part};
 use flow::{CellSpec, Compiled, InputKind};
 use work::sessions::began_at;
-use work::{Ask, Back, Fill, Given, Halt, Work};
+use work::{Actor, Ask, Back, Fill, Given, Halt, Work};
 
 use crate::diff;
 use crate::message::{
@@ -231,7 +231,7 @@ fn entered(
                 value: v.value.clone(),
                 content: given_as(work, carried, block, v.at)?.to_string(),
                 standing: standing(work, carried, block, v.at)?,
-                by: by(flow, records, block, v),
+                by: by(flow, work, block, v),
             })
         };
         let last = last_worked_from(flow, records, cell, block, &seen.runs_on, began);
@@ -476,7 +476,7 @@ fn entered(
                             value: v.value.clone(),
                             content: given_as(work, carried, block, v.at)?.to_string(),
                             standing: standing(work, carried, block, v.at)?,
-                            by: by(flow, records, block, v),
+                            by: by(flow, work, block, v),
                         };
                         values.written_over.push((block.clone(), written));
                         over.push((block.clone(), v.at));
@@ -547,7 +547,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         value: of.value.clone(),
         content: content(work, block, at)?.to_string(),
         standing: Standing::Own,
-        by: by(flow, records, block, &of),
+        by: by(flow, work, block, &of),
     };
     Ok(message::whole_version(flow, words, block, &version))
 }
@@ -943,9 +943,9 @@ fn of_cell(records: &Records, run: RunId, cell: &CellSpec) -> bool {
 pub use engine::asked::Author;
 
 /// Who wrote a version, worked out from the records and the flow, never stored (design document `data-and-context`,
-/// 29): a run's version by its run; a person's by the owner. Of what the outside writes, the owner's words by the owner;
+/// 29): a run's version by its run; a person's by a person. Of what the outside writes, the owner's words by a person;
 /// a version of a cell's questions by its own record, which the engine writes in the same act, just before it: an ask by
-/// the asking run, an answer by the owner, and the engine's own question by nobody. Anything else the outside wrote,
+/// the asking run, an answer by a person, and the engine's own question by nobody. Anything else the outside wrote,
 /// read of the branch and put into a round or not, and what an act of the engine wrote, by nobody (decision
 /// a-version-read-at-a-rounds-end-is-that-rounds).
 pub fn author(flow: &Compiled, records: &Records, block: &BlockId, version: &VersionView) -> Author {
@@ -964,23 +964,30 @@ pub fn author_from(
 ) -> Author {
     match version.by {
         Writer::Run(run) => Author::Run(run),
-        Writer::Person => Author::Owner,
+        Writer::Person => Author::Person,
         Writer::Outside => engine::asked::outside_author(from(block).as_deref(), records, version.at),
     }
 }
 
 /// Who wrote a version, as a round is told it: the line of the cell of the run that wrote it, as the flow declares it,
-/// nobody where the cell is on no line; the owner; or nobody ([`author`]).
-fn by(flow: &Compiled, records: &Records, block: &BlockId, version: &VersionView) -> By {
-    match author(flow, records, block, version) {
+/// nobody where the cell is on no line; of a person's, the person the work kept for the entry that wrote it: the owner,
+/// the architect a project's engine runs, or a session by its name, and not recorded where none was kept; or nobody
+/// ([`author`]). A session's name is told as the name, whatever it is: no name makes a session the architect.
+fn by(flow: &Compiled, work: &Work, block: &BlockId, version: &VersionView) -> By {
+    match author(flow, &work.records, block, version) {
         Author::Run(run) => {
-            let cell = records.started_of(run).map(|s| &s.cell);
+            let cell = work.records.started_of(run).map(|s| &s.cell);
             let line = cell.and_then(|cell| flow.cells.iter().find(|c| &c.id == cell)?.line.clone());
             // default: a writer whose cell is on no line, or not in the flow, is told as written by nobody, as the doc
             // says.
             line.map_or(By::Nobody, By::Line)
         }
-        Author::Owner => By::Owner,
+        Author::Person => match work.acted_for(version.at).map(|acted| &acted.by) {
+            Some(Actor::Owner) => By::Owner,
+            Some(Actor::Architect { .. }) => By::Architect,
+            Some(Actor::Session(name)) => By::Session(name.clone()),
+            None => By::Unknown,
+        },
         Author::Nobody => By::Nobody,
     }
 }

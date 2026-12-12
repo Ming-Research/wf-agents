@@ -223,12 +223,16 @@ pub enum Standing {
 }
 
 /// Who wrote a version, as a round is told it (design document `data-and-context`, 29): the line of the cell whose run
-/// wrote it, or the owner; nobody where an act of the engine wrote it, or the outside with no round. A round is never
-/// told the cell.
+/// wrote it; of a person, the owner, the architect a project's engine runs, a session by its name, or no one the work
+/// kept; nobody where an act of the engine wrote it, or the outside with no round. A round is never told the cell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum By {
     Line(String),
     Owner,
+    Architect,
+    Session(String),
+    /// A person wrote it, and the work kept no one for it: a thing done before who did it was kept.
+    Unknown,
     #[default]
     Nobody,
 }
@@ -610,6 +614,9 @@ fn by_words(given: &flow::agents::Given, by: &By) -> String {
     match by {
         By::Line(line) => given.by_line.replace("{line}", line),
         By::Owner => given.by_owner.clone(),
+        By::Architect => given.by_architect.clone(),
+        By::Session(name) => given.by_session.replace("{name}", name),
+        By::Unknown => given.by_unknown.clone(),
         By::Nobody => String::new(),
     }
 }

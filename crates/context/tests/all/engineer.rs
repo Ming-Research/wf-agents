@@ -6,7 +6,7 @@ use crate::support;
 
 use context::Stands;
 use context::message::Span;
-use decide::{BlockId, CellId, Outsider, Pauser, Seq};
+use decide::{BlockId, CellId, HaltId, Outsider, Pauser, Seq};
 use engine::spoken::{self, NoOne, To};
 use engine::{Came, Effect, Event, Fill, Handed};
 use flow::Compiled;
@@ -734,6 +734,104 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
+}
+
+/// Who may have written what a person does: each, with how a round is told the heading of a version it wrote, as the
+/// repository's words say it; the last none, where the work kept no one.
+fn writers() -> Vec<(Option<work::Actor>, String)> {
+    let given = &support::beside().given;
+    let architect = work::Actor::Architect {
+        project: "wf-agents".to_string(),
+        work: 1,
+        run: decide::RunId(1),
+        call: HaltId(1),
+    };
+    let session = |name: &str| work::Actor::Session(name.to_string());
+    vec![
+        (Some(work::Actor::Owner), given.by_owner.clone()),
+        (Some(architect), given.by_architect.clone()),
+        (
+            Some(session("architect")),
+            given.by_session.replace("{name}", "architect"),
+        ),
+        (
+            Some(session("assistant")),
+            given.by_session.replace("{name}", "assistant"),
+        ),
+        (None, given.by_unknown.clone()),
+    ]
+}
+
+/// The version of the block written at this place, as the tool `version` gives it.
+fn version_given(sim: &Sim, block: &str, at: Seq) -> String {
+    context::given_version(&sim.flow, &sim.words, &sim.work, &BlockId::from(block), at).expect("the version is given")
+}
+
+// A version of an answer is told as written by whom the work kept for the answer: the owner, the architect, a session
+// by its name, or, where the work kept none, no one it knows. Fails where an answer is always told as the owner's, or
+// a session named `architect` is told as the architect.
+#[test]
+fn an_answer_is_told_as_written_by_who_the_work_kept_for_it() {
+    for (actor, by) in writers() {
+        let (mut sim, round) = until("R1");
+        tried(&mut sim, &round);
+        let came = Came {
+            said: Box::new(Said {
+                questions: vec![naming()],
+                ..Said::default()
+            }),
+            ..Came::default()
+        };
+        sim.returns(&round, came, 0);
+        if let Some(actor) = &actor {
+            sim.acting(actor.clone());
+        }
+        sim.take(Event::Answer {
+            question: "naming".to_string(),
+            version: 1,
+            option: 2,
+            why: None,
+        });
+        if actor.is_none() {
+            sim.work.acted = Default::default();
+        }
+        let at = *sim.versions("r1_questions").last().expect("the answer is a version");
+        let shown = version_given(&sim, "r1_questions", at);
+        let heading = format!("## `r1_questions`, version 2{by}\n");
+        assert!(shown.starts_with(&heading), "{actor:?}: {shown}");
+    }
+}
+
+// A version of the owner's words is told as written by whom the work kept for the words, as an answer is. Fails where
+// words said by another are told as the owner's.
+#[test]
+fn words_said_to_a_cell_are_told_as_written_by_who_the_work_kept_for_them() {
+    for (actor, by) in writers() {
+        let (mut sim, round) = until("R1");
+        tried(&mut sim, &round);
+        let came = Came {
+            said: Box::new(Said {
+                questions: vec![naming()],
+                ..Said::default()
+            }),
+            ..Came::default()
+        };
+        sim.returns(&round, came, 0);
+        if let Some(actor) = &actor {
+            sim.acting(actor.clone());
+        }
+        sim.take(Event::Said {
+            to: To::Cell("R1".into()),
+            words: "Why not the name the item gives?".to_string(),
+        });
+        if actor.is_none() {
+            sim.work.acted = Default::default();
+        }
+        let at = *sim.versions("r1_words").last().expect("the words are a version");
+        let shown = version_given(&sim, "r1_words", at);
+        let heading = format!("## `r1_words`, version 1{by}\n");
+        assert!(shown.starts_with(&heading), "{actor:?}: {shown}");
+    }
 }
 
 // An answer to the owner is a version of the cell's own words, which replaces none before it: a cell that answers while

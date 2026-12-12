@@ -5,6 +5,7 @@
 // once, and every part of the page that shows one takes its words from here; the names of the marks are the table's
 // (`marks.tsx`).
 
+import { byAPerson } from '../works-api';
 import type {
   Ends,
   HaltRow,
@@ -956,7 +957,7 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
     case 'reopened':
       return ['Reopened it'];
     case 'wrote':
-      return step.by.kind === 'owner' ? ['Wrote ', { name: step.block }] : null;
+      return byAPerson(step.by) ? ['Wrote ', { name: step.block }] : null;
     case 'letGo':
       return ['Let ', { name: step.cell }, ' go on past its limit'];
     default:
@@ -1451,11 +1452,23 @@ export function isWayRound(run: Pick<Run, 'because'>): boolean {
   return run.because.length > 0 && run.because.every((c) => c.kind === 'changed' && c.behind);
 }
 
+/// The mark of who wrote a version: the people's sign for any person, the outside's for the outside, none for a cell.
+export function writerSign(writer: Writer): 'people' | 'outside' | null {
+  if (byAPerson(writer)) return 'people';
+  return writer.kind === 'outside' ? 'outside' : null;
+}
+
 /// Who wrote a version.
 export function writerWords(writer: Writer): string {
   switch (writer.kind) {
     case 'owner':
       return 'the owner';
+    case 'architect':
+      return 'the architect, for the owner';
+    case 'session':
+      return `the session ${writer.name}`;
+    case 'unknown':
+      return 'someone not recorded';
     case 'outside':
       return 'the outside';
     case 'run':

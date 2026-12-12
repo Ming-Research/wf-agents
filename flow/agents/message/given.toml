@@ -24,10 +24,14 @@ held = "## `{block}`, version {number}{by}, already in this session; you last wo
 held_new = "## `{block}`, version {number}{by}, already in this session"
 since = "; you last worked from version {last_number}"
 # Who wrote a version, as the round is told it: the line of the cell whose run wrote it, `{line}`, the design tree and
-# the work's head a round's end read among them; or the owner. Nothing where neither did: what an act of the engine
+# the work's head a round's end read among them; or a person: the owner, the architect, who answers for the owner, a
+# session by its name `{name}`, or no one the work kept. Nothing where none of them did: what an act of the engine
 # writes, and what the outside writes, what taking main in reads for a round among it.
 by_line = ", written on the line `{line}`"
 by_owner = ", written by the owner"
+by_architect = ", written by the architect for the owner"
+by_session = ", written by the session `{name}`"
+by_unknown = ", written by someone not recorded"
 
 # How a datum whose file says `names_tree_entries` is given in place of its names, one to a line: each entry it names
 # whole, as the design tree's latest version on the work's branch has it, those of one file after `file`, `{path}` the

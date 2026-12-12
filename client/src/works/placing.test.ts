@@ -210,6 +210,30 @@ describe('the rows of a history', () => {
     expect(partsText(silent[1].did)).toBe('the engine paused: it gave no reason.');
   });
 
+  it("names a request by who wrote it where a run it woke began from it: the architect's, a session's and one nobody kept are not the owner's", () => {
+    const by: [Writer, string][] = [
+      [OWNER, 'woken by request v1 from the owner'],
+      [{ kind: 'architect' }, 'woken by request v1 from the architect, for the owner'],
+      [{ kind: 'session', name: 'architect' }, 'woken by request v1 from the session architect'],
+      [{ kind: 'unknown' }, 'woken by request v1 from someone not recorded'],
+    ];
+    for (const [writer, did] of by) {
+      const rows = placeSteps({
+        steps: [
+          wrote('request', 1, writer),
+          run(1, 'plan', 2, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
+        ],
+        outline: OUTLINE,
+        blocks: blocksOf({ request: [[1, writer]] }),
+        summary: summary({ kind: 'merged', time: 6000 }),
+      });
+      // Any person's write is named with the people's sign, and what it says it was written by is who wrote it.
+      expect(rows.map(drawn)).toEqual([
+        { names: ['request (people)'], divider: null, run: '0 handedIn', from: null, did },
+      ]);
+    }
+  });
+
   it('draws the end of an item as merged outside the engine as a line between the runs, as a cancel is, with its reason and no pull request', () => {
     const steps = (why: string | null): Step[] => [
       wrote('request', 1, OWNER),

@@ -46,6 +46,8 @@ pub struct Sim {
     /// The blocks whose versions the carrier compares itself, and so says what changed in.
     pub compared: BTreeSet<BlockId>,
     time: u64,
+    /// Who does what a person does to the work, as the driver keeps it with the thing ([`Sim::acting`]).
+    person: work::Actor,
     /// What the driver records for the work after the next thing that happens to it, before the walk begins any round
     /// ([`Sim::anew_before_the_next_round`]).
     follows: Vec<Event>,
@@ -63,8 +65,15 @@ impl Sim {
             named: Settings::default(),
             compared: BTreeSet::new(),
             time: 0,
+            person: work::Actor::Owner,
             follows: Vec::new(),
         }
+    }
+
+    /// From now on, what a person does to the work, the words and the answers and what a person writes, is done by this
+    /// actor, as the driver keeps it.
+    pub fn acting(&mut self, by: work::Actor) {
+        self.person = by;
     }
 
     /// The loop takes it, and then, before the walk, what the driver records after it
@@ -74,7 +83,16 @@ impl Sim {
         self.time += 1;
         let follows = std::mem::take(&mut self.follows);
         let mut then = |_: &Compiled, _: &Work| follows.clone();
-        handle_then(
+        let by_a_person = matches!(
+            event,
+            Event::Wrote {
+                by: Outsider::Person,
+                ..
+            } | Event::Said { .. }
+                | Event::Answer { .. }
+        );
+        let moments = self.work.moments.len();
+        let effects = handle_then(
             &self.flow,
             &mut self.work,
             Time(self.time).into(),
@@ -82,7 +100,14 @@ impl Sim {
             Room::FREE,
             Gate::Open,
             &mut then,
-        )
+        )?;
+        // The driver keeps who did what a person did, in the moment of it.
+        if by_a_person && let Some(moment) = self.work.moments.get(moments) {
+            self.work
+                .acted
+                .insert(moment.from, work::Acted::by(self.person.clone()));
+        }
+        Ok(effects)
     }
 
     /// The loop takes it, and then, before the walk, what the driver records after it

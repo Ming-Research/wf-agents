@@ -60,8 +60,8 @@ approach that was considered and not taken:
 - `rejected`: an approach someone proposed that was turned down.
 - `replaced`: an approach that was on main, in the code or in the tree, and was changed.
 
-A decision records a choice the owner made, in an answer or in an item's background, that is costly to take back. A
-choice that goes against a principle changes the principle.
+A decision records a choice, in an answer or in an item's background, that is costly to take back. A choice that goes
+against a principle changes the principle.
 
 Of such a choice, the approach taken becomes the first line, of the decision that covers it or of a new one, and every
 approach not taken becomes a line under it: `replaced` if it was on main, `rejected` if it was not. Something done with
@@ -72,10 +72,14 @@ An approach that is simply better, with nothing given up, is no choice and leave
 choice: a test guards the fix. Where a choice rests on an experiment, which measures every approach with the same
 measure under the same conditions, its numbers are kept in the repository.
 
-The tree change follows from the owner's choice. Update every entry the change makes untrue, and delete decisions about
+The tree change follows from the choice. Update every entry the change makes untrue, and delete decisions about
 things that no longer exist.
 
 In a `rejected` line, `<who>` is whoever proposed the approach: the owner, an agent or a reviewer agent. The reason is
 the one given at the time the choice was made, or the gains and costs of its question's options. If it rests on data,
 end it with the repository file that holds the data, as in "(data: `<path>`)". A line says only what happened when the
 choice was made. It names no work, item or date: the file's history keeps those.
+
+Write who made a choice as the input says who wrote it: the owner, as above; the architect or the session
+`architect`, `the architect rejected it for the owner` or `the architect changed it for the owner`. A choice written by
+another session, or by no one recorded, stays out: say so in `observations`.

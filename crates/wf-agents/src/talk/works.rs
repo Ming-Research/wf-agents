@@ -1068,8 +1068,8 @@ fn session_why(why: &SessionWhy) -> String {
 }
 
 /// The blocks whose text is to be read, with the number of the version of each: the one named, or every block people
-/// write, as the flow declares them, whose latest version the owner wrote, which is the item's own text. The owner's
-/// words to a cell and answers are the owner's too, and no text of the item's.
+/// write, as the flow declares them, whose latest version a person wrote, which is the item's own text. A person's
+/// words to a cell and answers are a person's too, and no text of the item's.
 fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, String> {
     let latest = |b: &web::works::Block| b.versions.last().map(|v| (b.name.clone(), v.number));
     match block {
@@ -1092,7 +1092,7 @@ fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, 
                 None => page.outline.data().any(|shown| shown == name),
             };
             Ok((page.blocks.iter())
-                .filter(|b| people(&b.name) && b.versions.last().is_some_and(|v| v.by == Writer::Owner))
+                .filter(|b| people(&b.name) && b.versions.last().is_some_and(|v| v.by.by_a_person()))
                 .filter_map(latest)
                 .collect())
         }
@@ -1210,6 +1210,9 @@ fn run_or_none(run: Option<u64>) -> String {
 fn writer(writer: &Writer) -> String {
     match writer {
         Writer::Owner => "the owner".to_string(),
+        Writer::Architect => "the architect, for the owner".to_string(),
+        Writer::Session { name } => format!("the session {name}"),
+        Writer::Unknown => "someone not recorded".to_string(),
         Writer::Outside => "the outside".to_string(),
         Writer::Run { run, cell } => format!("{cell} in run {run}"),
     }
@@ -2140,10 +2143,10 @@ mod tests {
         );
     }
 
-    // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's
-    // words to a cell or an answer, which the owner wrote as well, nor what a cell or the outside wrote.
+    // The item's own text is what a person wrote in a block people write, as the flow declares them, the architect and a
+    // session as much as the owner: never a person's words to a cell or an answer, nor what a cell or the outside wrote.
     #[test]
-    fn the_item_s_own_text_is_what_the_owner_wrote_in_the_blocks_people_write() {
+    fn the_item_s_own_text_is_what_a_person_wrote_in_the_blocks_people_write() {
         use web::view::{Block as Declared, ReadBy, WrittenBy};
         use web::works::{Block, Version};
 
@@ -2174,7 +2177,7 @@ mod tests {
             lines: None,
             writer: match &by {
                 Writer::Run { cell, .. } => Some(cell.clone()),
-                Writer::Owner | Writer::Outside => None,
+                Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown | Writer::Outside => None,
             },
             versions: vec![Version {
                 at,
@@ -2205,6 +2208,17 @@ mod tests {
             written("main", 4, Writer::Outside),
         ];
         assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
+        // The architect's, a session's, and one whose writer the work did not keep are the item's own text as well.
+        for by in [
+            Writer::Architect,
+            Writer::Session {
+                name: "architect".to_string(),
+            },
+            Writer::Unknown,
+        ] {
+            page.blocks[0] = written("request", 1, by);
+            assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
+        }
         // A work that ended is given no flow: its item's text is what the card of its version shows.
         page.flow = None;
         page.outline.card = vec![web::view::CardShown::Name("request".to_string())];

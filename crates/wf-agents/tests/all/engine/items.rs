@@ -57,7 +57,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     // The plan's run rests at the owner's call, which it made at its limit of returns.
     assert!(shown.contains("\n  plan: resting in run 1\n"), "{shown}");
     assert!(
-        shown.contains("\n  request: 1 version, the latest 23 characters, by the owner\n"),
+        shown.contains("\n  request: 1 version, the latest 23 characters, by the session architect\n"),
         "{shown}"
     );
     assert!(shown.contains("\n  run 1 of plan: 3 rounds, halts 2, open"), "{shown}");

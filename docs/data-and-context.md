@@ -271,7 +271,9 @@ new session lacks it.
     another also watches that cell's questions, so that an answer the other can no longer act on reaches the cell that
     can.
 
-29. A round is told the line of the cell that wrote each version, or that the owner wrote it, and never the cell.
+29. A round is told the line of the cell that wrote each version, and never the cell. Of a version a person wrote, it is
+    told who the work kept for it: the owner, the architect (who writes for the owner), or a session by its name, and
+    that none was kept where none was.
 
 ## Questions to the owner
 

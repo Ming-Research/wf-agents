@@ -14,7 +14,19 @@ import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef, u
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { HaltRow, Following, Handed, Now, Round, Run, RunPage, Step, TryOf, Unmet, WorkPage } from '../works-api';
+import {
+  type HaltRow,
+  type Following,
+  type Handed,
+  type Now,
+  type Round,
+  type Run,
+  type RunPage,
+  type Step,
+  type TryOf,
+  type Unmet,
+  type WorkPage,
+} from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
@@ -43,6 +55,7 @@ import {
   sentence,
   sessionWords,
   spentWords,
+  writerSign,
   writerWords,
 } from './words';
 
@@ -518,10 +531,11 @@ function WriteStep({ step, row, page, reader }: {
 }) {
   const version = versionAt(page.blocks, step.block, step.at);
   const who = writerWords(step.by);
+  const sign = writerSign(step.by);
   return (
     <>
       <div className="status-line">
-        {step.by.kind !== 'run' && <Sign name={step.by.kind === 'owner' ? 'people' : 'outside'} words={who} />}
+        {sign !== null && <Sign name={sign} words={who} />}
         <span className="status-word">
           <Parts parts={capitalised(row.did)} />
         </span>

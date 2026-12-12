@@ -719,8 +719,8 @@ pub struct Detail {
 }
 
 /// An entry of an item's record that its work holds, by its position in its list of the work's records: a write a
-/// person made, or one from outside the work that the one rule of who wrote a version says the owner's
-/// ([`engine::asked::outside_author`]), as the owner's words and the owner's answers are; a pause a person made, but
+/// person made, or one from outside the work that the one rule of who wrote a version says a person's
+/// ([`engine::asked::outside_author`]), as the owner's words and the answers are; a pause a person made, but
 /// the one a reopen makes in the moment of it, which is the reopen's, and a letting on, which only a person makes; a
 /// cell let go on past its limit; a cancel; an end as merged outside the engine; and a reopen. What the engine or the
 /// outside did to the work is the work's history's, and no entry of the record. Of entries at one place, they are in
@@ -831,16 +831,16 @@ fn asking_cell<'c>(
             let source = from(&written.block);
             match engine::asked::outside_author(source.as_deref(), &work.records, written.at) {
                 engine::asked::Author::Run(run) => cell_of(run).cloned(),
-                engine::asked::Author::Owner | engine::asked::Author::Nobody => None,
+                engine::asked::Author::Person | engine::asked::Author::Nobody => None,
             }
         }
     }
 }
 
-/// Whether a write of the work's records is the owner's, an entry of the item's record ([`ByAPerson::Wrote`]): every
-/// write a person made, and one from outside the work that the one rule of who wrote a version says the owner's, each
+/// Whether a write of the work's records is a person's, an entry of the item's record ([`ByAPerson::Wrote`]): every
+/// write a person made, and one from outside the work that the one rule of who wrote a version says a person's, each
 /// block's source as `from` gives it.
-fn written_by_the_owner(
+fn written_by_a_person(
     work: &Work,
     written: &decide::Written,
     from: &dyn Fn(&decide::BlockId) -> Option<String>,
@@ -849,7 +849,7 @@ fn written_by_the_owner(
         decide::Outsider::Person => true,
         decide::Outsider::Outside => {
             let source = from(&written.block);
-            engine::asked::outside_author(source.as_deref(), &work.records, written.at) == engine::asked::Author::Owner
+            engine::asked::outside_author(source.as_deref(), &work.records, written.at) == engine::asked::Author::Person
         }
     }
 }
@@ -1508,7 +1508,7 @@ impl Tally {
         let mut record: Vec<(decide::Seq, ByAPerson)> = Vec::new();
         let mut engine: Vec<(decide::Seq, usize)> = Vec::new();
         for (j, w) in written.iter().enumerate() {
-            if written_by_the_owner(work, w, from) {
+            if written_by_a_person(work, w, from) {
                 record.push((w.at, ByAPerson::Wrote(m.written.len + j)));
             }
         }
@@ -2787,7 +2787,7 @@ pub(crate) fn detail_read(
     let reopened: BTreeSet<decide::Seq> = r.reopens.iter().copied().collect();
     let mut record: Vec<(decide::Seq, ByAPerson)> = Vec::new();
     for (j, written) in r.written.iter().enumerate() {
-        if written_by_the_owner(work, written, from) {
+        if written_by_a_person(work, written, from) {
             record.push((written.at, ByAPerson::Wrote(j)));
         }
     }
