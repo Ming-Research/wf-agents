@@ -4,10 +4,13 @@
 //! refused with that key named exactly once.
 //!
 //! The tables of the flow's files and of the files beside the flows are given a key of its own each and read together,
-//! not one read for each table: a read that says only the planted keys judges every table of it. A read that says
-//! anything else has a table that does not take an integer in, the shape of its file being a map of texts, which makes
-//! the file's read fail where it stands, so the tables of that read are read again in halves, each half with the keys
-//! of its tables alone, until every table is judged; a table read alone is judged as it would be if planted by itself.
+//! not one read for each table: a read that says only the planted keys judges every table of it. A key is planted with a
+//! text for its value, which a table of free-form texts takes in as it takes its own. A read that says anything else has
+//! a table whose key the read refuses for another reason, as a tool's file refuses a text the engine does not say, which
+//! makes the file's read fail where it stands, so the tables of that read are read again in halves, each half with the
+//! keys of its tables alone, until every table is judged; a table read alone is judged as it would be if planted by
+//! itself.
+//!
 //! The declaration is read once for each table, as a read of it is the cost of a small file.
 //!
 //! Reference: before the one reader, every shape refused an unknown key by `deny_unknown_fields`, so the tables that
@@ -97,7 +100,7 @@ fn planted_in(text: &str, planting: &[(&Place, String)]) -> String {
         let toml::Value::Table(inner) = table else {
             unreachable!("a place ends at a table")
         };
-        inner.insert(key.clone(), toml::Value::Integer(1));
+        inner.insert(key.clone(), toml::Value::String("1".to_string()));
     }
     toml::to_string(&value).expect("the table is written")
 }
