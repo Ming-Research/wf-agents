@@ -17,7 +17,7 @@ export function tip(c: Changeable, value: string): string {
 const unsavedClass = (base: string, c: Changeable, value: string) => (value === c.value ? base : `${base} unsaved`);
 
 /// A mark drawn on a box 24 wide, in the colour of the words round it.
-function Stroke({ d }: { d: string }) {
+export function Stroke({ d }: { d: string }) {
   return (
     <svg className="stroke" viewBox="0 0 24 24" aria-hidden="true">
       <path d={d} />
@@ -28,11 +28,13 @@ function Stroke({ d }: { d: string }) {
 /// A number with a button at each end, the number alone inside it, its unit beside it as the caller draws that. An end it
 /// has reached is grey, and says on pointing why it goes no further; a value the file holds beyond an end is shown as it is,
 /// and goes back within it.
-export function Stepper({ c, value, step, range, drawn, onChange }: {
+export function Stepper({ c, value, step, range, title, drawn, onChange }: {
   c: Changeable;
   value: string;
   step: number;
   range: Range;
+  /// What pointing at it says, where it is not what the file holds beside the key.
+  title?: string;
   /// How the number is written inside the stepper, where it is not as it is typed in the file; the title says it as the file has it.
   drawn?: (value: string) => string;
   onChange: (value: string) => void;
@@ -46,7 +48,8 @@ export function Stepper({ c, value, step, range, drawn, onChange }: {
   const lowWhy = `No lower than ${range.min}${range.minFrom === undefined ? '' : `: ${range.minFrom}`}`;
   const highWhy = `No higher than ${range.max}${range.maxFrom === undefined ? '' : `: ${range.maxFrom}`}`;
   return (
-    <span className={unsavedClass('stepper', c, value)} role="group" aria-label={c.key} title={tip(c, value)}>
+    // default: a stepper whose own words are not given says what the file holds beside the key.
+    <span className={unsavedClass('stepper', c, value)} role="group" aria-label={c.key} title={title ?? tip(c, value)}>
       <button type="button" className="stepper-end" aria-label="Less" disabled={low} title={low ? lowWhy : undefined} onClick={() => to(-step)}>
         <Stroke d={MINUS} />
       </button>
@@ -108,17 +111,22 @@ export function SelectBox({ c, value, options, onChange }: {
 }
 
 /// A box to type a value in: a `short` one is as wide as a number of a dozen figures, any other as wide as the room it stands in.
-export function TextBox({ c, value, short, onChange }: {
+export function TextBox({ c, value, short, title, placeholder, onChange }: {
   c: Changeable;
   value: string;
   short?: boolean;
+  /// What pointing at it says, where it is not what the file holds beside the key.
+  title?: string;
+  placeholder?: string;
   onChange: (value: string) => void;
 }) {
   return (
     <input
       className={unsavedClass(short === true ? 'field mono text-box text-box-short' : 'field mono text-box', c, value)}
       aria-label={c.key}
-      title={tip(c, value)}
+      // default: a box whose own words are not given says what the file holds beside the key.
+      title={title ?? tip(c, value)}
+      placeholder={placeholder}
       inputMode={c.change.kind === 'count' ? 'numeric' : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -212,11 +220,13 @@ export function NameTags({ c, value, onChange }: { c: Changeable; value: string;
 
 /// A row of a group of fields: the label, the control, and what follows it. A row not saved takes the mark of the accent at
 /// its left. What is wrong with the value is said under the control, in red.
-export function Field({ c, value, label, problem, children }: {
+export function Field({ c, value, label, problem, note, children }: {
   c: Changeable;
   value: string;
   label: string;
   problem: string | null;
+  /// What is said of the key under its row, where something is.
+  note?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -232,6 +242,19 @@ export function Field({ c, value, label, problem, children }: {
           </span>
         )}
       </div>
+      {note !== undefined && <div className="settings-field-note small muted">{note}</div>}
     </div>
   );
 }
+
+/// A mark the page draws, in the colour of the state it says, with the words that explain it on pointing.
+export function Mark({ d, tone, words }: { d: string; tone: 'good' | 'bad' | 'warn'; words: string }) {
+  return (
+    <span className={`mark mark-${tone}`} role="img" aria-label={words} title={words}>
+      <Stroke d={d} />
+    </span>
+  );
+}
+
+/// The exclamation mark, as a path on a box 24 wide: a line and a point.
+export const EXCLAIM = 'M12 6 L12 13.5 M12 17.5 L12 17.6';

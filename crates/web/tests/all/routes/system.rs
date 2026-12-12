@@ -1980,3 +1980,134 @@ fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day()
         "only the days of the span"
     );
 }
+
+// What works spent is what each work that ended a round in the last days spent in all its life, as its budget counts it:
+// the one merged work's whole spend, which is what its page says it spent. It counts while a round of it ended within the
+// days, and not after: two days on it is in three days and not in one. Fails where the figure is of the days alone, or a
+// work whose rounds are all before the days is counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_is_each_works_whole_spend_for_the_works_that_ended_a_round_in_the_days() {
+    let running = merged().await;
+    let router = &running.router;
+    let work = get_json(router, "/api/v1/works/2").await;
+    let spent = work["summary"]["spent"]["usdMicros"]
+        .as_u64()
+        .expect("what the work spent");
+    assert!(spent > 0, "its rounds cost something: {work}");
+    let figures = json!({
+        "works": 1,
+        "medianUsdMicros": spent,
+        "ninthDecileUsdMicros": spent,
+        "mostUsdMicros": spent,
+        "unpricedWorks": 0,
+    });
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=7").await, figures);
+    pass(2 * DAY).await;
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=3").await, figures);
+    assert_eq!(
+        get_json(router, "/api/v1/system/works-spent?days=1").await,
+        Value::Null,
+        "no round of any work ended in the last day"
+    );
+}
+
+// A work is counted by what it spent in all its life, and not by what it spent inside the days: the days begin just after the
+// work's first run ended, so that the rounds of that run, which cost something, ended before them, and a later round ended
+// in them. Fails where only the rounds that ended in the days are counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_counts_a_work_whose_first_rounds_ended_before_the_days_by_its_whole_spend() {
+    let running = merged().await;
+    let router = &running.router;
+    let work = get_json(router, "/api/v1/works/2").await;
+    let spent = work["summary"]["spent"]["usdMicros"]
+        .as_u64()
+        .expect("what the work spent");
+    let mut ends: Vec<u64> = (work["steps"].as_array().unwrap().iter())
+        .filter(|s| s["kind"] == "run" && s["end"]["kind"] == "finished")
+        .map(|s| s["end"]["time"].as_u64().expect("when the run ended"))
+        .collect();
+    ends.sort_unstable();
+    assert!(ends.len() >= 2, "the work ran more than one run: {ends:?}");
+    // The days of one day back from a time that is just after the first run ended.
+    let from = ends[0] + 1;
+    assert!(
+        from < ends[ends.len() - 1],
+        "a later run ended after the days began: {ends:?}"
+    );
+    let now = get_json(router, "/api/v1/system").await["now"]
+        .as_u64()
+        .expect("the engine's time");
+    pass(from + DAY - now).await;
+    assert_eq!(
+        get_json(router, "/api/v1/system/works-spent?days=1").await,
+        json!({
+            "works": 1,
+            "medianUsdMicros": spent,
+            "ninthDecileUsdMicros": spent,
+            "mostUsdMicros": spent,
+            "unpricedWorks": 0,
+        })
+    );
+}
+
+// A count of days that is no whole number from 1 to 365, or none, is refused with words and reads nothing. Fails where it
+// is taken for some other count.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_refuses_days_that_are_none_of_one_to_365() {
+    let running = merged().await;
+    let router = &running.router;
+    for days in ["0", "366", "x", "-1", "1.5"] {
+        let (status, words) = refused(router, &format!("/api/v1/system/works-spent?days={days}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{days}: {words}");
+        assert!(words.contains("days"), "{days}: {words}");
+    }
+    let (status, words) = refused(router, "/api/v1/system/works-spent").await;
+    assert_eq!(
+        (status, words.contains("days")),
+        (StatusCode::BAD_REQUEST, true),
+        "{words}"
+    );
+}
+
+// A work whose flow never ends has no budget, and what it spent is no figure to set one by: it is left out of what works
+// spent though its rounds ended in the days and cost something. The trial flow's merge is made an act that ends no work;
+// the work waits for the owner at its plan's limit after rounds that each cost something. Fails where it is counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_leaves_out_a_work_whose_flow_never_ends() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = service::Scripted::new(trial_script()).carriers(&crate::routes::projects());
+    let (running, _, _) = running_kept(
+        Box::new(store),
+        dir,
+        carriers,
+        &flow,
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let item = json!({
+        "title": "Endless",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    pass(60_000).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let rounds = (system["byWork"].as_array().unwrap().iter())
+        .find(|w| w["work"] == 2)
+        .map(|w| w["spent"]["rounds"].as_u64().unwrap());
+    assert!(rounds.is_some_and(|rounds| rounds > 0), "its rounds ended: {system}");
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=7").await, Value::Null);
+}

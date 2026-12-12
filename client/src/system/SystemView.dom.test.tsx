@@ -93,6 +93,7 @@ function sources(
       goingRead.count += 1;
       return fixtureUnderWay();
     },
+    loadWorksSpent: async () => null,
     loadSettings: async () => fixtureSettings(),
     saveSettings: async () => ({ said: '', committed: false }),
     restart: async () => undefined,

@@ -371,6 +371,11 @@ impl ByTime {
         }
     }
 
+    /// Whether a round of these runs ended at or after this time: a round still under way has not ended.
+    pub(super) fn round_ended_since(&self, from: u64) -> bool {
+        self.ended.last().is_some_and(|ended| ended.0 >= from)
+    }
+
     /// The latest end of a round or result of a call of these runs; `u64::MAX` while a round is under way or a call
     /// with no result is not withdrawn, as a span shows each such as under way.
     fn latest(&self, runs: &[PartRun]) -> Option<u64> {

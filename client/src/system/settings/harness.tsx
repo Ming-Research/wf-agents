@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 
 import { pickAccent, startAccent } from '../../accent';
 import { type Source, SourceContext, sourceOf } from '../../works/source';
-import type { Changed } from '../../works-api';
+import type { Changed, Engine } from '../../works-api';
 import type {
   AccountAsked,
   AccountDone,
@@ -14,9 +14,10 @@ import type {
   SettingsChange,
   SettingsPage,
   SystemSource,
+  WorksSpent,
 } from '../api';
 import { SystemSourceContext } from '../api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem } from '../fixtures';
+import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureWorksSpent } from '../fixtures';
 import { SettingsView } from '../SettingsView';
 
 let unmounts: (() => void)[] = [];
@@ -38,6 +39,22 @@ export function cleanUp() {
   startAccent();
 }
 
+/// The engine as the fixtures' projects have it: `wf-agents` runs 2 of its slots (the file says 3) with one taken, `site` and
+/// `notes` run one with none taken, and `drafts`, added to the file since the engine started, is not run.
+export function settingsEngine(): Engine {
+  return {
+    slots: [
+      { project: 'notes', slots: 1, taken: 0 },
+      { project: 'site', slots: 1, taken: 0 },
+      { project: 'wf-agents', slots: 2, taken: 1 },
+    ],
+    going: 1,
+    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    keepWarm: true,
+    architectAnswers: false,
+  };
+}
+
 export interface SettingsSource {
   sent: SettingsChange[];
   asked: AccountAsked[];
@@ -55,6 +72,16 @@ export interface SettingsSource {
   accountReads: number;
   looks: number;
   source: SystemSource;
+  /// What the engine says of its state, and how many times and with what failure it is read; and what the works that ended a
+  /// round lately spent, read and refused the same way.
+  engine: Engine;
+  engineReads: number;
+  refuseEngine: string | null;
+  spent: WorksSpent | null;
+  spentReads: number;
+  /// The number of days back each read of what works spent asked for.
+  spentAsked: number[];
+  refuseSpent: string | null;
   /// The works' source, whose stream of changes the test says what happened down ([`SettingsSource.changed`]).
   works: Source;
   changed: (changed: Changed) => void;
@@ -116,17 +143,35 @@ export function settingsSource(page: SettingsPage = fixtureSettings()): Settings
     refuseRestart: null,
     accountReads: 0,
     looks: 0,
+    engine: settingsEngine(),
+    engineReads: 0,
+    refuseEngine: null,
+    spent: fixtureWorksSpent(),
+    spentReads: 0,
+    spentAsked: [],
+    refuseSpent: null,
     works: {
       ...sourceOf(''),
       changes: (onChanged) => {
         listening.add(onChanged);
         return () => listening.delete(onChanged);
       },
+      loadEngine: async () => {
+        s.engineReads += 1;
+        if (s.refuseEngine !== null) throw new Error(s.refuseEngine);
+        return s.engine;
+      },
     },
     changed: (changed) => listening.forEach((on) => on(changed)),
     source: {
       loadSystem: async (weeks: number[]) => fixtureSystem(weeks),
       loadUnderWay: async () => [],
+      loadWorksSpent: async (days: number) => {
+        s.spentReads += 1;
+        s.spentAsked.push(days);
+        if (s.refuseSpent !== null) throw new Error(s.refuseSpent);
+        return s.spent;
+      },
       loadSettings: async (): Promise<SettingsPage> => {
         s.reads += 1;
         return s.page;
@@ -167,8 +212,8 @@ export function draw(source: SystemSource, works?: Source): HTMLElement {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const quiet: Source = { ...sourceOf(''), changes: () => () => undefined };
-  // default: a test that gives no source of the works has the view read one with no works and no changes.
+  const quiet: Source = { ...sourceOf(''), changes: () => () => undefined, loadEngine: async () => settingsEngine() };
+  // default: a test that gives no source of the works has the view read one with no works, no changes and the fixtures' engine.
   const reading = works ?? quiet;
   act(() =>
     root.render(
@@ -198,6 +243,25 @@ export function box(root: ParentNode, key: string): HTMLInputElement {
   const found = [...root.querySelectorAll('[aria-label]')].find((e) => e.getAttribute('aria-label') === key);
   // default: a key with no box on the page is null, which a test that looks for no box asserts.
   return (found ?? null) as HTMLInputElement;
+}
+/// The number a stepper shows, by its key.
+export const stepperValue = (root: ParentNode, key: string) =>
+  // default: a key whose box holds no stepper has no number, which a test that looks for none asserts.
+  box(root, key).querySelector('.stepper-value')?.textContent ?? null;
+/// Presses a stepper's More or Less until it shows this number, as the owner does.
+export function stepTo(root: ParentNode, key: string, to: number) {
+  for (let presses = 0; presses < 100; presses += 1) {
+    const now = Number(stepperValue(root, key));
+    if (now === to) return;
+    const end = box(root, key).querySelector<HTMLButtonElement>(`button[aria-label="${to > now ? 'More' : 'Less'}"]`);
+    if (end === null || end.disabled) throw new Error(`${key} goes no ${to > now ? 'higher' : 'lower'} than ${now}`);
+    act(() => end.click());
+  }
+  throw new Error(`${key} did not reach ${to}`);
+}
+/// Presses a box of a table that is ticked or not, as the owner does, by its words.
+export function tick(root: ParentNode, label: string) {
+  act(() => box(root, label).click());
 }
 /// The rows of the accounts, not the row that adds one.
 export const accountRows = (root: ParentNode) =>

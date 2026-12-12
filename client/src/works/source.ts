@@ -771,6 +771,88 @@ function readItems(feed: ItemsFeed, store: ItemsStore): Promise<void> {
   );
 }
 
+/// The engine's state as read for every part that shows it, and the parts to tell when it is read again.
+interface EngineStore {
+  state: { value: Engine | null; failed: string | null };
+  shown: Set<() => void>;
+  reads: OneAtATime;
+  stop: (() => void) | null;
+}
+
+const engineStores = new WeakMap<Source, EngineStore>();
+
+function engineStore(source: Source): EngineStore {
+  let store = engineStores.get(source);
+  if (store === undefined) {
+    const made: EngineStore = {
+      state: { value: null, failed: null },
+      shown: new Set(),
+      reads: oneAtATime(() => readEngine(source, made)),
+      stop: null,
+    };
+    store = made;
+    engineStores.set(source, store);
+  }
+  return store;
+}
+
+/// Reads the engine's state for every part that shows it, and tells each what came of it. A read that fails keeps the
+/// state shown and says why. The store's reads run it at most once at a time.
+function readEngine(source: Source, store: EngineStore): Promise<void> {
+  if (source.loadEngine === undefined) return Promise.resolve();
+  const set = (state: EngineStore['state']) => {
+    store.state = state;
+    [...store.shown].forEach((tell) => tell());
+  };
+  // default: a read that fails keeps the state shown and says why in `failed`, so that no part takes it for no engine.
+  return source.loadEngine().then(
+    (value) => set({ value, failed: null }),
+    (e: unknown) => set({ value: store.state.value, failed: message(e) }),
+  );
+}
+
+/// The engine's state, read once for every part of the page that shows it: at once, then each time something happened
+/// that the page is seen for, each time the stream of changes opens again and once when the page is seen again, and on
+/// `read`. None while it is not read, or where the source has no engine; `failed` says why a read failed.
+export function useEngine(): { value: Engine | null; failed: string | null; read: () => void } {
+  const source = useSource();
+  const store = engineStore(source);
+  const subscribe = useCallback(
+    (tell: () => void) => {
+      store.shown.add(tell);
+      if (store.shown.size === 1) {
+        const stopChanges = source.changes(
+          (changed) => {
+            if (!onlyGoing(changed) && pageSeen()) store.reads.ask();
+          },
+          () => {
+            if (pageSeen()) store.reads.ask();
+          },
+        );
+        const stopSeen = watchSeen((seen) => {
+          if (seen) store.reads.ask();
+        });
+        store.stop = () => {
+          stopChanges();
+          stopSeen();
+        };
+        store.reads.ask();
+      }
+      return () => {
+        store.shown.delete(tell);
+        if (store.shown.size === 0) {
+          store.stop?.();
+          store.stop = null;
+        }
+      };
+    },
+    [source, store],
+  );
+  const state = useSyncExternalStore(subscribe, () => store.state);
+  const read = useCallback(() => store.reads.ask(), [store]);
+  return { ...state, read };
+}
+
 /// The items of the page's source, read once for every part of the page that shows them ([`useItemsOf`]).
 export function useItems(): { value: Items | null; failed: string | null; read: () => void } {
   return useItemsOf(useSource());

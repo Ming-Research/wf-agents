@@ -5,9 +5,8 @@
 // in all; the projects are those the works' fixtures name, then made-up ones, as many as the address asks for, else
 // three and the items of none.
 // The settings are a file like the sample's, with a value the engine runs at another and a table left out, and four
-// projects, each in a state the engine may hold its declaration in.
+// projects, each in a state the engine may hold it in.
 
-import declarationFile from '../../../wf-agents.toml?raw';
 import { fixtureItems, fixtureProjects as worksProjects } from '../works/fixtures';
 import type { Line, Spent } from '../works-api';
 import type {
@@ -19,13 +18,14 @@ import type {
   ProjectSettings,
   SettingsKey,
   SettingsPage,
+  SettingsTable,
   Occupancy,
   Recorded,
   System,
   Week,
+  WorksSpent,
 } from './api';
 import { wholeOf } from './standing';
-import { writtenValue } from './written';
 
 const nothing = (): Spent => ({
   usdMicros: 0,
@@ -327,7 +327,6 @@ export function fixtureSettings(): SettingsPage {
       },
     ],
     git: { committed: true },
-    declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
     tables: [
       { name: 'owner', leftOut: false, keys: [setting('language', '"Chinese"', name)] },
@@ -458,16 +457,25 @@ export function fixtureSettingsWithCodex(): SettingsPage {
   return page;
 }
 
-/// The projects: `wf-agents`, hosted on GitHub, whose declaration the engine read from the remote's main; `site`,
-/// hosted in its own repository, whose declaration needs no variable and so writes `[environment]` with nothing in it;
-/// `notes`, which the engine holds, its declaration not on its main; and `drafts`, added to the file after the engine
-/// started, which the engine runs with none of and read no declaration of.
+/// The projects: `wf-agents`, hosted on GitHub, whose checkout has its main branch and which runs its checks on two
+/// machines; `site`, hosted in its own repository, which runs them on a third; `notes`, which the engine holds, its
+/// declaration not on its main, and whose checkout is not found; and `drafts`, added to the file after the engine
+/// started, which the engine runs with none of.
 export function fixtureProjects(): ProjectSettings[] {
   const standard = (text: string) => ({ kind: 'value', value: text }) as const;
-  const allowed = () => left('allowed_config', '[]', { kind: 'names' });
-  // A key of this repository's own declaration, with its value as `wf-agents.toml` writes it: the project `wf-agents`
-  // is the one whose repository holds that file.
-  const own = (table: string, name: string) => key(name, writtenValue(declarationFile, table, name));
+  // The keys the file alone changes: the page lists them as the file writes them and gives no box for them.
+  const allowed = () => key('allowed_config', '[]');
+  const github = (project: string, runners: string, running: string | null = null): SettingsTable => ({
+    name: `projects.${project}.github`,
+    leftOut: false,
+    keys: [
+      { ...setting('repository', `"owner/${project}"`, { kind: 'name' }), running },
+      key('remote', '"origin"'),
+      key('start_minutes', '30'),
+      key('gh', '"gh"'),
+      { ...setting('runners', runners, { kind: 'names' }, { default: standard('["github"]') }), running },
+    ],
+  });
   return [
     {
       name: 'wf-agents',
@@ -482,47 +490,9 @@ export function fixtureProjects(): ProjectSettings[] {
             allowed(),
           ],
         },
-        {
-          name: 'projects.wf-agents.github',
-          leftOut: false,
-          keys: [
-            setting('repository', '"owner/wf-agents"', { kind: 'name' }),
-            setting('remote', '"upstream"', { kind: 'name' }, { default: standard('"origin"') }),
-            left('start_minutes', '30', { kind: 'count' }),
-            left('gh', '"gh"', { kind: 'name' }),
-            setting('runners', '["github", "14900k"]', { kind: 'names' }, { default: standard('["github"]') }),
-          ],
-        },
+        github('wf-agents', '["github", "14900k"]'),
       ],
-      declaration: {
-        kind: 'read',
-        at: 'refs/remotes/origin/main:wf-agents.toml',
-        tables: [
-          { name: '', leftOut: false, keys: [own('', 'tree')] },
-          { name: 'files.guide', leftOut: false, keys: [own('files.guide', 'path')] },
-          { name: 'files.constitution', leftOut: false, keys: [own('files.constitution', 'path')] },
-          { name: 'project', leftOut: false, keys: [own('project', 'research'), own('project', 'test_names')] },
-          { name: 'tests', leftOut: false, keys: [own('tests', 'paths')] },
-          {
-            name: 'ci.fast',
-            leftOut: false,
-            keys: [own('ci.fast', 'workflow'), own('ci.fast', 'runners'), own('ci.fast', 'too_long')],
-          },
-          {
-            name: 'ci.full',
-            leftOut: false,
-            keys: [own('ci.full', 'workflows'), own('ci.full', 'runners'), own('ci.full', 'too_long')],
-          },
-          {
-            name: 'pull_request',
-            leftOut: false,
-            keys: [own('pull_request', 'merge_method'), own('pull_request', 'delete_branch')],
-          },
-          { name: 'protected', leftOut: false, keys: [own('protected', 'paths')] },
-          { name: 'heavy', leftOut: false, keys: [own('heavy', 'commands')] },
-          { name: 'environment', leftOut: false, keys: [own('environment', 'RUSTUP_AUTO_INSTALL')] },
-        ],
-      },
+      checkout: { found: true },
     },
     {
       name: 'site',
@@ -537,19 +507,9 @@ export function fixtureProjects(): ProjectSettings[] {
             allowed(),
           ],
         },
+        github('site', '["github", "nuc"]'),
       ],
-      declaration: {
-        kind: 'read',
-        at: 'refs/heads/trunk:wf-agents.toml',
-        tables: [
-          { name: '', leftOut: false, keys: [key('tree', '"docs/design/"')] },
-          { name: 'files.guide', leftOut: false, keys: [key('path', '"CONTRIBUTING.md"')] },
-          { name: 'local', leftOut: false, keys: [key('check', '"./check.sh"')] },
-          { name: 'protected', leftOut: false, keys: [key('paths', '["CONTRIBUTING.md", "wf-agents.toml"]')] },
-          { name: 'heavy', leftOut: false, keys: [key('commands', '["make"]')] },
-          { name: 'environment', leftOut: false, keys: [] },
-        ],
-      },
+      checkout: { found: true },
     },
     {
       name: 'notes',
@@ -564,13 +524,15 @@ export function fixtureProjects(): ProjectSettings[] {
             allowed(),
           ],
         },
+        github('notes', '["github"]'),
       ],
-      declaration: {
-        kind: 'held',
-        why:
-          "refs/heads/main:wf-agents.toml, the project's declaration on main where works branch from, cannot be read: " +
-          "fatal: path 'wf-agents.toml' does not exist in 'refs/heads/main'",
+      checkout: {
+        found: false,
+        why: 'git rev-parse --verify --quiet refs/heads/main^{commit}: fatal: not a git repository',
       },
+      held:
+        "refs/heads/main:wf-agents.toml, the project's declaration on main where works branch from, cannot be read: " +
+        "fatal: path 'wf-agents.toml' does not exist in 'refs/heads/main'",
     },
     {
       name: 'drafts',
@@ -581,13 +543,26 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             { ...setting('repo', '"/path/to/drafts"', { kind: 'name' }), running: 'none' },
             { ...setting('main', '"main"', { kind: 'name' }), running: 'none' },
-            slots('1', 'none'),
+            // The engine does not run the project: it takes its slots as it starts again.
+            { ...slots('1', 'none'), takes: 'atStart' },
           ],
         },
+        github('drafts', '["github"]', 'none'),
       ],
-      declaration: { kind: 'notRead' },
+      checkout: { found: true },
     },
   ];
+}
+
+/// What the works that ended a round lately spent in all their lives.
+export function fixtureWorksSpent(): WorksSpent {
+  return {
+    works: 38,
+    medianUsdMicros: 18_000_000,
+    ninthDecileUsdMicros: 95_000_000,
+    mostUsdMicros: 513_000_000,
+    unpricedWorks: 0,
+  };
 }
 
 function key(
@@ -611,7 +586,7 @@ function left(name: string, value: string, change: NonNullable<SettingsKey['chan
 
 /// A project's slots, which the engine takes at once.
 function slots(written: string, running: string | null): SettingsKey {
-  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce' };
+  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce', least: 1 };
 }
 
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the

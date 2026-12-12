@@ -17,6 +17,8 @@ import {
   save,
   settingsSource,
   settle,
+  stepperValue,
+  stepTo,
   type,
 } from './settings/harness';
 
@@ -34,17 +36,17 @@ describe('the Settings view', () => {
       'Others',
     ]);
     const boxes = (label: string) =>
-      [...part(page, label).querySelectorAll('input, select')].map((b) => b.getAttribute('aria-label'));
+      [...part(page, label).querySelectorAll('input, select, [role="group"]')].map((b) => b.getAttribute('aria-label'));
     expect(boxes('Levels')).toContain('Items up to 3');
     expect(boxes('Levels')).toContain('Rounds up to 3');
     expect(boxes('Levels')).toContain('agents.programs.claude.models.1');
     expect(boxes('Running')).toEqual([
-      'agents.work_budget_usd',
-      'agents.let_on_allowance_usd',
       'projects.wf-agents.slots',
       'projects.site.slots',
       'projects.notes.slots',
       'projects.drafts.slots',
+      'agents.work_budget_usd',
+      'agents.let_on_allowance_usd',
     ]);
     expect(boxes('Projects')).toContain('projects.wf-agents.repo');
     expect(boxes('Projects')).not.toContain('projects.wf-agents.slots');
@@ -75,12 +77,13 @@ describe('the Settings view', () => {
 
   it('saves only what changed, a count as a number, and says what was done', async () => {
     const s = settingsSource();
+    // A draft this browser kept holds a slots that is no number, which no stepper gives: it is said, and held back.
+    localStorage.setItem('settings-draft', JSON.stringify({ 'projects.wf-agents.slots': 'four' }));
     const page = draw(s.source);
     await settle();
-    type(box(page, 'projects.wf-agents.slots'), 'four');
     expect(save(page).disabled).toBe(true);
     expect(page.querySelector('ul.failed')?.textContent).toBe('projects.wf-agents.slots is a whole number');
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     expect(save(page).disabled).toBe(false);
     act(() => save(page).click());
     await settle();
@@ -113,7 +116,7 @@ describe('the Settings view', () => {
       },
     ]);
     expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     type(box(page, 'agents.let_on_allowance_usd'), '8');
     act(() => save(page).click());
     await settle();
@@ -139,7 +142,7 @@ describe('the Settings view', () => {
     s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
     const page = draw(s.source);
     await settle();
-    type(box(page, 'projects.wf-agents.slots'), '5');
+    stepTo(page, 'projects.wf-agents.slots', 5);
     s.source.loadSettings = async () => {
       throw new Error('the engine is not running');
     };
@@ -156,7 +159,7 @@ describe('the Settings view', () => {
     const page = draw(s.source);
     await settle();
     type(box(page, 'owner.language'), 'English');
-    type(box(page, 'projects.wf-agents.slots'), '5');
+    stepTo(page, 'projects.wf-agents.slots', 5);
     // Someone changed the file: the save is refused, the file read anew, and what was typed stays on it.
     const changed = fixtureSettings();
     changed.base = 'changed';
@@ -168,7 +171,7 @@ describe('the Settings view', () => {
     // The refusal is said in the bar, in the engine's words, and the bar stays with what is not saved.
     expect([...dock(page)!.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).toEqual([`Refused: ${s.refuse}`]);
     expect(box(page, 'owner.language').value).toBe('English');
-    expect(box(page, 'projects.wf-agents.slots').value).toBe('5');
+    expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('5');
     s.refuse = null;
     act(() => save(page).click());
     await settle();
@@ -182,7 +185,7 @@ describe('the Settings view', () => {
     // Typed again and the page drawn anew, as on a reload: what was typed comes back, but a key whose value the file
     // now has is no longer a change.
     type(box(page, 'owner.language'), 'Japanese');
-    type(box(page, 'projects.wf-agents.slots'), '6');
+    stepTo(page, 'projects.wf-agents.slots', 6);
     const later = fixtureSettings();
     later.base = 'later';
     const own = later.projects.find((p) => p.name === 'wf-agents')!.tables[0];
@@ -191,7 +194,7 @@ describe('the Settings view', () => {
     const again = draw(s.source);
     await settle();
     expect(box(again, 'owner.language').value).toBe('Japanese');
-    expect(box(again, 'projects.wf-agents.slots').value).toBe('6');
+    expect(stepperValue(again, 'projects.wf-agents.slots')).toBe('6');
     expect(JSON.parse(localStorage.getItem('settings-draft') ?? '{}')).toEqual({ 'owner.language': 'Japanese' });
   });
 
@@ -199,7 +202,7 @@ describe('the Settings view', () => {
     const s = settingsSource({ ...fixtureSettings(), git: { committed: false }, unreadable: 'items.unknown: no such key' });
     const page = draw(s.source);
     await settle();
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     const why = 'install.toml has changes not committed';
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toContain(why);

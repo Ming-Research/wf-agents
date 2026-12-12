@@ -45,6 +45,7 @@ async function drawn(
   const source: SystemSource = {
     loadSystem: async (weeks) => fixtureSystem(weeks),
     loadUnderWay: async () => [],
+    loadWorksSpent: async () => null,
     loadSettings: async () => settings,
     saveSettings: async () => ({ said: '', committed: false }),
     restart: async () => undefined,
@@ -52,7 +53,17 @@ async function drawn(
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
   };
-  const works: Source = { ...sourceOf(''), changes: () => () => undefined };
+  const works: Source = {
+    ...sourceOf(''),
+    changes: () => () => undefined,
+    loadEngine: async () => ({
+      slots: [],
+      going: 0,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+      architectAnswers: false,
+    }),
+  };
   host = document.createElement('div');
   host.style.width = `${width}px`;
   document.body.append(host);

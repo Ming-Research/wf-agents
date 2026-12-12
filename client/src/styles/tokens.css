@@ -86,6 +86,8 @@
   --box-short: 14ch;
   --accent-bar: 3px;
   --stroke: 16px;
+  /* The box a project's check is ticked in. */
+  --checkbox: 14px;
   /* The Levels section: the radio of a level and the round ground it sits on, the line of range that runs behind a column
      of them, how faint what no round runs at is drawn, and how wide at most a model's pick and a price's box are. */
   --radio: 14px;

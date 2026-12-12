@@ -1,10 +1,10 @@
 //! The installation's settings on the page: its file shown as it writes them, table by table, each key with its value,
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
-//! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
-//! engine goes on with, read from the project's main as it started and again as main moved, table by table as it writes
-//! them, or why the engine holds the project: the page shows what the engine runs with.
+//! Each project's tables of the file are shown with the project, with whether its checkout is a git checkout that has its
+//! main branch, and, where the engine holds the project because its declaration (`wf-agents.toml` on its main) cannot be
+//! used, why: the page shows what the engine runs with.
 //!
-//! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
+//! - `GET /api/v1/settings`: the file, and each project's checkout and why the engine holds it, if it does ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), answered with what was changed in words
 //!   and the projects the engine would hold as it starts on what was written ([`Saved`]).
 //! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
@@ -22,13 +22,14 @@
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`).
 //!
-//! The owner changes on the page each key the engine's table of them names (`carry_base::settings::keys`, handed in as
+//! The owner changes on the page each key the engine's table of them names (`carry_base::settings::page_keys`, handed in as
 //! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
 //! and when a change takes effect. Each key of the table is listed, a key of a table the file leaves out as well, so
 //! that the owner may give it, and a key may be left out of the file again. No key of the file names the program the
 //! rounds run with: a round runs with the program of the account it runs under, so a program's table is written in the
 //! file, from the sample, before an account is added for it. A project is added by writing its tables in one change.
-//! What the file holds beyond the table's keys, as which levels and programs it names, only the file changes. The
+//! What the file holds beyond the table's keys, as which levels and programs it names, and the keys the table names as the
+//! file's alone, only the file changes. The
 //! accounts the agents' programs run under are no key of the file: they are the engine's own state, which takes a
 //! change at once, and taking one as the one in use changes the program the rounds run with. A value is checked here
 //! only for its kind; what the engine refuses of it, the engine's own reading of the file refuses, and the page runs
@@ -78,9 +79,8 @@ pub struct Install {
     pub read: ReadSettings,
     /// The settings the engine runs with: those it read as it started.
     pub running: JsonValue,
-    /// Each project's declaration as the engine goes on with it, by the project's name, or why the engine holds the
-    /// project, as the engine has it now: it reads a declaration as it starts and again as main moves. A project the
-    /// engine did not start with has none.
+    /// Why the engine holds each project it holds, by the project's name, as the engine has it now: it reads a
+    /// declaration as it starts and again as main moves, and holds a project whose declaration it cannot use.
     pub declarations: ShownDeclarations,
     /// How git is run, as the engine runs its own, so that nothing the repository's configuration names is run.
     pub git: RunGit,
@@ -179,15 +179,9 @@ pub struct RaisedLine {
     pub above: u32,
 }
 
-/// What the engine goes on with of each project's declaration, as it has it when the page asks.
-pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, Result<DeclarationText, String>> + Send + Sync>;
-
-/// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeclarationText {
-    pub at: String,
-    pub text: String,
-}
+/// Why the engine holds each project whose declaration it cannot use, by the project's name, as it has it when the page
+/// asks: a project it goes on with has none.
+pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
 
 /// The file as it writes the settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,14 +208,13 @@ pub struct SettingsPage {
     pub programs: Vec<Registered>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
-    /// The file each project declares what is its own in, at the root of its repository.
-    pub declaration_file: String,
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
     /// runs that it leaves out.
     pub projects: Vec<ProjectSettings>,
 }
 
-/// A project's settings: what the installation's file holds of it, and what it declares itself.
+/// A project's settings: what the installation's file holds of it, and what the engine says of its checkout and of its
+/// declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
@@ -229,25 +222,24 @@ pub struct ProjectSettings {
     pub name: String,
     /// Its tables of the file, `[projects.<name>]` and those under it, as the file's others are shown.
     pub tables: Vec<SettingsTable>,
-    /// What the engine holds of its declaration.
-    pub declaration: DeclarationRead,
-    /// How many of its slots are taken by rounds of its works now; none where the engine does not run the project, as
-    /// one added to the file since it started.
+    /// Whether the checkout the file gives is a git checkout that has the main branch it gives; none where the file
+    /// gives no checkout or no main branch of the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taken: Option<u64>,
+    pub checkout: Option<Checkout>,
+    /// Why the engine holds the project, whose works pause, in the engine's words; none where it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
-/// main moves.
+/// What git says of a project's checkout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum DeclarationRead {
-    /// Read: where, and its tables in the order it writes them, each key with its value as written.
-    Read { at: String, tables: Vec<SettingsTable> },
-    /// The engine holds the project, whose works pause: why, in the engine's words.
-    Held { why: String },
-    /// The engine read none: the file did not name the project as the engine started.
-    NotRead,
+#[serde(rename_all = "camelCase")]
+pub struct Checkout {
+    /// Whether the directory is a git checkout that has the main branch.
+    pub found: bool,
+    /// Where it is not found, why, in git's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A table of the settings.
@@ -585,7 +577,7 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
 }
 
 /// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now,
-/// and how many of them are taken.
+/// and what git says of each project's checkout.
 async fn page(State(at): State<Installed>) -> Response {
     let held = match at.handle.read(|driver| driver.slots()).await {
         Ok(held) => held,
@@ -594,13 +586,14 @@ async fn page(State(at): State<Installed>) -> Response {
     let slots: BTreeMap<String, usize> = (held.iter())
         .map(|(project, slots)| (project.clone(), slots.slots))
         .collect();
-    match on_a_thread(move || shown(&at.install, &slots)).await {
-        Ok(mut page) => {
-            for project in &mut page.projects {
-                project.taken = held.get(&project.name).map(|slots| slots.taken as u64);
-            }
-            Json(page).into_response()
-        }
+    let asked = on_a_thread(move || {
+        let mut page = shown(&at.install, &slots)?;
+        checked(&at.install, &mut page.projects);
+        Ok(page)
+    })
+    .await;
+    match asked {
+        Ok(page) => Json(page).into_response(),
         Err(Refused(status, why)) => fail(status, why),
     }
 }
@@ -947,9 +940,13 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         for key in &mut table.keys {
             let path: Vec<String> = base.iter().cloned().chain(path_of(&key.key)).collect();
             marked(&install.keys, &path, key);
+            // The engine takes the slots of a project it runs at once; those of one it does not run, as it starts again.
+            if key.takes.is_some() && slots_of(&path).is_some_and(|project| !slots.contains_key(project)) {
+                key.takes = Some(Takes::AtStart);
+            }
         }
     }
-    let projects = projects_of(&mut tables, &(install.declarations)())?;
+    let projects = projects_of(&mut tables, &(install.declarations)());
     Ok(SettingsPage {
         file: install.file.display().to_string(),
         base: digest(&text),
@@ -959,7 +956,6 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         raised_lines: install.raised.clone(),
         programs: install.programs.clone(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
-        declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
     })
 }
@@ -967,12 +963,9 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
 /// The table of the file that names the projects, each by a table of its own under it.
 const PROJECTS: &str = "projects";
 
-/// The projects, their tables taken out of the file's: each in the order of its first table, with its tables and what
-/// the engine holds of its declaration; then each the engine holds a declaration of that no table names.
-fn projects_of(
-    tables: &mut Vec<SettingsTable>,
-    declarations: &BTreeMap<String, Result<DeclarationText, String>>,
-) -> Result<Vec<ProjectSettings>, Refused> {
+/// The projects, their tables taken out of the file's: each in the order of its first table, with its tables and why the
+/// engine holds it, if it does; then each the engine holds that no table names.
+fn projects_of(tables: &mut Vec<SettingsTable>, held: &BTreeMap<String, String>) -> Vec<ProjectSettings> {
     let mut named: Vec<(String, Vec<SettingsTable>)> = Vec::new();
     let mut rest = Vec::new();
     for table in tables.drain(..) {
@@ -985,42 +978,65 @@ fn projects_of(
         }
     }
     *tables = rest;
-    for name in declarations.keys() {
+    for name in held.keys() {
         if !named.iter().any(|(n, _)| n == name) {
             named.push((name.clone(), Vec::new()));
         }
     }
     (named.into_iter())
-        .map(|(name, tables)| {
-            let declaration = declaration_read(declarations.get(&name))?;
-            Ok(ProjectSettings {
-                name,
-                tables,
-                declaration,
-                taken: None,
-            })
+        .map(|(name, tables)| ProjectSettings {
+            held: held.get(&name).cloned(),
+            name,
+            tables,
+            checkout: None,
         })
         .collect()
 }
 
-/// What the engine holds of a project's declaration, the text it read split into its tables as it writes them.
-fn declaration_read(held: Option<&Result<DeclarationText, String>>) -> Result<DeclarationRead, Refused> {
-    Ok(match held {
-        None => DeclarationRead::NotRead,
-        Some(Err(why)) => DeclarationRead::Held { why: why.clone() },
-        Some(Ok(read)) => {
-            let doc: DocumentMut = read.text.parse().map_err(|e| {
-                Refused(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("{} is not TOML: {e}", read.at),
-                )
-            })?;
-            DeclarationRead::Read {
-                at: read.at.clone(),
-                tables: written(&doc),
-            }
-        }
-    })
+/// Whether each project's checkout is a git checkout that has its main branch, as the file gives them: git is asked once
+/// for each project, with `rev-parse --verify` of the branch in the checkout, which finds a branch however the checkout
+/// keeps its references, and, in the same call, whether the directory is in a work tree and where in it, since git finds
+/// the branch from any directory inside a checkout and from its git directory. A project the file gives no checkout or
+/// main branch of is not asked.
+fn checked(install: &Install, projects: &mut [ProjectSettings]) {
+    for project in projects {
+        let (Some(repo), Some(main)) = (written_text(project, "repo"), written_text(project, "main")) else {
+            continue;
+        };
+        let branch = format!("refs/heads/{main}^{{commit}}");
+        let found = git(
+            install,
+            Path::new(&repo),
+            &[
+                "rev-parse",
+                "--is-inside-work-tree",
+                "--show-prefix",
+                "--verify",
+                "--quiet",
+                &branch,
+            ],
+        );
+        project.checkout = Some(match found {
+            Ok(said) => rooted(&repo, &said),
+            Err(why) => Checkout {
+                found: false,
+                why: Some(if why.trim().is_empty() {
+                    format!("{repo} has no branch {main}")
+                } else {
+                    why
+                }),
+            },
+        });
+    }
+}
+
+/// The text of a key of the project's own table in the file: none where the file does not write it, or writes no text.
+fn written_text(project: &ProjectSettings, key: &str) -> Option<String> {
+    let own = project.tables.iter().find(
+        |t| matches!(path_of(&t.name).as_slice(), [projects, name] if projects == PROJECTS && name == &project.name),
+    )?;
+    let written = own.keys.iter().find(|k| k.key == key)?.written.as_deref()?;
+    json_of(written)?.as_str().map(str::to_string)
 }
 
 /// A key's parts as written: the parts the TOML parser reads of the dotted key, a quoted part with its escapes read
@@ -1328,6 +1344,26 @@ fn place(install: &Install) -> Result<(PathBuf, String), String> {
         .map(|name| name.to_string_lossy().into_owned())
         .ok_or_else(|| format!("{} names no file", install.file.display()))?;
     Ok((dir.to_path_buf(), name))
+}
+
+/// What git's answer to `rev-parse --is-inside-work-tree --show-prefix --verify <branch>` says of a directory that has the
+/// branch: its first line says whether the directory is in a work tree, its second where in the work tree it is (nothing at
+/// the root), its third the branch's commit. Only a work tree's root is a checkout.
+fn rooted(repo: &str, said: &str) -> Checkout {
+    let mut lines = said.lines().map(str::trim);
+    let why = match (lines.next(), lines.next()) {
+        (Some("true"), Some("")) => None,
+        (Some("true"), Some(prefix)) => Some(format!(
+            "{repo} is inside a git checkout, not its root: it is {prefix} of it"
+        )),
+        (Some("false"), Some(_)) => Some(format!("{repo} is a git directory with no work tree, not a checkout")),
+        // A missing line or another word is no answer git gives for a branch, and is no checkout found.
+        _ => Some(format!("git said of {repo} what it does not say of a branch: {said:?}")),
+    };
+    Checkout {
+        found: why.is_none(),
+        why,
+    }
 }
 
 /// How git keeps the file; none where the directory it is in is no work tree of git, or does not keep it.

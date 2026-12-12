@@ -329,6 +329,91 @@ td.unsaved-row,
   }
 }
 
+/* The total of the slots, under the numbers of the steppers above it. */
+.settings-total {
+  display: inline-block;
+  min-width: var(--stepper-value);
+  margin-left: var(--control);
+  padding: 0 var(--space-4);
+  text-align: center;
+}
+
+/* The head over the money boxes of the Running section stands as high as the head of the table beside it. */
+.settings-two-second .settings-sub {
+  margin: 0;
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+
+/* What is said under a row of a group of fields, in the column of its control. */
+.settings-field-note {
+  grid-column: 2;
+}
+
+/* A mark the page draws after a value, in the colour of what it says: a check where it is well, a point of
+   exclamation where it is not as it should be. */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  vertical-align: middle;
+}
+
+.mark-good {
+  color: var(--green-text);
+}
+
+.mark-bad {
+  color: var(--red-text);
+}
+
+.mark-warn {
+  color: var(--orange-text);
+}
+
+/* A cell that holds a box and the mark that says something of what is in it. */
+.cell-flex {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.cell-flex > .field {
+  flex: 1 1 auto;
+}
+
+/* The word that stands for a value the engine could not read, and the one that stands where there is none yet. */
+.table-read {
+  color: var(--muted);
+}
+
+/* The cross that takes a new project out, drawn at the end of its name's box. */
+.row-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--stroke);
+  height: var(--stroke);
+  padding: 0;
+  border: 0;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.row-out:hover {
+  background: var(--choice-hover);
+  color: var(--text);
+}
+
+/* The Add project button stands under its table, at its left edge. */
+.settings-add {
+  margin-top: var(--space-4);
+}
+
 /* The Levels section. A column of radios, one for each level, with a line of range from the first level to the one taken
    running behind them: the line is the cell's own mark, upright through the middle of the radio, and the radio sits on a
    round ground of the card's colour, which hides the line behind it. The ground is the fill of what is not saved while the

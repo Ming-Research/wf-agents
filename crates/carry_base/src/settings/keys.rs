@@ -1,8 +1,8 @@
 //! What is known of each key of the installation's settings, in one table: the shape of its value, what the engine takes
-//! where the file leaves it out, and when a change of it takes effect. The owner's page lists every key of the file by
-//! it, gives each its default, and changes only what it names; the tests hold it to the reader of the settings
-//! (`crates/carry/tests/all/settings_reading.rs`), so that a key added to [`Settings`](super::Settings) without a row
-//! here is found.
+//! where the file leaves it out, when a change of it takes effect, and whether the owner's page changes it or the file
+//! alone does. The page lists every key of the file by it, gives each its default, and changes only what it names; the
+//! tests hold it to the reader of the settings (`crates/carry/tests/all/settings_reading.rs`), so that a key added to
+//! [`Settings`](super::Settings) without a row here is found.
 //!
 //! A path is the key within its tables, joined by dots; `_` stands for a name the file gives: a project's, an agents'
 //! program's, a level's, a model's.
@@ -66,6 +66,9 @@ pub struct Key {
     /// The key whose value this key's may not pass, where the reader refuses it above that; none where it names none.
     /// Of a level, above is higher.
     pub at_most: Option<&'static str>,
+    /// Whether the owner's page changes it. A key it does not is the file's alone: the page shows it as the file writes it
+    /// and gives no way to change it.
+    pub page: bool,
 }
 
 fn key(path: &'static str, kind: Kind, default: Default) -> Key {
@@ -76,7 +79,13 @@ fn key(path: &'static str, kind: Kind, default: Default) -> Key {
         takes: Takes::AtStart,
         least: None,
         at_most: None,
+        page: true,
     }
+}
+
+/// A key the file alone changes.
+fn file_only(key: Key) -> Key {
+    Key { page: false, ..key }
 }
 
 /// A key with a least the reader holds it to.
@@ -103,8 +112,9 @@ fn by_default(path: &'static str, kind: Kind, value: Value) -> Key {
     key(path, kind, Default::Value(value))
 }
 
-/// Every key of the settings that the page may change. What the file writes beyond them, the levels and the programs it
-/// names and the models and prices they hold, is the file's own: a table of one is added or taken out in the file.
+/// Every key of the settings, each with whether the page changes it. What the file writes beyond them, the levels and the
+/// programs it names and the models and prices they hold, is the file's own: a table of one is added or taken out in the
+/// file.
 pub fn keys() -> Vec<Key> {
     use Kind::{Count, Dollars, Level, Name, Names, Price, Project};
     let mut keys = vec![
@@ -116,13 +126,17 @@ pub fn keys() -> Vec<Key> {
         required("projects._.main", Name),
         Key {
             takes: Takes::AtOnce,
-            ..required("projects._.slots", Count)
+            ..at_least(required("projects._.slots", Count), 1)
         },
-        by_default("projects._.allowed_config", Names, json!([])),
+        file_only(by_default("projects._.allowed_config", Names, json!([]))),
         required("projects._.github.repository", Name),
-        by_default("projects._.github.remote", Name, json!(origin())),
-        by_default("projects._.github.start_minutes", Count, json!(start_minutes())),
-        by_default("projects._.github.gh", Name, json!(gh())),
+        file_only(by_default("projects._.github.remote", Name, json!(origin()))),
+        file_only(by_default(
+            "projects._.github.start_minutes",
+            Count,
+            json!(start_minutes()),
+        )),
+        file_only(by_default("projects._.github.gh", Name, json!(gh()))),
         by_default("projects._.github.runners", Names, json!(runners())),
         at_least(required("github_app.app_id", Count), 1),
         at_least(required("github_app.installation_id", Count), 1),
@@ -157,4 +171,9 @@ pub fn keys() -> Vec<Key> {
         required("agents.programs._.prices._.output", Price),
     ]);
     keys
+}
+
+/// The keys of the settings the page changes: every key of the table but those the file alone changes.
+pub fn page_keys() -> Vec<Key> {
+    keys().into_iter().filter(|key| key.page).collect()
 }

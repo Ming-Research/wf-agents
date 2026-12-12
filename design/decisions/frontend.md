@@ -27,3 +27,8 @@ The page reloads itself once where the page the engine serves loads another code
 ### decision the-accent-is-one-of-four-colours
 The Settings view offers four accent colours, Blue, Violet, Magenta and Cyan, and none of the owner's own; a colour kept in the browser that is none of them is dropped as the page starts.
 - replaced: Offering Blue, Indigo, Violet and Purple with a colour of the owner's own was on main; the owner changed it, because only four colours are kept, those whose hues stand 45 degrees or more from red, orange, yellow and green, as the page's rule for the accent asks.
+
+### decision the-page-changes-every-key-but-four-of-a-projects
+The Settings view changes each key of the engine's table but four of a project's (allowed_config, github.remote, github.start_minutes, github.gh): only the file changes those; the page lists them.
+- replaced: Changing those four keys on the page, each in a box, was on main; the owner changed it, because the Projects section is then exactly the approved sample and stays small, at the cost of editing the file for four settings rarely touched.
+- rejected: an agent proposed keeping them in a row of boxes folded under each project in the Projects table; the owner rejected it, because the section would then have a fold for each project that the approved sample does not have.

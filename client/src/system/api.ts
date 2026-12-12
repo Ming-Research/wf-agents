@@ -6,8 +6,10 @@
 //   until now (`System`). The page cuts the weeks at Monday's midnight in the browser's time zone.
 // - `GET  /api/v1/system/under-way`: what the calls of each agent's round under way have come to so far (`Going`),
 //   read each time the stream of changes says `going`.
-// - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's declaration as
-//   the engine holds it (`SettingsPage`).
+// - `GET  /api/v1/system/works-spent?days=`: what the works that ended a round in the last days spent in all their lives,
+//   as the budget counts it (`WorksSpent`); none where no such work spent anything.
+// - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's checkout and why
+//   the engine holds it, where it does (`SettingsPage`).
 // - `POST /api/v1/settings`: the owner's change of a few keys (`SettingsChange`), answered with what changed (`Saved`).
 // - `GET  /api/v1/settings/accounts`: the accounts of every agents' program, as the engine holds them, and what each
 //   program an account may be added for says of its accounts (`AccountsPage`).
@@ -674,8 +676,6 @@ export interface SettingsPage {
   programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
-  /// The file each project declares what is its own in, at the root of its repository.
-  declarationFile: string;
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
   /// runs that it leaves out.
   projects: ProjectSettings[];
@@ -705,24 +705,34 @@ export interface ProgramFacts {
 }
 
 /// A project's settings: its tables of the installation's file, `[projects.<name>]` and those under it, and what the
-/// engine holds of its declaration.
+/// engine says of its checkout and of its declaration.
 export interface ProjectSettings {
   name: string;
   tables: SettingsTable[];
-  declaration: DeclarationRead;
-  /// How many of its slots are taken by rounds of its works now. Absent for a project the engine does not run, as one added
-  /// to the file since it started.
-  taken?: number;
+  /// Whether the checkout the file gives is a git checkout that has the main branch it gives. Absent where the file gives
+  /// no checkout or no main branch of the project.
+  checkout?: Checkout;
+  /// Why the engine holds the project, whose works pause, in its words. Absent where it does not.
+  held?: string;
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
-/// main moves: the declaration it went on with, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or
-/// why it holds the project, whose works pause, in its words; or none, the file not naming the project as the engine
-/// started.
-export type DeclarationRead =
-  | { kind: 'read'; at: string; tables: SettingsTable[] }
-  | { kind: 'held'; why: string }
-  | { kind: 'notRead' };
+/// What git says of a project's checkout: whether the directory is a git checkout with the main branch, and, where it
+/// is not, why, in git's words.
+export interface Checkout {
+  found: boolean;
+  why?: string;
+}
+
+/// What the works that ended a round in the last days spent in all their lives, as the budget counts it, in millionths
+/// of a dollar: how many they are, the median, the ninth decile and the largest, and how many of them have calls whose
+/// price is not known, so that they spent more.
+export interface WorksSpent {
+  works: number;
+  medianUsdMicros: number;
+  ninthDecileUsdMicros: number;
+  mostUsdMicros: number;
+  unpricedWorks: number;
+}
 
 /// What the owner chooses for the works going on as the engine restarts: they go on, or wait for the owner to let them on.
 export type OnRestart = 'GoOn' | 'Held';
@@ -871,6 +881,8 @@ export interface SystemSource {
   loadSystem(weeks: number[]): Promise<System>;
   /// What the calls of each agent's round under way have come to so far.
   loadUnderWay(): Promise<Going[]>;
+  /// What the works that ended a round in the last days spent in all their lives; none where none spent anything.
+  loadWorksSpent(days: number): Promise<WorksSpent | null>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
   /// The engine stops once the rounds under way have ended, for the system to start it again, with the owner's choice for
@@ -886,6 +898,7 @@ export interface SystemSource {
 export const INTERFACE: SystemSource = {
   loadSystem: (weeks) => read<System>(`/api/v1/system?weeks=${weeks.join(',')}`),
   loadUnderWay: () => read<Going[]>('/api/v1/system/under-way'),
+  loadWorksSpent: (days) => read<WorksSpent | null>(`/api/v1/system/works-spent?days=${days}`),
   loadSettings: () => read<SettingsPage>('/api/v1/settings'),
   saveSettings: (change) => send<Saved>('/api/v1/settings', change),
   restart: (works) => sendOnly('/api/v1/settings/restart', { works }),
@@ -900,6 +913,7 @@ export const FIXTURES: SystemSource = {
   loadSystem: async (weeks) =>
     (await import('./fixtures')).fixtureSystem(weeks, projectsAsked(window.location.search)),
   loadUnderWay: async () => (await import('./fixtures')).fixtureUnderWay(),
+  loadWorksSpent: async () => (await import('./fixtures')).fixtureWorksSpent(),
   loadSettings: async () => (await import('./fixtures')).fixtureSettings(),
   saveSettings: async (change) => {
     console.info('settings', change);

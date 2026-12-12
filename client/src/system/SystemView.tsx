@@ -18,7 +18,7 @@ import { Coded, PanelPart, ReadFailed, RoundLink, SpanLinks } from '../parts';
 import { hashOf, type Period } from '../route';
 import type { Copies, Engine, Item, Items, Spent } from '../works-api';
 import { NowLine } from '../works/marks';
-import { useChanges, useGoings, useItems, useReading, useSource } from '../works/source';
+import { useChanges, useEngine, useGoings, useItems, useReading, useSource } from '../works/source';
 import { waitingCount } from '../works/waiting';
 import {
   allTokens,
@@ -123,11 +123,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   const works = useSource();
   const system = useSystemSource();
   const items = useItems();
-  const loadEngine = useCallback(
-    () => (works.loadEngine === undefined ? Promise.resolve(null) : works.loadEngine()),
-    [works],
-  );
-  const engine = useReading(loadEngine);
+  const engine = useEngine();
   const loadCopies = useCallback(() => works.loadCopies(), [works]);
   const copies = useReading(loadCopies);
   // All time is counted from the week the earliest item was added in, once the items are read, and from the week under
@@ -194,17 +190,17 @@ export function SystemView({ period, active = true }: { period: Period; active?:
     const timer = window.setTimeout(() => paced.runNow(), nextWeekStart(now) - now);
     return () => window.clearTimeout(timer);
   }, [paced, forNow.value]);
+  // The engine's state is read for every part that shows it (`useEngine`), as each change comes and as the stream opens again,
+  // so that this view asks for it no more.
   const readAll = useCallback(() => {
-    engine.read();
     copies.read();
     paced.runNow();
-  }, [engine, copies, paced]);
+  }, [copies, paced]);
   useChanges((changed) => {
     if (changed.copies) copies.read();
     // What the Now part says of the nightly workflows and the mains is read at once.
     const now = changed.nightly === true || changed.main === true;
     if (changed.items || changed.works.length > 0) {
-      engine.read();
       if (now) paced.runNow();
       else paced.ask();
     } else if (now) {

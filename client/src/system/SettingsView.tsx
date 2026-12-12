@@ -16,6 +16,12 @@ import { Accounts } from './settings/AccountsSection';
 import { Dock } from './settings/Dock';
 import { LevelsSection, levelsLabels } from './settings/LevelsSection';
 import {
+  type AddedField,
+  addedKey,
+  addedPendings,
+  addedProblems,
+  addedProjects,
+  addedSets,
   type Changeable,
   changeables,
   type Draft,
@@ -27,8 +33,12 @@ import {
   pendings,
   problemsOf,
   sent,
+  slotsLeast,
   stillChanged,
   takes,
+  withAdded,
+  withoutAdded,
+  withoutAnyAdded,
 } from './settings/model';
 import { Look, OthersSection, othersLabels } from './settings/OthersSection';
 import { ProjectsSection, projectsLabels } from './settings/ProjectsSection';
@@ -93,6 +103,13 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
       return stillChanged(draft, opened(written, (c) => draft[c.key] ?? c.value, priced));
     });
   const changed = keys.filter((c) => isChanged(c, valueOf));
+  // The projects added on the page are no key of the file: they stand in the draft by themselves, and a save writes their
+  // keys in the same change.
+  const added = addedProjects(values);
+  const addProject = (machines: string[]) => setTyped((current) => withAdded(current, machines));
+  const dropProject = (id: number) => setTyped((current) => withoutAdded(current, id));
+  const setAdded = (id: number, field: AddedField, value: string) =>
+    setTyped((current) => ({ ...current, [addedKey(id, field)]: value }));
   // The names the list of what is not saved gives the keys, in the order the sections stand in.
   const ordered = [
     ...levelsLabels(page, keys, valueOf),
@@ -100,8 +117,13 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     ...projectsLabels(keys),
     ...othersLabels(page, keys),
   ];
-  const pending = pendings(changed, valueOf, ordered);
-  const problems = problemsOf(keys, valueOf, named);
+  const pending = [...pendings(changed, valueOf, ordered), ...addedPendings(added)];
+  const addedWrong = addedProblems(
+    added,
+    page.projects.map((p) => p.name),
+    slotsLeast(keys),
+  );
+  const problems = [...problemsOf(keys, valueOf, named), ...addedWrong];
   const notCommitted = page.git !== null && !page.git.committed;
   const why = problems.length > 0
     ? 'A value is not one the key may have'
@@ -117,14 +139,14 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     setSending(true);
     onSaid(null);
     try {
-      const saved = await source.saveSettings({
-        base: page.base,
-        set: changed.map((c) => ({ key: c.key, value: sent(c, valueOf(c)) })),
-      });
-      const left = Object.fromEntries(Object.entries(values).filter(([key]) => !changed.some((c) => c.key === key)));
+      const sets = [...changed.map((c) => ({ key: c.key, value: sent(c, valueOf(c)) })), ...addedSets(added)];
+      const saved = await source.saveSettings({ base: page.base, set: sets });
+      const left = withoutAnyAdded(
+        Object.fromEntries(Object.entries(values).filter(([key]) => !changed.some((c) => c.key === key))),
+      );
       setTyped(left);
       keepDraft(left);
-      return { ok: true, saved, keys: changed.map((c) => c.key) };
+      return { ok: true, saved, keys: sets.map((s) => s.key) };
     } catch (e) { // default: a save refused is said as the page's answer to it, and what was typed stays.
       return { ok: false, why: message(e) };
     } finally {
@@ -152,7 +174,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     }
     reread();
   };
-  const own = { page, keys, valueOf, set, named };
+  const own = { page, keys, valueOf, set, named, added, addedProblems: addedWrong, addProject, dropProject, setAdded };
   return (
     <>
       <div className="view-line">
@@ -207,7 +229,10 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
             saving={sending}
             refused={said !== null && !said.ok ? said.why : null}
             onUndo={(key) => {
-              const next = Object.fromEntries(Object.entries(values).filter(([k]) => k !== key));
+              // A project added is undone with all its fields: its pending key is `new.<id>`.
+              const next = key.startsWith('new.')
+                ? withoutAdded(values, Number(key.slice('new.'.length)))
+                : Object.fromEntries(Object.entries(values).filter(([k]) => k !== key));
               setTyped(next);
               keepDraft(next);
             }}

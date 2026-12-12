@@ -290,7 +290,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     }
                     match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
                         Ok(carried) => {
-                            // The page shows each project's declaration as the carriers go on with it, or why it is held.
+                            // The page shows why a project is held where the carriers hold it.
                             if let Some(install) = install.as_mut() {
                                 let shown = carried.shown.clone();
                                 install.declarations = Box::new(move || declarations_shown(shown.now()));
@@ -650,12 +650,12 @@ fn raised_lines(flows: &[Compiled]) -> Vec<web::settings::RaisedLine> {
     raised
 }
 
-/// The keys of the settings the page may change, as the engine's table of them gives each: the shape of its value, what
-/// the engine takes where the file leaves it out, and when a change takes effect.
+/// The keys of the settings the page changes, as the engine's table gives each: the shape of its value, what the engine
+/// takes where the file leaves it out, and when a change takes effect. The keys the file alone changes are not among them.
 fn key_facts() -> Vec<web::settings::KeyFacts> {
     use carry::settings::{KeyDefault, Kind, Takes};
     use web::settings::{Change, Fallback};
-    (carry::settings::keys().into_iter())
+    (carry::settings::page_keys().into_iter())
         .map(|key| web::settings::KeyFacts {
             path: key.path.split('.').map(String::from).collect(),
             change: match key.kind {
@@ -704,18 +704,11 @@ fn started_on(
     web::settings::StartReading { faults, held }
 }
 
-/// Each project's declaration as the carriers read it, or why it is held, as the page is given it.
-fn declarations_shown(
-    declarations: carry::projects::Declarations,
-) -> BTreeMap<String, Result<web::settings::DeclarationText, String>> {
+/// Why the carriers hold each project they hold, as the page is given it: a project whose declaration they go on with
+/// has none.
+fn declarations_shown(declarations: carry::projects::Declarations) -> BTreeMap<String, String> {
     (declarations.into_iter())
-        .map(|(name, read)| {
-            let read = read.map(|read| web::settings::DeclarationText {
-                at: format!("{} ({})", read.at, read.commit),
-                text: read.text,
-            });
-            (name, read)
-        })
+        .filter_map(|(name, read)| read.err().map(|why| (name, why)))
         .collect()
 }
 

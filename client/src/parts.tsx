@@ -199,6 +199,36 @@ export function FoldLine({ open, says, onTurn }: { open: boolean; says: string; 
   );
 }
 
+/// A box ticked or not, as the page draws its marks: the tick a stroke in a square, the real box under it for the keyboard,
+/// and, where what it holds is not saved, the one fill of what is not saved. `label` names it for what reads the page.
+export function Checkbox({ checked, label, title, unsaved, of, onChange }: {
+  checked: boolean;
+  label: string;
+  title?: string;
+  unsaved?: boolean;
+  /// The key of the setting it is one of the boxes of, where it is one of several that hold one.
+  of?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={unsaved === true ? 'checkbox unsaved' : 'checkbox'} title={title}>
+      <input
+        type="checkbox"
+        className="checkbox-input"
+        aria-label={label}
+        data-key={of}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="checkbox-box" aria-hidden="true">
+        <svg className="stroke" viewBox="0 0 24 24">
+          <path d={TICK} />
+        </svg>
+      </span>
+    </label>
+  );
+}
+
 /// A segmented switch between a few choices, each a button pressed while chosen, named in words or with a mark beside
 /// them. A choice may be `disabled`, its `title` saying why; `unsaved` marks the choice taken as one the owner has not
 /// saved yet, as a box that holds such a value is marked.

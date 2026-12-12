@@ -74,7 +74,9 @@ have: to go back, put the store's copy from before the migration back with the k
 
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
 engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
-leaves out, what the engine takes for it. A key is changed through it as the file is: its comments and layout kept,
+leaves out, what the engine takes for it. Four keys of a project's tables (the configuration its agents may use, the
+git remote, how long to wait for GitHub to start a run, the gh program) are the file's alone: the listing gives them
+as written, and a change of one is refused, saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
 the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
@@ -84,8 +86,9 @@ The settings the engine would not start with are never written: the page checks 
 the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
 the change with every fault at once; a project it would only hold is written, and the answer says which.
 
-Only a project's slots are taken by the engine at once; every other key is read as the engine starts, and the listing
-shows each key whose written value is not the one the engine runs. The engine's restart route,
+Only the slots of a project the engine runs are taken by it at once; every other key, the slots of a project the engine
+does not run among them, is read as the engine starts, and the listing says which a key is and shows each key whose
+written value is not the one the engine runs. The engine's restart route,
 `POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
 the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
 engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not

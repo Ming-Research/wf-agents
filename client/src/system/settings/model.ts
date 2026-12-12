@@ -3,6 +3,7 @@
 // draft against the file, so that a control that holds a value no section named still shows in the list and is saved.
 // The functions here are the page's pure parts; the views that draw them are in this directory.
 
+import { SETTINGS_PROJECT_WORDS } from '../../works/words';
 import type { Change as Shape, Fallback, SettingsPage, SettingsTable } from '../api';
 
 /// A key the page changes: its tables and itself joined by dots, what it may be, and its value as the box shows it.
@@ -152,7 +153,8 @@ export function namesOf(text: string): string[] | null {
   let names: unknown;
   if (typed.startsWith('[')) {
     try {
-      names = JSON.parse(typed);
+      // A list the file writes over lines may end with a comma, which TOML allows and JSON does not.
+      names = JSON.parse(typed.replace(/,(\s*)\]$/, '$1]'));
     } catch { // default: text that is not a list is no list of names
       return null;
     }
@@ -207,7 +209,9 @@ export function keepDraft(draft: Draft) {
 /// Of a draft, the keys still changed against the file as it is now: a key the file no longer has, or whose value the
 /// file now has, is no longer a change.
 export function stillChanged(draft: Draft, keys: Changeable[]): Draft {
-  return Object.fromEntries(Object.entries(draft).filter(([key, v]) => keys.some((c) => c.key === key && c.value !== v)));
+  return Object.fromEntries(
+    Object.entries(draft).filter(([key, v]) => isAddedKey(key) || keys.some((c) => c.key === key && c.value !== v)),
+  );
 }
 
 /// Whether the engine takes a key's saved value at once, as it says of the key; every other key waits for the engine to
@@ -257,10 +261,11 @@ export interface Pending {
   /// The key, which names the change among the others.
   key: string;
   label: string;
-  from: string;
+  /// What it was; none for a project added, which was none.
+  from: string | null;
   to: string;
   when: 'saved' | 'restart';
-  /// What is still to be given before it may be saved, in words; none where nothing is.
+  /// What is still to be given before it may be saved, said whole as the bar says it in red; none where nothing is.
   missing?: string;
 }
 
@@ -302,7 +307,7 @@ export function pendings(changed: Changeable[], valueOf: (c: Changeable) => stri
       from: was,
       to: shown(valueOf(c)),
       when: atOnce(c) ? 'saved' : 'restart',
-      ...(missing === undefined ? {} : { missing }),
+      ...(missing === undefined ? {} : { missing: `${label}: ${missing}` }),
     });
   };
   for (const l of ordered) {
@@ -354,10 +359,203 @@ export function rangeOf(
 /// What the sections of the page that hold keys are given: the page as the engine read it, the keys shown with the value
 /// each has now (what the owner typed, or the file's), and how a value is typed.
 export interface SectionProps {
+  /// The projects added on the page and not saved, and how a section adds one (with the machines ticked at first) and takes
+  /// one out; what is wrong with what was typed of them.
+  added: Added[];
+  addedProblems: string[];
+  addProject: (machines: string[]) => void;
+  dropProject: (id: number) => void;
+  /// Sets one field of a project added on the page.
+  setAdded: (id: number, field: AddedField, value: string) => void;
   page: SettingsPage;
   /// The keys the page changes that are shown now, in the order the file has them, with those the page opened.
   keys: Changeable[];
   valueOf: (c: Changeable) => string;
   set: (key: string, value: string) => void;
   named: Named;
+}
+
+/// The prefix of the draft's keys of a project added on the page: they stand in the draft and in no file, until the save
+/// writes them.
+const ADDED = 'new.';
+
+/// What is typed of a project added on the page.
+export type AddedField = 'name' | 'repo' | 'main' | 'repository' | 'slots' | 'runners';
+
+export const addedKey = (id: number, field: AddedField) => `${ADDED}${id}.${field}`;
+
+/// Whether a key of the draft is of a project added on the page.
+export const isAddedKey = (key: string) => key.startsWith(ADDED);
+
+/// A project added on the page and not saved, as it stands in the draft.
+export interface Added {
+  id: number;
+  name: string;
+  repo: string;
+  main: string;
+  repository: string;
+  slots: string;
+  /// The machines its checks may run on, ticked.
+  runners: string[];
+}
+
+/// The projects added on the page, in the order they were added.
+export function addedProjects(draft: Draft): Added[] {
+  const ids = new Set<number>();
+  for (const key of Object.keys(draft)) {
+    const id = /^new\.(\d+)\./.exec(key);
+    if (id !== null) ids.add(Number(id[1]));
+  }
+  // default: a field of an added project that the draft has not is empty.
+  const text = (id: number, field: AddedField) => draft[addedKey(id, field)] ?? '';
+  return [...ids]
+    .sort((a, b) => a - b)
+    .map((id) => ({
+      id,
+      name: text(id, 'name'),
+      repo: text(id, 'repo'),
+      main: text(id, 'main'),
+      repository: text(id, 'repository'),
+      slots: text(id, 'slots'),
+      // default: a list of machines that is no list holds none ticked, and the box says so.
+      runners: namesOf(text(id, 'runners')) ?? [],
+    }));
+}
+
+/// The draft with one more project added: every field given, so that it stands in the draft whatever is typed in it.
+export function withAdded(draft: Draft, machines: string[]): Draft {
+  const id = addedProjects(draft).reduce((most, a) => Math.max(most, a.id), 0) + 1;
+  return {
+    ...draft,
+    [addedKey(id, 'name')]: '',
+    [addedKey(id, 'repo')]: '',
+    [addedKey(id, 'main')]: 'main',
+    [addedKey(id, 'repository')]: '',
+    [addedKey(id, 'slots')]: '1',
+    [addedKey(id, 'runners')]: JSON.stringify(machines),
+  };
+}
+
+/// The draft without the added project of this number.
+export function withoutAdded(draft: Draft, id: number): Draft {
+  return Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith(`${ADDED}${id}.`)));
+}
+
+/// The draft without any added project: they were saved.
+export function withoutAnyAdded(draft: Draft): Draft {
+  return Object.fromEntries(Object.entries(draft).filter(([key]) => !isAddedKey(key)));
+}
+
+/// An added project's slots as a control takes them: no key of the file, so that they stand as not saved; the engine's least
+/// of slots is the project's too, and the engine takes them as it starts again.
+export function addedSlots(a: Added, least: number | undefined): Changeable {
+  return {
+    key: addedKey(a.id, 'slots'),
+    change: { kind: 'count' },
+    value: '',
+    running: null,
+    leftOut: true,
+    takes: 'atStart',
+    ...(least === undefined ? {} : { least }),
+  };
+}
+
+/// What is still to be given of an added project: its name, its checkout and its repository on GitHub, where it has none.
+export function lacks(a: Added): string[] {
+  const words = SETTINGS_PROJECT_WORDS;
+  return [
+    ...(a.name.trim() === '' ? [words.needName] : []),
+    ...(a.repo.trim() === '' ? [words.needCheckout] : []),
+    ...(a.repository.trim() === '' ? [words.needRepository] : []),
+  ];
+}
+
+/// What is wrong with what was typed of the projects added, one line for each: a name the file has already or another
+/// added has, a text of more than one line, a repository that is not owner/name, slots that are no whole number or fewer
+/// than the engine takes. What is not given yet is said by [`lacks`].
+export function addedProblems(added: Added[], existing: string[], least: number | undefined): string[] {
+  const words = SETTINGS_PROJECT_WORDS;
+  const problems: string[] = [];
+  const taken = [...existing];
+  for (const a of added) {
+    const name = a.name.trim();
+    if (name !== '') {
+      if (taken.includes(name)) problems.push(words.problemName(name));
+      taken.push(name);
+    }
+    for (const [field, text] of [['name', a.name], ['checkout', a.repo], ['repository', a.repository]] as const) {
+      if (/[\n\r]/.test(text)) problems.push(words.problemLine(field));
+    }
+    const repository = a.repository.trim();
+    if (repository !== '' && !/^[\w.-]+\/[\w.-]+$/.test(repository)) problems.push(words.problemRepository(repository));
+    if (a.main.trim() === '' || /[\n\r]/.test(a.main)) problems.push(words.problemMain);
+    const slots = Number(a.slots);
+    if (!/^\d+$/.test(a.slots.trim()) || (least !== undefined && slots < least)) {
+      problems.push(words.problemSlots(a.slots, least));
+    }
+  }
+  // Two projects added with the same fault say it once: the line names what is wrong, and the list is keyed by it.
+  return [...new Set(problems)];
+}
+
+/// The changes not saved that the projects added are: one each, always taken as the engine starts again.
+export function addedPendings(added: Added[]): Pending[] {
+  return added.map((a) => {
+    const lack = lacks(a);
+    const label = SETTINGS_PROJECT_WORDS.newProject(a.name.trim());
+    return {
+      key: `${ADDED}${a.id}`,
+      label,
+      from: null,
+      to: a.repo.trim(),
+      when: 'restart',
+      ...(lack.length === 0 ? {} : { missing: `${label} ${SETTINGS_PROJECT_WORDS.needs(lack)}` }),
+    };
+  });
+}
+
+/// What a save sends of the projects added: the keys of each as the file writes them, in one change.
+export function addedSets(added: Added[]): { key: string; value: string | number | string[] }[] {
+  return added.flatMap((a) => {
+    const at = `projects.${keyText(a.name.trim())}`;
+    return [
+      { key: `${at}.repo`, value: a.repo.trim() },
+      { key: `${at}.main`, value: a.main.trim() },
+      { key: `${at}.slots`, value: Number(a.slots) },
+      { key: `${at}.github.repository`, value: a.repository.trim() },
+      { key: `${at}.github.runners`, value: a.runners },
+    ];
+  });
+}
+
+/// The machines the projects' checks run on, as columns: `github`, then each machine the file's lists of the projects name,
+/// in the order they first stand. The file's values, not the draft's, so that a column does not come and go as a box is
+/// ticked. (A machine `machines.engine_only` names is one some project lists: the engine refuses the file otherwise.)
+export function machinesOf(keys: Changeable[]): string[] {
+  const machines = ['github'];
+  for (const c of keys) {
+    if (!c.key.startsWith('projects.') || !c.key.endsWith('.github.runners')) continue;
+    // default: a list of the file that is no list of names names no machine.
+    for (const machine of namesOf(c.value) ?? []) if (!machines.includes(machine)) machines.push(machine);
+  }
+  return machines;
+}
+
+/// The list of machines a project's checks run on, as the draft holds it, with this machine ticked or not: the machines
+/// still ticked in the file's order, those ticked since after them in the order of the columns; the file's own value where
+/// that is the list it already has.
+export function tickedRunners(c: Changeable, value: string, machine: string, on: boolean, columns: string[]): string {
+  // default: a value that is no list of names holds none ticked.
+  const now = (namesOf(value) ?? []).filter((m) => m !== machine);
+  const wanted = on ? [...now, machine] : now;
+  // default: a value of the file that is no list of names holds none.
+  const file = namesOf(c.value) ?? [];
+  const next = [...file.filter((m) => wanted.includes(m)), ...columns.filter((m) => wanted.includes(m) && !file.includes(m))];
+  return JSON.stringify(next) === JSON.stringify(file) ? c.value : JSON.stringify(next);
+}
+
+/// The least a project's slots may be, as the engine's table gives it of the keys the file has; none where the file names
+/// no project.
+export function slotsLeast(keys: Changeable[]): number | undefined {
+  return keys.find((c) => /^projects\..+\.slots$/.test(c.key))?.least;
 }

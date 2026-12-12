@@ -1203,7 +1203,96 @@ fn a_project_added_in_one_change_is_written_with_its_github_table_and_runs_from_
         (Some("3"), Some("none")),
         "not run by the engine until it starts again"
     );
-    assert_eq!(fresh.taken, None, "the engine holds no slots of it");
+    assert_eq!(
+        slots.takes,
+        Some(Takes::AtStart),
+        "the engine does not run it, so it takes its slots as it starts again"
+    );
+    assert_eq!(
+        project_key(&page, "trial", "slots").takes,
+        Some(Takes::AtOnce),
+        "a project the engine runs takes its slots at once"
+    );
+}
+
+// The page says, of each project whose file gives a checkout and a main branch, whether the checkout is a git checkout
+// that has the branch, and git's words where it is not: a checkout with the branch, one without it, a directory that is
+// no repository, one that is not there, one inside a checkout, the git directory of one, and a project whose file gives
+// no checkout are each told apart. Fails where one of them is taken for another, or a project with no checkout is asked
+// about.
+#[test]
+fn a_projects_checkout_is_told_found_only_where_git_finds_its_main_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = |name: &str| dir.path().join(name);
+    let (with, without, plain) = (repo("with"), repo("without"), repo("plain"));
+    for place in [&with, &without, &plain] {
+        std::fs::create_dir(place).unwrap();
+    }
+    for place in [&with, &without] {
+        git_in(place, &["init", "-q", "-b", "trunk"]);
+        git_in(place, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+    // A directory inside a checkout and the git directory of one find the branch too, and are no checkout.
+    let (inside, gitdir) = (with.join("crates"), with.join(".git"));
+    std::fs::create_dir(&inside).unwrap();
+    let file = format!(
+        "{FILE}\n[projects.kept]\nrepo = {with:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.wrong]\nrepo = {without:?}\nmain = \"main\"\nslots = 1\n\n\
+         [projects.plain]\nrepo = {plain:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.inside]\nrepo = {inside:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.gitdir]\nrepo = {gitdir:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.gone]\nrepo = {gone:?}\nmain = \"trunk\"\nslots = 1\n",
+        gone = repo("gone"),
+    );
+    let install = install_with_more(dir.path(), &file);
+    let mut page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert!(
+        page.projects.iter().all(|p| p.checkout.is_none()),
+        "the page's own read starts no git: {:?}",
+        page.projects
+    );
+    checked(&install, &mut page.projects);
+    let of = |name: &str| {
+        (page.projects.iter())
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no project {name}"))
+            .checkout
+            .clone()
+    };
+    assert_eq!(of("kept"), Some(Checkout { found: true, why: None }));
+    let why = |name: &str| of(name).and_then(|checkout| checkout.why).unwrap_or_default();
+    assert!(
+        why("inside").contains("inside a git checkout, not its root"),
+        "{}",
+        why("inside")
+    );
+    assert!(why("gitdir").contains("no work tree"), "{}", why("gitdir"));
+    for name in ["wrong", "plain", "gone", "inside", "gitdir"] {
+        let checkout = of(name).unwrap_or_else(|| panic!("{name} has a checkout and a main branch in the file"));
+        assert!(!checkout.found, "{name}: {checkout:?}");
+        assert!(
+            checkout.why.as_deref().is_some_and(|why| !why.trim().is_empty()),
+            "{name}: git's words are given: {checkout:?}"
+        );
+    }
+}
+
+// Git answers for a directory that has the branch with three lines: whether it is in a work tree, where in it, and the
+// branch's commit. An answer with a line missing or another word in its first is none git gives, and is no checkout found,
+// said with the answer; the three lines of a root are found. Fails where a missing line is read as an empty one, so that
+// the directory is found, or another word is read as no work tree.
+#[test]
+fn an_answer_of_git_that_is_not_the_lines_it_gives_of_a_branch_is_no_checkout_found() {
+    for said in ["", "true", "true\n", "maybe\n\nabc\n", "false"] {
+        let checkout = super::rooted("/repo", said);
+        assert!(!checkout.found, "{said:?}: {checkout:?}");
+        let why = checkout.why.expect("a reason is given");
+        assert!(why.contains("what it does not say of a branch"), "{said:?}: {why}");
+        assert!(why.contains(&format!("{said:?}")), "{said:?} is said: {why}");
+    }
+    assert!(super::rooted("/repo", "true\n\nabc\n").found);
+    assert!(!super::rooted("/repo", "true\ncrates/\nabc\n").found);
+    assert!(!super::rooted("/repo", "false\n\nabc\n").found);
 }
 
 // A list of names is written as a TOML array of strings, and a value that is no list of names on one line each is

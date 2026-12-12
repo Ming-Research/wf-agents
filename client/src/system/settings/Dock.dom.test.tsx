@@ -5,7 +5,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { OTHER } from './ProgramLevels';
-import { box, cleanUp, dock, dockButton, draw, known, save, settingsSource, settle, type } from './harness';
+import { box, cleanUp, dock, dockButton, draw, known, save, settingsSource, settle, stepperValue, stepTo, type } from './harness';
 
 afterEach(cleanUp);
 
@@ -22,7 +22,7 @@ describe('the bar at the foot of the Settings view', () => {
     await settle();
     expect(dock(page)).toBeNull();
     // The slots a save gives the engine at once; the language it takes as it starts again.
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     expect(says(page)).toBe('1 change not saved · all take effect when saved');
     type(box(page, 'owner.language'), 'English');
     expect(says(page)).toBe('2 changes not saved · 1 takes effect only after a restart');
@@ -36,7 +36,7 @@ describe('the bar at the foot of the Settings view', () => {
     // Typed in the opposite order of the page: Others' language, then its title, then the slots of Running.
     type(box(page, 'owner.language'), 'English');
     act(() => more(page, 'items.title_max').click());
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     expect(dockButton(page, 'Hide changes')).toBeUndefined();
     expect(rows(page)).toEqual([]);
     act(() => dockButton(page, 'Show changes').click());
@@ -54,25 +54,25 @@ describe('the bar at the foot of the Settings view', () => {
     const page = draw(settingsSource().source);
     await settle();
     type(box(page, 'owner.language'), 'English');
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     act(() => dockButton(page, 'Show changes').click());
     const undo = dock(page)!.querySelectorAll<HTMLButtonElement>('tbody button');
     act(() => undo[0].click());
-    expect(box(page, 'projects.wf-agents.slots').value).toBe('3');
+    expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('3');
     expect(box(page, 'owner.language').value).toBe('English');
     expect(says(page)).toBe('1 change not saved · 1 takes effect only after a restart');
-    type(box(page, 'projects.wf-agents.slots'), '5');
+    stepTo(page, 'projects.wf-agents.slots', 5);
     act(() => dockButton(page, 'Undo all').click());
     expect(dock(page)).toBeNull();
     expect(box(page, 'owner.language').value).toBe('Chinese');
-    expect(box(page, 'projects.wf-agents.slots').value).toBe('3');
+    expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('3');
     expect(localStorage.getItem('settings-draft')).toBeNull();
   });
 
   it('holds Save and restart back while nothing changed waits for a restart, and says why', async () => {
     const page = draw(settingsSource().source);
     await settle();
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     expect(dockButton(page, 'Save and restart').disabled).toBe(true);
     expect(dockButton(page, 'Save and restart').title).toBe('Nothing changed waits for a restart');
     expect(save(page).disabled).toBe(false);
@@ -121,7 +121,7 @@ describe('the bar at the foot of the Settings view', () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();
-    type(box(page, 'projects.wf-agents.slots'), '4');
+    stepTo(page, 'projects.wf-agents.slots', 4);
     type(box(page, 'owner.language'), 'English');
     act(() => dockButton(page, 'Save and restart').click());
     expect(dock(page)!.textContent).toContain('The works running now, after the restart:');

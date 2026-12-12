@@ -15,11 +15,19 @@ import '../../styles/settings.css';
 
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { page as browserPage } from 'vitest/browser';
+import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { type Source, SourceContext, sourceOf } from '../../works/source';
+import type { Engine } from '../../works-api';
 import { type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
-import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSettingsWithCodex, fixtureSystem } from '../fixtures';
+import {
+  fixtureAccounts,
+  fixtureProjects,
+  fixtureSettings,
+  fixtureSettingsWithCodex,
+  fixtureSystem,
+  fixtureWorksSpent,
+} from '../fixtures';
 import { SettingsView } from '../SettingsView';
 import { SettingsTwo } from './SettingsTwo';
 
@@ -33,6 +41,15 @@ afterEach(async () => {
   root = undefined;
   localStorage.clear();
 });
+
+/// The engine as it stands when the page is drawn: it runs the first fixture project with one slot of two taken.
+const ENGINE: Engine = {
+  slots: [{ project: 'wf-agents', slots: 2, taken: 1 }],
+  going: 1,
+  pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+  keepWarm: true,
+  architectAnswers: false,
+};
 
 /// The way the page stands in the window: a column as high as the window, as the app's own is.
 function column(): HTMLDivElement {
@@ -50,6 +67,7 @@ async function drawn(width: number, settings: SettingsPage = fixtureSettings()):
   const source: SystemSource = {
     loadSystem: async (weeks) => fixtureSystem(weeks),
     loadUnderWay: async () => [],
+    loadWorksSpent: async () => fixtureWorksSpent(),
     loadSettings: async () => settings,
     saveSettings: async () => ({ said: '', committed: false }),
     restart: async () => undefined,
@@ -57,7 +75,7 @@ async function drawn(width: number, settings: SettingsPage = fixtureSettings()):
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
   };
-  const works: Source = { ...sourceOf(''), changes: () => () => undefined };
+  const works: Source = { ...sourceOf(''), changes: () => () => undefined, loadEngine: async () => ENGINE };
   const view = column();
   root!.render(
     <SourceContext.Provider value={works}>
@@ -131,6 +149,11 @@ describe('the Settings view', () => {
     // A change is made, so that the bar at the foot is in the window too.
     typed(boxOf(page, 'owner.language'), 'English');
     await expect.poll(() => page.querySelector('.dock')).not.toBeNull();
+    // A project is added, with a checkout of 120 characters, so that its row is in the window too.
+    [...page.querySelectorAll('button')].find((b) => b.textContent === 'Add project')!.click();
+    await expect.poll(() => boxOf(page, 'New project 1 checkout')).not.toBeNull();
+    typed(boxOf(page, 'New project 1 name'), `a-new-project-${'n'.repeat(40)}`);
+    typed(boxOf(page, 'New project 1 checkout'), `/${'a-directory/'.repeat(10)}`);
     const view = page.querySelector<HTMLElement>('.view-page')!;
     // What stands past the right edge of the room the page gives its sections, named so that a failure says what it is.
     const room = view.querySelector<HTMLElement>('.view-sections')!;
@@ -203,7 +226,8 @@ describe('the Settings view', () => {
     const name = boxOf<HTMLInputElement>(page, 'commits.name');
     const title = boxOf(page, 'items.title_max');
     const level = boxOf(page, 'items.default_level');
-    const slots = boxOf<HTMLInputElement>(page, 'projects.wf-agents.slots');
+    const slotsBox = boxOf(page, 'projects.wf-agents.slots');
+    const slots = slotsBox.querySelector('.stepper-value')!;
     const row = (e: Element) => e.closest('.settings-field')!;
     // Before: none of them is filled in the fill of what is not saved, and no row has a bar.
     for (const e of [language, name, title.querySelector('.stepper-value')!, level.querySelector('.switch-taken')!, slots]) {
@@ -212,7 +236,7 @@ describe('the Settings view', () => {
     expect(getComputedStyle(row(language).firstElementChild!).boxShadow).toBe('none');
     typed(language, 'English');
     typed(name, 'someone');
-    typed(slots, '4');
+    slotsBox.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click();
     title.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click();
     level.querySelectorAll('button')[0].click();
     await expect.poll(() => fill(language)).toBe(filled);
@@ -295,6 +319,103 @@ describe('the two blocks of a section', () => {
     block.querySelector<HTMLElement>('.edge')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await expect.poll(() => Math.abs(first.getBoundingClientRect().width - second.getBoundingClientRect().width)).toBeLessThan(1);
     expect(localStorage.getItem(KEY)).toBeNull();
+  });
+});
+
+describe("the Settings view's Running and Projects sections", () => {
+  const rect = (e: Element) => e.getBoundingClientRect();
+  const hairline = () => getComputedStyle(document.documentElement).getPropertyValue('--hairline').trim();
+
+  // The sections' own two blocks: the table of slots and the spending. Side by side with a line between them from 1200, one
+  // above the other below, and the head of the spending as high as the table's.
+  it('stands the slots and the spending side by side with a line between at 1280, and one above the other at 1000', async () => {
+    const wide = await drawn(1280);
+    const block = wide.querySelector<HTMLElement>('.settings-two')!;
+    const first = block.querySelector<HTMLElement>('.settings-two-first')!;
+    const second = block.querySelector<HTMLElement>('.settings-two-second')!;
+    expect(getComputedStyle(block).display).toBe('grid');
+    expect(rect(first).right).toBeLessThanOrEqual(rect(second).left + 0.5);
+    expect(getComputedStyle(second).borderLeftWidth).toBe(hairline());
+    expect(first.querySelector('table[aria-label="The slots of each project"]')).not.toBeNull();
+    expect(second.querySelector('.settings-sub')?.textContent).toBe('Spending');
+    // The head of the spending stands where the table's head stands, as high.
+    const head = first.querySelector('thead th')!;
+    expect(Math.abs(rect(second.querySelector('.settings-sub')!).top - rect(head).top)).toBeLessThan(1);
+    expect(Math.abs(rect(second.querySelector('.settings-sub')!).height - rect(head).height)).toBeLessThan(1);
+    root?.unmount();
+    host?.remove();
+    const narrow = await drawn(1000);
+    const stacked = narrow.querySelector<HTMLElement>('.settings-two')!;
+    expect(getComputedStyle(stacked).display).toBe('flex');
+    expect(rect(stacked.querySelector('.settings-two-second')!).top).toBeGreaterThanOrEqual(
+      rect(stacked.querySelector('.settings-two-first')!).bottom,
+    );
+  });
+
+  // The dollar sign stands before the box, outside it and in the muted colour; the figure after a project's slots is a meter
+  // drawn in the colours of the tokens, not a character.
+  it('draws the $ outside the box in the muted colour, and a meter for the slots in use', async () => {
+    const page = await drawn(1280);
+    const box = boxOf<HTMLInputElement>(page, 'agents.work_budget_usd');
+    const unit = box.previousElementSibling as HTMLElement;
+    expect(unit.textContent).toBe('$');
+    expect(rect(unit).right).toBeLessThanOrEqual(rect(box).left + 0.5);
+    expect(getComputedStyle(unit).color).toBe(computed('color', 'var(--muted)'));
+    // The meter of the slots, not one of the accounts' bars, which stand above it on the page.
+    const slots = 'table[aria-label="The slots of each project"] .meter';
+    await expect.poll(() => page.querySelector(slots)).not.toBeNull();
+    const meter = page.querySelector<HTMLElement>(slots)!;
+    expect(getComputedStyle(meter).backgroundColor).toBe(computed('background-color', 'var(--meter-track)'));
+    const fill = meter.querySelector('i')!;
+    expect(getComputedStyle(fill).backgroundColor).toBe(computed('background-color', 'var(--meter-fill)'));
+    // One of two slots is taken: the fill is half of the meter.
+    expect(Math.abs(rect(fill).width - rect(meter).width / 2)).toBeLessThan(1);
+  });
+
+  // The marks are drawn, in the colour of the state each says: the check green after a checkout git finds, a warning in the
+  // warning colour after one it does not and beside a project the engine holds.
+  it('draws the check, the warning and the cross as marks of the colours of their states, under the table the Add project button', async () => {
+    const page = await drawn(1280);
+    const rowOf = (name: string) => [...page.querySelectorAll('table[aria-label="The projects"] tbody tr')].find((r) => r.children[0].textContent === name)!;
+    const good = rowOf('wf-agents').querySelector<HTMLElement>('.mark-good')!;
+    expect(good.querySelector('svg path')).not.toBeNull();
+    expect(getComputedStyle(good).color).toBe(computed('color', 'var(--green-text)'));
+    expect(rect(good).width).toBeGreaterThan(0);
+    const warn = rowOf('notes').children[1].querySelector<HTMLElement>('.mark-warn')!;
+    expect(getComputedStyle(warn).color).toBe(computed('color', 'var(--orange-text)'));
+    expect(rowOf('notes').children[0].querySelector('.mark-warn')).not.toBeNull();
+    const table = page.querySelector('table[aria-label="The projects"]')!;
+    const add = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Add project')!;
+    expect(rect(add).top).toBeGreaterThanOrEqual(rect(table).bottom);
+    add.click();
+    await expect.poll(() => boxOf(page, 'New project 1 name')).not.toBeNull();
+    const out = page.querySelector<HTMLButtonElement>('button.row-out')!;
+    expect(out.querySelector('svg path')).not.toBeNull();
+    expect(rect(out).width).toBeGreaterThan(0);
+    // The cross stands at the end of the name's box, in the row.
+    expect(rect(out).left).toBeGreaterThanOrEqual(rect(boxOf(page, 'New project 1 name')).right - 0.5);
+  });
+
+  // A box ticked shows its tick and one not does not; the keyboard's place on one is a ring in the accent. A box not saved is
+  // in the one fill of what is not saved.
+  it('draws a box with its tick only where it is ticked, rings the one the keyboard is on and fills one not saved', async () => {
+    const page = await drawn(1280);
+    const ticked = boxOf<HTMLInputElement>(page, 'wf-agents checks run on github');
+    const unticked = boxOf<HTMLInputElement>(page, 'wf-agents checks run on nuc');
+    const mark = (box: HTMLInputElement) => box.nextElementSibling!.querySelector('svg')!;
+    expect(ticked.checked).toBe(true);
+    expect(getComputedStyle(mark(ticked)).visibility).toBe('visible');
+    expect(getComputedStyle(mark(unticked)).visibility).toBe('hidden');
+    await userEvent.click(unticked);
+    await expect.poll(() => getComputedStyle(mark(unticked)).visibility).toBe('visible');
+    expect(getComputedStyle(unticked.nextElementSibling!).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
+    expect(getComputedStyle(ticked.nextElementSibling!).backgroundColor).not.toBe(computed('background-color', 'var(--unsaved)'));
+    ticked.focus();
+    await userEvent.keyboard('{Shift}');
+    ticked.blur();
+    ticked.focus();
+    await expect.poll(() => getComputedStyle(ticked.nextElementSibling!).outlineStyle).toBe('solid');
+    expect(getComputedStyle(ticked.nextElementSibling!).outlineColor).toBe(computed('color', 'var(--accent)'));
   });
 });
 

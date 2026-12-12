@@ -150,10 +150,11 @@ export function dollars(usdMicros: number): string {
   return `$${(usdMicros / 1_000_000).toFixed(2)}`;
 }
 
-/// Millionths of a dollar a level's rounds took: in dollars and cents below a hundred dollars, in whole dollars from it.
-export function spentDollars(usdMicros: number): string {
+/// Millionths of a dollar works spent: in dollars and cents below `wholeFrom` millionths, in whole dollars from it, and `$0` for
+/// none. Where it is not given, what a level's rounds took is whole from a hundred dollars.
+export function spentDollars(usdMicros: number, wholeFrom = 100_000_000): string {
   if (usdMicros === 0) return '$0';
-  if (usdMicros < 100_000_000) return dollars(usdMicros);
+  if (usdMicros < wholeFrom) return dollars(usdMicros);
   return `$${Math.round(usdMicros / 1_000_000).toLocaleString('en')}`;
 }
 
@@ -1924,6 +1925,95 @@ export const SETTINGS_PROGRAM_WORDS = {
   /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
   contextRange: (program: string, least: number, most: number): string =>
     `${program} compacts a session within ${least} and ${most} tokens`,
+};
+
+/// What a project added on the page and not named yet is called.
+const UNNAMED_PROJECT = 'new project';
+
+/// What one work spent, as the sentence of the spending says it, which is read beside a budget of some hundreds of dollars:
+/// whole dollars from ten up, else dollars and cents.
+const workSpent = (usdMicros: number): string => spentDollars(usdMicros, 10_000_000);
+
+/// How many days back, as a sentence says it: the last day, or the last so many days.
+const lastDays = (days: number): string => (days === 1 ? 'the last day' : `the last ${days} days`);
+
+/// The words of the Settings view's Running section.
+export const SETTINGS_RUNNING_WORDS = {
+  slots: 'Slots',
+  spending: 'Spending',
+  budget: 'Each work may spend',
+  letOn: 'Each let-on adds',
+  letOnNote: 'A work stopped at its budget may spend this much more each time the owner lets it on.',
+  allProjects: 'All projects',
+  /// What a project added on the page and not named yet is called in the table.
+  unnamed: UNNAMED_PROJECT,
+  /// What the sum of the slots of the projects says on pointing at it.
+  allTitle: 'The slots of every project together: the rounds that may go on at once',
+  /// What stands in the cell of a project while the engine's state is not read yet.
+  reading: 'Reading',
+  /// What stands there where the engine's state could not be read, and what it says on pointing.
+  notRead: 'Not read',
+  notReadTitle: (why: string): string => `The engine's state could not be read: ${why}`,
+  /// What stands there for a project the engine does not run, and what it says on pointing.
+  notRun: '—',
+  notRunTitle: 'The engine does not run it yet: it runs once saved and the engine has started again',
+  /// What a project's cell says of its slots in use.
+  usedOf: (taken: number, slots: number): string => `${taken} of ${slots}`,
+  usedTitle: 'Rounds of the project under way, of the slots the engine holds now',
+  /// What the total says of the slots in use.
+  inUse: (taken: number): string => `${taken} in use`,
+  /// What the sentence of what works spent stands as while it is read, and where it could not be, and where none spent.
+  spentReading: 'Reading',
+  spentNotRead: (why: string): string => `Could not read: ${why}`,
+  noWork: (days: number): string => `No work spent anything in ${lastDays(days)}.`,
+  /// What the works that ended a round in the last days spent in all their lives, as the budget counts it.
+  spentSentence: (
+    spent: {
+      works: number;
+      medianUsdMicros: number;
+      ninthDecileUsdMicros: number;
+      mostUsdMicros: number;
+    },
+    days: number,
+  ): string =>
+    spent.works === 1
+      ? `In ${lastDays(days)}, one work spent ${workSpent(spent.mostUsdMicros)}.`
+      : `In ${lastDays(days)}, half the works spent under ${workSpent(spent.medianUsdMicros)}, nine in ten under ${workSpent(spent.ninthDecileUsdMicros)}, and the most ${workSpent(spent.mostUsdMicros)}.`,
+  /// Said after it where some of the works have calls whose price is not known.
+  unpricedNote: (unpriced: number): string =>
+    `${unpriced} of them had calls with no known price, so the figures are at least these.`,
+};
+
+/// The words of the Settings view's Projects section.
+export const SETTINGS_PROJECT_WORDS = {
+  addProject: 'Add project',
+  /// What the name opens, on pointing at it.
+  declarationTitle: 'Open its declaration, wf-agents.toml on its main branch, on GitHub',
+  /// What the mark of a project the engine holds says on pointing at it.
+  held: (why: string): string => `The engine holds this project, and its works pause: ${why}`,
+  /// What the check after a checkout says where git finds it a checkout with its main branch.
+  found: 'A git checkout, its main branch found',
+  /// What the mark after a checkout says where git does not, with git's words.
+  notFound: (why: string | undefined): string =>
+    `Not a git checkout with its main branch found${why === undefined ? '' : `: ${why}`}`,
+  machineTitle: (machine: string): string => `Its checks may run on ${machine}`,
+  takeOut: 'Take this new project out',
+  /// What the label of a new project in the list of what is not saved says.
+  newProject: (name: string): string => `New project · ${name === '' ? UNNAMED_PROJECT : name}`,
+  /// What is still to be given of a new project, said after its label.
+  needs: (what: string[]): string =>
+    `needs ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]}`,
+  needName: 'a name',
+  needCheckout: 'a checkout',
+  needRepository: 'a GitHub repository',
+  /// What is wrong with what was typed of a new project.
+  problemName: (name: string): string => `${name} is already a project`,
+  problemLine: (field: string): string => `The ${field} of a new project is one line`,
+  problemRepository: (text: string): string => `${text} is no GitHub repository: it is owner/name`,
+  problemMain: 'The main branch of a new project is a name',
+  problemSlots: (text: string, least: number | undefined): string =>
+    `The slots of a new project are a whole number${least === undefined ? '' : `, ${least} at least`}: ${text}`,
+  placeholders: { name: 'name', repo: 'its checkout on this machine', main: 'main', repository: 'owner/repository' },
 };
 
 /// The words of the Settings view's Levels section: the heads of its tables, what its boxes say on pointing at them, and

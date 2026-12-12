@@ -40,11 +40,11 @@ impl Budget {
             match pause.paused {
                 true => {
                     for_the_budget =
-                        pause.by == Pauser::Engine && pause.batch.is_none() && spent_by(work, pause.at) > bar
+                        pause.by == Pauser::Engine && pause.batch.is_none() && spent_by(work, pause.at).usd_micros > bar
                 }
                 false => {
                     if for_the_budget {
-                        bar = spent_by(work, pause.at).saturating_add(self.let_on);
+                        bar = spent_by(work, pause.at).usd_micros.saturating_add(self.let_on);
                     }
                     for_the_budget = false;
                 }
@@ -54,26 +54,46 @@ impl Budget {
     }
 }
 
-/// What the work had spent by this place, in millionths of a dollar: every round of it that had begun by then, with
-/// every keep-warm ping and fork of it that had ended, which count in its spend as its rounds do. The rounds are counted from
-/// where each began, not from where it ended: the engine records the pause of a work before the return of the round
-/// whose end pauses it (crate `service`), so the round that took the work over what it might spend ends after that
-/// pause, and counted from its end it would be left out of what the pause was for.
-fn spent_by(work: &Work, at: Seq) -> u64 {
+/// What a work spent: its cost in millionths of a dollar, and whether some of what it spent is not known, so that it
+/// spent more than the cost says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cost {
+    pub usd_micros: u64,
+    pub unpriced: bool,
+}
+
+/// What the work has spent in all its life: what [`spent_by`] counts to the end of its records. The budget's bar is
+/// held against it, and whoever tells what works spend reads it here, so that there is one count of it.
+pub fn spent(work: &Work) -> Cost {
+    spent_by(work, Seq(u64::MAX))
+}
+
+/// What the work had spent by this place: every round of it that had begun by then, with every keep-warm ping and fork of
+/// it that had ended, which count in its spend as its rounds do. The rounds are counted from where each began, not from
+/// where it ended: the engine records the pause of a work before the return of the round whose end pauses it (crate
+/// `service`), so the round that took the work over what it might spend ends after that pause, and counted from its end
+/// it would be left out of what the pause was for.
+fn spent_by(work: &Work, at: Seq) -> Cost {
     let r = &work.records;
     let mut counted: Vec<RunId> = Vec::new();
-    let mut usd = 0;
+    let mut cost = Cost::default();
     for round in &r.rounds {
         counted.push(round.run);
         let k = counted.iter().filter(|x| **x == round.run).count();
         if round.at < at {
-            // default: a round that began and has no spend entry yet has taken nothing known, and an unreadable cost is
-            // marked unpriced on the Spent itself.
-            usd += work.spent.get(&(round.run, k)).map_or(0, |spent| spent.took.usd_micros);
+            // A round that began and has no spend entry yet has taken nothing known, and an unreadable cost is marked
+            // unpriced on the Spent itself.
+            if let Some(took) = work.spent.get(&(round.run, k)).map(|spent| spent.took) {
+                cost.usd_micros += took.usd_micros;
+                cost.unpriced |= took.unpriced;
+            }
         }
     }
-    let beside = (work.spent_beside_rounds().into_iter()).filter(|call| call.at <= at);
-    usd + beside.map(|call| call.spent.took.usd_micros).sum::<u64>()
+    for call in (work.spent_beside_rounds().into_iter()).filter(|call| call.at <= at) {
+        cost.usd_micros += call.spent.took.usd_micros;
+        cost.unpriced |= call.spent.took.unpriced;
+    }
+    cost
 }
 
 #[cfg(test)]
@@ -86,6 +106,11 @@ mod tests {
     /// A work whose rounds, of one run, ended at these places having spent this much in millionths of a dollar, and
     /// which was paused or let on at these places: by whom, and whether it was a pause.
     fn work(rounds: &[(u64, u64)], pauses: &[(u64, Pauser, bool)]) -> Work {
+        work_priced(rounds, pauses, true)
+    }
+
+    /// A work as [`work`] makes it, where the price of each round is known or is not.
+    fn work_priced(rounds: &[(u64, u64)], pauses: &[(u64, Pauser, bool)], priced: bool) -> Work {
         let mut work = Work::default();
         let run = RunId(1);
         for (number, (at, usd)) in rounds.iter().enumerate() {
@@ -99,6 +124,7 @@ mod tests {
             let spent = Spent {
                 took: Took {
                     usd_micros: *usd,
+                    unpriced: !priced,
                     ..Took::NOTHING
                 },
                 ..Spent::NOTHING
@@ -292,5 +318,60 @@ mod tests {
             1_600_000,
             "a fork after the letting-on is not in what had been spent"
         );
+    }
+
+    #[test]
+    fn the_spend_of_a_work_is_all_its_rounds_pings_and_forks_and_says_where_some_of_it_is_not_known() {
+        // A round whose price is not known says so on its own, with no ping or fork beside it.
+        let unknown = work_priced(&[(10, 600_000)], &[], false);
+        assert_eq!(
+            spent(&unknown),
+            Cost {
+                usd_micros: 600_000,
+                unpriced: true
+            },
+            "a round's unknown price is said"
+        );
+        let mut work = work(&[(10, 600_000), (20, 300_000)], &[]);
+        assert_eq!(
+            spent(&work),
+            Cost {
+                usd_micros: 900_000,
+                unpriced: false
+            }
+        );
+        work.pinged.push(Pinged {
+            at: Seq(30),
+            line: "engineer".to_string(),
+            session: 0,
+            spent: Spent {
+                took: Took {
+                    usd_micros: 100_000,
+                    unpriced: true,
+                    ..Took::NOTHING
+                },
+                ..Spent::NOTHING
+            },
+            failed: None,
+        });
+        work.forked.push(Forked {
+            at: Seq(40),
+            run: RunId(1),
+            round: 1,
+            took: Took {
+                usd_micros: 50_000,
+                ..Took::NOTHING
+            },
+        });
+        assert_eq!(
+            spent(&work),
+            Cost {
+                usd_micros: 1_050_000,
+                unpriced: true
+            },
+            "the ping and the fork count, and the ping's unknown price is said"
+        );
+        // The bar is held against the same count: a pause after the ping was judged by what it had spent by then.
+        assert_eq!(spent_by(&work, Seq(35)).usd_micros, 1_000_000);
     }
 }

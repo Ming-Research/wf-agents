@@ -70,7 +70,14 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
               <tr key={p.key}>
                 <td title={p.key}>{p.label}</td>
                 <td className="mono">
-                  <span className="muted">{p.from}</span> → {p.to}
+                  {/* default: a project added was none before, so it has no value as it was to say. */}
+                  {p.from === null ? (
+                    p.to
+                  ) : (
+                    <>
+                      <span className="muted">{p.from}</span> → {p.to}
+                    </>
+                  )}
                 </td>
                 <td className="small muted">{p.when === 'saved' ? 'when saved' : 'after a restart'}</td>
                 <td>
@@ -92,7 +99,7 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
         <Button onClick={() => setOpen(!open)}>{open ? 'Hide changes' : 'Show changes'}</Button>
         {lacking.map((p) => (
           <span key={p.key} className="failed small" role="alert">
-            {p.label}: {p.missing}
+            {p.missing}
           </span>
         ))}
         {why !== undefined && lacking.length === 0 && (

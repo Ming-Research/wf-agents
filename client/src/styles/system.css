@@ -106,16 +106,6 @@
   display: contents;
 }
 
-/* A value as the file writes it, over lines where it is written so. */
-.value-written {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.file-table {
-  margin-bottom: var(--space-8);
-}
-
 /* What is wrong with what the view shows, said first, over it. */
 .view-fault {
   margin-bottom: var(--space-12);
