@@ -118,8 +118,6 @@ pub(super) async fn ask_show(
                 steps: std::mem::take(&mut page.steps),
                 blocks: std::mem::take(&mut page.blocks),
                 earlier: page.earlier.take(),
-                // default: the command line shows no verdict on a lot, so it reads none.
-                lots: Vec::new(),
             };
             let read = read_back(first, |steps| placed_of(steps, Placed::Runs) >= SHOWN, fetch).await?;
             (page.steps, page.blocks, page.earlier) = (read.steps, read.blocks, read.earlier);
@@ -186,8 +184,6 @@ where
             steps,
             blocks: blocks_joined(read.blocks, part.blocks),
             earlier,
-            // default: the command line shows no verdict on a lot, so it reads none.
-            lots: Vec::new(),
         };
     }
     Ok(read)
@@ -1769,7 +1765,6 @@ mod tests {
             steps,
             blocks: Vec::new(),
             earlier,
-            lots: Vec::new(),
         }
     }
 

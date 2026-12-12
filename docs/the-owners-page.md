@@ -221,14 +221,7 @@ and those of its look.
 
 ## The lots of a work
 
-31. The item's window says which works a work is checked and merged with, and how each check came out. Under Agents, a
-    section Lots holds the lot the work is in now, which has no verdict yet, in a line of its own, and under it a table
-    of the verdicts the check took, the latest first: when, the works in the order their commits are made, each a link
-    with a word for what the verdict says of it (passed; waits for main, where what failed fails on main as well; red,
-    sent back to its agent, for the work whose commit is the first that fails; stays, for every other work of a red lot,
-    which is checked again in a list written anew), and how many commits were judged to find the first that fails. What
-    each word is, in full, is said on pointing at it. "Passed" says the lot's last commit passed, not that the works
-    landed. The first five verdicts are shown, and the rest at a press; a work in no lot has no section. On the work's
-    time bar, a block that lay in a lot says on pointing at it which works the lot held and how it came out. The time a
-    check waited for the other works of its lot is not drawn apart: the engine keeps only how long it waited, not
-    when, so it would be placed by a guess.
+31. A work's time bar says the lots the work was checked and merged in: a block that lay in a lot says on pointing at it
+    which works the lot held and how its check came out. The item's window has no section of lots (decision
+    the-item-window-has-no-section-of-lots). The time a check waited for the other works of its lot is not drawn apart:
+    the engine keeps only how long it waited, not when, so it would be placed by a guess.

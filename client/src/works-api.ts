@@ -1314,12 +1314,6 @@ export interface WorkPage {
   steps: Step[];
   /// What comes before the steps given, where anything does. Absent from made-up data that gives the whole history.
   earlier?: Earlier | null;
-  /// The verdicts on the lots the work was checked in whose places lie in the steps given, the latest first; those of
-  /// the parts the page joined are joined. Absent from an engine that does not give it.
-  lots?: LotVerdict[];
-  /// The lot the work is in now, which has no verdict yet; none where it is in none, as where it waits outside the lot
-  /// that has its project's turn. Absent from an engine that does not give it.
-  lotNow?: LotNow | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
   /// that stands; absent from an engine that does not give it.
   speaking?: Speaking[];
@@ -1346,44 +1340,16 @@ export interface Earlier {
 
 /// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
 /// the latest part; of each block a step names, the versions they name, with what the block counts; and what comes
-/// before it, where anything does; and the verdicts on the lots the work was checked in whose places lie in it, the
-/// latest first.
+/// before it, where anything does.
 export interface StepsPart {
   steps: Step[];
   blocks: Block[];
   earlier: Earlier | null;
-  /// Absent from an engine that does not give it.
-  lots?: LotVerdict[];
 }
 
 /// How a verdict on a lot came out for the lot as a whole: its last commit passed; what failed fails on main as well, so
 /// that every work of it waits for main; or the commit of the work `red` is the first of the lot that fails.
 export type LotResult = { kind: 'passed' } | { kind: 'held' } | { kind: 'failed'; red: number };
-
-/// What a verdict says of one work of its lot: it passed; it waits for main; its commit is the first that fails, and it is
-/// sent back to its agent; or another work's commit is, and it stays and is checked again in a list written anew.
-export type Share = 'passed' | 'held' | 'failed' | 'waits';
-
-/// A verdict on a lot the work was checked in: the works checked together in the order their commits are made, what the
-/// verdict says of each, how the lot came out, and how many commits before the last were judged to find the first that
-/// fails. A work checked alone is a lot of one.
-export interface LotVerdict {
-  /// The run of the check that took it.
-  run: number;
-  /// Its place in the order of what happened to the work.
-  at: number;
-  time: number;
-  works: { work: number; share: Share }[];
-  result: LotResult;
-  steps: number;
-}
-
-/// The lot a work is in now, before any verdict on it: its works in order, and since when the list that names them is
-/// the work's.
-export interface LotNow {
-  works: number[];
-  since: number;
-}
 
 /// A lot the work was in over the cells of its bar, from the first to the last of them; with no result where it has no
 /// verdict yet.
