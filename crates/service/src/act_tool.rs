@@ -814,6 +814,7 @@ impl Words<'_> {
             OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
                 let mut positions: Vec<usize> = acts.iter().map(|at| self.read.request_position(*at) + 1).collect();
                 positions.sort_unstable();
+                positions.dedup();
                 let text = if positions.len() == 1 {
                     "limit_removed"
                 } else {

@@ -1920,6 +1920,7 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
     let call = asks(&mut h, keeper);
     let batch = h.act_batch(keeper, call, "Answer the questions.", acts);
     assert_eq!(batch.refused.len(), 2, "{batch:?}");
+    assert_eq!(batch.refused[0].at, Some(1), "{batch:?}");
     assert!(h.d().work(work).expect("the writer").work.records.answers.is_empty());
     assert!(at_a_cell_limit(&h, work));
     assert_eq!(
