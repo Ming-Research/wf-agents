@@ -1009,6 +1009,15 @@ export const TALK_WORDS = {
   waiting: 'The architect has not answered it yet',
 } as const;
 
+/// What the Quote button says on pointing at it, of the box its passage goes into, and the mark that takes a quote off a
+/// box.
+export const QUOTE_WORDS = {
+  intoAgents: 'Quote it in the box of Agents',
+  intoTalk: 'Quote it in the box to the architect',
+  intoWords: 'Quote it in the box of words to the cell that asked it',
+  remove: 'Remove the quote',
+} as const;
+
 /// What the Usage tab says of its reads, and of the span it draws the time and the context of a work that never ends over.
 export const USAGE_WORDS = {
   reading: 'Reading what the work used',

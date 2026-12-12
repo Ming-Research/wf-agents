@@ -16,7 +16,8 @@
 // values the options, with a button that writes the one picked), the word New by the title of each section the engine says is new to the owner, with the ground of what is new
 // under the blocks of it that changed; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
 // owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
-// takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
+// takes it, saying it follows the item, into which a passage selected in the body is quoted where Agents draws no box;
+// and under it Agents, the messages of the owner and the work's cells: the
 // owner's and the replies, what the owner said from the window standing under them until a read of the work brings
 // it, and a box to write one to a line of the work's flow, picked above it among those on which the engine has a cell
 // to give the words to, which a passage selected in the body can be quoted into and which names that cell, of the
@@ -133,6 +134,7 @@ import {
   TALK_WORDS,
   type Tone as WorkTone,
   PART_WORDS,
+  QUOTE_WORDS,
   UNREADABLE_FIGURE,
   UNREAD_WORD,
   VERSION_WORDS,
@@ -986,15 +988,52 @@ function ItemView({
     setRunAsked({ run: roundAsked.run, named });
     setTabNow.current('step');
   }, [roundAsked, taken]);
-  const [quote, setQuote] = useState<string | null>(null);
+  // The passage quoted and the box it is held for. It is kept with the item until it is replaced, taken off or its
+  // send is accepted (`writeQuote`), so that it is there when the item is drawn again. The effect below reads and
+  // numbers a kept quote before the page is painted. The page holds one quote per item and tells each window when it
+  // changes (`setPageQuote`), so a send accepted after its window was replaced can still clear the quote now shown.
+  const [quoteNow, setQuoteNow] = useState<{ item: number; held: Held | null } | null>(null);
+  // The last quote action and whether it opens the section alone or also focuses the box.
+  const [quotePress, setQuotePress] = useState<{ n: number; to: QuoteTo | null; focus: boolean }>(
+    { n: 0, to: null, focus: false },
+  );
+  const quoteHandled = useRef({ opened: 0, focused: 0 });
+  const quoteHeld = quoteNow?.item === item.number ? quoteNow.held : null;
+  useLayoutEffect(() => {
+    if (quoteNow?.item === item.number) return;
+    const held = heldOf(item.number);
+    if (held !== null) setQuoteNow({ item: item.number, held });
+  }, [item.number, quoteNow]);
+  // Registered in the layout phase, with the read above, so that no take can land between the read and the registration.
+  useLayoutEffect(() => {
+    const tell = (moved: boolean) => {
+      // default: without an entry for this item, the page has no quote to show.
+      setQuoteNow({ item: item.number, held: heldInPage.get(item.number) ?? null });
+      setQuotePress((was) => {
+        if (moved) return { n: was.n + 1, to: { to: 'talk' }, focus: false };
+        return was.to === null ? was : { ...was, to: null };
+      });
+    };
+    return watchQuote(item.number, tell);
+  }, [item.number]);
+  // Uses the page's copy because the sending window may be gone. The press number protects later quotes in this page.
+  // Shared storage compares text and box, so an accepted send can also clear a later matching quote from another tab.
+  const takeQuote = (sent: Held | null) => {
+    if (sent === null) return;
+    takePageQuote(item.number, sent);
+  };
+  // default: without a held quote there is no quoted text to show.
+  const quote = quoteHeld?.text ?? null;
+  // default: without a held quote there is no box to mark as its destination.
+  const quoteTo = quoteHeld?.to ?? null;
+  const wordsBlock = quoteTo?.to === 'words' ? quoteTo.block : null;
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
   // What the owner's last Confirm did, said under it.
   // Whom the message being written goes to, where the owner chose; and how many times a question was taken to Agents,
   // to bring the box into view once it is drawn for the cell chosen, opening the section first where it is folded.
   const [messageTo, setMessageTo] = useState<string | null>(null);
-  const [discussed, setDiscussed] = useState(0);
-  const [agentsOpened, setAgentsOpened] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  const talkBox = useRef<HTMLTextAreaElement>(null);
   const agents = useRef<HTMLElement>(null);
   const talkSection = useRef<HTMLElement>(null);
   // The oldest message held before which `m` last had a page read, so that it asks for each page once.
@@ -1064,23 +1103,6 @@ function ItemView({
     const drawn = inner.current?.querySelector<HTMLElement>(`[data-message="${anchor.key}"]`);
     if (drawn != null) keepAt(drawn, anchor.top);
   }, [words]);
-  useEffect(() => {
-    if (discussed === 0) return;
-    const head = agents.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
-    if (head != null && agentsOpened !== discussed) {
-      setAgentsOpened(discussed);
-      head.click();
-      return;
-    }
-    box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    box.current?.focus({ preventScroll: true });
-  }, [discussed, agentsOpened]);
-  // The section of a cell's words on the card that the quote is for, by its datum; none where it is for Agents. A
-  // question of a cell whose words stand on the card is discussed in their box, as many times as it is taken there,
-  // which brings the box into view, opening its section first where it is folded.
-  const [quoteFor, setQuoteFor] = useState<string | null>(null);
-  const [toWords, setToWords] = useState(0);
-  const [wordsOpened, setWordsOpened] = useState(0);
   // The box and the section of each cell's words the card names, by the datum, each made once as it is first drawn.
   const wordsRefs = useRef(
     new Map<string, { box: RefObject<HTMLTextAreaElement | null>; section: RefObject<HTMLElement | null> }>(),
@@ -1102,18 +1124,31 @@ function ItemView({
     }
     return refs;
   }, []);
+  // Open the section named by the quote action once, then focus its box once if asked. Card words can have a box
+  // directly inside another section. A fold opening updates `unshut` and draws its box. A tab change may draw it too.
   useEffect(() => {
-    if (toWords === 0 || quoteFor === null) return;
-    const refs = wordsRefOf(quoteFor);
-    const head = refs.section.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
-    if (head != null && wordsOpened !== toWords) {
-      setWordsOpened(toWords);
-      head.click();
-      return;
+    const to = quotePress.to;
+    if (to === null) return;
+    const refs = to.to === 'words' ? wordsRefOf(to.block)
+      : to.to === 'talk' ? { section: talkSection, box: talkBox }
+      : { section: agents, box };
+    const section = refs.section.current;
+    const field = refs.box.current;
+    if (section === null && field === null) return;
+    if (quoteHandled.current.opened !== quotePress.n) {
+      quoteHandled.current.opened = quotePress.n;
+      const head = section?.querySelector<HTMLButtonElement>(':scope > .cw-fold-head[aria-expanded="false"]');
+      if (head != null) {
+        head.click();
+        return;
+      }
     }
-    refs.box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    refs.box.current?.focus({ preventScroll: true });
-  }, [toWords, wordsOpened, quoteFor, wordsRefOf]);
+    if (quotePress.focus && field !== null && quoteHandled.current.focused !== quotePress.n) {
+      quoteHandled.current.focused = quotePress.n;
+      field.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      field.focus({ preventScroll: true });
+    }
+  }, [quotePress, tab, unshut, wordsRefOf]);
   // The stops the window draws, read again whenever what it draws changes.
   const [stops, setStops] = useState<string[]>([]);
   useLayoutEffect(() => {
@@ -1193,21 +1228,33 @@ function ItemView({
     shownWait.current = wait;
     card.scrollIntoView({ block: 'center' });
   });
-  // A question taken to be discussed: quoted into the box of its cell's words where they stand on the card, else into
-  // the box of Agents, which goes to the line of the cell that asked it, or for a question of the plan to the line the
-  // work stands at. Nothing else changes: the work is not paused.
+  // Where a question taken to be discussed goes: into the box of its cell's words where that box is drawn, else as Quote
+  // puts a passage (Agents where Agents draws its box, else the talk).
+  const discussTo = (c: Choice): QuoteTo => {
+    const words = data.find((d) => d.kind === 'words' && d.cell === c.asks?.cell && wordsBoxDrawn(data, read, d.block));
+    if (words !== undefined) return { to: 'words', block: words.block };
+    return composeDrawn ? { to: 'agents' } : { to: 'talk' };
+  };
+  // A question taken to be discussed is quoted into the box discussTo gives. An Agents box goes to the line of the cell that
+  // asked it, or for a question of the plan to the line the work stands at. Nothing else changes: the work is not paused.
   const discuss = (c: Choice) => {
-    setQuote(quoteOf(c));
-    const words = data.find((d) => d.kind === 'words' && d.stands && d.cell === c.asks?.cell);
-    if (words !== undefined) {
-      setQuoteFor(words.block);
-      setToWords((n) => n + 1);
-      return;
+    const to = discussTo(c);
+    if (to.to !== 'words') {
+      // default: a cell the outline lacks has no line to message.
+      setMessageTo(read?.outline.cells.find((x) => x.id === c.asks?.cell)?.line ?? null);
     }
-    setQuoteFor(null);
-    // default: a cell the outline lacks has no line to message.
-    setMessageTo(read?.outline.cells.find((x) => x.id === c.asks?.cell)?.line ?? null);
-    setDiscussed((n) => n + 1);
+    quoteInto(quoteOf(c), to);
+  };
+  // What the Discuss button of a question says of its box, when pointed at.
+  const discussInto = (c: Choice): string => {
+    const to = discussTo(c);
+    return to.to === 'words' ? QUOTE_WORDS.intoWords : to.to === 'agents' ? QUOTE_WORDS.intoAgents : QUOTE_WORDS.intoTalk;
+  };
+  // Quotes a passage into the box it goes to: the quote is held for that box, and the press opens the box's section where
+  // it is folded and takes the focus into the box (the effect above).
+  const quoteInto = (text: string, to: QuoteTo) => {
+    setPageQuote(item.number, { text, to });
+    setQuotePress((was) => ({ n: was.n + 1, to, focus: true }));
   };
   const jump = (at: number) =>
     document.getElementById(messageId(work.number, at))?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1550,6 +1597,7 @@ function ItemView({
       by={askedBy(q)}
       pick={q.confirmed === true ? undefined : (o) => pickQuestion(q, o)}
       discuss={() => discuss(q)}
+      discussTitle={discussInto(q)}
       messages={about(q)}
       jump={jump}
       links={pointersOf(null)}
@@ -1704,6 +1752,7 @@ function ItemView({
       empty={last === undefined ? undefined : nothingYet}
       choose={toAnswer.length > 0 ? choose : undefined}
       discuss={discuss}
+      discussInto={discussInto}
       about={about}
       jump={jump}
       pointers={(i) => pointersOf(last === undefined ? null : partKey(last.title, i))}
@@ -1731,6 +1780,7 @@ function ItemView({
         if (q !== undefined) pickQuestion(q, option);
       }}
       discuss={discuss}
+      discussInto={discussInto}
       about={about}
       jump={jump}
       links={pointersOf(null)}
@@ -1767,6 +1817,9 @@ function ItemView({
         after={talkShown.at(-1)?.n ?? 0}
         say={(said) => sayInTalk(item.number, said)}
         sent={saidInTalk}
+        quote={quoteTo?.to === 'talk' ? quote : null}
+        unquote={() => takeQuote(quoteHeld)}
+        box={talkBox}
       />
     </Talk>
   );
@@ -1790,6 +1843,23 @@ function ItemView({
       !outlineRead.cells.some(speaks) ||
       outlineRead.cells.some((c) => speaks(c) && !wordsCells.includes(c.id)) ||
       messages.some((_, i) => !elsewhere.has(i)));
+  // Quote and Discuss need to know whether Agents has a box. A quote already held there needs the same check while
+  // another tab is shown. Only drawing Agents needs to choose a particular line.
+  const targets = agentsDrawn && read !== null && (tab === 'item' || quoteTo?.to === 'agents')
+    ? targetsOf(read, wordsCells)
+    : [];
+  const taking = targets.filter((t) => refusedTo(t.speaking) === null);
+  const composeDrawn = taking.length > 0;
+  // A passage held for a box that is no longer drawn moves to the talk, once, and stays there when the box comes back:
+  // Agents' box, or the words of a card's cell. Nothing moves while the page is not yet read, or failed to read, as the
+  // box is not known to be gone then.
+  useEffect(() => {
+    if (quoteHeld === null || page === null || 'failed' in page) return;
+    const to = quoteHeld.to;
+    const gone = to.to === 'agents' ? !composeDrawn : to.to === 'words' ? !wordsBoxDrawn(data, read, to.block) : false;
+    if (!gone) return;
+    movePageQuote(item.number, quoteHeld.pressed);
+  }, [item.number, quoteHeld, page, composeDrawn, data, read]);
   // How many messages of a cell's words held a page at a time come before the oldest held; none of words read whole.
   // default: words read whole, or not read yet, hold every message read.
   const wordsEarlier = (block: string): number => words.get(block)?.earlier ?? 0;
@@ -1832,6 +1902,7 @@ function ItemView({
           if (q !== undefined) pickQuestion(q, option);
         }}
         discuss={discuss}
+        discussInto={discussInto}
         about={about}
         jump={jump}
         links={pointersOf(null)}
@@ -1883,8 +1954,8 @@ function ItemView({
               to={to}
               reaches={reaches}
               title={(c) => titleOf(read, c)}
-              quote={quoteFor === d.block ? quote : null}
-              unquote={() => setQuote(null)}
+              quote={wordsBlock === d.block ? quote : null}
+              unquote={() => takeQuote(quoteHeld)}
               box={refs.box}
               act={send}
               sent={sent}
@@ -2075,7 +2146,6 @@ function ItemView({
   // A message sent stands under the others, the owner's own, until a read of the work brings it.
   const sent = (message: Message) => {
     setSaid((was) => [...was, message]);
-    setQuote(null);
     // The engine follows the item as it takes the owner's words, and reads the replies of the cells they are to.
     if (!followed) {
       setFollowAsked(true);
@@ -2201,12 +2271,11 @@ function ItemView({
                   className="button cw-quote-offer"
                   style={{ left: offer.x, top: offer.y }}
                   onMouseDown={(e: MouseEvent) => e.preventDefault()}
+                  title={composeDrawn ? QUOTE_WORDS.intoAgents : QUOTE_WORDS.intoTalk}
                   onClick={() => {
-                    setQuote(offer.text);
-                    setQuoteFor(null);
+                    quoteInto(offer.text, composeDrawn ? { to: 'agents' } : { to: 'talk' });
                     setOffer(null);
                     window.getSelection()?.removeAllRanges();
-                    box.current?.focus();
                   }}
                 >
                   <QuoteSign />
@@ -2216,7 +2285,7 @@ function ItemView({
               {!talkNamed && talkPart}
               {agentsDrawn && (
                 <Agents
-                  named={wordsCells}
+                  aim={aimOf(read, targets, taking, messageTo, work)}
                   isUnread={isUnread}
                   followed={followed}
                   mark={markReply}
@@ -2238,10 +2307,9 @@ function ItemView({
                       : undefined
                   }
                   pointers={(i) => pointersOf(messages[i]?.who === 'owner' ? null : keys[i])}
-                  messageTo={messageTo}
                   setMessageTo={setMessageTo}
-                  quote={quoteFor === null ? quote : null}
-                  unquote={() => setQuote(null)}
+                  quote={quoteTo?.to === 'agents' ? quote : null}
+                  unquote={() => takeQuote(quoteHeld)}
                   box={box}
                   act={send}
                   sent={sent}
@@ -2580,6 +2648,7 @@ function Section({
   keep = false,
   choose,
   discuss,
+  discussInto,
   about,
   jump,
   after,
@@ -2606,6 +2675,8 @@ function Section({
   choose?: (at: number, option: number) => void;
   /// Takes a choice to Agents.
   discuss?: (c: Choice) => void;
+  /// What the Discuss button of a choice says of the box it goes into.
+  discussInto?: (c: Choice) => string;
   /// The messages about a choice, by where they stand.
   about?: (c: Choice) => number[];
   /// Brings a message into view.
@@ -2651,6 +2722,7 @@ function Section({
                 links={links}
                 pick={choose === undefined || p.confirmed === true ? undefined : (o) => choose(i, o)}
                 discuss={discuss === undefined ? undefined : () => discuss(p)}
+                discussTitle={discussInto === undefined ? undefined : discussInto(p)}
                 // default: a part nothing is said about has no messages.
                 messages={about?.(p) ?? []}
                 jump={jump}
@@ -2779,12 +2851,14 @@ function millisecondsOf(value: string): number {
 /// which takes it to Agents, answered or not; under its options, how many messages are about it, which brings the first
 /// into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
-function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
+function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }: {
   p: Choice;
   /// The cell it belongs to and the line that cell is on; none of a choice of the plan, which belongs to no cell.
   by?: { cell: string; line: string | null };
   pick?: (option: number) => void;
   discuss?: () => void;
+  /// What the Discuss button says of the box its question goes into, when pointed at.
+  discussTitle?: string;
   messages: number[];
   jump?: (at: number) => void;
   /// What its words draw at a pointer to another question: a link.
@@ -2866,14 +2940,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
           <NextStop at={stopKey} beside />
           {stopKey !== undefined && p.asks !== undefined ? <SendAnswers at={stopKey} /> : null}
           {discuss !== undefined ? (
-            <Button
-              title={
-                p.asks !== undefined
-                  ? 'Quote it in a message to the cell that asked it'
-                  : 'Quote it in a message to the cell that wrote the plan; the work goes on'
-              }
-              onClick={discuss}
-            >
+            <Button title={discussTitle} onClick={discuss}>
               Discuss
             </Button>
           ) : null}
@@ -2996,11 +3063,10 @@ function RulingBox({ ruling, act, links }: {
 /// picked at first is the line the work stands at, else the one it reached last; where none takes them, none is picked,
 /// no box is drawn, and why is said once, under the lines. The line under the box names the cell the words reach by its
 /// title.
-function Agents({ work, page, messages, keys, elsewhere, named, earlier = 0, above, isUnread, followed, mark, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
+function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above, isUnread, followed, mark, section, shut, onTurn, pointers, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
-  /// The cells whose words the card names, which take the owner's words there: a line none of whose other cells takes
-  /// words is not offered here.
-  named: readonly string[];
+  /// Where the owner's words go (`aimOf`), worked out by the window once for every box that takes them.
+  aim: Aim;
   page: PageState;
   messages: Message[];
   /// The key of each message, by its place (`messageKeys`).
@@ -3025,8 +3091,7 @@ function Agents({ work, page, messages, keys, elsewhere, named, earlier = 0, abo
   onTurn: (open: boolean) => void;
   /// What a message, by its place, draws at its pointers to the questions.
   pointers: (at: number) => Pointers;
-  /// The line the owner chose the message goes to; none where they did not.
-  messageTo: string | null;
+  /// The line the owner chose the message goes to; it is set here.
   setMessageTo: (line: string) => void;
   quote: string | null;
   unquote: () => void;
@@ -3035,44 +3100,9 @@ function Agents({ work, page, messages, keys, elsewhere, named, earlier = 0, abo
   sent: (message: Message) => void;
 }) {
   const read = pageIn(page);
-  const outline = read?.outline;
-  // default: a cell the outline lacks has no line.
-  const lineOf = (cell: string | null) => outline?.cells.find((c) => c.id === cell)?.line ?? null;
-  // The lines one of whose cells has words of its own, each with what the engine says of words said to it: the cell
-  // they reach, or why no cell can take them.
-  // default: no outline has no lines.
-  const targets = (outline?.lines ?? [])
-    .filter(
-      (l) =>
-        outline !== undefined &&
-        outline.cells.some((c) => c.line === l.name && c.words !== null && !named.includes(c.id)),
-    )
-    .map((l) => {
-      const to: SpokenTo = { kind: 'line', line: l.name };
-      return { line: l.name, to, speaking: read?.speaking?.find((s) => sameTo(s.to, to)) };
-    });
+  const { targets, target, reaches, none } = aim;
   // Why the words said to a line reach no cell, where they reach none.
-  const refusedOn = (t: (typeof targets)[number]): string | null => refusedTo(t.speaking);
-  const taking = targets.filter((t) => refusedOn(t) === null);
-  // The lines the work reached, the one it reached last first: the lines of the cells of its runs, latest first.
-  // default: no read has no steps.
-  const reached = (read?.steps ?? [])
-    .flatMap((s) => (s.kind === 'run' ? [lineOf(s.cell)] : []))
-    .reverse();
-  // The one the owner chose, else the line the work stands at, else the one it reached last, of those taking words.
-  const target =
-    // default: the line the owner chose is the first to take the words.
-    taking.find((t) => t.line === messageTo) ??
-    // default: then the line of the cell the work stands at.
-    taking.find((t) => t.line === lineOf(stateOf(work).cell)) ??
-    // default: then a line the work reached, the one reached last first.
-    reached.map((line) => taking.find((t) => t.line === line)).find((t) => t !== undefined) ??
-    taking[0];
-  // default: no line takes the words, so no cell is reached.
-  const reaches = target?.speaking?.cell ?? null;
-  // Why no line takes the words, where none does: each reason the engine gives, once.
-  // default: a line with no reason says nothing, and the reasons said are those there are.
-  const none = [...new Set(targets.map((t) => refusedOn(t) ?? ''))].filter((why) => why !== '').join('; ');
+  const refusedOn = (t: Target): string | null => refusedTo(t.speaking);
   return (
     <Fold
       title={WINDOW_SECTIONS.agents}
@@ -3213,6 +3243,293 @@ const refusedTo = (speaking: Speaking | undefined): string | null =>
       ? (speaking.refused ?? SPEAKING_WORDS.noReason)
       : null;
 
+/// A line whose cells take the owner's words, with what the engine says of words said to it: the cell it reaches, or why
+/// no cell can take them.
+interface Target {
+  line: string;
+  to: SpokenTo;
+  speaking: Speaking | undefined;
+}
+
+/// Where the owner's words in an item's window go: the lines that take them (`targets`), the line the message goes to
+/// (`target`), the cell that line reaches (`reaches`), and why no line takes them where none does (`none`).
+interface Aim {
+  targets: Target[];
+  target: Target | undefined;
+  reaches: string | null;
+  none: string;
+}
+
+/// The lines one of whose cells has words of its own, leaving out the cells whose words the card names (`named`).
+function targetsOf(read: WorkPage, named: readonly string[]): Target[] {
+  const { cells, lines } = read.outline;
+  return lines
+    .filter((l) => cells.some((c) => c.line === l.name && c.words !== null && !named.includes(c.id)))
+    .map((l) => {
+      const to: SpokenTo = { kind: 'line', line: l.name };
+      return { line: l.name, to, speaking: read.speaking?.find((s) => sameTo(s.to, to)) };
+    });
+}
+
+/// Of the lines taking words, choose the line the owner chose, else the line the work stands at, else the one it
+/// reached last. If no run reached one of those lines, use the first that takes words.
+function aimOf(read: WorkPage | null, targets: Target[], taking: Target[], messageTo: string | null, work: Summary): Aim {
+  // default: a cell the outline lacks has no line.
+  const lineOf = (cell: string | null) => read?.outline.cells.find((c) => c.id === cell)?.line ?? null;
+  let target: Target | undefined = taking[0];
+  if (taking.length > 1 && read !== null) {
+    // default: without a chosen line that takes words, try the line the work stands at.
+    target = taking.find((t) => t.line === messageTo) ?? taking.find((t) => t.line === lineOf(stateOf(work).cell));
+    for (let i = read.steps.length - 1; target === undefined && i >= 0; i--) {
+      const step = read.steps[i];
+      if (step.kind === 'run') {
+        const line = lineOf(step.cell);
+        target = taking.find((t) => t.line === line);
+      }
+    }
+    // default: with no match from the choice, current cell or history, use the first line that takes words.
+    target ??= taking[0];
+  }
+  // default: no line takes the words, so no cell is reached.
+  const reaches = target?.speaking?.cell ?? null;
+  // Why no line takes the words, where none does: each reason the engine gives, once.
+  // default: a line with no reason says nothing, and the reasons said are those there are.
+  const none = [...new Set(targets.map((t) => refusedTo(t.speaking) ?? ''))].filter((why) => why !== '').join('; ');
+  return { targets, target, reaches, none };
+}
+
+/// Whether the card draws the words of a block: its datum stands, and the engine reaches a cell by the words, so that the
+/// box they are quoted into is drawn.
+function wordsBoxDrawn(data: readonly CardDatum[], read: WorkPage | null, block: string): boolean {
+  return data.some((d) => {
+    if (d.kind !== 'words' || d.block !== block || !d.stands || d.cell === null) return false;
+    const cell = d.cell;
+    // default: the card draws a words box only when the engine says its words reach a cell.
+    return read?.speaking?.some((x) => sameTo(x.to, { kind: 'cell', cell }) && x.cell !== null) ?? false;
+  });
+}
+
+/// Where a passage quoted in an item's window goes: into the Agents box, into the talk's box, or into the box of one
+/// cell's words on the card.
+type QuoteTo = { to: 'agents' } | { to: 'talk' } | { to: 'words'; block: string };
+
+/// The text and box kept in the browser for an item.
+interface KeptQuote {
+  text: string;
+  to: QuoteTo;
+}
+
+/// A quote in this page and the box where it was last successfully saved, if it was saved at all.
+interface Held extends KeptQuote {
+  keptTo: QuoteTo | null;
+  /// A move keeps this number so a send can still take the quote it carried.
+  pressed: number;
+}
+
+/// The number of the last press of Quote, or of a kept quote drawn, in this page. Each number is given once in the page, so
+/// a quote and a press made later in the page never share one. Numbers are compared only within a page.
+let lastPress = 0;
+const nextPress = (): number => {
+  lastPress += 1;
+  return lastPress;
+};
+
+/// The quote each item holds in this page, numbered as it was pressed or first read. A send compares its number here.
+const heldInPage = new Map<number, Held | null>();
+
+/// Replaced or removed quotes whose saved copy still needs to be checked and cleared once storage allows it.
+const quotesToRemove = new Map<number, KeptQuote>();
+
+/// The tells of the windows drawn for each item: each is called when the item's quote changes in this page.
+const quoteWatchers = new Map<number, Set<(moved: boolean) => void>>();
+
+/// Calls `tell` each time the quote of an item changes in this page. Returns what stops the calls when the window goes.
+function watchQuote(item: number, tell: (moved: boolean) => void): () => void {
+  // default: the first window watching this item's quote starts with an empty set of callbacks.
+  const watchers = quoteWatchers.get(item) ?? new Set<(moved: boolean) => void>();
+  watchers.add(tell);
+  quoteWatchers.set(item, watchers);
+  return () => {
+    watchers.delete(tell);
+    if (watchers.size === 0 && quoteWatchers.get(item) === watchers) quoteWatchers.delete(item);
+  };
+}
+
+/// Keeps a new press in this page and, where the browser allows it, in storage.
+function setPageQuote(item: number, quote: KeptQuote) {
+  const saved = writeQuote(item, quote);
+  if (saved) {
+    quotesToRemove.delete(item);
+  } else {
+    const previous = keptQuoteOf(heldInPage.get(item));
+    if (previous !== null) quotesToRemove.set(item, previous);
+  }
+  heldInPage.set(item, { ...quote, keptTo: saved ? quote.to : null, pressed: nextPress() });
+  tellWatchers(item);
+}
+
+/// Whether two quotes have the same text and the same box.
+const sameQuote = (a: KeptQuote, b: KeptQuote) =>
+  a.text === b.text && JSON.stringify(a.to) === JSON.stringify(b.to);
+
+/// What this page last saved for the press, which can still name the box it moved from.
+const keptQuoteOf = (held: Held | null | undefined): KeptQuote | null =>
+  held?.keptTo == null ? null : { text: held.text, to: held.keptTo };
+
+/// Saves a move to the talk, after the caller confirms the saved record still belongs to this quote.
+function saveMovedQuote(item: number, held: Held) {
+  if (held.to.to !== held.keptTo?.to && writeQuote(item, held)) held.keptTo = held.to;
+}
+
+/// Moves the current press to the talk and updates its saved box only while its old record is still there.
+function movePageQuote(item: number, pressed: number) {
+  const held = heldInPage.get(item);
+  if (held?.pressed !== pressed || held.to.to === 'talk') return;
+  const moved: Held = { ...held, to: { to: 'talk' } };
+  const previous = keptQuoteOf(held);
+  if (previous !== null) {
+    const kept = readQuote(item);
+    if (kept != null && sameQuote(kept, previous)) saveMovedQuote(item, moved);
+  }
+  heldInPage.set(item, moved);
+  tellWatchers(item, true);
+}
+
+/// Takes the sent press from the page, including after it moves, and checks its last saved record.
+function takePageQuote(item: number, sent: Held) {
+  const held = heldInPage.get(item);
+  if (held?.pressed !== sent.pressed) return;
+  heldInPage.set(item, null);
+  const kept = keptQuoteOf(held);
+  if (kept !== null) quotesToRemove.set(item, kept);
+  if (quotesToRemove.has(item)) readCurrentQuote(item);
+  tellWatchers(item);
+}
+
+/// Tells each window to read the current quote and show the talk where the quote was moved there.
+function tellWatchers(item: number, moved = false) {
+  // default: an item with no watchers has no window to notify.
+  for (const tell of quoteWatchers.get(item) ?? []) tell(moved);
+}
+
+/// The key the quote held for an item is kept under, as what is typed in a box is kept under its own (`draftKey`).
+const quoteKey = (item: number) => `wf-agents.console-quote.${item}`;
+
+/// The box a kept quote names, if it names one of the boxes a quote goes into; none otherwise.
+function asQuoteTo(value: unknown): QuoteTo | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { to, block } = value as { to?: unknown; block?: unknown };
+  if (to === 'agents') return { to: 'agents' };
+  if (to === 'talk') return { to: 'talk' };
+  return to === 'words' && typeof block === 'string' ? { to: 'words', block } : null;
+}
+
+/// The text and the box of the quote an item holds as the browser kept it: none where nothing is kept. A kept value that is
+/// not a quote is taken away. `undefined` where the browser refuses to read the store. The number of a press is not kept: a
+/// kept quote is numbered in this page when its item is drawn (`heldOf`).
+function readQuote(item: number): KeptQuote | null | undefined {
+  const key = quoteKey(item);
+  let kept: string | null;
+  try {
+    kept = localStorage.getItem(key);
+  } catch { // default: a store that cannot be read keeps no quote to read; the page's copy stands
+    return undefined;
+  }
+  if (kept === null || kept === '') return null;
+  let value: unknown = null;
+  try {
+    value = JSON.parse(kept);
+  } catch { // default: a kept text that is not JSON is no quote
+    value = null;
+  }
+  const held = value as { text?: unknown; to?: unknown } | null;
+  const to = asQuoteTo(held?.to);
+  if (typeof held?.text === 'string' && to !== null) return { text: held.text, to };
+  try {
+    localStorage.removeItem(key);
+  } catch { // default: a store that refuses the removal keeps the value, which reads as no quote again
+    // Kept as it is.
+  }
+  return null;
+}
+
+/// Keeps the quote's text and box, or takes the saved quote off, and says whether the browser allowed it.
+function writeQuote(item: number, held: KeptQuote | null): boolean {
+  const key = quoteKey(item);
+  try {
+    if (held === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify({ text: held.text, to: held.to }));
+    return true;
+  } catch { // default: a quote the browser refuses to keep is kept by the page, for this page only
+    return false;
+  }
+}
+
+/// Reads the shared draft and clears a matching old quote. A failed removal keeps that quote from returning in this page.
+function readCurrentQuote(item: number): KeptQuote | null | undefined {
+  const kept = readQuote(item);
+  const old = quotesToRemove.get(item);
+  if (kept === undefined || old === undefined) return kept;
+  if (kept !== null && sameQuote(kept, old)) {
+    if (writeQuote(item, null)) quotesToRemove.delete(item);
+    return null;
+  }
+  quotesToRemove.delete(item);
+  return kept;
+}
+
+/// The quote an item holds when it is drawn. Where the browser keeps it: a quote read as it was kept, with the number the page
+/// already gave it where it is the same quote, and a new number where it is not, so a quote drawn again keeps its number.
+/// Where the browser refuses to read or to keep it, the page's copy stands. Called from an effect only: it reads storage and
+/// numbers the quote.
+function heldOf(item: number): Held | null {
+  // default: an item absent from the page's map has no in-memory quote. The saved quote is read below.
+  const known = heldInPage.get(item) ?? null;
+  if (known?.keptTo === null) return known;
+  const kept = readCurrentQuote(item);
+  if (kept === undefined) return known;
+  if (kept === null) {
+    if (known !== null) {
+      heldInPage.set(item, null);
+      tellWatchers(item);
+    }
+    return null;
+  }
+  if (known !== null) {
+    const previous = keptQuoteOf(known);
+    if (previous !== null && sameQuote(previous, kept)) {
+      saveMovedQuote(item, known);
+      return known;
+    }
+  }
+  const held = { ...kept, keptTo: kept.to, pressed: nextPress() };
+  heldInPage.set(item, held);
+  tellWatchers(item);
+  return held;
+}
+
+/// Forgets the quotes this page holds, as a page loaded again holds none. The tests of the window draw many windows in one
+/// page, so they call it between tests.
+export function forgetQuotesOfPage() {
+  heldInPage.clear();
+  quotesToRemove.clear();
+}
+
+/// What a message says when a quote goes with its words: each line of the quote marked, a blank line, then the words.
+const withQuote = (quote: string, words: string) => `> ${quote.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}\n\n${words}`;
+
+/// A passage quoted into a box, over the box, with the mark that takes it off: the one look of a quote in any box.
+function QuotedBlock({ quote, unquote }: { quote: string; unquote: () => void }) {
+  return (
+    <div className="cw-quoted">
+      <span className="cw-quote">{quote}</span>
+      <button type="button" className="cw-unquote" aria-label={QUOTE_WORDS.remove} title={QUOTE_WORDS.remove} onClick={unquote}>
+        <CrossSign />
+      </button>
+    </div>
+  );
+}
+
 /// The box for what the owner says to one cell of one work, its draft kept as it is typed under the name `draft`, with
 /// the passage quoted into it over it, and the names one can write to offered when `@` is typed.
 function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, act, sent }: {
@@ -3253,9 +3570,10 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   };
   const submit = () => {
     const words = text.trim();
-    const content = quote === null ? words : `${quote.replace(/^/gm, '> ')}\n\n${words}`;
+    const content = quote === null ? words : withQuote(quote, words);
     void send({ kind: 'say', to, words: content }).then((done) => {
       if (done === null) return;
+      if (quote !== null) unquote();
       // default: an answer that names no cell reached none.
       const reached = (done.answer as Said | null)?.reached ?? null;
       writeDraft(key, '');
@@ -3266,14 +3584,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   };
   return (
     <>
-      {quote !== null ? (
-        <div className="cw-quoted">
-          <span className="cw-quote">{quote}</span>
-          <button type="button" className="cw-unquote" aria-label="Remove the quote" title="Remove the quote" onClick={unquote}>
-            <CrossSign />
-          </button>
-        </div>
-      ) : null}
+      {quote !== null ? <QuotedBlock quote={quote} unquote={unquote} /> : null}
       <textarea
         ref={box}
         rows={3}
@@ -3395,12 +3706,17 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
 /// typed is kept as it is typed, by the item, and given up only once the engine has taken it, so that the owner may
 /// send and go on to another item at once, and find in the box what was not taken. What it says is said as having read
 /// the talk up to `after`, the last message the window draws.
-function TalkBox({ item, after, say, sent }: {
+function TalkBox({ item, after, say, sent, quote, unquote, box }: {
   item: number;
   after: number;
   say: (said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Told of the message the engine took, by the number it gave it.
   sent: (message: TalkMessage) => void;
+  /// The passage quoted into this box, where it is held for it; and the taking of it off.
+  quote: string | null;
+  unquote: () => void;
+  /// The box's textarea, which a press of Quote takes the focus into.
+  box: RefObject<HTMLTextAreaElement | null>;
 }) {
   const key = talkDraftKey(item);
   const [text, setText] = useState(() => readDraft(key));
@@ -3414,16 +3730,21 @@ function TalkBox({ item, after, say, sent }: {
   };
   const submit = () => {
     const words = text.trim();
-    void send({ after, text: words }).then((done) => {
+    // What is sent is the whole message, the quote with the words, and what the talk shows is that same text.
+    const content = quote === null ? words : withQuote(quote, words);
+    void send({ after, text: content }).then((done) => {
       if (done === null) return;
       if (typed.current.trim() === words) type('');
+      if (quote !== null) unquote();
       const n = (done.answer as TalkAdded | null)?.n;
-      if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', after, text: words, answered: false });
+      if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', after, text: content, answered: false });
     });
   };
   return (
     <div className="write-box cw-compose">
+      {quote !== null ? <QuotedBlock quote={quote} unquote={unquote} /> : null}
       <textarea
+        ref={box}
         rows={3}
         value={text}
         aria-label={TALK_WORDS.box}

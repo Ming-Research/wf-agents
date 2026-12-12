@@ -31,8 +31,8 @@ What the owner reads and acts on stays put: a control stands with what it govern
 Why: A control pressed from a view about something else did what the owner could not see; a list should not move under the owner's hand, and one that changes under the eyes cannot be read. (Article 8)
 
 ### principle typed-words-are-kept
-Every box that takes text keeps what was typed and not sent, through leaving the page, opening something else, a reload and the browser dropping the tab: it is written at each change, by the thing the box belongs to, and only text is kept. A box that takes a secret, such as a token, keeps nothing.
-Why: Losing what the owner typed is a serious defect, and a browser dropping a tab may run nothing as the page goes. Kept by where a box is, one box would show another's words; what is not text, like a picked option, could come back changed unnoticed; a secret kept in the browser would lie open there.
+Every box that takes text keeps what was typed and not sent, through leaving the page, opening something else, a reload and the browser dropping the tab: written at each change by the thing the box belongs to. Kept: the text, and a quote's box. A box that takes a secret keeps nothing.
+Why: Losing typed words is a serious defect; a browser dropping a tab may run nothing. Kept by where a box is, one box would show another's words; a picked option could come back changed unnoticed; a quote back in another box must be found, so its box is kept; a secret kept would lie open.
 
 ### principle given-and-returned-shown-whole
 What a round was given and what it handed back are shown in their own structure: nothing translated, merged, picked out or left out.
