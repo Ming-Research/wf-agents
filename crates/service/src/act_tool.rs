@@ -99,6 +99,14 @@ pub struct Read {
     adds: Vec<(Option<String>, usize)>,
 }
 
+impl Read {
+    /// The zero-based request position of an act the driver judged.
+    fn request_position(&self, at: usize) -> usize {
+        // default: each act of the batch was read from an act of the request, so its place is found.
+        self.origin.get(at).copied().unwrap_or(at)
+    }
+}
+
 /// A text of the tool's file, its places filled.
 fn said(tool: &Tool, name: &str, places: &[(&str, &str)]) -> String {
     // default: the texts a tool's file must hold are required by `TOOL_TEXTS`, so a missing one is a file the engine
@@ -713,8 +721,7 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
             let why = words.refused(&refusal.why);
             match refusal.at {
                 Some(at) => {
-                    // default: each act of the batch was read from an act of the request, so its place is found.
-                    let of = read.origin.get(at).copied().unwrap_or(at);
+                    let of = read.request_position(at);
                     // default: each act of the request has its name, so the name is found.
                     let act = read.names.get(of).copied().unwrap_or("?");
                     let n = (of + 1).to_string();
@@ -804,6 +811,28 @@ impl Words<'_> {
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
+            OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
+                let mut positions: Vec<usize> = acts
+                    .iter()
+                    .take(1)
+                    .map(|at| self.read.request_position(*at) + 1)
+                    .collect();
+                positions.sort_unstable();
+                let text = if positions.len() == 1 {
+                    "limit_removed"
+                } else {
+                    "limit_removed_many"
+                };
+                let acts: Vec<String> = positions.iter().map(usize::to_string).collect();
+                self.said(
+                    text,
+                    &[
+                        ("item", &self.item(*item)),
+                        ("cell", cell.as_str()),
+                        ("acts", &acts.join(", ")),
+                    ],
+                )
+            }
             OutOfReach::GoOnOff(item) => at_item("go_on_off", item),
             OutOfReach::DrawnUnder { item, under } => {
                 let (item, under) = (self.item(*item), self.item(*under));

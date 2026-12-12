@@ -1922,9 +1922,16 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
     assert_eq!(batch.refused.len(), 2, "{batch:?}");
     assert!(h.d().work(work).expect("the writer").work.records.answers.is_empty());
     assert!(at_a_cell_limit(&h, work));
-    assert!(
-        !refusals(&batch).contains(&out(3, OutOfReach::NotAtLimit(item))),
-        "{batch:?}"
+    assert_eq!(
+        refusals(&batch)[1],
+        out(
+            3,
+            OutOfReach::LimitRemovedInBatch {
+                item,
+                cell: "write".into(),
+                acts: vec![2],
+            },
+        )
     );
 }
 
@@ -1962,9 +1969,16 @@ fn the_dependency_edits_that_removed_the_limit_are_named_in_the_go_on_refusal() 
     assert!(item(&h, target).depends_on.is_empty());
     assert!(h.d().work(work).expect("the writer").work.records.follows.is_empty());
     assert!(at_a_cell_limit(&h, work));
-    assert!(
-        !refusals(&batch).contains(&out(5, OutOfReach::NotAtLimit(target))),
-        "{batch:?}"
+    assert_eq!(
+        refusals(&batch),
+        [out(
+            5,
+            OutOfReach::LimitRemovedInBatch {
+                item: target,
+                cell: "write".into(),
+                acts: vec![1, 3],
+            },
+        )]
     );
 }
 

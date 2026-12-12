@@ -468,3 +468,32 @@ fn a_write_refused_as_not_the_architects_is_said_in_the_words_of_the_tools_file(
     let line = said(tool, "at", &[("n", "1"), ("act", "change"), ("why", &why)]);
     assert_eq!(result(&acting, &read, &batched), refusals(tool, &[line]));
 }
+
+// The refusal names each contributing request act once, even when one was read into several driver acts.
+#[test]
+fn a_go_on_refusal_names_the_contributing_request_acts_once_in_order() {
+    let acting = acting();
+    let input = request(concat!(
+        r##"{"follow": "#5"}, "##,
+        r##"{"change": "#5", "depends_on": ["#6", "#7"]}, "##,
+        r##"{"change": "#5", "depends_on": ["#8"]}, "##,
+        r##"{"go_on": "#5"}"##,
+    ));
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![driver::batch::Refusal {
+            at: Some(4),
+            why: BatchRefused::OutOfReach(OutOfReach::LimitRemovedInBatch {
+                item: ItemNumber(5),
+                cell: "write".into(),
+                acts: vec![3, 1, 2],
+            }),
+        }],
+        ..Batched::default()
+    };
+    assert_eq!(
+        result(&acting, &read, &batched),
+        "Nothing was done, as the batch was refused:\n\
+         - act 4, `go_on`: #5 would no longer wait at its limit at write after acts 2, 3 in this batch."
+    );
+}

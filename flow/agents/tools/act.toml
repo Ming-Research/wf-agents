@@ -57,7 +57,9 @@ words = '''
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_at_limit`, `go_on_off`, `not_merged` (`{pull}` the pull request),
+# `main_of_other`, `held_by_engine`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
+# at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
+# (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
 # `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
@@ -104,6 +106,8 @@ root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 not_at_limit = "{item} waits at no limit that you let it go on past"
+limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
+limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
 go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
 drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
 not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"

@@ -94,6 +94,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "main_of_other",
             "held_by_engine",
             "not_at_limit",
+            "limit_removed",
+            "limit_removed_many",
             "go_on_off",
             "drawn_under",
             "not_merged",
