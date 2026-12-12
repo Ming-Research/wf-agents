@@ -203,6 +203,9 @@ pub enum Event {
     /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
     /// the same tree: kept with the work, once for each merge.
     Merged { checked: String, commit: String },
+    /// A round of the check took its share of a verdict on the lot the work was checked in, as `check` says it: kept
+    /// with the work, once for each verdict of the run.
+    LotChecked { check: work::LotCheck },
     /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
     /// commit `checked`, which the check judged: kept with the work before the request is sent, and once for each
     /// request.
@@ -283,6 +286,10 @@ pub struct Came {
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.
     pub calls_line: Option<decide::CallsLine>,
+    /// How long the round of an act waited for the other works of the lot its work merges with, in milliseconds: kept
+    /// with the round's end, so that the history of the act's time takes the round's time without it. None where it
+    /// waited for none, as every agent's round.
+    pub waited: Option<u64>,
 }
 
 impl Came {

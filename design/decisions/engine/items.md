@@ -24,6 +24,7 @@ A project has at most one item on a flow that says `root = true`, its root, and 
 A cancel is refused while a round of a cell that ends the work is under way or a merge request the engine sent has no answer; once all are answered as not landed it is judged as any other.
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
 - rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
+- rejected: an agent proposed taking a cancel while a merge round only waits for the other works of its lot, by a record of that wait; the owner rejected it, because it adds a record, changes a rule the owner set, needs one more guarantee between cancel and push, and makes the work larger.
 
 ### decision a-merge-outside-the-engine-is-taken-only-for-a-merged-pull-request-and-while-no-round-of-the-work-is-under-way
 A work is ended as merged outside the engine only where the host says its pull request merged into main, and while no round of a cell that ends it is under way and it has not ended.

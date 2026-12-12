@@ -344,6 +344,44 @@ fn the_table_of_the_keys_the_page_may_change_is_the_settings_keys_and_no_others(
     );
 }
 
+// The keys the page lists over names the file does not give yet are those the table says so of: the program of every key
+// of a program's table is listed over the programs the engine registers, and the level of its model and its context
+// over the levels the file names, and no other `_` is. Fails where a key of a program's table is not listed over the
+// registered programs, so that a program the file leaves out gets no row for it; where a model's or a context's level is
+// not listed over the levels; where a list has more entries than the path has `_`; or where any other `_` is listed.
+#[test]
+fn the_table_lists_the_programs_and_the_levels_the_page_gives_a_table_over_and_nothing_else() {
+    use carry::settings::Listed;
+    let mut wrong = Vec::new();
+    for key in carry::settings::keys() {
+        let blanks: Vec<usize> = (key.path.split('.').enumerate())
+            .filter(|(_, part)| *part == "_")
+            .map(|(at, _)| at)
+            .collect();
+        if key.listed.len() > blanks.len() {
+            wrong.push(format!("{}: lists more names than it has `_`", key.path));
+            continue;
+        }
+        let parts: Vec<&str> = key.path.split('.').collect();
+        for (nth, at) in blanks.iter().enumerate() {
+            let wanted = match &parts[..*at] {
+                ["agents", "programs"] => Some(Listed::Programs),
+                ["agents", "programs", "_", "models" | "compact_at"] => Some(Listed::Levels),
+                _ => None,
+            };
+            let listed = key.listed.get(nth).copied().flatten();
+            if listed != wanted {
+                wrong.push(format!(
+                    "{}: its `_` number {} is listed {listed:?}, not {wanted:?}",
+                    key.path,
+                    nth + 1
+                ));
+            }
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
 /// Takes the value at the path out of the table, where the file has it.
 fn without(table: &mut toml::Table, path: &[String]) {
     let (last, parents) = path.split_last().expect("a path has a key");
@@ -545,4 +583,58 @@ fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
     let keys = carry::settings::keys();
     let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
     assert_eq!(at_most("items.default_level"), Some("items.highest_level"));
+    // A project's slots are at least one: the reader refuses a project with none (the loop above holds the reader to it).
+    let least = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.least);
+    assert_eq!(least("projects._.slots"), Some(1));
+}
+
+// The keys the table names as the file's alone are the four of a project's tables that the page has no box for, and the page
+// is handed every other key of the table. Fails where a key is marked the file's alone that the page changes, or where the
+// keys handed to the page and the keys left to the file are not the table's keys.
+#[test]
+fn the_page_is_handed_every_key_of_the_table_but_the_four_of_a_project_that_the_file_alone_changes() {
+    let all = carry::settings::keys();
+    let alone: Vec<&str> = all.iter().filter(|key| !key.page).map(|key| key.path).collect();
+    assert_eq!(
+        alone,
+        [
+            "projects._.allowed_config",
+            "projects._.github.remote",
+            "projects._.github.start_minutes",
+            "projects._.github.gh",
+        ]
+    );
+    let handed = carry::settings::page_keys();
+    assert!(handed.iter().all(|key| key.page));
+    assert_eq!(handed.len() + alone.len(), all.len());
+    assert!(
+        handed.iter().any(|key| key.path == "projects._.slots"),
+        "the slots, which the page changes, are handed to it"
+    );
+}
+
+// The level of a project's root has no default: settings without it, or with a level that is none or above the highest
+// an item may be at, are refused naming `items.root_level`. Fails where a missing level is read as the default level,
+// as the one an item is added at, or where a root may be put above the highest level of an item.
+#[test]
+fn the_level_of_a_projects_root_is_required_and_no_higher_than_an_item_may_be_at() {
+    assert!(!says(&faults_of(SAMPLE), "items.root_level"), "{:?}", faults_of(SAMPLE));
+    let missing = SAMPLE.replace("root_level = \"3\"\n", "");
+    assert_ne!(missing, SAMPLE, "the sample gives items.root_level");
+    assert!(
+        names(&faults_of(&missing), "missing field `root_level`"),
+        "{:?}",
+        faults_of(&missing)
+    );
+    let none = SAMPLE.replace("root_level = \"3\"", "root_level = \"9\"");
+    assert!(
+        says(&faults_of(&none), "items.root_level: there is no level \"9\""),
+        "{:?}",
+        faults_of(&none)
+    );
+    let above = SAMPLE.replace("highest_level = \"3\"", "highest_level = \"2\"");
+    assert!(says(&faults_of(&above), "items.root_level:"), "{:?}", faults_of(&above));
+    let keys = carry::settings::keys();
+    let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
+    assert_eq!(at_most("items.root_level"), Some("items.highest_level"));
 }

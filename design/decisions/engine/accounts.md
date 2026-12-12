@@ -22,10 +22,15 @@ A round runs with the program of the account it runs under, its item's pinned ac
 - rejected: an agent proposed that `agents.program` stay in the settings for one version, accepted and ignored, so that the install which drops it passes by itself; the owner rejected it, because the engine would keep a transitional key in its code.
 
 ### decision the-settings-view-lists-the-accounts-of-every-program
-The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one.
+The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one that is not at its usage limit.
+- replaced: Use offered on every account, one at its usage limit as well, was on main; the owner changed it, because an account at its usage limit cannot run the rounds, so its Use is turned off and says on pointing until when the limit ends.
 - replaced: Use offered only on an account of the program the installation names was on main; the owner changed it, because taking an account is how the program the rounds run with is chosen, so no account of another program could be taken.
 - replaced: The Settings view listing only the accounts of the program the engine runs was on main; the owner changed it, because an account added for another program could then be neither seen nor removed on the page, and looked as if the adding had failed.
 - rejected: an agent proposed listing every program's accounts but looking under none of another program's, showing only what rounds last learned; the owner rejected it, because a login gone stale or an account at its limit would then be known only once an item pinned to it failed.
+
+### decision the-settings-view-lists-every-account-taken-in-the-last-seven-days
+The Settings view lists every account taken in the last seven days, by the owner or the engine, and, of the engine's, when the account it left resets, if that was still to come at the move.
+- replaced: Listing only the moves the engine made, the latest five, with the reset the check last said, was on main; the owner changed it, because the list did not match what happened: an account the owner took back was missing, and a reset that had already passed was shown as the one waited for.
 
 ### decision no-default-credential
 The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.
@@ -41,12 +46,13 @@ An account the owner takes is checked at once by a short request, whatever its r
 - replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
 
 ### decision the-engine-moves-to-the-account-whose-usage-resets-first
-Where the engine moves at a usage limit, it checks every other account and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
+Where the engine moves at a usage limit, it checks every other account open to moves and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
 - replaced: Taking the first account added that a check found able to run was on main; the owner changed it, because an account's unused quota lapses at its reset, so the account that resets first is the one to use first.
+- replaced: Moving among every other account, with no word of the account's own, was on main; the owner changed it, because each account carries a mark, set on the page, that says whether the engine may move to it when usage runs out.
 - rejected: an agent proposed moving only among the accounts of the in-use account's program, leaving a change of program to the owner's Use; the owner rejected it, because works then wait while another program's account is free, and one rule needs no new switch.
 - rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.
 
 ### decision an-account-found-able-to-run-ends-its-usage-limit-for-every-work
-A check that finds an account able to run ends, at once, the usage limit that account met before the check, so every work's round begins and none waits for one to go first.
+A check that finds an account able to run, a look as the owner opens the accounts included, ends at once the usage limit it met before the check began, so every work's round begins and none waits.
 - replaced: Letting one round go first after such a check, every other round waiting for it to come back, was on main; the owner changed it, because a round takes ten to twenty minutes and one of sixteen slots was used while over a hundred works could begin.
 - rejected: an agent proposed ending the limit only at the check as the owner takes the account; the owner rejected it, because one rule has no special case, and after the engine moved accounts only one round would go and the same wait would stay.

@@ -13,8 +13,8 @@
 // to press. Each is picked by a press on an option and let go by another, and each card that has a question to answer
 // ends with Next, which goes to the work's next question, Send, which sends every question picked and counts them, and
 // Discuss; and last, each block the owner may write that keeps the work from going on, drawn as such a question is, its
-// values the options, with a button that writes the one picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
-// its title; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
+// values the options, with a button that writes the one picked), the word New by the title of each section the engine says is new to the owner, with the ground of what is new
+// under the blocks of it that changed; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
 // owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
 // takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
 // owner's and the replies, what the owner said from the window standing under them until a read of the work brings
@@ -45,8 +45,8 @@
 // on, said as the engine gives it. The second tab holds what of the work the lines do not say, and what the work
 // changed, file by file, each opening its diff; the third, Step, everything about the row of the work's history the
 // page chose, else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its own choice of
-// tab. A reply or a message of the architect the engine says is new to the owner stands on the ground of what is new,
-// as what a new section holds does. While the window is out, R marks the item read, as its link does, and F follows the
+// tab. A reply or a message of the architect the engine says is new to the owner stands on the ground of what is new.
+// While the window is out, R marks the item read, as its link does, and F follows the
 // item or stops following it, unless a box has the keys. What the owner sends is sent once: its button cannot be
 // pressed while it is under way, and a refusal is said under the item it was for, and only there.
 //
@@ -150,6 +150,7 @@ import { type CardDatum, type CardEntry, cardData, cardEntries, versionsShown } 
 import { DidPart, EarlierVersions, VersionLine } from './CardParts';
 import { DID_MOST, DID_PAGE, type DidHeld, firstHeld, heldBefore, heldSince, sinceOf } from './did';
 import { ChangesPart } from './Changes';
+import { LotsPart } from './Lots';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
@@ -178,6 +179,7 @@ import {
   type Part,
   type Pointing,
   afterWords,
+  holdNews,
   quoteOf,
   replyIsUnread,
   sectionIsNew,
@@ -186,6 +188,7 @@ import {
   turned,
   type Who,
 } from './window';
+import { LOOKED_MS, useLooking } from './looking';
 
 const ago = (at: number) => age(Date.now() - at).label;
 
@@ -404,7 +407,8 @@ export type ItemPanelProps = {
   item: Item;
   /// Its work's page, which says the flow.
   page: PageState;
-  act: (work: number, what: Act) => Promise<unknown>;
+  /// `keepalive` lets the request finish after the page is gone, which only the clear sent as it is left asks for.
+  act: (work: number, what: Act, keepalive?: boolean) => Promise<unknown>;
   /// Reads the content of a version of a block of its work, for its body and messages.
   loadVersion?: LoadVersion;
   /// Reads a page of the item's talk with the architect; and says something in it, which answers with the number it was
@@ -674,6 +678,20 @@ function ItemView({
   // default: no row chosen is the row of the run now standing; a run asked for by its number stands for any row.
   const stepRow = row ?? rows.find((r) => r.step.kind === 'run' && r.step.run === standing);
   const mock = itemOf(item);
+  // What is new in the item's card as the window shows it: what the engine says is new. Where this window cleared it by
+  // the owner's look, it keeps lit what it lit until it goes, and what the engine says is new after it (`holdNews`);
+  // what the owner cleared elsewhere, as at the command line, is lit no more.
+  const [litNews, setLitNews] = useState<{ work: number; news: readonly Region[] } | null>(null);
+  const holding = litNews !== null && litNews.work === work.number && open;
+  const news: readonly Region[] = holding ? holdNews(litNews.news, mock.news) : mock.news;
+  if (litNews !== null) {
+    if (!holding) setLitNews(null);
+    else if (news !== litNews.news) setLitNews({ work: work.number, news });
+  }
+  const newsRead = useRef(news);
+  newsRead.current = news;
+  // Names what the window holds as new, so that a read of the body is made again when it changes and not at each draw.
+  const newsKey = JSON.stringify(news);
   const [body, setBody] = useState<Body>(() => firstBody(item));
   // Without the mocks, the body is read from the work's blocks each time its page is read: whether it was read yet,
   // and why it could not be.
@@ -726,7 +744,7 @@ function ItemView({
         : [loadWords(work, block, next.asked).then((page) => ({ block, page, ...next }))];
     });
     // default: the failure of the read is said by `failed`, and no body is shown in its place.
-    Promise.all([readBody(read, loadVersion, new Set(paged)), Promise.all(reads)]).then(
+    Promise.all([readBody(read, loadVersion, new Set(paged), newsRead.current), Promise.all(reads)]).then(
       ([b, pages]) => {
         if (!alive) return;
         if (pages.length > 0) {
@@ -757,10 +775,8 @@ function ItemView({
     return () => {
       alive = false;
     };
-  }, [read, loadVersion, loadWords]);
-  // The sections of the item's card that are new to the owner, which the window lights while it is open; the item is
-  // cleared as the owner leaves it. And the messages of its conversation the owner has not read.
-  const news: Region[] = mock.news;
+  }, [read, loadVersion, loadWords, newsKey]);
+  // The messages of the item's conversation the owner has not read.
   const unread: Region[] = mock.unreadMessages;
   // What the unread messages are as the latest draw has them, for the words said after it.
   const unreadNow = useRef(unread);
@@ -1212,8 +1228,8 @@ function ItemView({
   const about = (c: Choice) => messagesAbout(messages, c);
   // Whether a message is a reply the engine says the owner has not read.
   const isUnread = (m: Message): boolean => m.reply !== undefined && replyIsUnread(unread, m.reply);
-  // The latest place of the item's work the page saw, up to which what is new in its card is cleared as the owner leaves
-  // the item, so that what was written after the window looked stays new.
+  // The latest place of the item's work the page saw, up to which what is new in its card is cleared as the owner looks
+  // at it, leaves it, hides the tab or leaves the page, so that what was written after the window looked stays new.
   // default: an item not read yet is seen as far as the list says.
   const seen = read?.summary.seen ?? work.seen;
   const [actRefused, setActRefused] = useState<string | null>(null);
@@ -1227,31 +1243,84 @@ function ItemView({
       setActRefused(refusal(e));
     });
   };
-  // The item is read as the window shows it and the owner shuts the window or goes to another item: what is new in its
-  // card is cleared then, and not before, so that it stays lit as long as the item is open. What the window shows is
-  // what it held the last time it was out: a window never out has shown nothing to read, and what arrives while it is
-  // shut is not read. Once cleared up to a place, it is not cleared again up to that place.
+  // What is new in the item's card is cleared in the engine as the owner has looked at the window for `LOOKED_MS` with
+  // something new in it, the tab shown and in front, and as the owner shuts the window, goes to another item, hides the
+  // tab or leaves the page. Where the look cleared it, the window keeps it lit as it was until it goes (`holdNews`). What it clears is what the
+  // window showed: a window never out has shown nothing to read, and what arrives while it is shut is not read. A look
+  // that begins when something new is drawn clears up to the place the window had then, and begins again where another
+  // area is new, so that what arrives while the owner looks is not cleared unseen. Once cleared up to a place, it is not
+  // cleared again up to that place.
   // default: nothing was shown, so no place was seen and no section was new.
   const shown = useRef<{ seen: number | undefined; sections: number }>({ seen: undefined, sections: 0 });
   useEffect(() => {
-    if (open) shown.current = { seen, sections: news.length };
+    if (open) shown.current = { seen, sections: mock.news.length };
   });
   const clearedTo = useRef<number | null>(null);
-  const clearNew = useCallback(() => {
-    const { seen: upto, sections } = shown.current;
-    // default: nothing was cleared yet, so no place is cleared up to.
-    if (upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
-    clearedTo.current = upto;
-    // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
-    act(work.number, { kind: 'clear', upto }).catch(() => {
-      clearedTo.current = null;
-    });
-  }, [act, work.number]);
+  const clearUpTo = useCallback(
+    (upto: number, keepalive: boolean) => {
+      // default: nothing was cleared yet, so no place is cleared up to.
+      if ((clearedTo.current ?? -Infinity) >= upto) return;
+      clearedTo.current = upto;
+      // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
+      (keepalive ? act(work.number, { kind: 'clear', upto }, true) : act(work.number, { kind: 'clear', upto })).catch(() => {
+        clearedTo.current = null;
+      });
+    },
+    [act, work.number],
+  );
+  const clearNew = useCallback(
+    (keepalive = false) => {
+      const { seen: upto, sections } = shown.current;
+      // default: nothing was shown, or nothing in it was new.
+      if (upto === undefined || sections === 0) return;
+      clearUpTo(upto, keepalive);
+    },
+    [clearUpTo],
+  );
+  // Keeps lit what the window lights as the owner's look clears it, until the window goes (`holdNews`).
+  const openNow = useRef(open);
+  openNow.current = open;
+  const holdLit = useCallback(() => {
+    if (openNow.current && shown.current.sections > 0) setLitNews({ work: work.number, news: newsRead.current });
+  }, [work.number]);
+  const looked = useLooking();
+  // Names the areas the engine says are new now, which begin the look again where one is added.
+  const engineNews = JSON.stringify(mock.news);
+  const seenNow = useRef(seen);
+  seenNow.current = seen;
+  useEffect(() => {
+    if (!open || !looked || engineNews === '[]') return;
+    const upto = seenNow.current;
+    // default: an item not read yet has no place seen, so none to clear up to.
+    if (upto === undefined) return;
+    const timer = setTimeout(() => {
+      holdLit();
+      clearUpTo(upto, false);
+    }, LOOKED_MS);
+    return () => clearTimeout(timer);
+  }, [open, looked, engineNews, clearUpTo, holdLit]);
   const wasOpen = useRef(open);
   useEffect(() => {
     if (wasOpen.current && !open) clearNew();
     wasOpen.current = open;
   }, [open, clearNew]);
+  // A tab hidden, or a page closed or reloaded, runs nothing of the window's, which a browser may not even draw again: the
+  // clear goes as the tab is hidden and as the page is left, both by a request the browser lets finish, since closing a
+  // tab hides it before it is left, and the clear sent first stops the one after it.
+  useEffect(() => {
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      holdLit();
+      clearNew(true);
+    };
+    const left = () => clearNew(true);
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', left);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', left);
+    };
+  }, [clearNew, holdLit]);
   // The clear for the window going is sent once it is gone for good, not where it is mounted again at once, as strict
   // mode does.
   const stays = useRef(false);
@@ -1600,9 +1669,9 @@ function ItemView({
   };
   // Of a datum in a section of the card, the line of the version it shows, in the words its block's file gives where
   // it gives them.
-  const versionLineOf = (block: string, muted: boolean): ReactNode => {
+  const versionLineOf = (block: string, muted: boolean, isNew = false): ReactNode => {
     const shown = versionsShown(read, block).at(-1);
-    return shown === undefined ? null : <VersionLine version={shown} words={pageOf(block)} muted={muted} />;
+    return shown === undefined ? null : <VersionLine version={shown} words={pageOf(block)} muted={muted} isNew={isNew} />;
   };
   const sectionOf = (s: BodySection, titled = true) => (
     <Section
@@ -1842,9 +1911,8 @@ function ItemView({
     );
   };
   // A datum drawn in a section of the card, with no fold of its own: a text with the questions no text places where it
-  // is the last section drawn and stands in view, a cell's questions, or a cell's words. A text the engine says is new
-  // and that holds nothing the owner read stands whole on the ground of what is new, as the section's fold lights only
-  // what changed in each of its data.
+  // is the last section drawn and stands in view, a cell's questions, or a cell's words. A text new as a whole is told
+  // by the word New in its section's head, and the ground lies only under what changed in it.
   const inSection = (d: CardDatum, boxTitle?: string): ReactNode => {
     if (d.kind === 'questions') return questionsOf(d, false);
     if (d.kind === 'words') {
@@ -1853,18 +1921,8 @@ function ItemView({
     const s = shownSections.find((x) => x.title === d.block);
     if (s === undefined) return null;
     const drawn = s === last && !lastFolded ? lastSectionOf(false) : sectionOf(s, false);
-    return wholly(sectionIsNew(news, s.title), s.before, textOf(s)) ? (
-      <div key={d.block} className="cw-section-whole-new">
-        {drawn}
-      </div>
-    ) : (
-      <Fragment key={d.block}>{drawn}</Fragment>
-    );
+    return <Fragment key={d.block}>{drawn}</Fragment>;
   };
-  // Whether a text is new as a whole: new, and holding nothing of the text it is lit against, or with none to light it
-  // against.
-  const wholly = (isNew: boolean, before: string | undefined, text: string | undefined): boolean =>
-    isNew && text !== undefined && (before === undefined || changedSince(before, text) === null);
   // The text of a section of the body, where it holds one.
   const textOf = (s: BodySection): string | undefined => {
     const part = s.parts.find((p) => p.kind === 'text');
@@ -1899,7 +1957,6 @@ function ItemView({
         key={at}
         title={e.title}
         isNew={e.data.some((b) => sectionIsNew(news, b))}
-        edits
         section={sectionRefOf(e)}
         {...folds(e.title, e.folded || (shut.anyFolded && !fresh))}
         note={e.folded ? foldedNote(first.block) : undefined}
@@ -1909,7 +1966,6 @@ function ItemView({
         {loose.map((d) => inSection(d, pageOf(first.block).box))}
         {frames.map((f) => {
           const s = shownSections.find((x) => x.title === f.block);
-          const text = s === undefined ? undefined : textOf(s);
           const drawn =
             s === undefined ? null : s === last && !lastFolded ? (
               lastSectionOf(false, against)
@@ -1926,8 +1982,8 @@ function ItemView({
           return (
             <Fragment key={f.block}>
               <div className="cw-section-frame">
-                {versionLineOf(f.block, false)}
-                {wholly(true, against, text) ? <div className="cw-section-whole-new">{drawn}</div> : drawn}
+                {versionLineOf(f.block, false, sectionIsNew(news, f.block))}
+                {drawn}
                 {later.filter((d) => inFrame(d) && d.cell === f.cell).map((d) => inSection(d, pageOf(f.block).box))}
               </div>
               {earlierApart(f.block)}
@@ -2192,6 +2248,7 @@ function ItemView({
                   sent={sent}
                 />
               )}
+              <LotsPart page={read} {...folds(WINDOW_SECTIONS.lots, false)} />
               {/* The record of changes is read now and then, so it starts folded, a press away. */}
               <ChangesPart
                 work={work.number}
@@ -2278,7 +2335,7 @@ function Progress({ w }: { w: Summary }) {
       <span className="cw-track">
         <TimeTrack
           // default: made-up data that gives no bar draws an empty track, and the engine always gives one.
-          spans={barSpans(w.bar ?? '')}
+          spans={barSpans(w.bar ?? '', w.barLots)}
           note={w.barSpan === undefined ? undefined : spanWords(w.barSpan)}
         />
       </span>
@@ -2611,7 +2668,7 @@ function Section({
   return title === undefined ? (
     drawn
   ) : (
-    <Fold title={title} isNew={isNew} edits={lit !== null} shut={shut} onTurn={onTurn}>
+    <Fold title={title} isNew={isNew} shut={shut} onTurn={onTurn}>
       {drawn}
     </Fold>
   );

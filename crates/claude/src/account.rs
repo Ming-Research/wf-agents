@@ -111,6 +111,7 @@ pub fn said(line: &Value) -> Option<UsageSaid> {
         utilization: of["utilization"].as_f64(),
         resets: (of["resetsAt"].as_u64()).map(|at| at.saturating_mul(1000)),
         allowed: of["status"] == "allowed",
+        refused: of["status"] == "rejected",
         lapses: name == LAPSING_WINDOW,
     };
     let mut named: Vec<Window> = (info["unifiedWindows"].as_object().into_iter().flatten())
@@ -155,6 +156,42 @@ mod tests {
         };
         assert_eq!(lapses(alone("seven_day")), [("seven_day".to_string(), true)]);
         assert_eq!(lapses(alone("five_hour")), [("five_hour".to_string(), false)]);
+    }
+
+    // Microseconds, nothing run: a window is refused only where the service says `rejected`; one it says `allowed_warning`
+    // of lets the calls through with a warning, so it is neither allowed nor refused, which is no limit. Fails where a
+    // warning is read as a refusal, or a rejection is not.
+    #[test]
+    fn a_window_the_service_rejects_is_refused_and_one_it_warns_of_is_neither_allowed_nor_refused() {
+        let line = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.9, "resetsAt": 1_000, "status": "allowed_warning"},
+            "other": {"utilization": 0.1, "resetsAt": 5, "status": "allowed"},
+            "seven_day": {"utilization": 1.0, "resetsAt": 9_000, "status": "rejected"},
+        }}});
+        let Some(UsageSaid::Windows(windows)) = said(&line) else {
+            panic!("not windows")
+        };
+        assert_eq!(
+            windows
+                .iter()
+                .map(|w| (w.name.as_str(), w.allowed, w.refused))
+                .collect::<Vec<_>>(),
+            [
+                ("five_hour", false, false),
+                ("other", true, false),
+                ("seven_day", false, true)
+            ]
+        );
+        let alone = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {
+            "rateLimitType": "five_hour", "resetsAt": 1_000, "status": "rejected"}});
+        let Some(UsageSaid::Windows(windows)) = said(&alone) else {
+            panic!("not windows")
+        };
+        assert_eq!(
+            (windows[0].allowed, windows[0].refused),
+            (false, true),
+            "the window its own type names"
+        );
     }
 
     // Microseconds: a settings file that cannot be read, here a directory of its name, is one fault that names it, and

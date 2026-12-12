@@ -50,11 +50,14 @@ export function Tiles({ children }: { children: ReactNode }) {
   return <div className="tiles">{children}</div>;
 }
 
+/// A head of a table of a view: its words, or its words and what pointing at it says.
+export type Head = string | { head: ReactNode; title?: string };
+
 /// A table of a view: its heads in labels, a column of numbers at the right of its cells; every cell on one line, cut
 /// at its edge and whole on the pointer's tip, which each cell that may be cut gives. Given `shares`, the table is laid out
 /// as wide as its room and each column takes its share of it, so that no value, however long, widens the table.
 export function ViewTable({ heads, numbers = [], shares, children, label }: {
-  heads: string[];
+  heads: Head[];
   /// The columns, by their place, that hold numbers.
   numbers?: number[];
   /// How many parts of the table's width each column takes.
@@ -69,15 +72,16 @@ export function ViewTable({ heads, numbers = [], shares, children, label }: {
       {shares !== undefined && (
         <colgroup>
           {shares.map((share, i) => (
-            <col key={heads[i]} style={{ width: `${(100 * share) / whole}%` }} />
+            // A table's columns stand in the order they are given and are never moved.
+            <col key={i} style={{ width: `${(100 * share) / whole}%` }} />
           ))}
         </colgroup>
       )}
       <thead>
         <tr>
           {heads.map((h, i) => (
-            <th key={h} scope="col" className={numbers.includes(i) ? 'label num' : 'label'}>
-              {h}
+            <th key={i} scope="col" className={numbers.includes(i) ? 'label num' : 'label'} title={typeof h === 'string' ? undefined : h.title}>
+              {typeof h === 'string' ? h : h.head}
             </th>
           ))}
         </tr>

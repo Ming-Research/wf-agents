@@ -217,8 +217,9 @@ export type Waited =
   | { kind: 'outside'; source: string; cell: string; why: string }
   /// The project's turn to check and merge, which this work has: it holds it, or has wanted it longer than the work.
   /// The cell waits for it since this time, from when the work first wanted it. The works of a project check and merge
-  /// one at a time.
-  | { kind: 'turn'; holder: number; since: number }
+  /// in lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among
+  /// them, or the holder alone.
+  | { kind: 'turn'; holder: number; lot: number[]; since: number }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
   /// as they merge. A cancelled item it depends on is waited for no more.
   | { kind: 'items'; items: number[] }
@@ -392,6 +393,10 @@ export interface Summary {
   /// Where the bar begins and ends, where it lays out only the latest days of a work whose flow never ends, to the time
   /// the engine worked it out; absent where it lays out the work's whole time.
   barSpan?: { since: number; until: number };
+  /// The lots the work was in over the cells of the bar, those whose time reaches it, from the earliest: each from the
+  /// first cell to the last it covers. The lot the work is in now, which has no verdict yet, stands last. Absent from an
+  /// engine that does not give it, and where the work was in none.
+  barLots?: BarLot[];
   /// How many of its rounds were given back what the round before handed in, over its whole life; the engine always
   /// gives it, and made-up data may leave it out.
   sentBack?: number;
@@ -1295,6 +1300,12 @@ export interface WorkPage {
   steps: Step[];
   /// What comes before the steps given, where anything does. Absent from made-up data that gives the whole history.
   earlier?: Earlier | null;
+  /// The verdicts on the lots the work was checked in whose places lie in the steps given, the latest first; those of
+  /// the parts the page joined are joined. Absent from an engine that does not give it.
+  lots?: LotVerdict[];
+  /// The lot the work is in now, which has no verdict yet; none where it is in none, as where it waits outside the lot
+  /// that has its project's turn. Absent from an engine that does not give it.
+  lotNow?: LotNow | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
   /// that stands; absent from an engine that does not give it.
   speaking?: Speaking[];
@@ -1321,11 +1332,53 @@ export interface Earlier {
 
 /// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
 /// the latest part; of each block a step names, the versions they name, with what the block counts; and what comes
-/// before it, where anything does.
+/// before it, where anything does; and the verdicts on the lots the work was checked in whose places lie in it, the
+/// latest first.
 export interface StepsPart {
   steps: Step[];
   blocks: Block[];
   earlier: Earlier | null;
+  /// Absent from an engine that does not give it.
+  lots?: LotVerdict[];
+}
+
+/// How a verdict on a lot came out for the lot as a whole: its last commit passed; what failed fails on main as well, so
+/// that every work of it waits for main; or the commit of the work `red` is the first of the lot that fails.
+export type LotResult = { kind: 'passed' } | { kind: 'held' } | { kind: 'failed'; red: number };
+
+/// What a verdict says of one work of its lot: it passed; it waits for main; its commit is the first that fails, and it is
+/// sent back to its agent; or another work's commit is, and it stays and is checked again in a list written anew.
+export type Share = 'passed' | 'held' | 'failed' | 'waits';
+
+/// A verdict on a lot the work was checked in: the works checked together in the order their commits are made, what the
+/// verdict says of each, how the lot came out, and how many commits before the last were judged to find the first that
+/// fails. A work checked alone is a lot of one.
+export interface LotVerdict {
+  /// The run of the check that took it.
+  run: number;
+  /// Its place in the order of what happened to the work.
+  at: number;
+  time: number;
+  works: { work: number; share: Share }[];
+  result: LotResult;
+  steps: number;
+}
+
+/// The lot a work is in now, before any verdict on it: its works in order, and since when the list that names them is
+/// the work's.
+export interface LotNow {
+  works: number[];
+  since: number;
+}
+
+/// A lot the work was in over the cells of its bar, from the first to the last of them; with no result where it has no
+/// verdict yet.
+export interface BarLot {
+  from: number;
+  to: number;
+  works: number[];
+  result?: LotResult | null;
+  steps?: number | null;
 }
 
 /// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on
@@ -1744,9 +1797,11 @@ export interface Changed {
 }
 
 /// Sends something to the interface; gives why where it is refused.
-export async function send<T>(path: string, body: unknown): Promise<T | null> {
+export async function send<T>(path: string, body: unknown, keepalive = false): Promise<T | null> {
   const response = await fetch(path, {
     method: 'POST',
+    // A request the page sends as it is left finishes after it (`keepalive`); no other asks for it.
+    ...(keepalive ? { keepalive: true } : {}),
     // The page is the owner's: the engine keeps who did each thing a person does, and an act that names nobody is refused.
     headers: { 'content-type': 'application/json', accept: 'application/json', 'x-wf-actor': 'owner' },
     body: JSON.stringify(body),
@@ -1867,7 +1922,8 @@ export const loadSystem = (work: number, line: string, session: number) =>
   read<SystemPage>(`/api/v1/works/${work}/lines/${encodeURIComponent(line)}/sessions/${session}/system`);
 export const loadHalt = (work: number, halt: number) => read<HaltPage>(`/api/v1/works/${work}/halts/${halt}`);
 export const loadProjects = () => read<Projects>('/api/v1/projects');
-export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
+export const act = (work: number, what: Act, keepalive = false) =>
+  send<Said>(`/api/v1/works/${work}/acts`, what, keepalive);
 export const loadTalk = (item: number, asked: TalkAsked = {}) => {
   const query = [
     ...(asked.before === undefined ? [] : [`before=${asked.before}`]),

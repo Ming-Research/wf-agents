@@ -12,7 +12,10 @@ use flow::agents::{CommitWords, LocalWords, Tool, fill};
 use store::Continues;
 use tokio::sync::Mutex;
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
+use super::{
+    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, ToRun, Verdict, commit_to_run,
+    continuing,
+};
 use crate::git;
 use crate::held::Stop;
 use crate::live::Swap;
@@ -190,6 +193,76 @@ impl Host for Local {
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, _: &mut Stop) -> Result<String, NotMerged> {
         git::merge(&self.project, branch.place, branch.title, branch.whose(), checked).await
+    }
+
+    /// The repository's checkout must be on main, as for a merge; the commit is ready where main's head is the one the
+    /// lot's first commit was made on, and landed where main holds it.
+    async fn ready(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        _: &mut Stop,
+    ) -> Result<Readied, NotMerged> {
+        let now = git::main_checkout(&self.project, branch.place).await?;
+        let repo = &self.project.repo;
+        match git::standing_on(repo, &now, checked, beneath).await? {
+            git::Standing::Landed => Ok(Readied::Landed(checked.to_string())),
+            git::Standing::Apart => Err(NotMerged::Moved {
+                main: now,
+                checked: checked.to_string(),
+            }),
+            git::Standing::Next => {
+                git::refuses_not_by(repo, "HEAD", checked, &self.project.identity).await?;
+                let head = git::git(Git::Read, repo, &["rev-parse", &branch.place.reference()]).await?;
+                Ok(Readied::Ready(Ready {
+                    checked: checked.to_string(),
+                    head,
+                    reference: branch.place.reference(),
+                    pull: None,
+                }))
+            }
+        }
+    }
+
+    /// Main moves on to the lot's last commit by one fast-forward, where its head is still the one the lot's first commit
+    /// was made on; refused otherwise, with nothing moved.
+    async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        let Some(last) = lot.last() else {
+            return Err(Failed::refused("a lot of no merge has nothing to land"));
+        };
+        let repo = &self.project.repo;
+        let now = git::git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
+        if git::standing_on(repo, &now, &last.checked, lot.len() - 1).await? != git::Standing::Next {
+            return Ok(Pushed::Refused(format!(
+                "{} is at {now}, which the lot's first commit was not made on",
+                self.project.main
+            )));
+        }
+        git::git(Git::Change, repo, &["merge", "--ff-only", "--quiet", &last.checked]).await?;
+        Ok(Pushed::Landed)
+    }
+
+    async fn settle(
+        &self,
+        _: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
+        _: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        let Pushed::Refused(words) = pushed else {
+            return Ok(ready.checked.clone());
+        };
+        let repo = &self.project.repo;
+        let now = git::git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
+        if git::standing_on(repo, &now, &ready.checked, beneath).await? == git::Standing::Apart {
+            return Err(NotMerged::Moved {
+                main: now,
+                checked: ready.checked.clone(),
+            });
+        }
+        Err(NotMerged::refused(words.clone()))
     }
 
     fn kept_main(&self) -> String {

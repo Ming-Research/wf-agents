@@ -1,33 +1,91 @@
-// The Levels section of the Settings view: each program's model, prices and context for each level, and the highest
-// levels. Here as the file writes them, each key a row with its box; the section is drawn anew as a table of levels by its
-// own item.
+// The Levels section of the Settings view: a table of the levels (the highest level of items and of rounds, what the lines
+// above their item run at, what each level's rounds took in the last 7 days, what each level is for) over a table for each
+// agents' program (its model, its prices where it reports no cost, and the context its session is compacted at, for each
+// level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
+// wrong is said under the tables, by its key.
 
-import { ViewTable } from '../parts';
-import { compactTitle, KEY_SHARES, KeyRow, Problems } from './KeyTable';
-import { choicesOf, type Label, problemsOf, type SectionProps, sectionOf } from './model';
+import { useCallback } from 'react';
 
-/// The keys of the section, each named by its key, in the order the page lists them.
-export function levelsLabels(keys: SectionProps['keys']): Label[] {
-  return keys.filter((c) => sectionOf(c.key) === 'levels').map((c) => ({ key: c.key, label: c.key }));
+import { useChanges, useReading } from '../../works/source';
+import { useSystemSource } from '../api';
+import { LevelsTable, type Week } from './LevelsTable';
+import { Problems } from './KeyTable';
+import { keyText, type Label, problemsOf, type SectionProps, sectionOf } from './model';
+import { priceOf, ProgramLevels, programKeys } from './ProgramLevels';
+import { SettingsTwo } from './SettingsTwo';
+
+/// How long the last 7 days are, in milliseconds.
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/// The keys of the section the page names in the list of what is not saved, in the order the section draws them: the
+/// highest levels, then each program's keys by level.
+export function levelsLabels(page: SectionProps['page'], keys: SectionProps['keys'], valueOf: SectionProps['valueOf']): Label[] {
+  const labels: Label[] = [];
+  const has = (key: string) => keys.some((c) => c.key === key);
+  if (has('items.highest_level')) labels.push({ key: 'items.highest_level', label: 'Items go up to level' });
+  if (has('agents.highest_level')) labels.push({ key: 'agents.highest_level', label: 'Rounds go up to level' });
+  for (const level of page.levels) {
+    const key = `agents.levels.${keyText(level)}.desc`;
+    if (has(key)) labels.push({ key, label: `Level ${level} is for` });
+  }
+  const PRICES = { input: 'in', cached: 'cached', output: 'out' } as const;
+  for (const program of page.programs) {
+    for (const c of programKeys(program.name, page.levels, keys, valueOf)) {
+      const price = priceOf(c.key);
+      const level = /\.(?:models|compact_at)\.([^.]+)$/.exec(c.key);
+      if (price !== null) {
+        labels.push({ key: c.key, label: `${price.model} price, ${PRICES[price.price as keyof typeof PRICES]}` });
+      } else if (level !== null) {
+        const what = c.key.includes('.models.') ? 'model' : 'compacts at';
+        labels.push({ key: c.key, label: `${program.name}, level ${level[1]} ${what}` });
+      }
+    }
+  }
+  return labels;
 }
 
-export function LevelsSection({ page, keys, valueOf, set, named }: SectionProps) {
-  const own = keys.filter((c) => sectionOf(c.key) === 'levels');
+export function LevelsSection(props: SectionProps) {
+  const { page, keys, valueOf, named } = props;
+  const source = useSystemSource();
+  const loadAccounts = useCallback(() => source.loadAccounts(), [source]);
+  const accounts = useReading(loadAccounts);
+  useChanges((changed) => {
+    if (changed.accounts) accounts.read();
+  }, accounts.read);
+  const loadWeek = useCallback(() => source.loadSystem([Date.now() - WEEK_MS]), [source]);
+  const spent = useReading(loadWeek);
+  let week: Week;
+  if (spent.value !== null) week = { kind: 'read', byLevel: spent.value.byLevel, failed: spent.failed };
+  else if (spent.failed !== null) week = { kind: 'failed', why: spent.failed };
+  else week = { kind: 'reading' };
+
+  // How each program stands among the accounts: known only once they are read.
+  const standingOf = (program: string) => {
+    if (accounts.value === null) return null;
+    const using = accounts.value.accounts.find((a) => a.name === accounts.value?.inUse);
+    if (using?.program === program) return 'in use' as const;
+    return accounts.value.accounts.some((a) => a.program === program) ? ('has accounts' as const) : ('none' as const);
+  };
+  const tables = page.programs.map((program) => (
+    <ProgramLevels key={program.name} {...props} program={program} standing={standingOf(program.name)} />
+  ));
+  // The keys the section draws, which what is wrong with is said for.
+  const drawn = keys.filter((c) => sectionOf(c.key) === 'levels');
   return (
     <>
-      <ViewTable heads={['Key', 'Value', 'The engine runs with']} shares={KEY_SHARES} label="The settings the page changes">
-        {own.map((c) => (
-          <KeyRow
-            key={c.key}
-            c={c}
-            value={valueOf(c)}
-            choices={choicesOf(c, named)}
-            title={compactTitle(c, page.programs)}
-            onChange={(v) => set(c.key, v)}
-          />
-        ))}
-      </ViewTable>
-      <Problems list={problemsOf(own, valueOf, named)} />
+      <LevelsTable {...props} week={week} />
+      <div className="program-tables">
+        {tables.length === 2 ? (
+          <SettingsTwo first={tables[0]} second={tables[1]} widthKey="settings-levels-programs" />
+        ) : (
+          tables.map((t) => (
+            <div key={t.key} className="program-table-one">
+              {t}
+            </div>
+          ))
+        )}
+      </div>
+      <Problems list={problemsOf(drawn, valueOf, named)} />
     </>
   );
 }

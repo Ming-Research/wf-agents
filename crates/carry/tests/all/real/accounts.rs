@@ -39,6 +39,8 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
         },
         AccountAct::Removed => AccountChange::Remove,
         AccountAct::Taken => AccountChange::Take,
+        AccountAct::OpenedToMoves => AccountChange::OpenToMoves { open: true },
+        AccountAct::ClosedToMoves => AccountChange::OpenToMoves { open: false },
     };
     let account = Message::Account {
         name: name.to_string(),

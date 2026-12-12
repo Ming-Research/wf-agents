@@ -163,6 +163,7 @@ dependencies = [
  "flow",
  "futures-util",
  "program",
+ "repo_flows",
  "roxmltree",
  "rusqlite",
  "rustix",
@@ -333,6 +334,7 @@ dependencies = [
  "decide",
  "engine",
  "flow",
+ "repo_flows",
  "rusqlite",
  "store",
  "tempfile",
@@ -348,6 +350,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "flow",
+ "repo_flows",
  "test_support",
  "third-party",
  "work",
@@ -758,6 +761,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "repo_flows"
+version = "0.1.0"
+dependencies = [
+ "flow",
+ "test_support",
+ "third-party",
+]
+
+[[package]]
 name = "repo_rules"
 version = "0.1.0"
 dependencies = [
@@ -924,6 +936,7 @@ dependencies = [
  "engine",
  "engine_log",
  "flow",
+ "repo_flows",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1327,6 +1340,7 @@ dependencies = [
  "flow",
  "futures-util",
  "http-body-util",
+ "repo_flows",
  "serde",
  "serde_json",
  "service",

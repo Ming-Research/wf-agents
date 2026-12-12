@@ -83,10 +83,10 @@ and those of its look.
     under, so the owner takes an account as the one in use, with Use, to change it. What the page changes of a program
     is the keys of the table the file gives it, each program's together.
 
-17. An account is added for the program the owner picks in the accounts' form, which starts at the program of the
-    account in use and stands only where more than one program may have accounts; the words under the form, the sign-in
-    command and the buttons are those of the picked program. The accounts of every program are listed, each marked with
-    its program where more than one may have accounts, and each has Use, whichever program it is of.
+17. An account is added for the program the owner picks in the accounts' form, which starts at the program of the account
+    in use; the words under the form, the sign-in command and the buttons are those of the picked program. The accounts
+    of every program are listed, each with its program in a column of its own, and each has Use, whichever program it is
+    of.
 
 18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a small
     heading. The accounts' heading says that they take effect at once and are not saved with the page, since an account
@@ -105,7 +105,7 @@ and those of its look.
 20. While something is not saved, a bar stands at the foot of the page, in the page's own ground, under a line of the
     accent and a shadow that falls upward, and covers none of the page, the last row included. It says "N changes not
     saved" and how many of them take effect only after a restart, or that all take effect when saved (a project's slots
-    are taken at once; every other key as the engine starts again). Show changes opens the list, one line for each
+    the engine runs are taken at once; every other key as the engine starts again). Show changes opens the list, one line for each
     change in the order of the page: its name, what it was and is to be, when it takes effect, and an Undo; Undo all
     takes them all back. Save writes what changed. Save and restart, held back with its reason where no change waits for
     a restart, asks in place of the buttons what the works running now do after the restart, to go on or to wait for the
@@ -131,3 +131,100 @@ and those of its look.
     the length of a path, a name or the number of projects: a table is laid out in shares of its room with each cell on
     one line, cut at its edge and whole on pointing at it. Two blocks of a section that belong together stand side by
     side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.
+
+24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
+    In use, filled as a choice taken is and not to be pressed; any other says Use, which takes it at once, with no
+    question, since taking an account is undone by taking another. An account at its usage limit has Use off, and says
+    on pointing "At its limit until" the time. Whether an account is at its limit is one answer of the engine, which the
+    page does not work out again: a window the service refuses, the service refusing the whole account, or a limit the
+    engine's rounds met that the service has not contradicted since; a window the service only warns of is no limit.
+    Then the row's name, its program, how much of its week is used (a bar and the share, in red at the limit), when the
+    week resets (a bar of how much of it is left, in the accent, how long, and when), whether the account is open to
+    moves, and Remove, which the account in use has none of and which asks in its own row, "Remove?" with Remove and
+    Cancel. Open to moves is a switch, On or Off, that acts as it is pressed: On says the engine may take the account at a
+    usage limit, as it may every account added; Off says the engine takes it at none, though the owner may still take it
+    and the items pinned to it still run under it. While Move on at the limit is Off, each choice says on pointing that it
+    takes effect once that is On. When the service last said the usage
+    is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed
+    is said in words on its row.
+
+25. Add account opens a row of the table, with a name, a program, a token or key, Add and Cancel; the words of the picked
+    program on getting a token, and, where it has accounts of a login, the command that signs one in and a button that
+    adds it, stand under the table. Under them is one line, folded, "Moves in the last 7 days (N)", its arrow drawn: it
+    opens a table of every account taken in those days, whoever took it: when, from and to, and why. The owner's take is
+    "by hand". The engine's says the account it left was at its limit and, where the reset was said and was still to come
+    at the move, when it is usable again: what the engine recorded at the move, never a time that had already passed. At
+    the right of the line is the switch Move on at the limit, On or Off, a switch and not a box because it acts as it is
+    pressed.
+
+26. Levels is a table of the levels over a table for each agents' program. The table of the levels has a row for each
+    level, lowest first as the engine orders them, with the highest level of items and of rounds as two columns of radios,
+    each with a line from the first level to the one taken; what the lines of the flows that run above their item run at
+    for an item at the level, under a head that names those lines as the flow's files write them; what the level's rounds
+    took in the last 7 days; and what the level is for, a box that reads as words. A radio the engine would refuse is grey
+    and says why on pointing (an item above what rounds reach, rounds below what items reach, items below the level a new
+    item starts at); a highest level the file leaves out is the top level, with the tag "default". A line held down by the
+    rounds' highest says the level it runs at, with the level it was struck out while that is not saved, and "held down
+    from N" once it is; the levels no round runs at have their number and words faint. The last 7 days are read from the
+    engine's own records, and where they cannot be read the head says so and no level says nothing was spent. Each
+    program's table, two side by side as in item 23, says whether the program is the one in use or has no account yet,
+    whether it reports what a round costs, and for each level its model (picked among the models the file names, or typed
+    after Other), its prices where it reports none, in the numbers the file writes, and the context its session is
+    compacted at, in steps of 50,000 within what the program takes. A program the engine runs that the file has no table
+    of has a table too, tagged "no table in the file", with its command in Others and, for each level, a model and a
+    context that say "to give" until they are given; the keys given are saved together, and the engine takes the table as
+    it starts again. The same holds for a level the file names that a program's table has no model and context of. A
+    model's prices belong to the model: a level that has a model an earlier level has says in which row they are. A value
+    that is wrong is said under the tables, by its key.
+
+27. The Running section is two blocks (item 23). The first is a table of the projects: the slots of each, a count (item
+    21) whose least is the engine's, and how many of those slots rounds under way take now, drawn as a meter and "N of M"
+    of the slots the engine holds now, not of what is typed. The last row, All projects, holds the slots of every project
+    as typed and how many are in use. What is in use is the engine's own state, read once for the page's bar, the System
+    view and this table, and again when something happens. While it is not read it says Reading; where it could not be
+    read it says Not read in red, with why on pointing, and never a dash. A dash says the engine does not run the
+    project: one added on the page, or added to the file since the engine started. The engine says, key by key, when a
+    save takes effect: the slots of a project it runs when saved, those of one it does not run after a restart.
+
+28. The second block, Spending, holds two amounts of money, each in a box of dollars with the "$" outside it in the muted
+    colour. Each work may spend is what one work may spend in all its life; Each let-on adds is what a work stopped at its
+    budget may spend more each time the owner lets it on. Under the first the page says what works spent lately, from the
+    engine: of the works that ended a round in the last 7 days, half spent under one amount, nine in ten under another,
+    and the most spent a third, each in whole dollars from ten up and else in dollars and cents ($18, $9.99); the Levels
+    table writes what a level spent in whole dollars only from a hundred. Each work counts as its budget counts it, its
+    whole life, so that the figures compare with the budget; a work whose flow never ends, as an architect's, has no budget and is left out. Where some of them have
+    calls with no known price, the sentence says the figures are at least these. While it is read it says Reading, where
+    it could not be read it says Could not read and why, and only the engine's answer of no works says that no work spent
+    anything.
+
+29. The Projects section is one table of the projects: name, checkout on this machine, main branch, GitHub repository,
+    and a box to tick for each machine. The name opens the project's declaration on GitHub, on the main branch, in a new
+    tab, made from the file's repository and main branch; with either missing it is no link. A check after the checkout
+    says that git finds a checkout there, the directory being its root and not a folder inside it or its git directory,
+    with the main branch; a warning with git's words says it does not; neither stands
+    while the box or the main branch holds anything but what the file gives. A warning by the name says the engine holds
+    the project, its works paused, and why. The machine columns are github and then each machine any project's list
+    names, in the order they first stand; a tick changes only that project's list and keeps its order, and a machine no
+    project lists yet is added in the file. The four other keys of a project's tables (the configuration its agents may
+    use, the git remote, how long to wait for GitHub to start a run, the gh program) are the file's alone: the engine's
+    table of keys says so, and the page has no box for them.
+
+30. Add project, under that table, adds a row to fill in (name, checkout, main branch, GitHub repository, every machine
+    ticked) and the same project to the table of slots, with a dash. Nothing is written before the save, what is typed is
+    kept through a reload, and the cross at the row's end takes it out. Until it has a name, a checkout and a GitHub
+    repository, the bar says in red what it still needs and neither save can be pressed. A save writes the project's five
+    keys in one change, and the engine runs the project once it has started again.
+
+## The lots of a work
+
+31. The item's window says which works a work is checked and merged with, and how each check came out. Under Agents, a
+    section Lots holds the lot the work is in now, which has no verdict yet, in a line of its own, and under it a table
+    of the verdicts the check took, the latest first: when, the works in the order their commits are made, each a link
+    with a word for what the verdict says of it (passed; waits for main, where what failed fails on main as well; red,
+    sent back to its agent, for the work whose commit is the first that fails; stays, for every other work of a red lot,
+    which is checked again in a list written anew), and how many commits were judged to find the first that fails. What
+    each word is, in full, is said on pointing at it. "Passed" says the lot's last commit passed, not that the works
+    landed. The first five verdicts are shown, and the rest at a press; a work in no lot has no section. On the work's
+    time bar, a block that lay in a lot says on pointing at it which works the lot held and how it came out. The time a
+    check waited for the other works of its lot is not drawn apart: the engine keeps only how long it waited, not
+    when, so it would be placed by a guess.

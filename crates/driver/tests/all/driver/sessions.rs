@@ -363,7 +363,8 @@ impl S {
         .unwrap();
         let home = NewItem {
             title: "Home".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             flow: support::HOME.to_string(),
             why: Some("The works of the tests stand under it.".to_string()),
@@ -377,7 +378,8 @@ impl S {
         // say nothing of their calls, and so add nothing to it.
         let earlier = NewItem {
             title: "Before".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             tags: Vec::new(),
             continues: None,
@@ -434,7 +436,8 @@ impl S {
         }
         let new = NewItem {
             title: "Greet".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),
@@ -475,7 +478,8 @@ impl S {
     fn another(&mut self) -> (WorkNumber, RunId) {
         let new = NewItem {
             title: "Another".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),
@@ -625,7 +629,7 @@ impl S {
 /// Which session of the engineer's line the round of this number of the run runs in, and whether it begins it, as the
 /// work's records say.
 fn engineer_in(work: &engine::Work, run: RunId, number: usize) -> (u32, bool) {
-    let on_line = |r: RunId| {
+    let on_line = |r: RunId, _: usize| {
         let cell = work
             .records
             .started
@@ -1240,7 +1244,7 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     // the new one.
     let again = s.round().0;
     assert_ne!(again, review);
-    let line = |r: RunId| r == review || r == again;
+    let line = |r: RunId, _: usize| r == review || r == again;
     assert_eq!(of_round(s.kept(), "review", line, again, 1), (1, true));
 }
 
@@ -1291,7 +1295,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
     // Given again, it goes on in the session it began in, as every round does: the session its line began as the engine
     // opened is the next round's.
-    let line = |r: RunId| r == review || r == again;
+    let line = |r: RunId, _: usize| r == review || r == again;
     assert_eq!(of_round(s.kept(), "review", line, again, 1), (0, false));
 }
 
@@ -1830,7 +1834,8 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
     let mut add = |level: &str| {
         let new = NewItem {
             title: format!("Greet at {level}"),
-            level: level.to_string(),
+            level: Some(level.to_string()),
+            default_level: level.to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

@@ -216,10 +216,16 @@ pub fn wrote_into(work: &Work, run: RunId, number: usize) -> bool {
     crate::measured::of_round(&work.measured, run, number).is_some_and(|m| m.received)
 }
 
-/// Of the round of this number of the run, on the line whose runs `on_line` tells: which of the line's sessions it runs
-/// in, and whether it begins that session, which it does where no round of the line that took its session before it,
-/// from the same session, put its message into it ([`wrote_into`]).
-pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: RunId, number: usize) -> (u32, bool) {
+/// Of the round of this number of the run, on the line whose rounds `on_line` tells: which of the line's sessions it
+/// runs in, and whether it begins that session, which it does where no round of the line that took its session before
+/// it, from the same session, put its message into it ([`wrote_into`]).
+pub fn of_round(
+    work: &Work,
+    line: &str,
+    on_line: impl Fn(RunId, usize) -> bool,
+    run: RunId,
+    number: usize,
+) -> (u32, bool) {
     // Where each round began, read once, as [`start`] reads it for one.
     let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
     let mut began: BTreeMap<(RunId, usize), Seq> = BTreeMap::new();
@@ -233,30 +239,42 @@ pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: R
     let at = began_at(run, number);
     let session = number_at(work, line, at);
     let went_on = (work.spent.keys().chain(work.back.keys()))
-        .filter(|(r, n)| on_line(*r) && wrote_into(work, *r, *n))
+        .filter(|(r, n)| on_line(*r, *n) && wrote_into(work, *r, *n))
         .map(|(r, n)| began_at(*r, *n))
         .any(|b| b < at && number_at(work, line, b) == session);
     (session, !went_on)
 }
 
 /// The id the program of the line's session of this number said it by, as the latest try of a round of the line in that
-/// session that said one recorded it; none where none said one. `on_line` says whether a run is of the line.
-pub fn said_id<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a str> {
+/// session that said one recorded it; none where none said one. `on_line` says whether a round is of the line.
+pub fn said_id<'a>(
+    work: &'a Work,
+    line: &str,
+    on_line: impl Fn(RunId, usize) -> bool,
+    session: u32,
+) -> Option<&'a str> {
     (work.said_sessions.iter().rev())
-        .find(|said| on_line(said.run) && number_at(work, line, start(work, said.run, said.round)) == session)
+        .find(|said| {
+            on_line(said.run, said.round) && number_at(work, line, start(work, said.run, said.round)) == session
+        })
         .map(|said| said.id.as_str())
 }
 
 /// What the line's session of this number was begun on: what the first try of its first round recorded ran on; none
 /// where none of its rounds recorded it.
-pub fn began_on<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a RanOn> {
+pub fn began_on<'a>(
+    work: &'a Work,
+    line: &str,
+    on_line: impl Fn(RunId, usize) -> bool,
+    session: u32,
+) -> Option<&'a RanOn> {
     let mut rounds: Vec<(RunId, usize)> = Vec::new();
     for round in &work.records.rounds {
         let number = rounds.iter().filter(|(run, _)| *run == round.run).count() + 1;
         rounds.push((round.run, number));
     }
     (rounds.into_iter())
-        .filter(|&(run, number)| on_line(run) && number_at(work, line, start(work, run, number)) == session)
+        .filter(|&(run, number)| on_line(run, number) && number_at(work, line, start(work, run, number)) == session)
         .find_map(|(run, number)| work.ran.iter().find(|r| r.run == run && r.round == number))
         .map(|r| &r.on)
 }
@@ -321,7 +339,7 @@ mod tests {
     }
 
     fn of(work: &Work, number: usize) -> (u32, bool) {
-        of_round(work, "engineer", |_| true, RunId(1), number)
+        of_round(work, "engineer", |_, _| true, RunId(1), number)
     }
 
     #[test]
@@ -414,7 +432,7 @@ mod tests {
         };
         w.sessions.extend([session(4, Why::Owner), session(11, Why::Lost)]);
         assert_eq!(
-            of_round(&w, "engineer", |_| true, one, 3),
+            of_round(&w, "engineer", |_, _| true, one, 3),
             (1, false),
             "it goes on in that session"
         );
@@ -442,10 +460,24 @@ mod tests {
                 on: on(model),
             });
         }
-        let began = |session| began_on(&w, "engineer", |_| true, session).map(|on| on.model.as_str());
+        let began = |session| began_on(&w, "engineer", |_, _| true, session).map(|on| on.model.as_str());
         assert_eq!(began(0), Some("a"));
         assert_eq!(began(1), Some("b"), "the first try of the session's first round");
         assert_eq!(began(2), None, "a session none of whose rounds began");
+    }
+
+    #[test]
+    fn a_round_of_a_run_whose_earlier_rounds_were_on_another_line_begins_the_session_of_its_line() {
+        // The run's cell moved lines between its second and third rounds: the first two spent tokens, but on another
+        // line, so they put nothing into this line's session.
+        let w = work(&[(1, 10), (3, 10), (5, 10)], &[]);
+        let on_line = |_: RunId, number: usize| number >= 3;
+        assert_eq!(of_round(&w, "engineer", on_line, RunId(1), 3), (0, true));
+        assert_eq!(
+            of_round(&w, "engineer", |_, _| true, RunId(1), 3),
+            (0, false),
+            "were they all of the line, the third would go on in the session"
+        );
     }
 
     #[test]

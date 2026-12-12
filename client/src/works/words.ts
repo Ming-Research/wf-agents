@@ -17,6 +17,7 @@ import type {
   Lately,
   Limit,
   Line,
+  LotResult,
   Maker,
   Now,
   Obstacle,
@@ -26,6 +27,7 @@ import type {
   Run,
   Scope,
   SessionWhy,
+  Share,
   Spent,
   Step,
   Summary,
@@ -148,6 +150,14 @@ export function duration(ms: number): string {
 export function dollars(usdMicros: number): string {
   if (usdMicros > 0 && usdMicros < 10_000) return '<$0.01';
   return `$${(usdMicros / 1_000_000).toFixed(2)}`;
+}
+
+/// Millionths of a dollar works spent: in dollars and cents below `wholeFrom` millionths, in whole dollars from it, and `$0` for
+/// none. Where it is not given, what a level's rounds took is whole from a hundred dollars.
+export function spentDollars(usdMicros: number, wholeFrom = 100_000_000): string {
+  if (usdMicros === 0) return '$0';
+  if (usdMicros < wholeFrom) return dollars(usdMicros);
+  return `$${Math.round(usdMicros / 1_000_000).toLocaleString('en')}`;
 }
 
 /// A count of tokens, short: `812`, `14.4k`, `1.2M`.
@@ -506,7 +516,9 @@ export function waitedWords(waited: Waited): string {
     case 'outside':
       return `${waited.source} to move, before ${waited.cell} runs again: ${waited.why}`;
     case 'turn':
-      return `the project's turn to check and merge, which ${workName(waited.holder)} has`;
+      return waited.lot.length > 1
+        ? `the project's turn to check and merge, which ${worksNamed(waited.lot)} have together`
+        : `the project's turn to check and merge, which ${workName(waited.holder)} has`;
     case 'items':
       return itemsWords(waited.items);
     case 'new':
@@ -521,6 +533,51 @@ export const workName = (number: number): string => `W${number}`;
 
 /// An item's number as the engine writes it in words, everywhere: `#5`.
 export const itemName = (number: number): string => `#${number}`;
+
+/// The works that hold the turn together, by their numbers, in the order their commits are made: `W5, W9, W7`.
+export function worksNamed(works: number[]): string {
+  return works.map((work) => workName(work)).join(', ');
+}
+
+/// What the check said of one work of its lot, in a word beside the work: the share the engine gives it.
+export const SHARE_NAMES: Record<Share, string> = {
+  passed: 'passed',
+  held: 'waits for main',
+  failed: 'red, sent back',
+  waits: 'stays',
+};
+
+/// What each share is, said of the work on pointing at it.
+export const SHARE_WORDS: Record<Share, string> = {
+  passed: "The lot's last commit passed the full check",
+  held: 'What failed fails on main as well, so the work waits for main',
+  failed: 'Its commit is the first of the lot that fails, so it is sent back to its agent',
+  waits: "Another work's commit is the first that fails, so it stays and is checked again in a list written anew",
+};
+
+/// What the part of the window that lists the lots a work was checked in says besides the lots themselves.
+export const LOT_WORDS = {
+  heads: ['When', 'Works', 'Steps'],
+  stepsTitle: "How many commits before the lot's last were judged to find the first that fails",
+  now: (works: number[], age: string): string =>
+    `Checked and merged together with ${worksNamed(works)}, since ${age} ago: no verdict yet`,
+  /// The words of a lot on the bar, said on pointing at a block that lies in it.
+  onBar: (lot: { works: number[]; result?: LotResult | null; steps?: number | null }): string => {
+    const works = `In the lot ${worksNamed(lot.works)}`;
+    // default: a lot the engine gave no result of has no verdict yet, as the lot a work is in now has none.
+    const result = lot.result ?? null;
+    if (result === null) return `${works}: no verdict yet`;
+    switch (result.kind) {
+      case 'passed':
+        return `${works}: passed`;
+      case 'held':
+        return `${works}: waits for main`;
+      case 'failed':
+        // default: the engine gives the steps of every verdict; made-up data that gives none judged none before the last.
+        return `${works}: ${workName(result.red)} red, sent back, the others checked again; found in ${lot.steps ?? 0} steps`;
+    }
+  },
+} as const;
 
 /// Items by their numbers, as a line names them: `#5`, `#5 and #7`, `#5, #6 and #7`.
 export function itemsWords(items: number[]): string {
@@ -694,6 +751,8 @@ export const WINDOW_SECTIONS = {
   agents: 'Agents',
   /// What the work did, where the card names the part `@did`.
   did: 'What it did',
+  /// The lots the work is checked and merged in, with what the check said of each.
+  lots: 'Lots',
   /// The item's record of changes, each with who made it and why.
   changes: 'Changes',
 } as const;
@@ -1001,7 +1060,7 @@ function whoGives(w: Waited): string | null {
     case 'outside':
       return w.source;
     case 'turn':
-      return workName(w.holder);
+      return w.lot.length > 1 ? worksNamed(w.lot) : workName(w.holder);
     case 'limit':
     case 'calls':
     case 'answer':
@@ -1912,6 +1971,169 @@ export const SETTINGS_PROGRAM_WORDS = {
     `${program} compacts a session within ${least} and ${most} tokens`,
 };
 
+/// What a project added on the page and not named yet is called.
+const UNNAMED_PROJECT = 'new project';
+
+/// What one work spent, as the sentence of the spending says it, which is read beside a budget of some hundreds of dollars:
+/// whole dollars from ten up, else dollars and cents.
+const workSpent = (usdMicros: number): string => spentDollars(usdMicros, 10_000_000);
+
+/// How many days back, as a sentence says it: the last day, or the last so many days.
+const lastDays = (days: number): string => (days === 1 ? 'the last day' : `the last ${days} days`);
+
+/// The words of the Settings view's Running section.
+export const SETTINGS_RUNNING_WORDS = {
+  slots: 'Slots',
+  spending: 'Spending',
+  budget: 'Each work may spend',
+  letOn: 'Each let-on adds',
+  letOnNote: 'A work stopped at its budget may spend this much more each time the owner lets it on.',
+  allProjects: 'All projects',
+  /// What a project added on the page and not named yet is called in the table.
+  unnamed: UNNAMED_PROJECT,
+  /// What the sum of the slots of the projects says on pointing at it.
+  allTitle: 'The slots of every project together: the rounds that may go on at once',
+  /// What stands in the cell of a project while the engine's state is not read yet.
+  reading: 'Reading',
+  /// What stands there where the engine's state could not be read, and what it says on pointing.
+  notRead: 'Not read',
+  notReadTitle: (why: string): string => `The engine's state could not be read: ${why}`,
+  /// What stands there for a project the engine does not run, and what it says on pointing.
+  notRun: '—',
+  notRunTitle: 'The engine does not run it yet: it runs once saved and the engine has started again',
+  /// What a project's cell says of its slots in use.
+  usedOf: (taken: number, slots: number): string => `${taken} of ${slots}`,
+  usedTitle: 'Rounds of the project under way, of the slots the engine holds now',
+  /// What the total says of the slots in use.
+  inUse: (taken: number): string => `${taken} in use`,
+  /// What the sentence of what works spent stands as while it is read, and where it could not be, and where none spent.
+  spentReading: 'Reading',
+  spentNotRead: (why: string): string => `Could not read: ${why}`,
+  noWork: (days: number): string => `No work spent anything in ${lastDays(days)}.`,
+  /// What the works that ended a round in the last days spent in all their lives, as the budget counts it.
+  spentSentence: (
+    spent: {
+      works: number;
+      medianUsdMicros: number;
+      ninthDecileUsdMicros: number;
+      mostUsdMicros: number;
+    },
+    days: number,
+  ): string =>
+    spent.works === 1
+      ? `In ${lastDays(days)}, one work spent ${workSpent(spent.mostUsdMicros)}.`
+      : `In ${lastDays(days)}, half the works spent under ${workSpent(spent.medianUsdMicros)}, nine in ten under ${workSpent(spent.ninthDecileUsdMicros)}, and the most ${workSpent(spent.mostUsdMicros)}.`,
+  /// Said after it where some of the works have calls whose price is not known.
+  unpricedNote: (unpriced: number): string =>
+    `${unpriced} of them had calls with no known price, so the figures are at least these.`,
+};
+
+/// The words of the Settings view's Projects section.
+export const SETTINGS_PROJECT_WORDS = {
+  addProject: 'Add project',
+  /// What the name opens, on pointing at it.
+  declarationTitle: 'Open its declaration, wf-agents.toml on its main branch, on GitHub',
+  /// What the mark of a project the engine holds says on pointing at it.
+  held: (why: string): string => `The engine holds this project, and its works pause: ${why}`,
+  /// What the check after a checkout says where git finds it a checkout with its main branch.
+  found: 'A git checkout, its main branch found',
+  /// What the mark after a checkout says where git does not, with git's words.
+  notFound: (why: string | undefined): string =>
+    `Not a git checkout with its main branch found${why === undefined ? '' : `: ${why}`}`,
+  machineTitle: (machine: string): string => `Its checks may run on ${machine}`,
+  takeOut: 'Take this new project out',
+  /// What the label of a new project in the list of what is not saved says.
+  newProject: (name: string): string => `New project · ${name === '' ? UNNAMED_PROJECT : name}`,
+  /// What is still to be given of a new project, said after its label.
+  needs: (what: string[]): string =>
+    `needs ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]}`,
+  needName: 'a name',
+  needCheckout: 'a checkout',
+  needRepository: 'a GitHub repository',
+  /// What is wrong with what was typed of a new project.
+  problemName: (name: string): string => `${name} is already a project`,
+  problemLine: (field: string): string => `The ${field} of a new project is one line`,
+  problemRepository: (text: string): string => `${text} is no GitHub repository: it is owner/name`,
+  problemMain: 'The main branch of a new project is a name',
+  problemSlots: (text: string, least: number | undefined): string =>
+    `The slots of a new project are a whole number${least === undefined ? '' : `, ${least} at least`}: ${text}`,
+  placeholders: { name: 'name', repo: 'its checkout on this machine', main: 'main', repository: 'owner/repository' },
+};
+
+/// The words of the Settings view's Levels section: the heads of its tables, what its boxes say on pointing at them, and
+/// the tags beside them.
+export const SETTINGS_LEVEL_WORDS = {
+  level: 'Level',
+  itemsUpTo: 'Items up to',
+  roundsUpTo: 'Rounds up to',
+  runAt: 'run at',
+  lastWeek: 'Last 7 days',
+  whatFor: 'What it is for',
+  model: 'Model',
+  prices: 'Price in · cached · out ($ a million tokens)',
+  compactsAt: 'Compacts at (tokens)',
+  /// What the head of the column of items' highest level says on pointing at it.
+  itemsHead: 'items.highest_level: the highest level an item may be put at',
+  /// What the head of the column of rounds' highest level says on pointing at it.
+  roundsHead: 'agents.highest_level: the highest level one round may run at',
+  /// What the head of the column of the lines that run above their item says on pointing at it.
+  runAtHead: "These lines of an item's work run above the item's level, as far as rounds may go",
+  /// The tag that says the file leaves a highest level out and the engine takes the top level.
+  fileLeavesOut: 'default',
+  fileLeavesOutTitle: 'The file leaves this out: the engine runs with this value',
+  /// What a radio of the items' column says on pointing at it.
+  itemsAt: (from: string, to: string): string => `Items may be put at levels ${from} to ${to}`,
+  /// What a radio of the rounds' column says on pointing at it.
+  roundsAt: (from: string, to: string): string => `Rounds run at levels ${from} to ${to}`,
+  /// Why an items' radio above the highest level of rounds cannot be taken.
+  noItemAbove: (rounds: string, level: string): string => `Rounds go up to ${rounds}, so no item can be put at ${level}`,
+  /// Why an items' radio below the level a new item starts at cannot be taken.
+  noItemBelowDefault: (start: string): string => `A new item starts at ${start}, so items must go up to at least ${start}`,
+  /// Why a rounds' radio below the highest level of items cannot be taken.
+  noRoundsBelow: (items: string): string => `Items go up to ${items}, so rounds must reach ${items}`,
+  /// What stands in the column of the lines above the item at a level no item is put at.
+  noItemHere: 'No item is put at this level',
+  /// What stands in it at the top level, which has none above.
+  noLevelAbove: (level: string): string => `No level is above ${level}`,
+  /// What the tag of a line held down says: the level it was to run at.
+  heldDown: (want: string): string => `held down from ${want}`,
+  /// What it says on pointing at the tag.
+  heldDownTitle: (rounds: string): string => `Rounds go no higher than ${rounds}`,
+  /// What the old value, struck out, says on pointing at it, where a change not saved moves it.
+  before: 'Before this change',
+  /// What the number of a level no round runs at says on pointing at it.
+  noRoundHere: (level: string, rounds: string): string =>
+    `No round runs at ${level} while rounds go no higher than ${rounds}`,
+  /// What stands where the last week's spend is being read.
+  reading: 'Reading the last 7 days',
+  /// What stands beside the head of the column where it could not be read.
+  notRead: (why: string): string => `The last 7 days could not be read: ${why}`,
+  /// A level's spend in the last 7 days.
+  spent: (usdMicros: number, rounds: number): string =>
+    `${spentDollars(usdMicros)} · ${count(rounds)} ${rounds === 1 ? 'round' : 'rounds'}`,
+  /// What the line of a program's table says of whether the program reports its rounds' cost.
+  reportsCost: 'reports what each round costs, so no prices are set',
+  reportsNoCost: 'reports no cost, so the engine works it out from these prices',
+  inUse: 'in use',
+  noAccount: 'no account yet',
+  /// What the price cell of a program that reports cost says on pointing at it.
+  priceReported: (program: string): string => `${program} reports what each round costs, so no prices are set`,
+  /// What the price cell of a level says where the level's model is one an earlier level has: the prices are the model's, and are
+  /// set in the row of the first level that has it.
+  pricesAsLevel: (level: string): string => `as level ${level}`,
+  pricesAbove: (level: string): string => `The prices are the model's: they are set in the row of level ${level}, which has it first`,
+  /// The tag of a program the file has no table of, which the engine's binary registers, and what it says on pointing: the
+  /// owner gives the table here and in the box of its command, and saves them together.
+  noTable: 'no table in the file',
+  noTableTitle: (program: string): string =>
+    `The file has no table of ${program}: give its command (in Others), the model and the context of each level, and the prices of each model, and save them together`,
+  /// What stands in a box of a table the file leaves out until the owner gives its value.
+  toGive: 'to give',
+  /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
+  otherModel: 'Other…',
+  pickModel: 'Pick from the models the file names',
+};
+
 /// The words of the accounts on the Settings view that say which agents' program an account is for.
 export const SETTINGS_ACCOUNT_WORDS = {
   /// The label of the choice of the program an account is added for.
@@ -1926,4 +2148,47 @@ export const SETTINGS_ACCOUNT_WORDS = {
     `Added for ${program}, which the settings give no table of: the engine runs no round under it until they do`,
   /// What stands where the settings give no program a table, so that no account can be added.
   noProgram: "The settings give no agents' program a table, so no account can be added.",
+  /// Why a button of an account is off while an act on an account is on its way.
+  busy: 'An act on an account is on its way',
+  /// Why Add is off until the token is pasted.
+  pasteToken: "Paste the account's token",
+  /// What the box of the token or key to add holds before it is typed in.
+  tokenPlaceholder: 'token or API key',
+  /// What Add account says on pointing, and why it is off while the form it opens is open.
+  addTitle: 'Add an account: its name, the program it is for and its token',
+  formOpen: 'The form to add an account is open below the table',
+  /// What the fold of the accounts taken says on pointing at it, and its words with how many there are.
+  movesTitle: 'Every account taken in the last 7 days, by the owner or by the engine at a usage limit',
+  moves: (n: number): string => `Moves in the last 7 days (${n})`,
+  /// What the choices of moving on at a usage limit say on pointing.
+  movingOn:
+    'When the account in use is at its usage limit, the engine checks the other accounts that are open to moves, takes the ' +
+    'one whose usage resets first of those that are well, and the agents go on under it, spending its usage and writing each ' +
+    'session to its cache.',
+  movingOff: 'The agents wait for the limit to reset, unless you take another account.',
+  /// What the head of the column of the mark that says whether the engine may take an account at a usage limit says on
+  /// pointing at it.
+  openTitle: 'Whether the engine may take the account when the account in use is at its usage limit',
+  /// What the choices of that mark say on pointing, for the account named.
+  open: (name: string): string => `The engine may take ${name} at a usage limit`,
+  closed: (name: string): string =>
+    `The engine takes ${name} at no usage limit; you may still take it, and items pinned to it still run under it`,
+  /// What the mark says besides, on pointing, while the engine is not to move at all.
+  openIdle: 'The engine moves to no account while Move on at the limit is Off, so this takes effect once it is On.',
+  /// What the fold says where no account was taken in the span.
+  noMoves: 'No account was taken in the last 7 days.',
+  /// Why an account was taken, where the owner took it.
+  byHand: 'by hand',
+  /// What the button of an account at its usage limit says on pointing, with when the limit ends where that was said.
+  limitedUntil: (until: string | null): string => (until === null ? 'At its limit' : `At its limit until ${until}`),
+  /// What the row of an account of a login says of what it costs and how it stays signed in, on pointing.
+  loginWords:
+    "A login: the program keeps its own sign-in, which it renews itself. What its calls cost is counted at API prices, as for a token, not at what the subscription takes.",
+  /// What a window the service lets calls through in with a warning means, which its look says.
+  warnedWindow:
+    'In the look of a warning: a window the service lets the account\'s calls through in only with a warning. It is no limit yet.',
+  /// What the used cell says where the service named the week and no share of it.
+  usedNotSaid: 'share not said',
+  /// What the resets cell says, on pointing, where no reset is known.
+  resetsNotSaid: 'The service has not said when the account\'s week resets',
 };

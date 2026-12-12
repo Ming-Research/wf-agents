@@ -74,16 +74,21 @@ have: to go back, put the store's copy from before the migration back with the k
 
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
 engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
-leaves out, what the engine takes for it. A key is changed through it as the file is: its comments and layout kept,
+leaves out, what the engine takes for it. Four keys of a project's tables (the configuration its agents may use, the
+git remote, how long to wait for GitHub to start a run, the gh program) are the file's alone: the listing gives them
+as written, and a change of one is refused, saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
 the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
-one change. The settings the engine would not start with are never written: the page checks the file as it would be with
+one change. The project's root item, which holds its architect, is added after it on the flow `architect`; it is at the
+level `items.root_level` names, which every installation sets, since the architect's rounds run on that level's model.
+The settings the engine would not start with are never written: the page checks the file as it would be with
 the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
 the change with every fault at once; a project it would only hold is written, and the answer says which.
 
-Only a project's slots are taken by the engine at once; every other key is read as the engine starts, and the listing
-shows each key whose written value is not the one the engine runs. The engine's restart route,
+Only the slots of a project the engine runs are taken by it at once; every other key, the slots of a project the engine
+does not run among them, is read as the engine starts, and the listing says which a key is and shows each key whose
+written value is not the one the engine runs. The engine's restart route,
 `POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
 the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
 engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
@@ -171,8 +176,11 @@ A login's calls are counted in dollars at API prices, as an API key's are: a sub
 so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
 and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
 
-Where the Settings view's switch lets the engine move at a usage limit, it checks every other account with a short
-request, in the order they were added, and takes none until each has been checked. Of those found able to run it takes
+Where the Settings view's switch lets the engine move at a usage limit, it checks every other account that is open to
+moves with a short request, in the order they were added, and takes none until each has been checked. An account is open
+to moves as it is added, and the owner marks it closed or open again in the Accounts section of the Settings view; the
+engine never takes a closed account at a usage limit, though the owner may take it and the items pinned to it still run
+under it. Of those found able to run it takes
 the one whose usage resets first, since what an account has left unused is lost at its reset. Accounts are compared by
 one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as Codex's never
 is, comes after those whose reset is, and accounts that reset together go in the order they were added. The engine says
@@ -180,8 +188,10 @@ each move once in `wf-agents wait`: from which account to which, why, and when t
 is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a
 usage limit says, since the owner may have reset it, does not move on from it before that check, and keeps using it
 until it reaches its limit again, after a restart too. A check that finds an account able to run ends the usage limit
-that account met before the check, at once and for every work: every round begins, none goes first and none waits for
-it, and the Settings view and `wf-agents wait` say the limit no more. A limit otherwise lapses once a round under the
+that account met before the check began, at once and for every work: every round begins, none goes first and none waits
+for it, and the Settings view and `wf-agents wait` say the limit no more. The look the engine takes under each account
+when the owner opens the Settings view is such a check, so an account whose usage the owner reset before the reset its
+record says is no longer held to it. A limit otherwise lapses once a round under the
 account comes back.
 
 ### Running an item under an account, and holding it before its merge
@@ -263,13 +273,25 @@ replacement (`git replace`), so what it reads of a commit is what a push sends.
 
 The engine lands a work's merge on main itself, and what lands is the commit the check before the merge judged. The
 check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
-project merges by `merge` or the repository is local, and its tree is the two merged. On GitHub the check pushes it to
-a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the
-branch once it has the verdict; a workflow of the project that runs on every push runs on that branch too, as on the
-`wf-try/…` branches of `run_tests`. The merge pushes that very commit to main, never forced, only while main's head is
-still its parent, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
-request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
-`squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
+project merges by `merge` or the repository is local, and its tree is the two merged.
+
+A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
+out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
+is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,
+under the last work. Green, every work passes, and one push lands them all: main to the last commit and, for a squash,
+each pull request's branch to its own commit. Red on main too, every work waits for main. Otherwise the commits before
+the last are judged one at a time, halving, until the first that fails is found; only its work is sent back, and the
+others are checked again in a new list. A work whose branch merges into main but not onto the works before it leaves
+the lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run
+again while another work of the lot is past its own, the engine writes the same list into each work again, which checks
+every work of the lot again; and a work let on while Pause all holds another of its lot waits for that one. On GitHub
+the check pushes each commit it judges to a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`,
+runs the full workflows there, and deletes the branch once it has the verdict; a workflow of the project that runs on
+every push runs on that branch too, as on the `wf-try/…` branches of `run_tests`. The merge pushes that very commit
+to main, never forced, only while main's head is still its parent, and, for a squash, to the pull request's branch in
+the same push, so that GitHub shows the pull request merged. A pull request still open once the merge landed is
+closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
+refused.
 
 A project may name checks of its fast workflow that the check runs first, beside the full workflows
 (`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them
@@ -363,6 +385,13 @@ A measurement's declaration may say `cores`, how many cores its workflow times o
 result an agent is given says it beside how long the measurement's slices waited for their turns, how long they held
 the machine and why it stopped; where the declaration leaves it out, the result says the project does not say. The
 engine keeps each turn a slice asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
+
+A measurement may count what the processor counts instead of timing. This project's `test-instructions` counts the
+instructions a test retires in user space, with the processor's own counter (`perf_event_open`, the generic event of
+instructions), so the machine it runs on must give the runners' user that counter: `/proc/sys/kernel/perf_event_paranoid`
+at 1 or less (the NUC has -1), and a processor with the generic event, which a virtual machine or a processor with two
+kinds of cores may not have (the 14900K gave none on 2026-12-11, `research/test-instructions-measured.md`). A machine
+without it fails the measurement's prepare step, naming the error the system gave, before anything is built.
 
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last

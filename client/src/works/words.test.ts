@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { keyed } from '../testing';
 import type { Now, RanOn, Round, StateOf, Summary, Wait, Waited } from '../works-api';
 import {
+  SETTINGS_RUNNING_WORDS,
   SPAN_WORDS,
   STATE,
   agentSentUnreadable,
@@ -34,6 +35,7 @@ import {
   runTook,
   sentence,
   sessionWords,
+  spentDollars,
   spentKeys,
   systemReadFailedWords,
   stateOf,
@@ -95,7 +97,7 @@ describe("a work's number and an item's, as the engine writes them", () => {
   it('writes a work as W and its number, an item as # and its number, and a holder of the turn as a work', () => {
     expect(workName(43)).toBe('W43');
     expect(itemName(79)).toBe('#79');
-    const turn: Waited = { kind: 'turn', holder: 7, since: 0 };
+    const turn: Waited = { kind: 'turn', holder: 7, lot: [7], since: 0 };
     expect(waitedWords(turn)).toContain('W7');
   });
 });
@@ -168,8 +170,12 @@ describe('what a work does now, in words', () => {
     expect(nowWords(doing({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe(
       'Waiting for the engine · plan · a free slot, which the engine gives in its order',
     );
-    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, since }] }))).toBe(
+    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12], since }] }))).toBe(
       "Waiting for W12 · M2 · the project's turn to check and merge, which W12 has",
+    );
+    // The turn a lot holds names every work of it, in the order their commits are made.
+    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12, 9, 15], since }] }))).toBe(
+      "Waiting for W12, W9, W15 · M2 · the project's turn to check and merge, which W12, W9, W15 have together",
     );
     expect(nowWords(doing({ kind: 'next', cell: 'plan' }))).toBe('Running · plan');
   });
@@ -819,5 +825,35 @@ describe("what pointing at the mark of a project's architect's runs abandoned fo
         '12-07 14:05, run 340 of `write`. A click opens W12 run 340 round 2.',
     );
     expect(roundName(12, 340, 2)).toBe('W12 run 340 round 2');
+  });
+});
+
+describe('what works spent in the last days, in words', () => {
+  const spent = { works: 3, medianUsdMicros: 2_340_000, ninthDecileUsdMicros: 9_990_000, mostUsdMicros: 12_400_000 };
+
+  // The days come with the figures, from the one place that asks for them: no sentence holds a number of its own. Fails where
+  // a sentence says another number of days than it is given.
+  it('says the days it is given in each sentence, and the day in the singular', () => {
+    expect(SETTINGS_RUNNING_WORDS.spentSentence(spent, 30)).toBe(
+      'In the last 30 days, half the works spent under $2.34, nine in ten under $9.99, and the most $12.',
+    );
+    expect(SETTINGS_RUNNING_WORDS.spentSentence({ ...spent, works: 1 }, 30)).toBe('In the last 30 days, one work spent $12.');
+    expect(SETTINGS_RUNNING_WORDS.noWork(30)).toBe('No work spent anything in the last 30 days.');
+    expect(SETTINGS_RUNNING_WORDS.noWork(1)).toBe('No work spent anything in the last day.');
+    expect(SETTINGS_RUNNING_WORDS.spentSentence(spent, 1)).toContain('In the last day, ');
+  });
+
+  // A work's spend is compared with its budget, so the sentence is whole dollars from ten up, as the owner's sample writes it
+  // ($18, not $18.00); a level's spend, which the Levels column writes with the same function, is whole from a hundred. Fails
+  // where either bound is the other's, or where the sentence takes the Levels column's.
+  it('writes the dollars works spent in cents below the bound it is given and whole from it, the Levels column’s a hundred dollars', () => {
+    expect(spentDollars(18_000_000)).toBe('$18.00');
+    expect(spentDollars(99_990_000)).toBe('$99.99');
+    expect(spentDollars(125_400_000)).toBe('$125');
+    expect(spentDollars(6_161_000_000)).toBe('$6,161');
+    expect(spentDollars(0)).toBe('$0');
+    expect(spentDollars(18_000_000, 10_000_000)).toBe('$18');
+    expect(spentDollars(9_990_000, 10_000_000)).toBe('$9.99');
+    expect(SETTINGS_RUNNING_WORDS.spentSentence({ ...spent, ninthDecileUsdMicros: 95_000_000 }, 7)).toContain('nine in ten under $95,');
   });
 });

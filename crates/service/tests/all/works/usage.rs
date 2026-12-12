@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use decide::run::Failure;
+use decide::{Decision, End};
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
 use service::{Account, AccountChange, Act, Changed, Heard, Message, Outside, Token};
 use store::AccountAct;
@@ -26,6 +27,7 @@ fn week(utilization: f64) -> Said {
         resets: Some(Time(1_795_399_200_000)),
         allowed: true,
         lapses: true,
+        refused: false,
     }])
 }
 
@@ -76,6 +78,8 @@ fn account(trial: &mut Trial, name: &str, what: AccountAct) {
         },
         AccountAct::Removed => AccountChange::Remove,
         AccountAct::Taken => AccountChange::Take,
+        AccountAct::OpenedToMoves => AccountChange::OpenToMoves { open: true },
+        AccountAct::ClosedToMoves => AccountChange::OpenToMoves { open: false },
     };
     trial.take(Message::Account {
         name: name.to_string(),
@@ -276,4 +280,46 @@ async fn a_check_that_finds_the_account_well_ends_its_limit_for_the_pages() {
         "the check found the account well: its limit stands no more"
     );
     assert!(told_accounts(&mut changes), "the accounts changed");
+}
+
+// The look the owner's opening of the accounts takes under an account at its usage limit, that finds it well, ends the
+// limit before the reset its record says, as a check of the wait does: the account has no limit, whoever listens is
+// told the accounts changed, and the work's round begins at once, which goes on to the work's end. Milliseconds of the
+// paused clock, the scripted rounds: the one test of the loop's wiring from a look's answer to the limits the pages
+// read and the rounds that were held. Read at the look's own message, before the wait's check, which is an hour away at
+// the reset the record says.
+#[tokio::test(start_paused = true)]
+async fn a_look_the_owner_opens_that_finds_the_account_well_ends_its_limit_and_lets_the_work_go_on() {
+    let mut trial = Trial::opened(
+        failing_as("usage_limit", Some(3_600_000)),
+        Some(Pings::default()),
+        Some(Arc::new(Looks::default())),
+    );
+    account(&mut trial, "first", AccountAct::Added);
+    account(&mut trial, "first", AccountAct::Taken);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    while trial.owners_call(work).is_none() {
+        assert!(trial.step().await.is_some(), "the plan calls the owner");
+    }
+    trial.let_go_on(work);
+    while !trial.service.driver().limits().contains_key("first") {
+        assert!(trial.step().await.is_some(), "the plan's round meets the limit");
+    }
+    let rounds = trial.work(work).records.rounds.len();
+    let mut changes = trial.service.handle().changes();
+    assert_eq!(look(&mut trial), ["first"], "the account is looked under");
+    assert!(told_accounts(&mut changes), "looking");
+    assert!(trial.step().await.is_some(), "the look comes back");
+    assert_eq!(said(&trial, "first"), Some(week(0.1)), "it was the look that came back");
+    assert!(
+        !trial.service.driver().limits().contains_key("first"),
+        "the look found the account well: its limit stands no more"
+    );
+    assert!(told_accounts(&mut changes), "the accounts changed");
+    assert!(
+        trial.work(work).records.rounds.len() > rounds,
+        "the round the limit held began at once"
+    );
+    assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
 }

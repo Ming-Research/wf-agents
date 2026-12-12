@@ -679,6 +679,7 @@ mod tests {
                     resets: Some(Time(1_795_000_000_000)),
                     allowed: false,
                     lapses: false,
+                    refused: false,
                 },
                 Window {
                     name: "seven_day".to_string(),
@@ -686,6 +687,7 @@ mod tests {
                     resets: Some(Time(1_795_129_200_000)),
                     allowed: true,
                     lapses: true,
+                    refused: false,
                 },
             ]))
         );
@@ -702,6 +704,7 @@ mod tests {
                 resets: Some(Time(1_793_394_000_000)),
                 allowed: false,
                 lapses: true,
+                refused: true,
             }]))
         );
         // One that refuses and names no window says the account is at its limit, with its reset.

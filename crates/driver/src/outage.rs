@@ -17,8 +17,9 @@
 //! a limit older than the take is no basis for holding the rounds, nor for moving on from the account taken. From the
 //! first round that failed so, no agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
-//! it well. A check that finds the account in use well ends every usage limit that a round met before the check
-//! ([`outage`]): the account answered a short request, so every round goes on at once, none goes first, and no wait
+//! it well. A check that finds the account in use well ends every usage limit that a round met before the check began
+//! ([`outage`]), the look the owner's opening of the accounts takes under an account being such a check: the
+//! account answered a short request, so every round goes on at once, none goes first, and no wait
 //! says the limit any more; a limit met again after it is a new failure, said from its own time. After a cause that is
 //! not a usage limit, one round goes first: the first to begin, the driver giving the turn first to the work whose
 //! round met the failure first in the wait. While it is under way the wait holds every other round; once it comes back,
@@ -183,10 +184,11 @@ pub struct Outage {
 }
 
 /// The usage limit of an account, while it stands: since the first round under the account that met it after the last
-/// round under it that came back, and when it resets, where the latest of those rounds said so.
+/// round under it that came back, when the latest of those rounds met it, and when it resets, where that round said so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     pub since: Time,
+    pub met: Time,
     pub resets: Option<Time>,
 }
 
@@ -336,11 +338,11 @@ impl Candidate {
     }
 }
 
-/// The accounts other than the one in use, in the order they were added, each with where it stands as to being moved to
-/// in the wait: none where the wait is not the agents' service's, does not hold, or is not at an account's usage limit,
-/// or none is in use. `checked` holds, by account, the checks taken in the waits, each with the `began` of the wait it
-/// was taken in; the checks under an account that is not the one in use are of the account's being moved to, and of
-/// this wait where that is the wait's `began`.
+/// The accounts other than the one in use that are open to moves, in the order they were added, each with where it
+/// stands as to being moved to in the wait: none where the wait is not the agents' service's, does not hold, or is not
+/// at an account's usage limit, or none is in use. `checked` holds, by account, the checks taken in the waits, each with
+/// the `began` of the wait it was taken in; the checks under an account that is not the one in use are of the account's
+/// being moved to, and of this wait where that is the wait's `began`.
 pub fn candidates(
     outage: &Outage,
     accounts: &Accounts,
@@ -363,7 +365,7 @@ pub fn candidates(
     // speaks of.
     let limits = std::cell::LazyCell::new(limits);
     (accounts.live_runnable().into_iter())
-        .filter(|live| live.name != in_use)
+        .filter(|live| live.name != in_use && live.open_to_moves)
         .map(|live| {
             let own = checked
                 .get(&Some(live.name.clone()))
@@ -1038,7 +1040,7 @@ pub fn limits<'a>(
 ) -> BTreeMap<String, Limit> {
     let cleared =
         |m: &Met| (m.round.account.as_deref()).is_some_and(|account| well.get(account).is_some_and(|at| *at >= m.time));
-    let mut limits: BTreeMap<String, (Limit, Time)> = BTreeMap::new();
+    let mut limits: BTreeMap<String, Limit> = BTreeMap::new();
     for m in standing(Service::Agents, works, answered, &cleared)
         .into_iter()
         .filter(|m| !m.cleared)
@@ -1046,19 +1048,17 @@ pub fn limits<'a>(
         let Some(account) = m.round.account.clone().filter(|_| m.failure == Failure::UsageLimit) else {
             continue;
         };
-        let limit = limits.entry(account).or_insert((
-            Limit {
-                since: m.time,
-                resets: m.resets,
-            },
-            m.time,
-        ));
-        limit.0.since = limit.0.since.min(m.time);
-        if m.time >= limit.1 {
-            (limit.0.resets, limit.1) = (m.resets, m.time);
+        let limit = limits.entry(account).or_insert(Limit {
+            since: m.time,
+            met: m.time,
+            resets: m.resets,
+        });
+        limit.since = limit.since.min(m.time);
+        if m.time >= limit.met {
+            (limit.resets, limit.met) = (m.resets, m.time);
         }
     }
-    (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
+    limits
 }
 
 /// A stretch in which a cause every work shares held every round a service serves, whichever it was: a usage limit, a
@@ -1535,6 +1535,7 @@ mod tests {
             "limit".to_string(),
             Limit {
                 since: Time(0),
+                met: Time(0),
                 resets: Some(Time(now.0 + HOUR)),
             },
         );
@@ -1542,6 +1543,7 @@ mod tests {
             "over".to_string(),
             Limit {
                 since: Time(0),
+                met: Time(0),
                 resets: Some(Time(now.0 - 1)),
             },
         );
@@ -2316,7 +2318,7 @@ mod tests {
         well: &BTreeMap<String, Time>,
     ) -> BTreeMap<String, Limit> {
         let rounds = plain(Service::Agents, works);
-        let mut limits: BTreeMap<String, (Limit, Time)> = BTreeMap::new();
+        let mut limits: BTreeMap<String, Limit> = BTreeMap::new();
         for m in plain_standing(&rounds, answered) {
             let Some(account) = m.round.account.clone().filter(|_| m.failure == Failure::UsageLimit) else {
                 continue;
@@ -2324,19 +2326,17 @@ mod tests {
             if well.get(&account).is_some_and(|at| *at >= m.time) {
                 continue;
             }
-            let limit = limits.entry(account).or_insert((
-                Limit {
-                    since: m.time,
-                    resets: m.resets,
-                },
-                m.time,
-            ));
-            limit.0.since = limit.0.since.min(m.time);
-            if m.time >= limit.1 {
-                (limit.0.resets, limit.1) = (m.resets, m.time);
+            let limit = limits.entry(account).or_insert(Limit {
+                since: m.time,
+                met: m.time,
+                resets: m.resets,
+            });
+            limit.since = limit.since.min(m.time);
+            if m.time >= limit.met {
+                (limit.resets, limit.met) = (m.resets, m.time);
             }
         }
-        (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
+        limits
     }
 
     /// The stretches in which a cause every work shares held the rounds of a service, those that stand included, as they

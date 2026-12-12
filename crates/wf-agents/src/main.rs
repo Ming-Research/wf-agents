@@ -1384,7 +1384,8 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 }
 
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
-/// `dependencies`, `start` and `session`, written by the engine's driver, `start` as the owner starts the work and
+/// `dependencies`, `lot`, `start` and `session`, written by the engine's driver, `lot` as the work is given its
+/// project's turn with the works checked and merged together with it, `start` as the owner starts the work and
 /// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
@@ -1401,7 +1402,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// items; `architects`, what the architects of other projects said to it; and `answering`, whether the architects
 /// answer the owner's questions, written as the owner turns the switch of it. `overseer` is written by the overseer, the
 /// session outside the engine, with `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 19] = [
+const SOURCES: [&str; 20] = [
     "answer",
     "answering",
     "architects",
@@ -1411,6 +1412,7 @@ const SOURCES: [&str; 19] = [
     "handed_in",
     "happened",
     "head",
+    "lot",
     "main",
     "overseer",
     "session",

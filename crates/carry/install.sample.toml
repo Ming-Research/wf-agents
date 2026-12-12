@@ -250,6 +250,10 @@ warm_minutes = 55
 [items]
 # The level an item is added at where it is given none.
 default_level = "2"
+# The level of a project's root item, the item on a flow whose items stand at a root, as the architect's flow is: it is
+# added at this level where it is given none and is refused at another, so that the architect's rounds always run on
+# this level's model. At most items.highest_level.
+root_level = "3"
 # The highest level an item may be at: an item above it is refused as it is added. A line of the flow may run a round
 # above it, up to agents.highest_level. Left out, the top level.
 highest_level = "3"

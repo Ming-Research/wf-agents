@@ -13,6 +13,7 @@ flow = { path = "../flow" }
 work = { path = "../work" }
 
 [dev-dependencies]
+repo_flows = { path = "../repo_flows" }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
 

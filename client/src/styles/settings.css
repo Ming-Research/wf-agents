@@ -328,3 +328,334 @@ td.unsaved-row,
     display: block;
   }
 }
+
+/* The total of the slots, under the numbers of the steppers above it. */
+.settings-total {
+  display: inline-block;
+  min-width: var(--stepper-value);
+  margin-left: var(--control);
+  padding: 0 var(--space-4);
+  text-align: center;
+}
+
+/* The head over the money boxes of the Running section stands as high as the head of the table beside it. */
+.settings-two-second .settings-sub {
+  margin: 0;
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+
+/* What is said under a row of a group of fields, in the column of its control. */
+.settings-field-note {
+  grid-column: 2;
+}
+
+/* A mark the page draws after a value, in the colour of what it says: a check where it is well, a point of
+   exclamation where it is not as it should be. */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  vertical-align: middle;
+}
+
+.mark-good {
+  color: var(--green-text);
+}
+
+.mark-bad {
+  color: var(--red-text);
+}
+
+.mark-warn {
+  color: var(--orange-text);
+}
+
+/* A cell that holds a box and the mark that says something of what is in it. */
+.cell-flex {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.cell-flex > .field {
+  flex: 1 1 auto;
+}
+
+/* The word that stands for a value the engine could not read, and the one that stands where there is none yet. */
+.table-read {
+  color: var(--muted);
+}
+
+/* The cross that takes a new project out, drawn at the end of its name's box. */
+.row-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--stroke);
+  height: var(--stroke);
+  padding: 0;
+  border: 0;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.row-out:hover {
+  background: var(--choice-hover);
+  color: var(--text);
+}
+
+/* The Add project button stands under its table, at its left edge. */
+.settings-add {
+  margin-top: var(--space-4);
+}
+
+/* The Levels section. A column of radios, one for each level, with a line of range from the first level to the one taken
+   running behind them: the line is the cell's own mark, upright through the middle of the radio, and the radio sits on a
+   round ground of the card's colour, which hides the line behind it. The ground is the fill of what is not saved while the
+   taken level is not saved, as a stepper's number is. */
+.view-table .range {
+  position: relative;
+  vertical-align: middle;
+}
+
+.range::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--space-8) + var(--radio) / 2 + var(--space-4) - var(--range-line) / 2);
+  width: var(--range-line);
+  background: var(--button-edge);
+}
+
+.range-first::before {
+  top: 50%;
+  bottom: calc(-1 * var(--hairline));
+}
+
+.range-mid::before {
+  top: 0;
+  bottom: calc(-1 * var(--hairline));
+}
+
+.range-last::before {
+  top: 0;
+  bottom: 50%;
+}
+
+.radio-ground {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  margin: calc(-1 * var(--space-4)) var(--space-4) calc(-1 * var(--space-4)) var(--space-8);
+  padding: var(--space-4);
+  border-radius: 50%;
+  background: var(--card);
+  vertical-align: middle;
+}
+
+.radio-ground.unsaved {
+  background: var(--unsaved);
+}
+
+.radio-ground input {
+  width: var(--radio);
+  height: var(--radio);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.radio-ground input:disabled {
+  opacity: var(--dim);
+  cursor: not-allowed;
+}
+
+/* A level no round runs at: its number and its words are faint, and nothing else of its row. */
+.above-rounds .dimmable {
+  opacity: var(--dim);
+}
+
+/* What the lines above their item run at: the level, and the one it was before struck through, or the tag that says it was
+   held down. */
+.run-at {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* The tables of the agents' programs: a model's pick as wide as its column up to a limit, a model typed in the same room,
+   the three prices side by side, each box as wide as a price needs. */
+.program-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control);
+}
+
+.program-tables {
+  margin-top: var(--space-16);
+}
+
+.program-table-one + .program-table-one {
+  margin-top: var(--space-12);
+  padding-top: var(--space-12);
+  border-top: var(--hairline) solid var(--line);
+}
+
+.program-levels .select,
+.model-typing {
+  max-width: var(--model-pick);
+}
+
+.model-typing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.price-boxes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.price-box {
+  flex: 0 1 var(--price-box);
+  min-width: 0;
+}
+
+.field[aria-invalid='true'] {
+  border-color: var(--red);
+}
+
+/* A level's description is a box that reads as the words it holds until it is pointed at, typed in or changed: the table
+   shows it as prose, cut at the column's edge, and the whole of it on the pointer's tip. */
+.field.desc-box {
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font);
+  text-overflow: ellipsis;
+}
+
+.field.desc-box:hover,
+.field.desc-box:focus {
+  border-color: var(--line);
+  background: var(--card);
+}
+
+.field.desc-box.unsaved {
+  border-color: var(--line);
+  background: var(--unsaved);
+}
+
+/* The Accounts section. The button of each account stands at the left of its row, as wide as its column, so that "In use"
+   and "Use" are one size; Remove, or the question before it, stands at the right. */
+.accounts .view-table-shared td:first-child .button {
+  width: 100%;
+  justify-content: center;
+}
+
+.account-end {
+  text-align: right;
+}
+
+.ask-line {
+  white-space: nowrap;
+}
+
+/* The row that adds an account, in the table, under the accounts; its sentences stand under the table. */
+.account-form td {
+  vertical-align: middle;
+}
+
+.account-form-end {
+  text-align: right;
+}
+
+.accounts-after {
+  padding: var(--space-8) 0 0 var(--space-8);
+}
+
+.account-words {
+  margin: var(--space-4) 0 0 var(--space-8);
+}
+
+/* The sentence that gives the command to sign an account in, which holds the path of the data directory twice: it takes
+   the room beside its button and breaks where the window ends, however long the path. */
+.account-login-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-4) 0 0 var(--space-8);
+}
+
+.account-login {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The accounts taken, folded under the accounts: the fold at the left, and at the right the switch of moving on. */
+.moves-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-8);
+  padding: var(--space-4) 0 0 var(--space-4);
+  border-top: var(--hairline) solid var(--line);
+}
+
+.moves-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+/* The fold: its words in the muted colour with a triangle drawn before them, which turns where it is open. */
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--control);
+  padding: 0 var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.fold:hover {
+  color: var(--text);
+}
+
+.caret {
+  width: 0;
+  height: 0;
+  border-top: var(--space-4) solid transparent;
+  border-bottom: var(--space-4) solid transparent;
+  border-left: var(--space-4) solid currentColor;
+  transition: transform var(--hover-time);
+}
+
+.fold[aria-expanded='true'] .caret {
+  transform: rotate(90deg);
+}
+
+.moves-table {
+  max-width: var(--moves-wide);
+}

@@ -173,6 +173,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "not_taken",
             "from_without_part",
             "before_not_course",
+            "after_without_oldest",
+            "to_with_oldest",
             "no_part",
             "not_a_value",
             "no_block",
@@ -350,6 +352,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "observation",
             "observation_named",
             "observations_head",
+            "newest_first",
+            "oldest_first",
             "observations_none",
             "tagged",
             "observation_line",
@@ -1068,7 +1072,8 @@ pub struct Declaration {
     pub ci: Option<Ci>,
     /// How the project is checked where its own repository is the host: needed there, and read nowhere else.
     pub local: Option<Local>,
-    /// How its pull requests are merged where GitHub is the host: needed there, and read nowhere else.
+    /// How its pull requests are merged where GitHub is the host, needed there, and how many of its works are checked and
+    /// merged together whatever its host is: one where it is left out.
     pub pull_request: Option<Merging>,
     /// The paths the project protects; none where it protects none.
     #[serde(default)]
@@ -1144,14 +1149,54 @@ const NO_REBASE: &str = "pull_request.merge_method: rebase is not taken, since a
                          again, whose tree need not be the one the check judged, and GitHub's own writes GitHub as their \
                          committer: one of squash, merge";
 
-/// `[pull_request]` of the declaration: how the project's pull requests are merged where GitHub is the host. The words
-/// the engine writes on a pull request are [`PullRequest`], beside the flows.
+/// `[pull_request]` of the declaration: how the project's pull requests are merged where GitHub is the host, and how
+/// many of its works are checked and merged together. The words the engine writes on a pull request are
+/// [`PullRequest`], beside the flows.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Merging {
     /// How a pull request is merged: one of [`MERGE_METHODS`].
     pub merge_method: String,
     /// Whether a work's branch on GitHub is deleted once it is merged.
     pub delete_branch: bool,
+    /// The most works of the project checked and merged together, as one lot: each work's commit made on the one
+    /// before it, the full workflows run on the last commit alone, and the lot landed by one push. One where left out,
+    /// so that each work checks and merges alone; a number below one is refused ([`Declaration::faults`]).
+    #[serde(default = "one_work", deserialize_with = "whole_number")]
+    pub lot_most: i64,
+}
+
+impl Merging {
+    /// The most works checked and merged together ([`Merging::lot_most`]), as a count: one where the declaration says
+    /// less, which [`Declaration::faults`] refuses.
+    pub fn lot_most(&self) -> usize {
+        // default: a number below one is refused as the declaration is read, and none passes here but in a shape made
+        // by hand; one is the lot of a work alone.
+        usize::try_from(self.lot_most).unwrap_or(1).max(1)
+    }
+}
+
+/// The most works checked and merged together where a declaration does not say: one, each work alone.
+fn one_work() -> i64 {
+    1
+}
+
+/// What the key `pull_request.lot_most` takes: a whole number, which the declaration's faults hold to one or more. Any
+/// other value is refused with the key named, as the shape's own error would not name it.
+fn whole_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    struct Whole;
+    impl serde::de::Visitor<'_> for Whole {
+        type Value = i64;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("pull_request.lot_most to be a whole number of works, 1 or more")
+        }
+        fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<i64, E> {
+            Ok(n)
+        }
+        fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<i64, E> {
+            i64::try_from(n).map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(n), &self))
+        }
+    }
+    deserializer.deserialize_i64(Whole)
 }
 
 /// `[heavy]` of the declaration: the project's heavy commands.
@@ -1162,6 +1207,22 @@ pub struct Heavy {
 }
 
 impl Declaration {
+    /// The most works of the project checked and merged together ([`Merging::lot_most`]): one where it declares no
+    /// `[pull_request]`.
+    pub fn lot_most(&self) -> usize {
+        // default: a declaration that says nothing of how the engine merges lets one work be in a lot, as one that
+        // leaves `lot_most` out does.
+        self.pull_request.as_ref().map_or(1, Merging::lot_most)
+    }
+
+    /// The most works checked and merged together that the text of a declaration the engine could use says
+    /// ([`Declaration::lot_most`]); one where the text does not fit the shape, which no declaration the engine uses does.
+    pub fn lot_most_of(text: &str) -> usize {
+        // default: a text that does not fit is no declaration the engine goes on with, and one is the lot of each work
+        // alone, as where none is declared.
+        (crate::strict::text::<Declaration>(text).value).map_or(1, |declaration| declaration.lot_most())
+    }
+
     /// The paths of the data the project's tests expect, as git pathspecs; none where it declares no `[tests]`.
     pub fn expected(&self) -> &[String] {
         match &self.tests {
@@ -1215,6 +1276,14 @@ impl Declaration {
                 "pull_request.merge_method: one of {}, not {:?}",
                 MERGE_METHODS.join(", "),
                 pull.merge_method
+            ));
+        }
+        if let Some(pull) = &self.pull_request
+            && pull.lot_most < 1
+        {
+            faults.push(format!(
+                "pull_request.lot_most: a whole number of works, 1 or more, not {}",
+                pull.lot_most
             ));
         }
         if self.local.as_ref().is_some_and(|local| local.check.trim().is_empty()) {
@@ -3513,6 +3582,16 @@ pub struct Merge {
     /// What the round says, as an observation, where the trees of the two commits could not be read, so that nothing is
     /// kept: as `different_tree`, and `{why}` why.
     pub trees_unreadable: String,
+    pub lot: MergeLot,
+}
+
+/// Why the merge of a work of a lot of more than one, which lands with the others by one push, does not land in its
+/// round: `unkept` where the engine did not keep the request of `{work}`, another work of the lot, so that no push was
+/// made; `held` where the host held the merge of `{work}`, for `{why}`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MergeLot {
+    pub unkept: String,
+    pub held: String,
 }
 
 /// `agents/acts/deliver.toml`.
@@ -3650,6 +3729,25 @@ pub struct Check {
     pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,
+    pub lot: CheckLot,
+}
+
+/// What the check says of a work checked in a lot of more than one, the works the engine checks and merges together.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CheckLot {
+    /// Said after `first` of a work whose lot was judged: `{works}` the lot's works in order, joined by `between`, and
+    /// `{last}` its last commit, the one the full workflows ran on.
+    pub together: String,
+    pub between: String,
+    /// Where the work's branch merges into main but not onto the commit of the works before it in its lot, as its
+    /// choice alone says: `{main}`, `{head}`, `{works}`, `{before}` that commit and `{why}` what keeps it from it, as
+    /// `conflict` says a conflict, `{files}` and `{kinds}` as in `found`, or as `found` says a fault in the design tree.
+    pub left: String,
+    pub conflict: String,
+    /// Said as what failed of the work whose commit is the first of its lot that fails: `{works}`, `{last}`, `{commit}`
+    /// its commit, `{before}` the commit before it, which passed, `{steps}` how many commits were judged to find it, and
+    /// `{why}` what failed on its commit.
+    pub red: String,
 }
 
 /// The values the check writes in its choice.

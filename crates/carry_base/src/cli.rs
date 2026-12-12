@@ -358,9 +358,9 @@ pub fn in_session(flow: &Compiled, work: &Work, line: &str, run: RunId, number: 
     }
 }
 
-/// Whether a run of the work is of the line, as the flow places its cell.
-pub fn on_line<'a>(flow: &'a Compiled, work: &'a Work, line: &'a str) -> impl Fn(RunId) -> bool + 'a {
-    move |run: RunId| {
+/// Whether a round of the work is of the line, as the flow places the cell of its run.
+pub fn on_line<'a>(flow: &'a Compiled, work: &'a Work, line: &'a str) -> impl Fn(RunId, usize) -> bool + 'a {
+    move |run: RunId, _: usize| {
         let cell = work.records.started.iter().find(|s| s.run == run).map(|s| &s.cell);
         let spec = cell.and_then(|cell| flow.cells.iter().find(|spec| spec.id == *cell));
         spec.and_then(|spec| spec.line.as_deref()) == Some(line)
@@ -437,6 +437,7 @@ pub fn usage(said: program::UsageSaid) -> Said {
                     utilization: window.utilization,
                     resets: window.resets.map(Time),
                     allowed: window.allowed,
+                    refused: window.refused,
                     lapses: window.lapses,
                 })
                 .collect(),

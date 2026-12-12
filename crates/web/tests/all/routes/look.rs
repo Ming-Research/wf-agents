@@ -9,7 +9,7 @@ use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
-use crate::routes::{START, deliver_flow, home_flow, levels, project_slots, trial_dir, trial_has};
+use crate::routes::{START, levels, project_slots, trial_dir, trial_has};
 
 const S: u64 = 1000;
 
@@ -57,7 +57,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
     };
     let (driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -72,7 +72,8 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
 pub(super) fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
     let new = driver::NewItem {
         title: format!("Deliver {project}"),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         flow: "home".to_string(),
         why: Some("The root of the project's items.".to_string()),
@@ -91,7 +92,8 @@ pub(super) fn add(
 ) -> (ItemNumber, WorkNumber) {
     let new = driver::NewItem {
         title: title.to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         depends_on: depends_on.to_vec(),
         flow: "trial".to_string(),

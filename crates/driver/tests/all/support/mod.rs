@@ -407,20 +407,6 @@ pub fn renumbered_flows() -> Vec<Compiled> {
     ]
 }
 
-/// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
-/// for it: the driver's source and the act `deliver`.
-pub fn deliver() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let source = flow::read(&dir).expect("the deliver flow is read");
-    let has = Has {
-        sources: [DEPENDENCIES.to_string()].into(),
-        texts: driver::texts(),
-        acts: ["deliver".to_string()].into(),
-        ..Default::default()
-    };
-    compile(&source, &has).expect("the deliver flow compiles")
-}
-
 /// The outside flow as the repository defines it, compiled against what the engine has for it: the driver's source of
 /// the dependencies, the overseer's, and the act `complete`.
 pub fn outside() -> Compiled {
@@ -435,29 +421,9 @@ pub fn outside() -> Compiled {
     flow::compile(&source, &has).expect("the outside flow compiles")
 }
 
-/// The name of the flow the homes of the tests' items are on ([`home_flow`]).
-pub const HOME: &str = "home";
-
-/// The flow of the homes the items of a test stand under: the deliver flow of the repository, named [`HOME`], whose
-/// items stand at a root (`root = true`). A home only delivers what stands under it, as a project's deliver items do,
-/// where the repository's flow whose items stand at a root, the architect's, runs agents and never ends; and it is
-/// added with `--root`, as only an item of such a flow may be.
-pub fn home_flow() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let mut source = flow::read(&dir).expect("the deliver flow is read");
-    let named = "name = \"deliver\"";
-    assert!(source.flow.contains(named), "the deliver flow names itself so");
-    source.flow = source
-        .flow
-        .replacen(named, &format!("name = \"{HOME}\"\nroot = true"), 1);
-    let has = Has {
-        sources: [DEPENDENCIES.to_string()].into(),
-        texts: driver::texts(),
-        acts: ["deliver".to_string()].into(),
-        ..Default::default()
-    };
-    compile(&source, &has).expect("the flow of the homes compiles")
-}
+/// The flow of a deliverable item and the name of the flow of the homes the items of a test stand under, as the
+/// repository defines them, each compiled once for the process (crate `repo_flows`).
+pub use repo_flows::{HOME, deliver};
 
 /// These flows, with the flows of the homes and of deliverable items where they are not among them: every item a test
 /// adds with no place stands under a home, and a test adds deliverable items as it does any other.
@@ -466,7 +432,7 @@ pub fn with_homes(mut flows: Vec<Compiled>) -> Vec<Compiled> {
         flows.push(deliver());
     }
     if !flows.iter().any(|flow| flow.name == HOME) {
-        flows.push(home_flow());
+        flows.push(repo_flows::home());
     }
     flows
 }
@@ -1147,7 +1113,8 @@ pub const PROJECT: &str = "one";
 pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
     NewItem {
         title: title.to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: PROJECT.to_string(),
         depends_on: depends_on.to_vec(),
         tags: Vec::new(),
@@ -1365,6 +1332,13 @@ impl H {
 
     pub fn d(&self) -> &Driver {
         self.driver.as_ref().expect("the driver is open")
+    }
+
+    /// The accounts the engine took at a usage limit, newest first, each with the account it left.
+    pub fn engine_moves(&self) -> Vec<driver::Moved> {
+        (self.d().moves_since(Time(0)))
+            .filter(|moved| moved.by == store::AccountTaker::Engine)
+            .collect()
     }
 
     pub fn dm(&mut self) -> &mut Driver {
@@ -1874,9 +1848,26 @@ impl H {
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);
+        let opened = self.kept_by_number();
         if whole {
+            // A round of a lot's check or merge that the driver stopped as it opened, writing the list anew where another
+            // work of the lot was past its check (decision a-lot-is-a-datum-the-engine-writes), is given as stopped:
+            // nothing else that was pending changes.
+            let stopped_as_opened = |todo: &Todo, run: RunId| {
+                let abandoned = |work: &Work| (work.records.abandoned.iter()).any(|abandoned| abandoned.run == run);
+                abandoned(&opened[&todo.work].1) && !abandoned(&kept[&todo.work].1)
+            };
+            let pending: Vec<Todo> = (before.iter())
+                .map(|todo| match &todo.effect {
+                    Effect::Round { run, .. } if stopped_as_opened(todo, *run) => Todo {
+                        effect: Effect::Stop { run: *run },
+                        ..todo.clone()
+                    },
+                    _ => todo.clone(),
+                })
+                .collect();
             assert_eq!(
-                todos, before,
+                todos, pending,
                 "opened again, the driver gives other than what was pending"
             );
         }
@@ -1890,7 +1881,6 @@ impl H {
             "opened again, the driver wrote another number of batches than it is to"
         );
         let (by, at) = standing.map_or((Pauser::Engine, Time(self.clock)), |pause| (pause.by, pause.at));
-        let opened = self.kept_by_number();
         for (number, (_, work)) in &opened {
             let kept = &work.records.pauses;
             if !going_on.contains(number) {
@@ -2780,8 +2770,26 @@ impl H {
     /// The driver is told what a check under this account, asked for to move to it, found, at this time, which the
     /// harness's clock takes on to; gives what is to be done.
     pub fn tick_candidate(&mut self, at: Time, account: &str, found: Found) -> Vec<Todo> {
+        self.tick_candidate_begun(at, at, account, found)
+    }
+
+    /// The driver is told what a check under this account, asked for to move to it and begun at `began`, found, at this
+    /// time, which the harness's clock takes on to; gives what is to be done.
+    pub fn tick_candidate_begun(&mut self, at: Time, began: Time, account: &str, found: Found) -> Vec<Todo> {
         self.clock = self.clock.max(at.0);
-        let todos = (self.dm().tick_candidate(at, account, found)).expect("the driver takes the check");
+        let todos = (self.dm().tick_candidate(at, began, account, found)).expect("the driver takes the check");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
+    /// The driver is told what a look under this account, begun at `began` as the owner opened the accounts, found, at
+    /// this time, which the harness's clock takes on to; gives what is to be done.
+    pub fn look_found(&mut self, at: Time, began: Time, account: &str, found: Found) -> Vec<Todo> {
+        self.clock = self.clock.max(at.0);
+        let (_, todos) = (self.dm().look_found(at, began, account, &found, None)).expect("the driver takes the look");
         self.given(&todos);
         if self.checking {
             self.check();
@@ -2924,6 +2932,18 @@ impl H {
         }
     }
 
+    /// The owner marks the account of this name open to moves, or closed to them, which the driver must take; gives what
+    /// is to be done.
+    pub fn set_open_to_moves(&mut self, name: &str, open: bool) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().set_open_to_moves(now, name, open)).expect("the account is marked");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
     /// The owner takes the account of this name as the one the agents run under, which the driver must take; gives
     /// what is to be done.
     pub fn take_account(&mut self, name: &str) -> Vec<Todo> {
@@ -3042,6 +3062,11 @@ impl H {
     /// Holds every act from now on to how many open children it may leave an item with.
     pub fn hold_children(&mut self, children: Children) {
         self.dm().hold_children(children);
+    }
+
+    /// Holds every item on a flow whose items stand at a root to this level from now on.
+    pub fn hold_root_level(&mut self, level: &str) {
+        self.dm().hold_root_level(level.to_string());
     }
 
     /// What the work does next, as its view says.

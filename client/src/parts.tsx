@@ -72,9 +72,11 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a box edged in the accent, the one look of what can be pressed. `submit` sends the form it is in;
 /// `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ submit, disabled, title, keys, onClick, children }: {
+export function Button({ submit, disabled, taken, title, keys, onClick, children }: {
   submit?: boolean;
   disabled?: boolean;
+  /// That what it names is the choice taken: filled as a switch's choice taken is, and not to be pressed.
+  taken?: boolean;
   title?: string;
   /// The keys that press it, drawn in brackets after its words.
   keys?: string;
@@ -84,7 +86,7 @@ export function Button({ submit, disabled, title, keys, onClick, children }: {
   return (
     <button
       type={submit ? 'submit' : 'button'}
-      className="button"
+      className={taken === true ? 'button button-taken' : 'button'}
       disabled={disabled}
       title={title}
       data-keys={keys}
@@ -92,6 +94,27 @@ export function Button({ submit, disabled, title, keys, onClick, children }: {
     >
       {children}
     </button>
+  );
+}
+
+/// A share of a whole as a bar: the fill is `share` of the track, from none at 0 to all at 1, in the tone's colour: grey
+/// for how much is used, red where it is used up, the accent for how much time is left. What it counts is `label`, which
+/// the bar says on pointing and to a screen reader.
+export function Meter({ share, tone, label }: { share: number; tone: 'neutral' | 'red' | 'accent'; label: string }) {
+  // default: a share outside the track is drawn at the nearest end of it.
+  const held = Math.min(1, Math.max(0, share));
+  return (
+    <span
+      className={`meter meter-${tone}`}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(held * 100)}
+      title={label}
+    >
+      <i className="meter-fill" style={{ width: `${held * 100}%` }} />
+    </span>
   );
 }
 
@@ -173,6 +196,36 @@ export function FoldLine({ open, says, onTurn }: { open: boolean; says: string; 
       </svg>
       <span className="fold-rule" />
     </button>
+  );
+}
+
+/// A box ticked or not, as the page draws its marks: the tick a stroke in a square, the real box under it for the keyboard,
+/// and, where what it holds is not saved, the one fill of what is not saved. `label` names it for what reads the page.
+export function Checkbox({ checked, label, title, unsaved, of, onChange }: {
+  checked: boolean;
+  label: string;
+  title?: string;
+  unsaved?: boolean;
+  /// The key of the setting it is one of the boxes of, where it is one of several that hold one.
+  of?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={unsaved === true ? 'checkbox unsaved' : 'checkbox'} title={title}>
+      <input
+        type="checkbox"
+        className="checkbox-input"
+        aria-label={label}
+        data-key={of}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="checkbox-box" aria-hidden="true">
+        <svg className="stroke" viewBox="0 0 24 24">
+          <path d={TICK} />
+        </svg>
+      </span>
+    </label>
   );
 }
 
@@ -603,19 +656,16 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section, isNew = false, edits = false, shut = false, onTurn }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
-  /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
-  /// its name (`NewMark`).
+  /// Whether what it holds is new to the owner, as the engine says: the word New after its name (`NewMark`). The
+  /// ground of what is new lies only under what changed in it (`.cw-md-edit`), never under the whole of it.
   isNew?: boolean;
-  /// Whether only some of what a new fold holds is lit as new, by the parts of it that changed, so that the ground is not
-  /// under all of it.
-  edits?: boolean;
   /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
   /// nothing new; a press opens it as any other, and keeps nothing more of it.
   shut?: boolean;
@@ -648,7 +698,6 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
         'cw-fold',
         ...(chosen === undefined ? [] : ['cw-fold-chosen']),
         ...(isNew ? ['cw-fold-new'] : []),
-        ...(isNew && edits ? ['cw-fold-edits'] : []),
       ].join(' ')}
       title={chosen}
       data-new={isNew ? '' : undefined}

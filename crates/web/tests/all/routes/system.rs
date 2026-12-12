@@ -107,6 +107,13 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         .find(|m| m["on"]["kind"] == "act")
         .expect("the merge's round");
     assert_eq!(acts["spent"]["rounds"], 1, "{system}");
+    // The rounds the trial's script runs record no try, and the merge's act has no level: no round is at any level, so
+    // the page is told of none, whichever way a round with no level could be counted wrongly.
+    assert_eq!(
+        system["byLevel"],
+        json!([]),
+        "no round of this work is at a level: {system}"
+    );
     assert_eq!(system["weeks"], json!([]), "all time is not cut into weeks");
     // 2026-11-10 is a Tuesday: everything happened in the week that began on the Monday before, and nothing in the
     // week before it.
@@ -582,9 +589,22 @@ fn planned(driver: &mut driver::Driver, at: u64, ms: u64, usd: u64) -> store::Wo
 
 /// A work as [`planned`] adds it, of an item of the project of this name.
 fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd: u64) -> store::WorkNumber {
+    planned_on(driver, project, Some(opus()), at, ms, usd)
+}
+
+/// A work as [`planned_in`] adds it, whose rounds run on `on`; where there is none, no try of a round is recorded.
+fn planned_on(
+    driver: &mut driver::Driver,
+    project: &str,
+    on: Option<work::RanOn>,
+    at: u64,
+    ms: u64,
+    usd: u64,
+) -> store::WorkNumber {
     let new = driver::NewItem {
         title: "Plan".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),
@@ -604,23 +624,25 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
-    let ran = engine::Event::Ran {
-        run,
-        attempt: 1,
-        on: opus(),
-    };
-    happened(driver, at, work, ran);
-    let measures = work::Measures {
-        model_calls: 3,
-        added: 100,
-        ..work::Measures::default()
-    };
-    let measured = engine::Event::Measured {
-        run,
-        attempt: 1,
-        measures,
-    };
-    happened(driver, at, work, measured);
+    if let Some(on) = &on {
+        let ran = engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: on.clone(),
+        };
+        happened(driver, at, work, ran);
+        let measures = work::Measures {
+            model_calls: 3,
+            added: 100,
+            ..work::Measures::default()
+        };
+        let measured = engine::Event::Measured {
+            run,
+            attempt: 1,
+            measures,
+        };
+        happened(driver, at, work, measured);
+    }
     let plan = engine::Handed {
         block: decide::BlockId("plan".to_string()),
         content: "The plan.".to_string(),
@@ -640,12 +662,14 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         spent,
     };
     happened(driver, at + ms, work, returned);
-    let build = engine::Event::Ran {
-        run: round_of(driver, work),
-        attempt: 1,
-        on: opus(),
-    };
-    happened(driver, at + ms, work, build);
+    if let Some(on) = on {
+        let build = engine::Event::Ran {
+            run: round_of(driver, work),
+            attempt: 1,
+            on,
+        };
+        happened(driver, at + ms, work, build);
+    }
     work
 }
 
@@ -682,7 +706,7 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -804,7 +828,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -892,7 +916,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -959,6 +983,86 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     assert_eq!(summed(&late), late["spent"], "{late}");
 }
 
+// What the System view is given by the level a round ran at: what the rounds of the span that ran at each level took, the
+// levels in the order the engine keeps them in (`10` after `2`), and nothing of a round that recorded no level. Three
+// plans, at levels 2, 1 and 10, costing 1,000, 50,000 and 400 millionths of a dollar, and a fourth whose round recorded no
+// try, costing 70,000; over all time, and over the span that begins after the first plan ended. Milliseconds.
+#[test]
+fn what_the_span_spent_is_given_by_the_level_its_rounds_ran_at_in_the_engines_order() {
+    const S: u64 = 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(10),
+        Some(policy),
+        driver::ToolWords::default(),
+        work::Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let at_level = |level: &str| work::RanOn {
+        level: level.to_string(),
+        ..opus()
+    };
+    planned_on(&mut driver, "trial", Some(at_level("2")), START, 10 * S, 1_000);
+    planned_on(
+        &mut driver,
+        "trial",
+        Some(at_level("1")),
+        START + 60 * S,
+        10 * S,
+        50_000,
+    );
+    planned_on(&mut driver, "trial", Some(at_level("10")), START + 120 * S, 10 * S, 400);
+    // A round no try of which was recorded took 70,000, and is at no level.
+    planned_on(&mut driver, "trial", None, START + 180 * S, 10 * S, 70_000);
+    let now = work::Time(START + 600 * S);
+    let by_level = |system: &Value| -> Vec<(String, u64, u64)> {
+        (system["byLevel"].as_array().unwrap().iter())
+            .map(|l| {
+                (
+                    l["level"].as_str().unwrap().to_string(),
+                    l["spent"]["usdMicros"].as_u64().unwrap(),
+                    l["spent"]["rounds"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let all = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
+    assert_eq!(
+        by_level(&all),
+        [
+            ("1".to_string(), 50_000, 1),
+            ("2".to_string(), 1_000, 1),
+            ("10".to_string(), 400, 1)
+        ],
+        "{all}"
+    );
+    let span = [START + 30 * S];
+    let late = serde_json::to_value(web::system::System::of(&driver, now, &span).unwrap()).unwrap();
+    assert_eq!(
+        by_level(&late),
+        [("1".to_string(), 50_000, 1), ("10".to_string(), 400, 1)],
+        "{late}"
+    );
+}
+
 /// A work of the trial flow added and let on at `at`, whose plan asks for a tool at once and has the result, of this
 /// many bytes, two seconds later: the call, the work it is of, and when it had its result.
 fn answered(driver: &mut driver::Driver, at: u64, bytes: usize) -> (store::WorkNumber, decide::HaltId, u64) {
@@ -988,7 +1092,8 @@ fn asking_for(
 ) -> (store::WorkNumber, decide::HaltId) {
     let new = driver::NewItem {
         title: "Ask".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),
@@ -1053,7 +1158,7 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1160,7 +1265,7 @@ fn a_result_of_version_is_shown_counted_and_judged_as_the_content_of_the_version
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1223,7 +1328,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1260,7 +1365,8 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
     );
     let new = driver::NewItem {
         title: "Plan".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),
@@ -1330,7 +1436,7 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         let store = Store::open(&path).unwrap();
         driver::Driver::open(
             Box::new(store),
-            vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+            vec![flow, repo_flows::home(), repo_flows::deliver()],
             crate::routes::project_slots(10),
             None,
             driver::ToolWords::default(),
@@ -1467,7 +1573,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1575,7 +1681,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1647,7 +1753,7 @@ fn driver_of_the_trial() -> (driver::Driver, tempfile::TempDir) {
     };
     let (driver, _) = driver::Driver::open(
         Box::new(crate::routes::with_account_in_use(store, "claude")),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1814,7 +1920,7 @@ fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day()
     .unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(10),
         None,
         driver::ToolWords::default(),
@@ -1873,4 +1979,135 @@ fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day()
         json!([day(START + DAY, 2, [0, 0, 3])]),
         "only the days of the span"
     );
+}
+
+// What works spent is what each work that ended a round in the last days spent in all its life, as its budget counts it:
+// the one merged work's whole spend, which is what its page says it spent. It counts while a round of it ended within the
+// days, and not after: two days on it is in three days and not in one. Fails where the figure is of the days alone, or a
+// work whose rounds are all before the days is counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_is_each_works_whole_spend_for_the_works_that_ended_a_round_in_the_days() {
+    let running = merged().await;
+    let router = &running.router;
+    let work = get_json(router, "/api/v1/works/2").await;
+    let spent = work["summary"]["spent"]["usdMicros"]
+        .as_u64()
+        .expect("what the work spent");
+    assert!(spent > 0, "its rounds cost something: {work}");
+    let figures = json!({
+        "works": 1,
+        "medianUsdMicros": spent,
+        "ninthDecileUsdMicros": spent,
+        "mostUsdMicros": spent,
+        "unpricedWorks": 0,
+    });
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=7").await, figures);
+    pass(2 * DAY).await;
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=3").await, figures);
+    assert_eq!(
+        get_json(router, "/api/v1/system/works-spent?days=1").await,
+        Value::Null,
+        "no round of any work ended in the last day"
+    );
+}
+
+// A work is counted by what it spent in all its life, and not by what it spent inside the days: the days begin just after the
+// work's first run ended, so that the rounds of that run, which cost something, ended before them, and a later round ended
+// in them. Fails where only the rounds that ended in the days are counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_counts_a_work_whose_first_rounds_ended_before_the_days_by_its_whole_spend() {
+    let running = merged().await;
+    let router = &running.router;
+    let work = get_json(router, "/api/v1/works/2").await;
+    let spent = work["summary"]["spent"]["usdMicros"]
+        .as_u64()
+        .expect("what the work spent");
+    let mut ends: Vec<u64> = (work["steps"].as_array().unwrap().iter())
+        .filter(|s| s["kind"] == "run" && s["end"]["kind"] == "finished")
+        .map(|s| s["end"]["time"].as_u64().expect("when the run ended"))
+        .collect();
+    ends.sort_unstable();
+    assert!(ends.len() >= 2, "the work ran more than one run: {ends:?}");
+    // The days of one day back from a time that is just after the first run ended.
+    let from = ends[0] + 1;
+    assert!(
+        from < ends[ends.len() - 1],
+        "a later run ended after the days began: {ends:?}"
+    );
+    let now = get_json(router, "/api/v1/system").await["now"]
+        .as_u64()
+        .expect("the engine's time");
+    pass(from + DAY - now).await;
+    assert_eq!(
+        get_json(router, "/api/v1/system/works-spent?days=1").await,
+        json!({
+            "works": 1,
+            "medianUsdMicros": spent,
+            "ninthDecileUsdMicros": spent,
+            "mostUsdMicros": spent,
+            "unpricedWorks": 0,
+        })
+    );
+}
+
+// A count of days that is no whole number from 1 to 365, or none, is refused with words and reads nothing. Fails where it
+// is taken for some other count.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_refuses_days_that_are_none_of_one_to_365() {
+    let running = merged().await;
+    let router = &running.router;
+    for days in ["0", "366", "x", "-1", "1.5"] {
+        let (status, words) = refused(router, &format!("/api/v1/system/works-spent?days={days}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{days}: {words}");
+        assert!(words.contains("days"), "{days}: {words}");
+    }
+    let (status, words) = refused(router, "/api/v1/system/works-spent").await;
+    assert_eq!(
+        (status, words.contains("days")),
+        (StatusCode::BAD_REQUEST, true),
+        "{words}"
+    );
+}
+
+// A work whose flow never ends has no budget, and what it spent is no figure to set one by: it is left out of what works
+// spent though its rounds ended in the days and cost something. The trial flow's merge is made an act that ends no work;
+// the work waits for the owner at its plan's limit after rounds that each cost something. Fails where it is counted.
+#[tokio::test(start_paused = true)]
+async fn what_works_spent_leaves_out_a_work_whose_flow_never_ends() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = service::Scripted::new(trial_script()).carriers(&crate::routes::projects());
+    let (running, _, _) = running_kept(
+        Box::new(store),
+        dir,
+        carriers,
+        &flow,
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let item = json!({
+        "title": "Endless",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    pass(60_000).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let rounds = (system["byWork"].as_array().unwrap().iter())
+        .find(|w| w["work"] == 2)
+        .map(|w| w["spent"]["rounds"].as_u64().unwrap());
+    assert!(rounds.is_some_and(|rounds| rounds > 0), "its rounds ended: {system}");
+    assert_eq!(get_json(router, "/api/v1/system/works-spent?days=7").await, Value::Null);
 }

@@ -346,6 +346,45 @@ button {
   background-color: var(--button-press);
 }
 
+/* A button that names the choice taken: filled as a switch's choice taken is, and it cannot be pressed. */
+.button-taken,
+.button-taken:disabled {
+  border-color: var(--button-edge);
+  background: var(--taken);
+  color: var(--text);
+}
+
+/* A meter: a share of a whole, a fill on a track. How much is used is grey, a use that is up red, how much time is left
+   the accent in a lighter step. */
+.meter {
+  display: inline-block;
+  width: 36%;
+  min-width: var(--space-24);
+  max-width: var(--meter-wide);
+  height: var(--meter-high);
+  margin-right: var(--space-8);
+  border-radius: var(--meter-high);
+  background: var(--meter-track);
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--meter-high);
+  background: var(--meter-fill);
+}
+
+.meter-red .meter-fill {
+  background: var(--red);
+}
+
+.meter-accent .meter-fill {
+  background: var(--accent);
+  opacity: 0.6;
+}
+
 /* The keys that press a button, in brackets after its words, as its words are written. */
 .button[data-keys]::after {
   content: '\00a0(' attr(data-keys) ')';
@@ -824,22 +863,6 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
-/* What a section new to the owner holds, as the engine says: on the ground of what is new. The ground reaches past the
-   words on every side, as it does under a block that changed (`.cw-md-edit`), and the words stand where they stand
-   without it, so that nothing moves as the owner clears what is new. The section's head stays on the window's own
-   ground, the word New after its name. */
-.cw-fold-new > .cw-fold-body {
-  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
-  padding: var(--space-4) var(--space-8);
-  background: var(--new-ground);
-}
-
-/* Where only what changed in a new section is lit, the ground is not under the whole of it but under the blocks that
-   changed (`.cw-md-edit`, in the text's own styles), and the section's body keeps the room its words stand in. */
-.cw-fold-edits > .cw-fold-body {
-  background: none;
-}
-
 /* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
 .new-mark {
   color: var(--accent-text);
@@ -1270,4 +1293,53 @@ textarea:disabled {
     var(--track-gap) 0 var(--stripe-width),
     transparent var(--stripe-width) var(--stripe-period)
   );
+}
+
+/* A box ticked or not, drawn: the real box is under the drawn one, there for the keyboard and for what reads the page, and
+   the drawn one takes its focus ring. Not saved, its ground is the one light fill of what is not saved. */
+.checkbox {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.checkbox-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.checkbox-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--checkbox);
+  height: var(--checkbox);
+  border: var(--hairline) solid var(--button-edge);
+  border-radius: var(--corner);
+  background: var(--card);
+  color: var(--accent-text);
+}
+
+.checkbox-box .stroke {
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+}
+
+.checkbox-input:checked + .checkbox-box .stroke {
+  visibility: visible;
+}
+
+.checkbox-input:focus-visible + .checkbox-box {
+  outline: var(--focus) solid var(--accent);
+  outline-offset: var(--hairline);
+}
+
+.checkbox.unsaved .checkbox-box {
+  background: var(--unsaved);
 }

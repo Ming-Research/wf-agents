@@ -268,8 +268,11 @@ pub struct Window {
     pub utilization: Option<f64>,
     /// When it resets, in milliseconds since the start of 1970, where said.
     pub resets: Option<u64>,
-    /// Whether the account's calls are let through.
+    /// Whether the account's calls are let through without a warning.
     pub allowed: bool,
+    /// Whether the service refuses the account's calls in it: a window that is neither allowed nor refused lets them
+    /// through with a warning.
+    pub refused: bool,
     /// Whether it is the window an unused quota is lost at, which resets last of the account's windows: the one the
     /// engine compares the accounts by. The program says it, by what it knows of its service's windows.
     pub lapses: bool,

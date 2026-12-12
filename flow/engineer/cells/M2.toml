@@ -1,6 +1,7 @@
-# Why this cell exists: so that a commit the check passed, which cannot land as it is (its first parent is not main's
-# head and main does not hold it), sends the work back to the check at once, to make it again on main's head, instead of
-# the merge trying it again after a wait for a main that may never move. The merge is the last cell, and a work ends
+# Why this cell exists: so that a commit the check passed, which cannot land as it is (the first commit of its lot, its
+# own where it was checked alone, is not made on main's head, and main does not hold it), sends the work back to the
+# check at once, to make it again on main's head, instead of the merge trying it again after a wait for a main that may
+# never move. The merge is the last cell, and a work ends
 # when its last cell has a run that finished, so it cannot send the work back itself.
 title = "Look at whether the commit lands"
 kind = "engine"

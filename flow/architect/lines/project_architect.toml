@@ -11,5 +11,5 @@ rules = ["general", "architect"]
 # The project's principles, whole, in its system prompt: the architect weighs every item and every change of the
 # policy against them, and a session that had to find them by itself might not read them all.
 entry_kinds = ["principle"]
-# No level above its item's: the root is added for the architect alone, so the level the owner gives the root is the
-# level the architect's rounds run at, and the model with it.
+# No level above its item's: the root is added for the architect alone, and the engine holds it to the installation's
+# `items.root_level`, so that level is the one the architect's rounds run at, and the model with it.

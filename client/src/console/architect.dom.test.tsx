@@ -22,7 +22,7 @@ import type {
   WorkPage,
 } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { ACTOR_WORDS, DID_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
+import { ACTOR_WORDS, DID_WORDS, NEW_WORD, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
   BATCH_ANSWER,
   CONTENTS,
@@ -806,10 +806,11 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(notes.querySelector('.cw-fold-body'))).toBe('Nothing is written yet');
   });
 
-  // A text new as a whole, of which the owner read no version, stands whole on the ground of what is new; of a text
-  // the owner read an earlier version of, only what changed is lit. Fails where a text new as a whole is not marked so,
-  // or a text of which the owner read the rest stands whole as new.
-  it('stands a text new as a whole on the ground of what is new, and lights only what changed in one read before', async () => {
+  // A text new as a whole, of which the owner read no version, is told by the word New in its section's head and has no
+  // ground under it; of a text the owner read an earlier version of, only what changed is lit. Fails where a text new
+  // as a whole stands on a ground, is not told new in its head, or a text of which the owner read the rest stands whole
+  // as new.
+  it('tells a text new as a whole by the word New in its head, and lights only what changed in one read before', async () => {
     const { item, page } = architectPage(Date.now());
     const news = [
       { kind: 'section' as const, block: 'notes', read: null },
@@ -819,12 +820,44 @@ describe("the window of a project's root, whose card names the parts of every wo
     const el = await draw({ ...item, work: summary }, { ...page, summary });
     const notes = section(el, 'Notes');
     await act(async () => (notes.querySelector('.cw-fold-head') as HTMLButtonElement).click());
-    expect(words(notes.querySelector('.cw-section-whole-new .cw-md'))).toBe(CONTENTS['notes/1']);
+    expect(words(notes.querySelector('.cw-fold-head .new-mark'))).toBe(NEW_WORD);
+    expect(words(notes.querySelector('.cw-md'))).toBe(CONTENTS['notes/1']);
+    expect(el.querySelector('.cw-section-whole-new')).toBeNull();
+    expect(notes.querySelector('.cw-md-edit')).toBeNull();
     const policy = section(el, 'Policy');
-    expect(policy.querySelector('.cw-section-whole-new')).toBeNull();
     const lit = [...policy.querySelectorAll('.cw-md [data-edit]')].map(words);
     expect(lit).toContain('The tree can wait.');
     expect(lit).not.toContain('Finish the console first.');
+  });
+
+  // A draft that waits for the owner and shares no line with the policy in force stands in its frame with no ground under
+  // it and no line lit, new or not; where the engine says the draft is new, the word New stands in the line of its
+  // version, the frame's head, and where it does not, no word does. Fails where the draft stands on a ground that does
+  // not follow what the engine says is new, or its head says New when the engine does not.
+  it('stands a draft that shares no line with the policy on no ground, and says New in its head only while it is new', async () => {
+    const { item, page } = architectPage(Date.now(), true);
+    const other: Record<string, string> = { ...CONTENTS, 'policy_draft/3': 'Start with the tree.\n\nThe console can wait.' };
+    const source: Source = {
+      ...SOURCE,
+      loadVersion: (_work, block, number) =>
+        Promise.resolve({ block, number, content: other[`${block}/${number}`] ?? '' }),
+      ...pagesOf(page, other),
+    };
+    const drawn = async (news: { kind: 'section'; block: string; read: null }[]) => {
+      // Another work's number: what the window read of a version of the work drawn before stays read, by its number.
+      const summary = { ...page.summary, number: 9831, followed: true, news };
+      const el = await draw({ ...item, work: summary }, { ...page, summary }, undefined, source);
+      const frame = section(el, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
+      expect(words(frame.querySelector('.cw-md'))).toContain('Start with the tree.');
+      expect(frame.querySelector('.cw-section-whole-new')).toBeNull();
+      expect(frame.querySelector('.cw-md-edit')).toBeNull();
+      const mark = frame.querySelector('.cw-version-line .new-mark');
+      act(() => root?.unmount());
+      root = undefined;
+      return mark === null ? null : words(mark);
+    };
+    expect(await drawn([])).toBeNull();
+    expect(await drawn([{ kind: 'section', block: 'policy_draft', read: null }])).toBe(NEW_WORD);
   });
 
   // The last text drawn, the notes, stands in Notes, which the card folds: a question no text and no part of the card

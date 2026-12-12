@@ -93,6 +93,9 @@ pub struct Planned {
     pub placed: bool,
     /// Whether its flow has a cell that starts a work, which is what reads what an item continues.
     pub starts: bool,
+    /// The level its flow holds it to, where its flow's items stand at a root and the installation names a level for
+    /// them ([`root_level`]): it is at no other.
+    pub root_level: Option<String>,
     /// The item whose dependency on it is its main one, as the store keeps them, where an item depends on it.
     pub main_dependent: Option<ItemNumber>,
 }
@@ -132,6 +135,8 @@ pub enum Unchangeable {
     NotCancelled,
     /// It is to be reopened, and its cancel is still letting go of what its work held.
     LettingGo,
+    /// It is to be put at a level, and it is the root of its project, which is at this level and no other.
+    RootLevel(String),
 }
 
 /// Why a change was not made: there is no item it names, what it gives is not what an item takes, or it may not be
@@ -413,6 +418,30 @@ pub fn starts(flow: &Compiled) -> bool {
     flow.cells.iter().any(|cell| cell.act.as_deref() == Some("start"))
 }
 
+/// The level an item on this flow is held to: the root level the installation gives, where the flow's items stand at a
+/// root (`root = true` in its `flow.toml`); none for any other flow, whose items are at any level, and none where the
+/// installation gives no root level.
+pub fn root_level(flow: &Compiled, installed: Option<&str>) -> Option<String> {
+    installed.filter(|_| flow.root).map(str::to_string)
+}
+
+/// The level an item is added at on this flow: the one asked for or else the default, where the flow holds its items
+/// to no level; the level the flow holds them to, where none is asked or that one is. Where another is asked, the
+/// level asked for and the level the flow holds its items to.
+pub fn added_at(
+    flow: &Compiled,
+    installed: Option<&str>,
+    asked: Option<String>,
+    default: String,
+) -> Result<String, (String, String)> {
+    match (root_level(flow, installed), asked) {
+        (Some(root), Some(asked)) if asked != root => Err((asked, root)),
+        (Some(root), _) => Ok(root),
+        // default: a flow that holds its items to no level takes the level asked for, or the installation's default.
+        (None, asked) => Ok(asked.unwrap_or(default)),
+    }
+}
+
 /// Whether the work merges as a run finishes: a run of a cell of its flow that ends the work is open, neither finished
 /// nor abandoned. A work on a flow none of whose cells ends it never merges so.
 pub fn merging(flow: &Compiled, work: &Work) -> bool {
@@ -502,7 +531,10 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         Asked::Item(change) => match change {
             ItemChange::Title(title) if title.trim().is_empty() => Err(Refused::BlankTitle),
             ItemChange::Title(title) => Ok(*title != item.title),
-            ItemChange::Level(level) => Ok(item.level.as_deref() != Some(level.as_str())),
+            ItemChange::Level(level) => match &planned.root_level {
+                Some(root) if root != level => refused(Unchangeable::RootLevel(root.clone())),
+                _ => Ok(item.level.as_deref() != Some(level.as_str())),
+            },
             ItemChange::Tagged(tag) => match tag_fault(tag) {
                 Some(fault) => Err(fault),
                 None => Ok(!item.tags.contains(tag)),

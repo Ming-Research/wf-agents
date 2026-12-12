@@ -162,8 +162,40 @@ file = "measurement.csv"
 # piece's whole time, `compiling` and `linking` the crates compiled and linked, and `cargo` Cargo's own.
 metrics = { total = "s", compiling = "s", linking = "s", cargo = "s" }
 
+# The instructions a Rust test retires in user space, counted on the NUC by the processor's own counter, for a change that
+# makes tests cost more or less in instructions where seconds swing too much to tell (`ci/measure_test_instructions.py`,
+# `measure/test-instructions`). Each test named is a piece. It is kept apart from `rust-build` because that measures
+# seconds of builds and this counts one process's instructions: a metric and a unit each, and different pieces.
+[ci.measure.test-instructions]
+about = """the instructions, in millions, that each named Rust test retires in user space, with the programs it starts, as \
+the fast check runs it, given `tests=NAME,NAME` (each NAME as `run_tests` names a Rust test); one piece for each test \
+(`ci/measure_test_instructions.py`)"""
+workflow = "measure.yml"
+# The NUC's processor is not a hybrid one, so the generic event of instructions exists there; the 14900K, a virtual
+# machine, gives no counter (`research/test-instructions-measured.md`).
+runners = ["nuc"]
+# The count does not depend on the core, but the program is held to one as `rust-build`'s timed tools are, so that the
+# machine's other work stays off it.
+cores = 1
+# Equal to `rust-build`'s, which `.github/workflows/measure.yml`'s job limit is: a slice builds each side's test
+# programs from nothing, as `rust-build`'s does, and then runs each named test once for each round.
+too_long = "1h"
+sides = ["base", "twin", "candidate"]
+reference = "base"
+twin = "twin"
+# 1 in a hundred of the base's count. The two readings of main that `research/test-instructions-measured.md` gives over
+# 3,231 tests differ by 0.27% in all, and one of them by more than 5% and 20 million instructions; the measurement is not
+# tried on the NUC yet, and its first numbers there may change this.
+resolution = { instructions = 0.01 }
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "test-instructions", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+open = ["arguments"]
+artifact = "measurement"
+file = "measurement.csv"
+metrics = { instructions = "million instructions" }
+
 # How a pull request of the project is merged where GitHub is its host: squash or merge; and whether a work's branch on
-# GitHub is deleted once it is merged.
+# GitHub is deleted once it is merged. `lot_most`, left out here, is how many works may be checked and merged together,
+# their commits made one on another and the full workflows run on the last alone: 1 where left out, each work alone.
 [pull_request]
 merge_method = "squash"
 delete_branch = true

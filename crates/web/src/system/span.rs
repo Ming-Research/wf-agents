@@ -10,9 +10,9 @@ use work::Time;
 
 use super::part::{Cause, Ended, Of, Part, Parts};
 use super::{
-    Added, Cancelled, CellSpent, CiWaited, FailedRound, LeftBehind, Merged, ModelSpent, NightlyUnknown, Occupancy,
-    Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes, UnderWay,
-    UnreadableMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, Whole, WorkSpent, rest_of_rounds,
+    Added, Cancelled, CellSpent, CiWaited, FailedRound, LeftBehind, LevelSpent, Merged, ModelSpent, NightlyUnknown,
+    Occupancy, Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes,
+    UnderWay, UnreadableMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, Whole, WorkSpent, rest_of_rounds,
 };
 use crate::outside::{self, OutsideMain};
 use crate::works::{Against, Beside, Broken, Judged, Spent};
@@ -82,6 +82,7 @@ impl System {
             by_project: Vec::new(),
             by_cell: Vec::new(),
             by_model: Vec::new(),
+            by_level: Vec::new(),
             by_work: Vec::new(),
             merged: Vec::new(),
             cancelled: Vec::new(),
@@ -118,6 +119,7 @@ impl System {
         let mut by_project: BTreeMap<Option<String>, Spent> = BTreeMap::new();
         let mut by_cell: BTreeMap<(String, String), Spent> = BTreeMap::new();
         let mut by_model: BTreeMap<RanOn, Spent> = BTreeMap::new();
+        let mut by_level: BTreeMap<String, Spent> = BTreeMap::new();
         // The span is read from its start, and its crowds from the earliest of its windows: its start, or a day the samples
         // were kept on before it. The parts that end before then read nothing of it, and are not visited.
         let since = from.map(|from| sampled_days.iter().copied().fold(from, u64::min));
@@ -280,6 +282,10 @@ impl System {
                     *of_cell = of_cell.with(spent);
                     let model = by_model.entry(round.on.clone()).or_default();
                     *model = model.with(spent);
+                    if let Some(level) = &round.level {
+                        let of_level = by_level.entry(level.clone()).or_default();
+                        *of_level = of_level.with(spent);
+                    }
                     if let Some((why, failure)) = &round.failed {
                         system.failed.push(FailedRound {
                             work,
@@ -398,6 +404,12 @@ impl System {
             .map(|(on, spent)| ModelSpent { on, spent })
             .collect();
         system.by_model.sort_by_key(|m| std::cmp::Reverse(m.spent.usd_micros));
+        system.by_level = (service::ordered_levels(by_level.keys().cloned()).into_iter())
+            .map(|level| LevelSpent {
+                spent: by_level[&level],
+                level,
+            })
+            .collect();
         system.by_work.sort_by_key(|w| std::cmp::Reverse(w.spent.usd_micros));
         system.merged.sort_by_key(|x| std::cmp::Reverse(x.at));
         system.cancelled.sort_by_key(|x| std::cmp::Reverse(x.at));

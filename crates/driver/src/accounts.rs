@@ -38,37 +38,75 @@ pub enum Instead {
     AtLimit(String),
 }
 
-/// An account that has been added and not removed since: its name, when it was added, what its credential is, and the
-/// agents' program the owner added it for.
+/// An account that has been added and not removed since: its name, when it was added, what its credential is, the
+/// agents' program the owner added it for, and whether it is open to moves, which is whether the engine may take it at a
+/// usage limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     pub name: String,
     pub added: Time,
     pub kind: AccountKind,
     pub program: String,
+    pub open_to_moves: bool,
 }
 
 /// An account whose latest record is a removal: its name, what its credential was and the program it was added for, which
 /// is what its credential is let go of by.
 pub type Removed = (String, AccountKind, String);
 
-/// A move the engine made at a usage limit: when it took an account, which account it was running the agents under
-/// before, which it took, and when the usage limit of the account it left resets, where that was said.
+/// A change of the account the agents run under: when an account was taken, which account the agents ran under before,
+/// which was taken, who took it, and, of one the engine took at a usage limit, when the usage limit of the account it
+/// left resets, where that was said and is still to come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub at: Time,
     pub from: Option<String>,
     pub to: String,
+    pub by: AccountTaker,
     pub left_resets: Option<Time>,
 }
 
-/// The account the agents run under as of these records: the latest taken that has not been removed since.
+#[cfg(test)]
+thread_local! {
+    /// How many account records the reads of the moves looked at on this thread: what a test of what a read costs reads.
+    static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one account record looked at, for the tests that say what a read costs.
+fn visited() {
+    #[cfg(test)]
+    VISITED.with(|visited| visited.set(visited.get() + 1));
+}
+
+/// The account the agents run under as of these records: the latest taken that has not been removed since. It is found
+/// by one pass back from the end, which stops at that take.
 fn in_use_of(records: &[AccountRecord]) -> Option<&str> {
-    let removed_after =
-        |name: &str, i: usize| (records[i + 1..].iter()).any(|r| r.name == name && r.what == AccountAct::Removed);
-    (records.iter().enumerate().rev())
-        .find(|(i, r)| r.what == AccountAct::Taken && !removed_after(&r.name, *i))
-        .map(|(_, r)| r.name.as_str())
+    let mut removed: BTreeSet<&str> = BTreeSet::new();
+    for record in records.iter().rev() {
+        visited();
+        match record.what {
+            AccountAct::Removed => {
+                removed.insert(&record.name);
+            }
+            AccountAct::Taken if !removed.contains(record.name.as_str()) => return Some(&record.name),
+            AccountAct::Taken | AccountAct::Added | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
+        }
+    }
+    None
+}
+
+/// Whether this act is one that adds or removes an account, which says whether the account of its name is held, and not
+/// one that takes it or marks it.
+fn holds(what: AccountAct) -> bool {
+    matches!(what, AccountAct::Added | AccountAct::Removed)
+}
+
+/// Whether this act is one that marks an account open or closed to moves, or adds it, which is open.
+fn marks(what: AccountAct) -> bool {
+    matches!(
+        what,
+        AccountAct::Added | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves
+    )
 }
 
 /// Why a name is no account's name, in words; none where it is one: small letters, digits and dashes, beginning with a
@@ -139,7 +177,7 @@ impl Accounts {
     /// The program of the account of this name that is added and not removed, of whichever program: a name is one
     /// account's, since its credential is kept under the name alone. None where no account of the name is live.
     pub fn holder(&self, name: &str) -> Option<&str> {
-        let latest = (self.all.iter().rev()).find(|r| r.name == name && r.what != AccountAct::Taken)?;
+        let latest = (self.all.iter().rev()).find(|r| r.name == name && holds(r.what))?;
         match latest.what {
             AccountAct::Added => latest.program.as_deref(),
             _ => None,
@@ -158,17 +196,22 @@ impl Accounts {
         self.in_use().and_then(|name| self.holder(name))
     }
 
-    /// The accounts the engine took, newest first, each with the account that was in use before it was taken.
-    pub fn moves(&self) -> Vec<Moved> {
+    /// The accounts taken at this time or after, newest first, each with the account that was in use before it was
+    /// taken and who took it. The records are read back from the end and left at the first made before the time, so
+    /// what is read grows with the moves from that time on, not with the records before it; the account in use before
+    /// the oldest move read is found by one pass further back, to where it was taken.
+    pub fn moves_since(&self, from: Time) -> impl Iterator<Item = Moved> + '_ {
         (self.all.iter().enumerate().rev())
-            .filter(|(_, r)| r.what == AccountAct::Taken && r.taker == AccountTaker::Engine)
+            .inspect(|_| visited())
+            .take_while(move |(_, r)| r.at >= from)
+            .filter(|(_, r)| r.what == AccountAct::Taken)
             .map(|(i, r)| Moved {
                 at: r.at,
                 from: in_use_of(&self.all[..i]).map(str::to_string),
                 to: r.name.clone(),
+                by: r.taker,
                 left_resets: r.left_resets,
             })
-            .collect()
     }
 
     /// The accounts added and not removed since, of every program, in the order they were added.
@@ -184,21 +227,38 @@ impl Accounts {
                         added: record.at,
                         kind,
                         program,
+                        open_to_moves: true,
                     });
                 }
                 AccountAct::Removed => live.retain(|l| l.name != record.name),
+                AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {
+                    if let Some(held) = live.iter_mut().find(|l| l.name == record.name) {
+                        held.open_to_moves = record.what == AccountAct::OpenedToMoves;
+                    }
+                }
                 AccountAct::Taken => {}
             }
         }
         live
     }
 
-    /// The accounts added and not removed since for a program the engine can run, in the order they were added: the
-    /// ones the engine moves among at a usage limit, whichever program each is of.
+    /// The accounts added and not removed since for a program the engine can run, in the order they were added, whichever
+    /// program each is of, with whether each is open to moves: the engine moves among the ones that are, at a usage
+    /// limit.
     pub fn live_runnable(&self) -> Vec<Live> {
         (self.live().into_iter())
             .filter(|live| self.runs(&live.program))
             .collect()
+    }
+
+    /// Whether the engine may take the account of this name at a usage limit: the latest of the records that add it and
+    /// mark it open or closed to moves says, an account added being open. None where no account of the name is added
+    /// and not removed since.
+    pub fn open_to_moves(&self, name: &str) -> Option<bool> {
+        self.holder(name)?;
+        (self.all.iter().rev())
+            .find(|r| r.name == name && marks(r.what))
+            .map(|r| r.what != AccountAct::ClosedToMoves)
     }
 
     /// Whether an account of this name is added and not removed since, for whichever program.
@@ -299,6 +359,17 @@ impl Accounts {
     pub fn taken_at(&self) -> Option<Time> {
         (self.all.iter().rev())
             .find(|r| r.what == AccountAct::Taken)
+            .map(|r| r.at)
+    }
+
+    /// When the account of this name was last taken as the one the agents run under, by the owner or by the engine;
+    /// none where it never was since it was added: a take before the name was removed is no take of the account added
+    /// again.
+    pub fn taken_at_of(&self, name: &str) -> Option<Time> {
+        (self.all.iter().rev())
+            .filter(|r| r.name == name)
+            .find(|r| !marks(r.what))
+            .filter(|r| r.what == AccountAct::Taken)
             .map(|r| r.at)
     }
 }
@@ -414,9 +485,9 @@ mod tests {
     }
 
     #[test]
-    fn the_moves_are_the_accounts_the_engine_took_newest_first_each_with_the_account_it_left() {
+    fn every_account_taken_is_a_move_newest_first_with_the_account_it_left_and_who_took_it() {
         let mut accounts = empty();
-        let by_engine = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
+        let engine_take = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
             name: name.to_string(),
             what: AccountAct::Taken,
             kind: None,
@@ -428,30 +499,170 @@ mod tests {
         accounts.push(record("work", AccountAct::Added, 1));
         accounts.push(record("home", AccountAct::Added, 2));
         accounts.push(record("work", AccountAct::Taken, 3));
-        assert_eq!(accounts.moves(), vec![], "the owner's takes are no moves");
-        accounts.push(by_engine("home", 4, Some(40)));
+        accounts.push(engine_take("home", 4, Some(40)));
         accounts.push(record("work", AccountAct::Taken, 5));
-        accounts.push(by_engine("home", 6, None));
+        accounts.push(engine_take("home", 6, None));
+        let moved = |at: u64, from: Option<&str>, to: &str, by: AccountTaker, left_resets: Option<u64>| Moved {
+            at: Time(at),
+            from: from.map(str::to_string),
+            to: to.to_string(),
+            by,
+            left_resets: left_resets.map(Time),
+        };
+        let all = vec![
+            moved(6, Some("work"), "home", AccountTaker::Engine, None),
+            moved(5, Some("home"), "work", AccountTaker::Owner, None),
+            moved(4, Some("work"), "home", AccountTaker::Engine, Some(40)),
+            moved(3, None, "work", AccountTaker::Owner, None),
+        ];
         assert_eq!(
-            accounts.moves(),
-            vec![
-                Moved {
-                    at: Time(6),
-                    from: Some("work".to_string()),
-                    to: "home".to_string(),
-                    left_resets: None,
-                },
-                Moved {
-                    at: Time(4),
-                    from: Some("work".to_string()),
-                    to: "home".to_string(),
-                    left_resets: Some(Time(40)),
-                },
-            ]
+            moves(&accounts),
+            all,
+            "the owner's takes are moves too, and each says who took it"
         );
         // An account left that was removed since is still the one the move left.
         accounts.push(record("work", AccountAct::Removed, 7));
-        assert_eq!(accounts.moves()[0].from.as_deref(), Some("work"));
+        assert_eq!(moves(&accounts)[0].from.as_deref(), Some("work"));
+    }
+
+    // What the moves made from a time on are, as a forward reading of the records says them: the oracle of the tests of
+    // the moves. Each take keeps the names taken so far, a removal drops the name's takes, and a take's account left is
+    // the latest name kept.
+    fn forward_moves(records: &[AccountRecord]) -> Vec<Moved> {
+        let mut taken: Vec<&str> = Vec::new();
+        let mut moves = Vec::new();
+        for r in records {
+            match r.what {
+                AccountAct::Added => {}
+                AccountAct::Removed => taken.retain(|name| *name != r.name),
+                AccountAct::Taken => {
+                    moves.push(Moved {
+                        at: r.at,
+                        from: taken.last().map(|name| name.to_string()),
+                        to: r.name.clone(),
+                        by: r.taker,
+                        left_resets: r.left_resets,
+                    });
+                    taken.push(&r.name);
+                }
+                AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
+            }
+        }
+        moves.reverse();
+        moves
+    }
+
+    fn moves(accounts: &Accounts) -> Vec<Moved> {
+        accounts.moves_since(Time(0)).collect()
+    }
+
+    fn by_engine(name: &str, at: u64) -> AccountRecord {
+        AccountRecord {
+            taker: AccountTaker::Engine,
+            left_resets: Some(Time(at + 1)),
+            ..record(name, AccountAct::Taken, at)
+        }
+    }
+
+    // A long mix of what the owner and the engine did, as a fixed pseudo-random walk over a few names, in time order.
+    fn mixed(count: usize) -> Vec<AccountRecord> {
+        let names = ["a", "b", "c", "d"];
+        let mut state = 12_345_u64;
+        let mut next = move |below: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let mut records = Vec::new();
+        for at in 1..=count as u64 {
+            let name = names[next(4) as usize];
+            records.push(match next(5) {
+                0 => record(name, AccountAct::Added, at),
+                1 => record(name, AccountAct::Removed, at),
+                2 => record(name, AccountAct::Taken, at),
+                _ => by_engine(name, at),
+            });
+        }
+        records
+    }
+
+    // The records of the moves as a forward reading says them, on a long mix that holds removals, names added again
+    // and takes of names removed since. Fails where a move's account left is read wrong.
+    #[test]
+    fn the_moves_equal_a_forward_reading_of_the_records() {
+        let records = mixed(400);
+        let accounts = Accounts::new(records.clone(), &["claude"]);
+        let expected = forward_moves(&records);
+        assert!(expected.len() > 100, "the mix holds many moves: {}", expected.len());
+        assert!(
+            expected.iter().any(|moved| moved.from.is_none()) && expected.iter().any(|moved| moved.from.is_some()),
+            "the mix holds moves from no account and from one"
+        );
+        assert_eq!(moves(&accounts), expected);
+        for from in [1, 2, 57, 200, 399, 400, 401] {
+            let later: Vec<Moved> = (expected.iter())
+                .filter(|moved| moved.at >= Time(from))
+                .cloned()
+                .collect();
+            assert_eq!(
+                accounts.moves_since(Time(from)).collect::<Vec<_>>(),
+                later,
+                "from {from}"
+            );
+        }
+    }
+
+    // What the records are before a time, however many, does not change how many records a read of the moves made from
+    // that time on looks at: the time is the bound. The records before it are the owner's and the engine's, the owner's
+    // takes, additions and removals, or the owner's takes only, ending with an account taken whose take the oldest move
+    // read reaches. Fails where the read goes through the records before the time.
+    #[test]
+    fn a_read_of_the_moves_from_a_time_on_looks_at_no_more_records_as_the_records_before_it_grow() {
+        const FROM: u64 = 1_000_000;
+        let older = |kind: u8, count: usize| -> Vec<AccountRecord> {
+            let mut records = Vec::new();
+            for i in 0..count {
+                let (name, at) = (format!("x{i}"), i as u64 + 1);
+                records.push(record(&name, AccountAct::Added, at));
+                match kind {
+                    0 => records.push(by_engine(&name, at)),
+                    1 => {
+                        records.push(record(&name, AccountAct::Taken, at));
+                        records.push(record(&name, AccountAct::Removed, at));
+                    }
+                    _ => records.push(record(&name, AccountAct::Taken, at)),
+                }
+            }
+            // The account the oldest move read leaves, taken three records before it.
+            records.push(record("keep", AccountAct::Added, 500_000));
+            records.push(record("keep", AccountAct::Taken, 500_001));
+            records.push(record("spare", AccountAct::Added, 500_002));
+            records.push(record("spare", AccountAct::Added, 500_003));
+            records
+        };
+        let from_a_time_on = |records: Vec<AccountRecord>| -> (usize, Vec<Moved>) {
+            let mut records = records;
+            records.push(by_engine("spare", FROM));
+            records.push(record("keep", AccountAct::Taken, FROM + 1));
+            records.push(by_engine("spare", FROM + 2));
+            records.push(by_engine("keep", FROM + 3));
+            let accounts = Accounts::new(records.clone(), &["claude"]);
+            VISITED.with(|visited| visited.set(0));
+            let moves: Vec<Moved> = accounts.moves_since(Time(FROM)).collect();
+            let looked_at = VISITED.with(|visited| visited.get());
+            let expected: Vec<Moved> = (forward_moves(&records).into_iter())
+                .filter(|moved| moved.at >= Time(FROM))
+                .collect();
+            assert_eq!(moves, expected);
+            assert_eq!(moves.len(), 4);
+            (looked_at, moves)
+        };
+        for kind in 0..3 {
+            let (few, _) = from_a_time_on(older(kind, 10));
+            let (many, _) = from_a_time_on(older(kind, 1_000));
+            assert_eq!(few, many, "records before the time of kind {kind}: 10 against 1,000");
+        }
     }
 
     #[test]
@@ -508,6 +719,7 @@ mod tests {
         let limit = |resets: Option<u64>| {
             let limit = Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: resets.map(Time),
             };
             BTreeMap::from([("work".to_string(), limit)])
@@ -571,6 +783,7 @@ mod tests {
             "gpt".to_string(),
             Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: Some(Time(200)),
             },
         )]);
@@ -610,6 +823,7 @@ mod tests {
             "gpt".to_string(),
             Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: Some(Time(200)),
             },
         )]);
@@ -662,7 +876,11 @@ mod tests {
         );
         accounts.push(engine("api", "codex", 6));
         assert_eq!(accounts.in_use(), Some("api"), "the engine's take is the latest");
-        assert_eq!(accounts.moves().len(), 1);
+        assert_eq!(
+            moves(&accounts).len(),
+            3,
+            "the takes of the owner and of the engine are moves"
+        );
         accounts.push(made_for("api", AccountAct::Removed, "codex", 7));
         assert_eq!(
             (accounts.in_use(), accounts.in_use_program()),
@@ -719,6 +937,76 @@ mod tests {
                 ("plan".to_string(), "codex".to_string())
             ],
             "every account is live, each with its program"
+        );
+    }
+
+    // When an account was last taken is read of its own name alone, and not past a removal of it: a take of another
+    // account, or of the name before it was removed, says nothing of the account. Fails where either gives a time.
+    #[test]
+    fn when_an_account_was_last_taken_is_of_its_own_name_since_it_was_added() {
+        let mut accounts = empty();
+        accounts.push(record("work", AccountAct::Added, 1));
+        accounts.push(record("home", AccountAct::Added, 2));
+        assert_eq!(accounts.taken_at_of("work"), None, "added is not taken");
+        accounts.push(record("work", AccountAct::Taken, 3));
+        accounts.push(record("home", AccountAct::Taken, 4));
+        assert_eq!(accounts.taken_at_of("work"), Some(Time(3)));
+        assert_eq!(accounts.taken_at_of("home"), Some(Time(4)));
+        accounts.push(record("work", AccountAct::Removed, 5));
+        accounts.push(record("work", AccountAct::Added, 6));
+        assert_eq!(
+            accounts.taken_at_of("work"),
+            None,
+            "the take was of the account removed"
+        );
+        assert_eq!(accounts.taken_at_of("gone"), None);
+    }
+
+    // An account is open to moves as the latest record that adds it or marks it says, one added being open, and none is
+    // said of a name not held. A mark is no addition, take or removal: it changes neither the account in use, nor when an
+    // account was taken, nor the moves, nor the accounts whose credentials are let go of, nor which program holds the
+    // name. Fails where a mark leaves an account's openness as it was, where one added again is closed, or where a mark
+    // is read as another act.
+    #[test]
+    fn an_account_is_open_to_moves_as_its_latest_mark_says_and_a_mark_is_no_other_act() {
+        let mut accounts = empty();
+        assert_eq!(accounts.open_to_moves("work"), None, "no account of the name");
+        accounts.push(record("work", AccountAct::Added, 1));
+        accounts.push(record("home", AccountAct::Added, 2));
+        accounts.push(record("work", AccountAct::Taken, 3));
+        assert_eq!(
+            (accounts.open_to_moves("work"), accounts.open_to_moves("home")),
+            (Some(true), Some(true)),
+            "an account added is open"
+        );
+        accounts.push(record("work", AccountAct::ClosedToMoves, 4));
+        accounts.push(record("home", AccountAct::ClosedToMoves, 5));
+        assert_eq!(
+            (accounts.open_to_moves("work"), accounts.open_to_moves("home")),
+            (Some(false), Some(false))
+        );
+        accounts.push(record("home", AccountAct::OpenedToMoves, 6));
+        let open: Vec<(String, bool)> = (accounts.live().into_iter())
+            .map(|l| (l.name, l.open_to_moves))
+            .collect();
+        assert_eq!(open, [("work".to_string(), false), ("home".to_string(), true)]);
+        assert_eq!(accounts.in_use(), Some("work"), "a mark is no take");
+        assert_eq!(
+            accounts.holder("work"),
+            Some("claude"),
+            "a mark is no removal, and says the program"
+        );
+        assert_eq!(accounts.taken_at_of("work"), Some(Time(3)));
+        assert_eq!(accounts.taken_at(), Some(Time(3)));
+        assert_eq!(accounts.moves_since(Time(0)).count(), 1);
+        assert_eq!(accounts.removed(), Vec::<Removed>::new());
+        accounts.push(record("work", AccountAct::Removed, 7));
+        assert_eq!(accounts.open_to_moves("work"), None, "removed");
+        accounts.push(record("work", AccountAct::Added, 8));
+        assert_eq!(
+            accounts.open_to_moves("work"),
+            Some(true),
+            "added again, it starts open"
         );
     }
 

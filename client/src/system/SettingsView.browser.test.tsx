@@ -16,6 +16,7 @@ import { type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem } from './fixtures';
 import type { AccountsPage, SettingsPage } from './api';
 import { SettingsView } from './SettingsView';
+import { OTHER } from './settings/ProgramLevels';
 
 let host: HTMLDivElement | undefined;
 let root: Root | undefined;
@@ -33,17 +34,18 @@ function withLogin(login: string): AccountsPage {
 }
 
 /// The Settings view in a host this wide, over accounts whose program signs a login in by this command, and settings as
-/// the file gives them.
+/// the file gives them, with the form that adds an account open where `open`.
 async function drawn(
   width: number,
   login: string,
   settings: SettingsPage = fixtureSettings(),
   accounts: AccountsPage = withLogin(login),
-  forms = 2,
+  open = true,
 ): Promise<HTMLElement> {
   const source: SystemSource = {
     loadSystem: async (weeks) => fixtureSystem(weeks),
     loadUnderWay: async () => [],
+    loadWorksSpent: async () => null,
     loadSettings: async () => settings,
     saveSettings: async () => ({ said: '', committed: false }),
     restart: async () => undefined,
@@ -51,7 +53,17 @@ async function drawn(
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
   };
-  const works: Source = { ...sourceOf(''), changes: () => () => undefined };
+  const works: Source = {
+    ...sourceOf(''),
+    changes: () => () => undefined,
+    loadEngine: async () => ({
+      slots: [],
+      going: 0,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+      architectAnswers: false,
+    }),
+  };
   host = document.createElement('div');
   host.style.width = `${width}px`;
   document.body.append(host);
@@ -63,7 +75,11 @@ async function drawn(
       </SystemSourceContext.Provider>
     </SourceContext.Provider>,
   );
-  await expect.poll(() => host!.querySelectorAll('.account-add').length).toBe(forms);
+  await expect.poll(() => host!.querySelectorAll('table[aria-label="The accounts"] tbody tr').length).toBeGreaterThan(0);
+  if (open) {
+    [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add account')!.click();
+    await expect.poll(() => host!.querySelectorAll('.account-form').length).toBe(1);
+  }
   return host;
 }
 
@@ -72,7 +88,7 @@ describe('the accounts of the Settings view', () => {
     // A data directory whose path is one long word, which a command that names it twice cannot break at a space.
     const path = `/Users/someone/${'a-directory-with-a-long-name/'.repeat(5)}wf-agents-data/logins/{name}`;
     const page = await drawn(420, `mkdir -p ${path} && CODEX_HOME=${path} codex login`);
-    const login = page.querySelectorAll<HTMLElement>('.account-add')[1];
+    const login = page.querySelector<HTMLElement>('.account-login-line')!;
     const room = page.getBoundingClientRect();
     const says = login.querySelector<HTMLElement>('.account-login')!;
     const box = says.getBoundingClientRect();
@@ -82,6 +98,67 @@ describe('the accounts of the Settings view', () => {
     const button = [...login.querySelectorAll('button')].find((b) => b.textContent === 'Add login')!;
     expect(button.getBoundingClientRect().right, 'the button stays inside the window').toBeLessThanOrEqual(room.right);
     expect(page.scrollWidth, 'the window does not scroll sideways for it').toBeLessThanOrEqual(page.clientWidth);
+  });
+});
+
+describe('the accounts at the widths of the window', () => {
+  /// The accounts of the fixture with the moves of a week, one the owner's and two the engine's.
+  function withMoves(): AccountsPage {
+    const base = fixtureAccounts();
+    const hour = 3_600_000;
+    return {
+      ...base,
+      movingOn: true,
+      moves: [
+        { at: base.now - hour, from: 'home', to: 'work', by: 'owner', leftResets: null },
+        { at: base.now - 30 * hour, from: 'old', to: 'home', by: 'engine', leftResets: base.now + 5 * hour },
+        { at: base.now - 90 * hour, from: 'work', to: 'old', by: 'engine', leftResets: null },
+      ],
+    };
+  }
+
+  for (const width of [1280, 1512, 1920]) {
+    it(`keeps inside a window ${width} pixels wide, each cell on one line, and draws the bars to their share`, async () => {
+      const page = await drawn(width, '', fixtureSettings(), withMoves(), false);
+      const table = page.querySelector<HTMLElement>('table[aria-label="The accounts"]')!;
+      const room = page.getBoundingClientRect();
+      expect(page.scrollWidth, 'the window does not scroll sideways').toBeLessThanOrEqual(page.clientWidth);
+      expect(table.getBoundingClientRect().right, 'the table ends inside the window').toBeLessThanOrEqual(room.right);
+      // Every cell is on one line, cut at its edge: a line the height of a control, not of two.
+      for (const cell of table.querySelectorAll<HTMLElement>('tbody td')) {
+        expect(getComputedStyle(cell).whiteSpace, `${cell.textContent} stays on one line`).toBe('nowrap');
+        expect(cell.getBoundingClientRect().height, `${cell.textContent} is one line high`).toBeLessThan(40);
+      }
+      // The button in the first column is as wide as its cell, so that "In use" and "Use" are one size.
+      const buttons = [...table.querySelectorAll<HTMLElement>('tbody td:first-child button')];
+      expect(buttons.map((b) => b.textContent)).toEqual(['In use', 'Use', 'Use']);
+      expect(new Set(buttons.map((b) => Math.round(b.getBoundingClientRect().width))).size).toBe(1);
+      // A bar's fill is its share of the track: the week used 67%, and 4 of 7 days left.
+      const fills = [...table.querySelectorAll<HTMLElement>('tbody tr:first-child [role="meter"]')].map((bar) => {
+        const track = bar.getBoundingClientRect().width;
+        return bar.querySelector<HTMLElement>('.meter-fill')!.getBoundingClientRect().width / track;
+      });
+      expect(fills).toHaveLength(2);
+      expect(fills[0]).toBeCloseTo(0.67, 1);
+      expect(fills[1]).toBeCloseTo(4 / 7, 1);
+    });
+  }
+
+  it('turns the arrow of the fold where it opens, and shows the moves in a table that stays inside the window', async () => {
+    const page = await drawn(1280, '', fixtureSettings(), withMoves(), false);
+    const fold = page.querySelector<HTMLButtonElement>('.moves-line button.fold')!;
+    const caret = fold.querySelector<HTMLElement>('.caret')!;
+    expect(fold.textContent).toBe('Moves in the last 7 days (3)');
+    expect(getComputedStyle(caret).transform).toBe('none');
+    fold.click();
+    await expect.poll(() => getComputedStyle(caret).transform).not.toBe('none');
+    const table = page.querySelector<HTMLElement>('table[aria-label="The accounts taken in the last 7 days"]')!;
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
+    expect(table.getBoundingClientRect().right).toBeLessThanOrEqual(page.getBoundingClientRect().right);
+    for (const cell of table.querySelectorAll<HTMLElement>('tbody td')) {
+      expect(cell.getBoundingClientRect().height, `${cell.textContent} is one line high`).toBeLessThan(40);
+    }
+    expect(page.scrollWidth).toBeLessThanOrEqual(page.clientWidth);
   });
 });
 
@@ -99,7 +176,7 @@ describe('the program an account is added for', () => {
       programs: [...base.programs, codex],
       accounts: [...base.accounts, { ...base.accounts[2], name: 'plan', program: 'codex', login: true, lasts: null }],
     };
-    const page = await drawn(420, '', fixtureSettings(), accounts, 1);
+    const page = await drawn(420, '', fixtureSettings(), accounts);
     const pick = page.querySelector<HTMLSelectElement>('select#account-program')!;
     const room = page.getBoundingClientRect();
     const at = pick.getBoundingClientRect();
@@ -109,16 +186,16 @@ describe('the program an account is added for', () => {
     const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
     set.call(pick, 'codex');
     pick.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(() => page.querySelectorAll('.account-add').length).toBe(2);
+    await expect.poll(() => page.querySelectorAll('.account-login-line').length).toBe(1);
     expect(page.querySelector('.account-login')?.textContent).toContain('codex login');
     const row = [...page.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')].find((r) =>
-      r.textContent?.startsWith('plan'),
+      r.children[1]?.textContent?.startsWith('plan'),
     )!;
-    expect(row.children[0].textContent).toBe('plan · codex · login');
+    expect([row.children[1].textContent, row.children[2].textContent]).toEqual(['plan · login', 'codex']);
     expect(
       [...row.querySelectorAll('button')].map((b) => b.textContent),
       'an account of a program other than the account in use is taken by Use too',
-    ).toEqual(['Use', 'Remove']);
+    ).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(page.scrollWidth, 'the window does not scroll sideways for it').toBeLessThanOrEqual(page.clientWidth);
   });
 });
@@ -135,9 +212,15 @@ describe('the keys of a program that reports no cost', () => {
       leftOut: false,
       keys: [{ key: '1', written: '"gpt-6-luna"', running: null, change: { kind: 'name' } }],
     });
-    const page = await drawn(420, 'codex login', settings);
+    const page = await drawn(420, 'codex login', settings, withLogin('codex login'), false);
     const view = page.querySelector<HTMLElement>('.view-page')!;
-    const model = () => page.querySelector<HTMLInputElement>('[aria-label="agents.programs.codex.models.1"]');
+    const pick = () => page.querySelector<HTMLSelectElement>('select[aria-label="agents.programs.codex.models.1"]');
+    const model = () => page.querySelector<HTMLInputElement>('input[aria-label="agents.programs.codex.models.1"]');
+    await expect.poll(pick).not.toBeNull();
+    // A model the file does not name is typed where the pick says Other.
+    const chosen = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    chosen.call(pick()!, OTHER);
+    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
     await expect.poll(model).not.toBeNull();
     const typed = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     typed.call(model()!, 'gpt-6.2-a-model-with-a-rather-long-name');

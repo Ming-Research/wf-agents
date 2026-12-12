@@ -64,7 +64,10 @@ items that are the project's roots today go under it, so that the root depends o
 the engine refuses a second item on a flow whose items stand at a root, as a root or under an item, whatever has
 become of the first one's work (decision `a-project-has-one-root`). The owner adds the root as the project's first
 item, with `add --root --flow architect`, and it is added paused: the owner lets it on as he lets on any work. The
-root and its work stay for good. Every work held after the engine starts again is held the same way, the architect's
+root is at the level the installation's settings give for it, `items.root_level`, so that the architect's rounds always
+run on the model of that level: an add that names no level is given it, an add that names another is refused, and so
+is a change of the root to another level (decision `a-project-roots-level-is-an-installation-setting`). The root and
+its work stay for good. Every work held after the engine starts again is held the same way, the architect's
 too. An item that only items of other projects depend on, which today stands at a root of its own, stands under its
 project's root.
 
@@ -352,7 +355,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
 | `startable` | The items that could be let on now, by how many items not paused wait for each, then the earliest added: level, how many items not paused wait for it, how long since added, the pause's reason. The order the owner gave and which item mends a red main are not known to the view, which says so. Then how many paused items wait for items not ended, whether main is red, the project's slots and how many are free, and the works going on, each with what it does now; the files each changed are not known to the view | 16 KB |
 | `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
-| `observations [tag or On]` | The observations no item has taken in, newest first: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
+| `observations [tag] [oldest [after n]]` or `observations On` | The observations no item has taken in, newest first, or oldest first with `oldest` and then only those above `after`: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
 | `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
@@ -752,13 +755,15 @@ The project's root item opens like any item, and its Item tab shows, in this ord
    engine's bound, and says so; the whole is on the Step tab.
 2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
-   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
-   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", the word New after it while the engine
+   counts the draft new to the owner, the lines that differ from the policy in force lit, and no ground under the draft
+   as a whole, with the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
    in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
    a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
    questions are not shown.
-4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
-   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written, and the word
+   New after its name while the notes are new to the owner; opened, the notes as they stand, with no ground under them,
+   the earlier versions a press away, each with what changed, since the owner can read what an
    agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 
 There is no Now, Rounds or Agents section: the round under way and the state stand in the window's head, and what

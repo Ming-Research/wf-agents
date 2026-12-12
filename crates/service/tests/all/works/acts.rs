@@ -53,7 +53,8 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
     let mut trial = Trial::open();
     let item = NewItem {
         title: "Greet the user".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),

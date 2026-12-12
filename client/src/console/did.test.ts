@@ -44,6 +44,26 @@ describe('what the window holds of what a work did, as the pages read join it', 
     expect(held === null ? null : sinceOf(held)).toBe(1411);
   });
 
+  // A run held as new that is read again since its place is still new where it stands: the owner's look may have cleared
+  // it in the engine since, and what is lit does not change under the owner's eyes. A run that came after is as the read
+  // says. Fails where a run read again loses its mark, or where a run the owner had read gains one.
+  it('keeps a run held as new new where it is read again, and takes the others as the read says them', () => {
+    const all = manyRuns(30, NOW);
+    const open = { ...all[28], open: true, new: true };
+    const read = { ...all[27], new: false };
+    const first = firstHeld(didPartOf([...all.slice(0, 27), read, open, all[29]]));
+    const again = { ...open, at: 1400, open: false, new: false };
+    const came = { ...all[29], run: 130, at: 1410, new: false };
+    const since = didPartOf([...all.slice(0, 27), read, all[29], again, came], { since: open.at, count: DID_MOST });
+    const held = heldSince(first, open.at, DID_MOST, since);
+    expect(held?.blocks.slice(0, 4).map((b) => [b.run, b.new])).toEqual([
+      [130, false],
+      [128, true],
+      [129, first.blocks.find((b) => b.run === 129)?.new],
+      [127, false],
+    ]);
+  });
+
   // A read since a place that gives as many runs as it asked for may have left out runs between the place and the
   // oldest it gives: nothing is joined, and the first page is read again. Fails where a gap is left in what is held.
   it('joins nothing where a read since a place gave as many runs as it asked for', () => {

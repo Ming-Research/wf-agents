@@ -1,0 +1,29 @@
+# The measurement `test-instructions`: the instructions each named Rust test retires in user space, as the checkout this
+# script is run in builds and runs it (`measure/` of the measure workflow, `.github/workflows/measure.yml`).
+# `ci/measure_test_instructions.py` measures, and says what the request's text may hold; this script gives it what is
+# this project's and this machine's.
+set -euo pipefail
+# The runner's own path holds no cargo or node; the project's machine keeps them with rustup and in /opt/node, as the
+# project's workflows put them on the path.
+export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
+tool="$MEASURE_CANDIDATE/ci/measure_test_instructions.py"
+case "$MEASURE_PHASE" in
+  pieces)
+    python3 -I "$tool" pieces --profile ci
+    ;;
+  prepare)
+    # The page is built into the program (crates/page/build.rs), and a checkout of the measure workflow has none
+    # built: build it as the project's workflows do, once for the checkout, so that every build after it finds it.
+    if [ ! -f client/dist/index.html ]; then
+      (cd client && npm ci --no-audit --no-fund && npm run build)
+    fi
+    python3 -I "$tool" prepare --profile ci
+    ;;
+  time)
+    python3 -I "$tool" time --profile ci --core "$MEASURE_CORE"
+    ;;
+  *)
+    echo "test-instructions: no phase $MEASURE_PHASE" >&2
+    exit 1
+    ;;
+esac

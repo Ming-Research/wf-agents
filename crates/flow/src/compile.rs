@@ -252,7 +252,8 @@ pub struct Line {
     pub follows_main: bool,
     /// Its session is not compacted: the engine begins a new one once its context reaches the installation's number.
     pub anew_at_limit: bool,
-    /// How many levels above its item's its rounds run at.
+    /// How many levels above its item's level the line's file writes, as written. It is not the level a round really
+    /// runs at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
     /// Its `rules`, as written.
     pub rules: Vec<String>,
@@ -374,7 +375,8 @@ pub struct CellSpec {
     pub calls: u32,
     /// The reasoning effort an agent cell's rounds run at; an engine cell has none.
     pub effort: Option<Effort>,
-    /// How many levels above its item's the cell's rounds run at, as its line says; none for an engine cell.
+    /// How many levels above its item's level its line's file writes, as written; none for an engine cell. It is not
+    /// the level the cell's rounds really run at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
     /// The work's branch takes the latest main in as each run of the cell starts, as an agent cell that changes the
     /// code says; an engine cell's never does.
@@ -670,8 +672,8 @@ pub enum FaultKind {
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
     /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
-    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`) or as naming an item in each
-    /// version (`names_item`), and no such source writes it.
+    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`), as naming an item in each
+    /// version (`names_item`) or as stopping the engine's acts (`stops_acts`), and no such source writes it.
     KeyWithoutSource { block: String, key: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
@@ -1001,6 +1003,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 // document `data-and-context`, 30, 35). The owner's words are the one source a paused work answers.
                 interrupts: b.interrupts,
                 words: b.outside.as_deref() == Some(WORDS),
+                stops_acts: b.stops_acts && b.outside.is_some(),
                 entries: b.records_entries,
             };
             (BlockId(name.clone()), outsiders)
@@ -2016,6 +2019,7 @@ impl<'a> Definition<'a> {
                 ("records_entries", block.records_entries),
                 ("interrupts", block.interrupts),
                 ("names_item", block.names_item),
+                ("stops_acts", block.stops_acts),
             ] {
                 if said && block.outside.is_none() {
                     let what = FaultKind::KeyWithoutSource {

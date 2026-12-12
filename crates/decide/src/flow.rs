@@ -89,6 +89,10 @@ pub struct Outsiders {
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
     /// source's, is an entry added beside those before it, and replaces none.
     pub entries: bool,
+    /// A new version of it stops a round under way of an act of the engine's at a cell it is new to, or at a cell after
+    /// one it is new to, and the act begins again on it: what the act was doing was for what the version before said,
+    /// as a check and a merge are for the works the list of a lot names.
+    pub stops_acts: bool,
 }
 
 /// A named test: a test of the blocks of the work itself, which the walk works out from the versions it reads. What
@@ -249,6 +253,17 @@ impl Flow {
         self.outsiders.get(block).is_some_and(|o| o.interrupts)
     }
 
+    /// Whether a new version of the block stops an act of the engine's under way ([`Outsiders::stops_acts`]).
+    pub fn stops_acts(&self, block: &BlockId) -> bool {
+        self.outsiders.get(block).is_some_and(|o| o.stops_acts)
+    }
+
+    /// Whether the blocks this source outside the work writes stop the engine's acts ([`Outsiders::stops_acts`]): a wait
+    /// for that source is a wait for what such a block says next.
+    pub fn source_stops_acts(&self, source: &str) -> bool {
+        (self.outsiders.values()).any(|o| o.stops_acts && o.outside.as_deref() == Some(source))
+    }
+
     /// Whether a new version of the block is the owner's words to a cell, which a paused work answers
     /// ([`Outsiders::words`]).
     pub fn is_words(&self, block: &BlockId) -> bool {
@@ -353,8 +368,8 @@ pub struct Cell {
     /// run.
     pub ends: bool,
     /// Whether the cell takes the turn of its work's project: the works of a project take turns at the cells that do,
-    /// one work at a time, each from a round of such a cell while its walk stays at them or at an act of the engine's
-    /// own ([`crate::room::keeps_turn`]).
+    /// a lot of them at a time, each from a round of such a cell while its walk stays at them or at an act of the
+    /// engine's own ([`crate::room::keeps_turn`]).
     pub turn: bool,
     /// Of each dialogue the cell holds as the maker with a cell that judges or doubts what it makes (design document
     /// `data-and-context`, 36), by the dialogue's block, the blocks the other side watches that the cell writes: an

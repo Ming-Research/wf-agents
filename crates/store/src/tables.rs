@@ -16,9 +16,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, MadeAgain, Measured,
-    Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent,
-    Talked, Time, Timed, Took, Work,
+    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
+    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark,
+    SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -897,6 +897,17 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?
     .into_iter()
     .collect();
+    out.waited = rows(
+        db,
+        &part.of(
+            "SELECT run, round, millis FROM waited WHERE work = ?1 ORDER BY rowid",
+            End::kept("waited", Placed::Round),
+        ),
+        &values,
+        |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get(2)?)),
+    )?
+    .into_iter()
+    .collect();
 
     out.sessions = rows(
         db,
@@ -1113,6 +1124,56 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
+    let lot_checks = rows(
+        db,
+        &part.of(
+            "SELECT at, run, works, commit_id, judged, outcome, red, steps FROM lot_checks WHERE work = ?1 ORDER BY at",
+            End::at("lot_checks"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                (Seq(row.get(0)?), RunId(row.get(1)?), row.get::<_, String>(2)?),
+                (row.get::<_, String>(3)?, row.get::<_, String>(4)?),
+                (
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<u64>>(6)?,
+                    row.get::<_, u32>(7)?,
+                ),
+            ))
+        },
+    )?;
+    for ((at, run, works), (commit, judged), (outcome, red, steps)) in lot_checks {
+        let fault = |message: String| Fault::Value {
+            table: "lot_checks",
+            message,
+        };
+        let works = (works.split(' '))
+            .map(|work| {
+                work.parse::<u64>()
+                    .map_err(|_| fault(format!("{works:?} is no list of works")))
+            })
+            .collect::<Result<Vec<u64>, Fault>>()?;
+        let outcome = match (outcome.as_str(), red) {
+            ("passed", None) => LotOutcome::Passed,
+            ("held", None) => LotOutcome::Held,
+            ("failed", Some(red)) => LotOutcome::Failed { red },
+            (other, _) => {
+                return Err(fault(format!(
+                    "{other:?} with the red work {red:?} is no outcome of a lot"
+                )));
+            }
+        };
+        let check = LotCheck {
+            run,
+            works,
+            commit,
+            judged,
+            outcome,
+            steps,
+        };
+        out.lot_checks.push(LotChecked { at, check });
+    }
     out.records.extend_merge_sent(rows(
         db,
         &part.of(
@@ -1589,6 +1650,7 @@ pub(crate) fn save(
     let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
     let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
     let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
+    let waited = after_key("waited", &held.waited, &given.waited, round_entry)?;
     let moments = after("moments", &held.moments, &given.moments, |m| m.from)?;
     let acted = placed_after("acted", &held.acted, &given.acted)?;
     let sessions = after("sessions", &held.sessions, &given.sessions, |s| s.at)?;
@@ -1603,6 +1665,7 @@ pub(crate) fn save(
     let forked = after("forked", &held.forked, &given.forked, |f| f.at)?;
     let pulls = after("pulls", &held.pulls, &given.pulls, |p| p.at)?;
     let merges = after("merges", &held.merges, &given.merges, |m| m.at)?;
+    let lot_checks = after("lot_checks", &held.lot_checks, &given.lot_checks, |c| c.at)?;
     let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
     let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
     let gathered = after("gathered", &h.gathered, &g.gathered, |e| e.at)?;
@@ -1945,6 +2008,13 @@ pub(crate) fn save(
             ),
         )?;
     }
+    for ((run, round), millis) in waited {
+        execute(
+            db,
+            "INSERT INTO waited (work, run, round, millis) VALUES (?1, ?2, ?3, ?4)",
+            params![w, run.0, round, millis],
+        )?;
+    }
     for s in sessions {
         execute(
             db,
@@ -2078,6 +2148,30 @@ pub(crate) fn save(
             db,
             "INSERT INTO merges (work, at, checked, commit_id) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.checked, m.commit],
+        )?;
+    }
+    for LotChecked { at, check: c } in lot_checks {
+        let works: Vec<String> = c.works.iter().map(u64::to_string).collect();
+        let (outcome, red) = match c.outcome {
+            LotOutcome::Passed => ("passed", None),
+            LotOutcome::Held => ("held", None),
+            LotOutcome::Failed { red } => ("failed", Some(red)),
+        };
+        execute(
+            db,
+            "INSERT INTO lot_checks (work, at, run, works, commit_id, judged, outcome, red, steps) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                w,
+                at.0,
+                c.run.0,
+                works.join(" "),
+                c.commit,
+                c.judged,
+                outcome,
+                red,
+                c.steps
+            ],
         )?;
     }
     for m in merge_sent {

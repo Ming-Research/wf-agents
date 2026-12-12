@@ -17,6 +17,7 @@ the owner's pauses, when a work is at its end.
 2. A new version comes from outside or from a cell. From outside: whoever made the item writes its background; the
    owner answers, speaks or rules; the owner lets the work on, first or after the item was reopened (`start`); the
    items the work depends on merge or are cancelled (`dependencies`); the branch the works merge into moves (`main`);
+   the works checked and merged together with it, in order, change (`lot`);
    the design tree of the project changes (`tree`); a cell's specification changes (design document
    `changed-flow-walks-the-records`). Each of these says that something happened outside the work, and runs a cell
    only where a cell watches it. From a cell: what it hands in when a round of it ends. The code a round commits is
@@ -445,8 +446,8 @@ new session lacks it.
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
-    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed` | `code` | `checked`, `check` |
-    | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where the commit the check passed does not have main's head as its parent and main does not hold it; the check watches it and runs again |
+    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
+    | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
     | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
     The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have merged or

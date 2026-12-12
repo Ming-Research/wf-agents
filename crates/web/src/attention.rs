@@ -418,6 +418,15 @@ impl Mark {
         }
     }
 
+    /// The time from which what is told once is new to this mark: what was made before it is never given to it, so it
+    /// is not read. The same bound as [`Mark::gives_told`] holds: the cut's cursor where there is one, else the read.
+    fn moved_from(&self) -> Time {
+        match self.told {
+            Some((at, _)) => at,
+            None => self.read,
+        }
+    }
+
     /// Whether the mark holds the fingerprint of a thing that stands.
     fn has(&self, print: u32) -> bool {
         self.seen.binary_search(&print).is_ok()
@@ -822,11 +831,13 @@ pub(crate) enum Failed {
 
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
 /// from the driver's own lines and records, and from how the items' talks and the overseer's messages stand, at this
-/// time, going by these times.
+/// time, going by these times. The moves of the agents to another account are read only as far back as the mark gives:
+/// from where it has told up to ([`Mark::moved_from`]), and none where there is no mark.
 pub(crate) fn gather(
     cache: &Arc<ItemsCache>,
     driver: &Driver,
     now: Time,
+    mark: Option<&Mark>,
     times: &Times,
     (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
 ) -> Result<Gathered, Failed> {
@@ -843,6 +854,20 @@ pub(crate) fn gather(
     let mut owner_since: BTreeMap<u64, Time> = BTreeMap::new();
     let mut ended: BTreeMap<u64, Time> = BTreeMap::new();
     let thing = |line: Line, rank: u8, work: u64| Thing { line, rank, work };
+    // The engine's moves alone are told: an account the owner took is the owner's own act, and no news to the owner.
+    let moves = mark.into_iter().flat_map(|mark| driver.moves_since(mark.moved_from()));
+    for moved in moves.filter(|moved| moved.by == store::AccountTaker::Engine) {
+        told.push(Told {
+            line: Line::Moved {
+                since: moved.at.0,
+                from: moved.from,
+                to: moved.to,
+                left_resets: moved.left_resets.map(|at| at.0),
+            },
+            came: moved.at,
+            work: 0,
+        });
+    }
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
@@ -910,18 +935,6 @@ pub(crate) fn gather(
                     0,
                     0,
                 ));
-            }
-            Heed::Moved { from, to, left_resets } => {
-                told.push(Told {
-                    line: Line::Moved {
-                        since: since.0,
-                        from,
-                        to,
-                        left_resets: left_resets.map(|at| at.0),
-                    },
-                    came: since,
-                    work: 0,
-                });
             }
             Heed::Observed {
                 observation,
@@ -1087,7 +1100,7 @@ pub(crate) fn gather(
         }
         if let Now::Waits { on, .. } = &s.now {
             for waited in on {
-                if let Waited::Turn { holder, since } = waited {
+                if let Waited::Turn { holder, since, .. } = waited {
                     turns.entry(*holder).or_default().push((of_item(item), Time(*since)));
                 }
             }
@@ -1564,7 +1577,7 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, &times, (&standing, &messages))?;
+            let gathered = gather(&cache, driver, now, since.as_ref(), &times, (&standing, &messages))?;
             Ok((
                 answer(gathered.things, gathered.told, since.as_ref(), now),
                 gathered.next,
@@ -1847,6 +1860,34 @@ mod tests {
         );
         let none = answer(Vec::new(), back, Some(&more.mark), Time(6_000 + week));
         assert!(none.lines.is_empty());
+    }
+
+    // What a mark is given of what is told once is nothing made before the time the engine reads the moves from: the
+    // cut's cursor where the mark has one, else its read. Fails where a move made before that time is given to a mark,
+    // which reading the moves from that time on would then leave out.
+    #[test]
+    fn no_move_made_before_the_time_a_mark_reads_the_moves_from_is_given_to_it() {
+        let plain = Mark::read("m1000").expect("a mark");
+        let cut = Mark::read("m1000.400.7").expect("a mark of a cut");
+        assert_eq!((plain.moved_from(), cut.moved_from()), (Time(1_000), Time(400)));
+        for mark in [&plain, &cut] {
+            for at in [0, 399, 400, 999, 1_000, 1_001, 2_000] {
+                let given = mark.gives_told(&moved("a", "b", at));
+                assert!(
+                    Time(at) >= mark.moved_from() || !given,
+                    "a move at {at} is given to the mark {mark} that reads from {:?}",
+                    mark.moved_from()
+                );
+            }
+        }
+        assert!(
+            plain.gives_told(&moved("a", "b", 1_000)),
+            "one made at the read is new to it"
+        );
+        assert!(
+            cut.gives_told(&moved("a", "b", 401)),
+            "one after the cut's cursor is new to it"
+        );
     }
 
     // A thing that changed in what the architect acts on is given again, though it has stood since the same time, and

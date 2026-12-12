@@ -17,6 +17,7 @@
 use super::api::{Api, Pull, State};
 use super::{Branch, Failed, GitHub, Host, NotMerged, Stop, fill};
 use crate::git::{self, Standing};
+use crate::host::{Pushed, Readied, Ready};
 use crate::programs::Git;
 
 /// How a work's merge lands on main: the methods of a project's declaration (`flow::agents::MERGE_METHODS`).
@@ -28,33 +29,58 @@ pub(super) enum Method {
     Merge,
 }
 
-/// What GitHub answered the push that lands the merge.
-enum Pushed {
-    /// It took every reference: the merge landed.
-    Landed,
-    /// It refused, in these words, and took no reference: the push is atomic.
-    Refused(String),
-}
-
 impl<A: Api> GitHub<A> {
     /// Merges the work's pull request, the commit `checked` being the commit the check made to be landed and passed:
-    /// lands it on main, and gives it.
+    /// lands it on main, and gives it. It is a lot of one, made ready, its request kept, pushed and settled.
     pub(super) async fn merge_pull(
         &self,
         branch: &Branch<'_>,
         checked: &str,
         stop: &mut Stop,
     ) -> Result<String, NotMerged> {
-        let method = self.method()?;
+        let ready = match self.ready_pull(branch, checked, 0, stop).await? {
+            Readied::Landed(commit) => return Ok(commit),
+            Readied::Ready(ready) => ready,
+        };
+        // default: a pull request is what a ready merge on GitHub always has; with none there is no request to keep.
+        if let Some((number, url)) = &ready.pull
+            && !stop.merge_sent(*number, checked).await
+        {
+            return Err(NotMerged::Failed(Failed::passing(format!(
+                "the engine did not keep the request to merge the pull request {url}, so it was not sent"
+            ))));
+        }
+        // A push whose answer was lost, or that GitHub failed of its own, says nothing of whether it landed: the next
+        // round reads main.
+        match self.land_lot(std::slice::from_ref(&ready)).await {
+            Ok(pushed) => self.settle_pull(branch, &ready, 0, &pushed, stop).await,
+            Err(failed) => Err(NotMerged::Failed(failed.said(|why| {
+                // default: a merge GitHub made ready always has its pull request; with none, none is named.
+                let url = ready.pull.as_ref().map_or("", |(_, url)| url.as_str());
+                format!("the push of {checked}, the merge of the pull request {url}: {why}")
+            }))),
+        }
+    }
+
+    /// Makes the merge of the work's pull request ready, `checked` being the commit the check made and passed, on
+    /// `beneath` commits of the works before it in its lot: what is read and refused before the request is kept. Main is
+    /// read before anything the pull request reads settles a request: a push that landed and whose answer was cut off is
+    /// found here, whatever GitHub shows of the pull request.
+    pub(super) async fn ready_pull(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        stop: &mut Stop,
+    ) -> Result<Readied, NotMerged> {
+        self.method()?;
         let (main, name) = (&self.project.main, &branch.place.branch);
         let repo = &self.project.repo;
         // The work's head, which the check judged merged into main: the merge act refuses a head that moved since.
         let head = git::git(Git::Read, repo, &["rev-parse", &branch.place.reference()]).await?;
         let pulls = self.api.pulls(name).await?;
         let now = self.main().await?;
-        // Main is read before anything the pull request reads settles a request: a push that landed and whose answer
-        // was cut off is found here, whatever GitHub shows of the pull request.
-        let standing = git::standing(repo, &now, checked).await?;
+        let standing = git::standing_on(repo, &now, checked, beneath).await?;
         if standing == Standing::Landed {
             // The request that asked to merge `checked` landed, whatever the pull request now reads, and no other did.
             for pull in pulls.iter().filter(|p| p.base == *main) {
@@ -62,12 +88,15 @@ impl<A: Api> GitHub<A> {
                 stop.merges_not_landed(pull.number);
             }
             self.tidied(branch, checked).await?;
-            return Ok(checked.to_string());
+            return Ok(Readied::Landed(checked.to_string()));
         }
         // Only a pull request into main can be the work's merge: one merged into another branch put nothing on main.
         // One merged into main whose merge is not found on main was merged by someone else, by GitHub's own merge.
         if let Some(merged) = pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            return self.found_merged(merged, branch, &head, stop).await;
+            return self
+                .found_merged(merged, branch, &head, stop)
+                .await
+                .map(Readied::Landed);
         }
         let Some(open) = pulls.iter().find(|p| p.state == State::Open) else {
             // A pull request that is closed and not merged, with nothing of it on main, is merged by no request sent
@@ -105,41 +134,61 @@ impl<A: Api> GitHub<A> {
         }
         // A commit not by the installation's identity is refused before the request is kept, as nothing is sent.
         self.refuses_not_by(checked).await?;
-        // The request is kept before it is sent: one the engine did not keep is not sent, so that a request in flight is
-        // always known to be.
-        if !stop.merge_sent(open.number, checked).await {
-            return Err(NotMerged::Failed(Failed::passing(format!(
-                "the engine did not keep the request to merge the pull request {}, so it was not sent",
-                open.url
-            ))));
-        }
-        match self.push_landing(method, branch, &head, checked).await {
-            Ok(Pushed::Landed) => {
-                stop.merge_settled(open.number, checked, true);
-                stop.merges_not_landed(open.number);
-                self.tidied(branch, checked).await?;
-                Ok(checked.to_string())
+        Ok(Readied::Ready(Ready {
+            checked: checked.to_string(),
+            head,
+            reference: branch.place.reference(),
+            pull: Some((open.number, open.url.clone())),
+        }))
+    }
+
+    /// Settles the merge of the work's pull request once the push of its lot answered: the request is answered, and
+    /// the pull request tidied where it landed; where it was refused, main is read, and a main that moved fails the merge
+    /// as moved, which runs the check again.
+    pub(super) async fn settle_pull(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
+        stop: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        let checked = ready.checked.as_str();
+        let (number, url) = match &ready.pull {
+            Some((number, url)) => (Some(*number), url.as_str()),
+            None => (None, ""),
+        };
+        let Pushed::Refused(words) = pushed else {
+            if let Some(number) = number {
+                stop.merge_settled(number, checked, true);
+                stop.merges_not_landed(number);
             }
-            Ok(Pushed::Refused(words)) => {
-                stop.merge_settled(open.number, checked, false);
-                let now = self.main().await?;
-                if git::standing(repo, &now, checked).await? == Standing::Apart {
-                    return Err(moved(&now, checked));
-                }
-                Err(NotMerged::refused(format!(
-                    "GitHub refused the push of {checked}, the merge of the pull request {}, to {main}: {words}",
-                    open.url
-                )))
-            }
-            // A push whose answer was lost, or that GitHub failed of its own, says nothing of whether it landed: the
-            // next round reads main.
-            Err(failed) => Err(NotMerged::Failed(failed.said(|why| {
-                format!(
-                    "the push of {checked}, the merge of the pull request {}: {why}",
-                    open.url
-                )
-            }))),
+            self.tidied(branch, checked).await?;
+            return Ok(checked.to_string());
+        };
+        if let Some(number) = number {
+            stop.merge_settled(number, checked, false);
         }
+        let now = self.main().await?;
+        if git::standing_on(&self.project.repo, &now, checked, beneath).await? == Standing::Apart {
+            return Err(moved(&now, checked));
+        }
+        Err(NotMerged::refused(format!(
+            "GitHub refused the push of {checked}, the merge of the pull request {url}, to {}: {words}",
+            self.project.main
+        )))
+    }
+
+    /// Lands a lot's merges by one atomic push, never forced: main to the last of them, and, for a squash, each pull
+    /// request's branch to its own commit, with the lease that the branch is still at the work's head, so that GitHub
+    /// may show each pull request merged, its branch's head then on main. All or none. Gives what GitHub answered; a
+    /// failure where the push did not say, or GitHub failed of its own.
+    pub(super) async fn land_lot(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        let method = self.method()?;
+        let Some(last) = lot.last() else {
+            return Err(Failed::refused("a lot of no merge has nothing to land"));
+        };
+        self.push_landing(method, lot, &last.checked).await
     }
 
     /// The method of the project's declaration, as the merge lands it; another is refused, as the declaration is.
@@ -154,21 +203,18 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// Pushes the commit the merge lands to main, never forcing it, and, for a squash, to the pull request's branch in
-    /// the same atomic push, with the lease that the branch is at the work's head `head`: both or neither. The answer is
-    /// GitHub's refusal where it refused a reference, and a failure where the push did not say, or GitHub failed of its
-    /// own.
-    async fn push_landing(
-        &self,
-        method: Method,
-        branch: &Branch<'_>,
-        head: &str,
-        landing: &str,
-    ) -> Result<Pushed, Failed> {
-        let reference = branch.place.reference();
-        let lease = format!("--force-with-lease={reference}:{head}");
+    /// Pushes `landing`, the last commit of a lot, to main, never forcing it, and, for a squash, each merge's commit to
+    /// its pull request's branch in the same atomic push, with the lease that the branch is at the work's head: all or
+    /// none. The answer is GitHub's refusal where it refused a reference, and a failure where the push did not say, or
+    /// GitHub failed of its own.
+    async fn push_landing(&self, method: Method, lot: &[Ready], landing: &str) -> Result<Pushed, Failed> {
+        let leases: Vec<String> = (lot.iter())
+            .map(|ready| format!("--force-with-lease={}:{}", ready.reference, ready.head))
+            .collect();
         let to_main = format!("{landing}:refs/heads/{}", self.project.main);
-        let to_branch = format!("{landing}:{reference}");
+        let to_branches: Vec<String> = (lot.iter())
+            .map(|ready| format!("{}:{}", ready.checked, ready.reference))
+            .collect();
         let mut args = vec![
             "push",
             "--porcelain",
@@ -177,12 +223,12 @@ impl<A: Api> GitHub<A> {
             "--recurse-submodules=no",
         ];
         if method == Method::Squash {
-            args.push(&lease);
+            args.extend(leases.iter().map(String::as_str));
         }
         args.push(&self.config.url);
         args.push(&to_main);
         if method == Method::Squash {
-            args.push(&to_branch);
+            args.extend(to_branches.iter().map(String::as_str));
         }
         let pushed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if pushed.ok {

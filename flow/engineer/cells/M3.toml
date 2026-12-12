@@ -5,5 +5,6 @@ requires = { checked = "yes" }
 watches = ["checked"]
 outputs = ["merged"]
 named_by = "title"
-# The works of a project check and merge one at a time: the check and this cell take the project's turn.
+# The works of a project check and merge a lot at a time, the works `lot` lists: the check and this cell take the
+# project's turn, and the works of a lot land together, by one push.
 takes_turn = true

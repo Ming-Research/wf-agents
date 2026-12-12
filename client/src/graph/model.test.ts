@@ -329,7 +329,7 @@ describe('the flowchart of the engineer flow', () => {
     // Q2 takes the answers to Q1's questions too, where the plan has since become the deep research's.
     expect(tags('Q1')).toEqual(['q1_questions answer', 'q1_words words']);
     expect(tags('Q2')).toEqual(['q1_questions answer', 'q2_questions answer', 'q2_words words']);
-    expect(tags('M1')).toEqual(['head head', 'main main', 'asked asked']);
+    expect(tags('M1')).toEqual(['head head', 'main main', 'asked asked', 'lot lot']);
     // R2 asks nothing and is spoken to by no one: it watches only what cells write.
     expect(tags('R2')).toEqual([]);
     expect(tags('R0')).toEqual(['background people']);

@@ -28,6 +28,19 @@ fn held() -> (Db, Store, WorkNumber, Work) {
         checked: "0123abc".to_string(),
         landed: true,
     });
+    // A round of its latest run took its share of a verdict on its lot, and waited for the other works of its lot.
+    let run = d.work.records.started.last().expect("a run").run;
+    d.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1, 2],
+            commit: "c1".to_string(),
+            judged: "c2".to_string(),
+            outcome: work::LotOutcome::Passed,
+            steps: 0,
+        },
+    });
+    d.work.waited.insert((run, 1), 1_234);
     // The engine found a cell's gathering long enough.
     let at = d.work.tick();
     d.work.records.push_gathered(decide::Gathered {
@@ -262,6 +275,15 @@ fn changes() -> Vec<Change> {
             ("merges", Entry::At(m.at))
         },
         |w| {
+            let c = w.lot_checks.last_mut().expect("an entry");
+            c.check.steps += 1;
+            ("lot_checks", Entry::At(c.at))
+        },
+        |w| {
+            let (run, round) = change_last(&mut w.waited, |millis| *millis += 1);
+            ("waited", Entry::Round { run, round })
+        },
+        |w| {
             w.records.change_in_place(|r| {
                 let m = r.merge_sent.last_mut().expect("an entry");
                 m.pull += 1;
@@ -389,6 +411,12 @@ fn removals() -> Vec<Change> {
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
         |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
+        |w| ("lot_checks", Entry::At(w.lot_checks.pop().expect("a verdict").at)),
+        |w| {
+            let (run, round) = *w.waited.last_came().expect("a wait").0;
+            w.waited.remove(&(run, round));
+            ("waited", Entry::Round { run, round })
+        },
         |w| {
             w.records
                 .change_in_place(|r| ("merge_settled", Entry::At(r.merge_settled.pop().expect("an answer").at)))
@@ -441,7 +469,7 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
     // Every table of the records and of the work, but `released` (see [`changes`]).
-    assert_eq!(tables.len(), 30, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 32, "a table has no change: {tables:?}");
     // Each save is refused and leaves the database as it was, so it is the same before every save.
     let before = dump(&db.path);
     for change in changes {

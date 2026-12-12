@@ -344,9 +344,9 @@
   font-size: var(--size-small);
 }
 
-/* A block of a text that changed since what the engine counts as read, in a section new to the owner: on the ground of what is
-   new, as wide as the section (`.cw-fold-edits`), where the rest of the text stands on the window's own ground. A list
-   item and a row of a table keep the ground inside their own box. */
+/* A block of a text that differs from the text it is read against (the version the engine counts as read, the version
+   before it, or the policy in force): on the ground of what is new, as wide as the section, where the rest of the text
+   stands on the window's own ground. A list item and a row of a table keep the ground inside their own box. */
 .cw-md .cw-md-edit {
   margin-inline: calc(-1 * var(--space-8));
   padding-inline: var(--space-8);
@@ -1085,8 +1085,9 @@
 }
 
 /* A later datum of a section of the card, as a draft beside the policy in force: framed in the orange of what the owner
-   is to decide, as a question that holds nothing is, on the window's own ground, so that the lines lit as changed from
-   the section's first datum stand out inside it on the ground of what is new. */
+   is to decide, as a question that holds nothing is, on the window's own ground, so that the lines that differ from the
+   section's first datum stand out inside it on the ground of what is new; the word New after its version line says the
+   engine counts the draft new, and no ground lies under the whole of it. */
 .cw-section-frame {
   margin: var(--space-8) 0;
   padding: var(--space-12);
@@ -1107,15 +1108,6 @@
   padding-inline: 0;
   border-color: transparent;
   background: none;
-}
-
-/* A text of a section of the card that is new as a whole, holding nothing the owner read or nothing of what it is lit
-   against: on the ground of what is new, reaching past its words as the body of a new section does, since the section's
-   fold lights only what changed in each of its data (`.cw-fold-edits`). */
-.cw-section-whole-new {
-  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
-  padding: var(--space-4) var(--space-8);
-  background: var(--new-ground);
 }
 
 /* The title a block's file gives the box in which the owner writes to the cell of a section's datum. */

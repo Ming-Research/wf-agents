@@ -277,9 +277,9 @@ pub struct RetiredPause {
     pub at: Time,
 }
 
-/// An account the agents' program may run under, added, removed or taken as the one the agents run under, by the name
-/// the owner gave it, at this time: what the store keeps of it, every one in order. Its credential is kept outside the
-/// store: a token in the keychain, or a login directory in the data directory.
+/// An account the agents' program may run under, added, removed, taken as the one the agents run under, or marked open
+/// or closed to moves, by the name the owner gave it, at this time: what the store keeps of it, every one in order. Its
+/// credential is kept outside the store: a token in the keychain, or a login directory in the data directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountRecord {
     pub name: String,
@@ -287,8 +287,7 @@ pub struct AccountRecord {
     /// What the account's credential is, of a record that adds the account; none of any other record.
     pub kind: Option<AccountKind>,
     /// The agents' program the account was added for, by its name, of a record that adds the account; none of any other
-    /// record. A record that takes or removes an account belongs to the program of the latest record that added the
-    /// name before it.
+    /// record. A record of any other act belongs to the program of the latest record that added the name before it.
     pub program: Option<String>,
     pub at: Time,
     /// Who did it: the owner, or the engine, which only takes an account, at a usage limit.
@@ -321,6 +320,10 @@ pub enum AccountAct {
     Removed,
     /// Taken as the one the agents run under.
     Taken,
+    /// Marked open to moves: the engine may take the account at a usage limit, as it may every account added.
+    OpenedToMoves,
+    /// Marked closed to moves: the engine takes the account at no usage limit; the owner may still take it.
+    ClosedToMoves,
 }
 
 /// The engine asked to stop, or started again after a stop, at this time: what the store keeps of it, every one in

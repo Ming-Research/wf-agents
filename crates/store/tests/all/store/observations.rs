@@ -1169,8 +1169,9 @@ fn a_list_reads_the_return_only_of_the_observations_it_gives() {
 
 // A list gives, for every way of selecting, the observations and the order that taking those of `all` by hand gives,
 // and counts what each step of the selection left: those kept, those that are of the tag and the project and not
-// handled unless all, those numbered from or lower, and where the limit cut. The observations are of two projects, a
-// run's and added ones, tagged, taken in by an item and deleted. The oracle is `all`, read as the command line did.
+// handled unless all, those numbered from or lower, and where the limit cut; then, the oldest first, those above a
+// number and those between two. The observations are of two projects, a run's and added ones, tagged, taken in by an
+// item and deleted. The oracle is `all`, read as the command line did.
 #[test]
 fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_selection() {
     let mut d = Driver::saved();
@@ -1218,6 +1219,7 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
                             project: project.map(str::to_string),
                             from,
                             limit,
+                            ..Selection::default()
                         };
                         let kept: Vec<&Observation> = all.iter().collect();
                         let matching: Vec<&Observation> = (kept.iter().copied())
@@ -1248,6 +1250,49 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
         }
     }
     assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
+    // The oldest first, from above a number and from a number down, gives the same observations the other way round.
+    let mut oldest = 0;
+    for every in [true, false] {
+        for tag in [None, Some("x")] {
+            for (from, after) in [(None, None), (None, Some(2)), (Some(4), Some(2))] {
+                for limit in [None, Some(2)] {
+                    let selection = Selection {
+                        all: every,
+                        tag: tag.map(str::to_string),
+                        project: None,
+                        from,
+                        limit,
+                        oldest: true,
+                        after,
+                    };
+                    let matching: Vec<&Observation> = (all.iter())
+                        .filter(|o| every || !o.handled)
+                        .filter(|o| tag.is_none_or(|tag| o.tags.iter().any(|t| t == tag)))
+                        .collect();
+                    let mut down: Vec<&Observation> = (matching.iter().copied())
+                        .filter(|o| from.is_none_or(|from| o.number <= from))
+                        .filter(|o| after.is_none_or(|after| o.number > after))
+                        .collect();
+                    down.reverse();
+                    let cut = limit.unwrap_or(usize::MAX);
+                    let listing = observations.list(&selection).expect("the list is read");
+                    let shown: Vec<&Observation> = listing.shown.iter().collect();
+                    assert_eq!(
+                        shown,
+                        down.iter().copied().take(cut).collect::<Vec<_>>(),
+                        "{selection:?}"
+                    );
+                    assert_eq!(
+                        (listing.matching, listing.down, listing.next),
+                        (matching.len(), down.len(), down.get(cut).map(|o| o.number)),
+                        "{selection:?}"
+                    );
+                    oldest += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(oldest, 2 * 2 * 3 * 2);
 }
 
 // Reference: the schema's own words (db/schema.sql, `reported_machine_faults`): the engine adds no second observation of

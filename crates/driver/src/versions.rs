@@ -166,14 +166,51 @@ pub struct WasOn<'a> {
     /// The place of the entry that put the work on the version it is on; none where it has no entry, as a work the store
     /// kept before versions were, which is read as on it throughout.
     now_from: Option<Seq>,
-    /// Each earlier version kept, in order, from the place of its entry, with its cells by the names they read as now.
-    earlier: Vec<(Seq, BTreeMap<CellId, &'a OutlinedCell>)>,
+    /// The place of the first entry that names a version: what began at or before it was on none, the work being kept
+    /// before versions were, or put on one only then.
+    named_from: Option<Seq>,
+    /// Each earlier version kept, in order, from the place of its entry, with its cells by the names they read as now;
+    /// none where the outlines passed are not one for each such entry, which a version the store lacks makes (the
+    /// opening faults one, `versions::read`), and where what ran before the version the work is on reads as
+    /// [`RoundLine::Unreadable`].
+    earlier: Option<Vec<(Seq, BTreeMap<CellId, &'a OutlinedCell>)>>,
+}
+
+/// The line a round ran in, as the version the work was on as the round began puts its cell (principle
+/// `the-past-as-it-ran`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoundLine {
+    /// The cell is an agent's, on this line.
+    Line(String),
+    /// The cell is an engine's own act, which runs on no line.
+    Engine,
+    /// The work's records are from before versions were kept, and no version places their cells: it is on none kept, or
+    /// the round began before the first version it was put on.
+    BeforeVersions,
+    /// The version the work was on there cannot say: it is not kept, or it has no cell of this id. A defect of the
+    /// engine, not a state of the history: a work with such a round is held at fault.
+    Unreadable,
+}
+
+impl RoundLine {
+    /// The line of an agent's cell; none for every other.
+    pub fn line(&self) -> Option<&str> {
+        match self {
+            RoundLine::Line(line) => Some(line),
+            RoundLine::Engine | RoundLine::BeforeVersions | RoundLine::Unreadable => None,
+        }
+    }
+
+    /// The line of a cell a flow places, of the one version, or an engine's act where it has none.
+    pub fn of(line: Option<String>) -> RoundLine {
+        // default: a cell the outline places on no line is an engine's own act, which is what none says of it.
+        line.map_or(RoundLine::Engine, RoundLine::Line)
+    }
 }
 
 impl<'a> WasOn<'a> {
     /// The versions the work was on, of its entries and the outlines of the versions kept: `now`, of the version it is
-    /// on, and `passed`, of each entry before its last that names a version, in order, as the driver reads them. Where
-    /// the outlines passed are not one for each such entry, what ran before the version the work is on is read on none.
+    /// on, and `passed`, of each entry before its last that names a version, in order, as the driver reads them.
     pub fn of(work: &'a Work, now: Option<&'a Outline>, passed: &'a [Arc<Outline>]) -> WasOn<'a> {
         let before = work.flows.len().saturating_sub(1);
         let entries: Vec<Seq> = (work.flows[..before].iter())
@@ -181,33 +218,50 @@ impl<'a> WasOn<'a> {
             .map(|on| on.at)
             .collect();
         let earlier = match now {
-            Some(now) if entries.len() == passed.len() => (entries.into_iter().zip(passed))
-                .map(|(from, was)| {
-                    let reading = flow::reading(now, was.earlier_ids.len());
-                    let cells: BTreeMap<CellId, &OutlinedCell> =
-                        (was.cells.iter()).map(|cell| (reading.cell(&cell.id), cell)).collect();
-                    (from, cells)
-                })
-                .collect(),
-            // default: with no version kept now, or outlines that do not line up with the entries, no earlier version
-            // is read, and what ran before the version the work is on is read on none.
-            _ => Vec::new(),
+            Some(now) if entries.len() == passed.len() => Some(
+                (entries.into_iter().zip(passed))
+                    .map(|(from, was)| {
+                        let reading = flow::reading(now, was.earlier_ids.len());
+                        let cells: BTreeMap<CellId, &OutlinedCell> =
+                            (was.cells.iter()).map(|cell| (reading.cell(&cell.id), cell)).collect();
+                        (from, cells)
+                    })
+                    .collect(),
+            ),
+            _ => None,
         };
         WasOn {
             now,
             now_from: work.flows.last().map(|on| on.at),
+            named_from: work.flows.iter().find(|on| on.version.is_some()).map(|on| on.at),
             earlier,
         }
     }
 
-    /// The cell of this id, as the records name it, as the version the work was on at this place had it: what a round
-    /// that began there ran as. None where that version is not kept or had no such cell.
-    pub fn cell(&self, id: &CellId, at: Seq) -> Option<&'a OutlinedCell> {
-        if self.now_from.is_none_or(|from| from < at) {
-            return self.now?.cell(id);
+    /// The line of the cell of this id, as the records name it, as the version the work was on at this place had it:
+    /// what a round that began there ran as.
+    pub fn cell(&self, id: &CellId, at: Seq) -> RoundLine {
+        let Some(now) = self.now else {
+            return RoundLine::BeforeVersions;
+        };
+        if self.named_from.is_some_and(|from| at <= from) {
+            return RoundLine::BeforeVersions;
         }
-        let latest = self.earlier.partition_point(|(from, _)| *from < at).checked_sub(1)?;
-        self.earlier[latest].1.get(id).copied()
+        let placed = if self.now_from.is_none_or(|from| from < at) {
+            now.cell(id)
+        } else {
+            let Some(earlier) = &self.earlier else {
+                return RoundLine::Unreadable;
+            };
+            let Some(latest) = earlier.partition_point(|(from, _)| *from < at).checked_sub(1) else {
+                return RoundLine::Unreadable;
+            };
+            earlier[latest].1.get(id).copied()
+        };
+        match placed {
+            Some(cell) => RoundLine::of(cell.line.clone()),
+            None => RoundLine::Unreadable,
+        }
     }
 }
 
@@ -305,4 +359,136 @@ pub(crate) fn put_on(work: &mut Work, now: Taken, from: Option<&Outline>, to: &I
         flow::reading(&to.outline, outline.earlier_ids.len())
     });
     work.onto(now, Some(to.version.clone()), reading);
+}
+
+#[cfg(test)]
+mod tests {
+    //! What a work's rounds are read on by the versions it was on: the line `WasOn::cell` gives a cell at a place.
+
+    use flow::outline::{Renumbering, taken_out};
+    use work::OnFlow;
+
+    use super::*;
+
+    /// An outline of these cells, each with the line it runs on (an engine's act on none), and this table of earlier
+    /// ids.
+    fn outline(cells: &[(&str, Option<&str>)], earlier_ids: Vec<Renumbering>) -> Outline {
+        let mut outline = Outline::of(&repo_flows::deliver());
+        let template = outline.cells[0].clone();
+        outline.cells = (cells.iter())
+            .map(|(id, line)| OutlinedCell {
+                id: CellId::from(*id),
+                line: line.map(str::to_string),
+                ..template.clone()
+            })
+            .collect();
+        outline.earlier_ids = earlier_ids;
+        outline
+    }
+
+    /// A work put on these versions, each from its place; a version of none names no version.
+    fn work_on(entries: &[(u64, Option<&str>)]) -> Work {
+        Work {
+            flows: (entries.iter())
+                .map(|(at, version)| OnFlow {
+                    at: Seq(*at),
+                    version: version.map(str::to_string),
+                })
+                .collect(),
+            ..Work::default()
+        }
+    }
+
+    fn line(of: &str) -> RoundLine {
+        RoundLine::Line(of.to_string())
+    }
+
+    // A round that began before the first version the work was put on, or at its place, ran on none: the work was kept
+    // before versions were, or put on one only then. Fails where such a round is read on the version the work is on now,
+    // or as unreadable, which holds the work at fault.
+    #[test]
+    fn a_round_that_began_before_the_first_version_the_work_was_put_on_is_read_on_none() {
+        let now = outline(&[("a", Some("main"))], Vec::new());
+        let work = work_on(&[(2, None), (5, Some("v1"))]);
+        let was = WasOn::of(&work, Some(&now), &[]);
+        let a = CellId::from("a");
+        assert_eq!(was.cell(&a, Seq(1)), RoundLine::BeforeVersions, "before every entry");
+        assert_eq!(
+            was.cell(&a, Seq(3)),
+            RoundLine::BeforeVersions,
+            "after the entry that names none"
+        );
+        assert_eq!(
+            was.cell(&a, Seq(5)),
+            RoundLine::BeforeVersions,
+            "at the place of the first version"
+        );
+        assert_eq!(was.cell(&a, Seq(6)), line("main"), "after it, on the version it names");
+        let kept_before = work_on(&[(2, None)]);
+        let none = WasOn::of(&kept_before, None, &[]);
+        assert_eq!(
+            none.cell(&a, Seq(9)),
+            RoundLine::BeforeVersions,
+            "a work on no version kept"
+        );
+    }
+
+    // A round whose version cannot say its cell is unreadable, which is the engine's defect and holds its work at
+    // fault: the outlines passed are not one for each earlier entry that names a version, the version the round began on
+    // has no cell of that id, or the version the work is on has none. An engine's act is no such case. Fails where any is
+    // read on a line or on none, which would pass the defect for a state of the history.
+    #[test]
+    fn a_round_whose_version_cannot_say_its_cell_is_unreadable_and_an_engines_act_is_not() {
+        let now = outline(&[("a", Some("main")), ("m", None)], Vec::new());
+        let work = work_on(&[(1, Some("v1")), (5, Some("v2"))]);
+        let (a, ghost, m) = (CellId::from("a"), CellId::from("ghost"), CellId::from("m"));
+        let without = [Arc::new(outline(&[("b", Some("old"))], Vec::new()))];
+        let lacking = WasOn::of(&work, Some(&now), &without);
+        assert_eq!(
+            lacking.cell(&a, Seq(3)),
+            RoundLine::Unreadable,
+            "the earlier version has no such cell"
+        );
+        let mismatch = WasOn::of(&work, Some(&now), &[]);
+        assert_eq!(
+            mismatch.cell(&a, Seq(3)),
+            RoundLine::Unreadable,
+            "no outline passed for the earlier entry"
+        );
+        assert_eq!(
+            mismatch.cell(&a, Seq(6)),
+            line("main"),
+            "what began on the version it is on is read by it"
+        );
+        assert_eq!(
+            mismatch.cell(&ghost, Seq(6)),
+            RoundLine::Unreadable,
+            "the version it is on has no such cell"
+        );
+        assert_eq!(
+            mismatch.cell(&m, Seq(6)),
+            RoundLine::Engine,
+            "an engine's act has no line"
+        );
+    }
+
+    // A cell renumbered or taken out since a round began is read as the version the round began on had it: by the id it
+    // reads as now, or `taken_out` gives it. Fails where an earlier version's cells are keyed by the ids it had, which
+    // finds neither.
+    #[test]
+    fn a_renumbered_and_a_taken_out_cell_are_read_on_the_line_of_the_version_the_round_began_on() {
+        let earlier = outline(&[("old_a", Some("x")), ("gone", Some("y"))], Vec::new());
+        let renumbering = Renumbering {
+            ids: [(CellId::from("old_a"), CellId::from("a"))].into(),
+            taken_out: vec![CellId::from("gone")],
+        };
+        let now = outline(&[("a", Some("main"))], vec![renumbering]);
+        let work = work_on(&[(1, Some("v1")), (5, Some("v2"))]);
+        let passed = [Arc::new(earlier)];
+        let was = WasOn::of(&work, Some(&now), &passed);
+        let gone = taken_out(&CellId::from("gone"), 1);
+        assert_eq!(was.cell(&CellId::from("a"), Seq(3)), line("x"), "renumbered");
+        assert_eq!(was.cell(&gone, Seq(3)), line("y"), "taken out");
+        assert_eq!(was.cell(&CellId::from("a"), Seq(6)), line("main"), "after the move");
+    }
 }

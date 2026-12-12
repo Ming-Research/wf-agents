@@ -54,6 +54,7 @@ fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
         letting_go: false,
         placed: false,
         starts: true,
+        root_level: None,
         main_dependent: None,
     }
 }
@@ -125,6 +126,19 @@ fn what_the_item_is_already_is_no_change_and_no_refusal() {
     assert_eq!(judged(2, Gone::Going, ItemChange::Level("2".into())), Ok(false));
     assert_eq!(judged(4, Gone::Going, ItemChange::DependsOn(ItemNumber(3))), Ok(false));
     assert_eq!(judged(4, Gone::Going, ItemChange::Tagged("engine".into())), Ok(false));
+}
+
+#[test]
+fn the_root_of_a_project_takes_its_level_and_no_other() {
+    let mut items = graph();
+    items.get_mut(&ItemNumber(1)).unwrap().root_level = Some("3".to_string());
+    let level = |level: &str| one(&items, 1, Asked::Item(ItemChange::Level(level.into())));
+    assert_eq!(level("2"), unchangeable(Unchangeable::RootLevel("3".to_string())));
+    assert_eq!(level("1"), unchangeable(Unchangeable::RootLevel("3".to_string())));
+    assert_eq!(level("3"), Ok(true), "the root level, an item put right");
+    // The same level change of another item, or of a flow that holds its items to none, is taken.
+    assert_eq!(one(&items, 4, Asked::Item(ItemChange::Level("2".into()))), Ok(false));
+    assert_eq!(one(&items, 4, Asked::Item(ItemChange::Level("1".into()))), Ok(true));
 }
 
 #[test]

@@ -158,8 +158,13 @@ got in the way and what would have helped.
   where no deliver item can take it, one is named with the owner first (section 4, rule 4).
 - A thing that can only be judged needed once a result is in is no item: it is written in its parent item.
 - What other work will meet anyway is not kept; what would be forgotten is. An observation has no level and no order.
-- An item, when it is made, takes in the observations it can hold, found by their tags, never by where in the code they
-  were seen. An observation found out of date is deleted.
+- An item, when it is made, takes in the observations it can hold, the old ones too, found by their tags
+  (`observations` with `tag`) and by what they say (`search` on its words), never by where in the code they were seen.
+  The batch that adds the item takes them in, naming it by its `as`. An observation found out of date is deleted.
+- While a slot is free and you have nothing else on hand, each time you wake deal with the five oldest observations no
+  item has taken in, as this section says: ask `look` for `observations` with `"oldest": true`, and `"after": n` from
+  the number in your notes. Keep in the notes one line with the number of the last one you looked at, so that those
+  left standing do not come first again; delete the line when the list comes back empty.
 
 ## 8. Writing
 

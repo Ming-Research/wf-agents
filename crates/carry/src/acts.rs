@@ -48,6 +48,10 @@ mod answering;
 mod ends;
 pub(crate) mod failing;
 mod line;
+pub(crate) mod lot;
+#[cfg(test)]
+#[path = "acts/tests/lots.rs"]
+mod lots;
 
 pub use line::{Line, LineWatch, RECENT};
 
@@ -58,7 +62,7 @@ use crate::changed;
 use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
-use crate::host::{Asking, Branch, Failed, Host, NotMerged};
+use crate::host::{Asking, Branch, Failed, Host, NotMerged, Readied, lot_verdict};
 use crate::live::Swap;
 use crate::programs::Git;
 use crate::protected;
@@ -126,6 +130,24 @@ pub struct Checked {
     /// The question the engine asks of the work whose item holds before its merge, where the check asks it: the check
     /// goes no further, and hands in nothing but this ([`crate::hold`]).
     pub hold: Option<Question>,
+    /// What the check says of the lot the work was checked in, where the lot holds more than the work.
+    pub lot: Option<Lotted>,
+}
+
+/// What the check says of a work checked in a lot of more than one, the works checked and merged together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lotted {
+    /// The lot's works in order, as the engine writes their numbers, joined as the check's words join them.
+    pub works: String,
+    /// The lot's last commit, the one the host judged in full; none where the work's own was not made.
+    pub last: Option<String>,
+    /// Where the work's commit is the first of the lot that fails: the commit before it, which passed, or main's head
+    /// where it is the first, and how many commits were judged to find it.
+    pub red: Option<(String, u32)>,
+    /// Where the work's branch merges into main but not onto the commit of the works before it in the lot: that
+    /// commit, and what keeps it from merging there, in the words of the check's `lot`. The work waits for a list of its
+    /// own, and nothing was asked of the host.
+    pub left: Option<(String, String)>,
 }
 
 /// What the project's declaration gives the acts: the paths the project protects, the words of the question the engine
@@ -167,6 +189,8 @@ struct Inner<H> {
     line: line::Kept,
     /// What the declaration gives the acts, which a refresh of the declaration replaces.
     protecting: Arc<Swap<Protecting>>,
+    /// What the rounds of the lots under way share.
+    lots: lot::Lots,
     /// The look at the network to the host; none where no network reaches it.
     look: Option<Arc<dyn service::Network>>,
     /// What was worked out of what the works changed, by their heads.
@@ -197,6 +221,7 @@ impl<H: Host> Acts<H> {
                 lined: Notify::new(),
                 line: line::Kept::default(),
                 protecting: Swap::new(Protecting::default()),
+                lots: lot::Lots::default(),
                 look: None,
                 known: changed::Known::default(),
             }),
@@ -306,6 +331,33 @@ fn act_limit(round: &Round) -> Option<(Duration, u32)> {
     Some((limit_of(line, before), before))
 }
 
+/// Runs the act until it ends, or until its own time passes the `limit` ([`act_limit`]), `before` being how many tries
+/// failed in passing before it: then it fails in passing, naming the act. Its own time is what the `clock` read: a wait
+/// for the other works of its lot does not count, so that a round whose lot is slow is not stopped for it.
+async fn within(
+    acting: impl Future<Output = Result<Done, Failed>>,
+    clock: &crate::held::Clock,
+    (limit, before): (Duration, u32),
+    act: &str,
+) -> Result<Done, Failed> {
+    tokio::pin!(acting);
+    loop {
+        let left = limit.saturating_sub(clock.run());
+        if left.is_zero() {
+            return Err(Failed::passing(format!(
+                "the {act} did not end within {} seconds on its try number {}, the line of what the rounds of its \
+                 cell took before, widened by one line for each try before it, and was stopped",
+                limit.as_secs().max(1),
+                before + 1
+            )));
+        }
+        tokio::select! {
+            done = &mut acting => return done,
+            () = tokio::time::sleep(left) => {}
+        }
+    }
+}
+
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
 pub(crate) fn prune(held: &Held<(WorkNumber, RunId, usize), RoundReply>, round: &Round) {
     let records = &round.kept.records;
@@ -334,23 +386,18 @@ impl<H: Host> Rounds for Acts<H> {
         let inner = self.inner.clone();
         // A cell with no act is an agent's and has no such line; the act goes with its limit, for the words of a stop.
         let limit = act_limit(&round).zip(round.cell.act.clone());
+        let clock = stop.clock();
         tokio::spawn(async move {
             let done = match limit {
-                Some(((limit, before), act)) => {
-                    match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
-                        Ok(done) => done,
-                        Err(_) => Err(Failed::passing(format!(
-                            "the {act} did not end within {} seconds on its try number {}, the line of what the rounds of \
-                         its cell took before, widened by one line for each try before it, and was stopped",
-                            limit.as_secs().max(1),
-                            before + 1
-                        ))),
-                    }
-                }
+                Some((limit, act)) => within(inner.act(&round, &teller, &mut stop), &clock, limit, &act).await,
                 None => inner.act(&round, &teller, &mut stop).await,
             };
             match done {
-                Ok(Done::HandsIn(came)) => {
+                Ok(Done::HandsIn(mut came)) => {
+                    // The time the round waited for the other works of its lot is kept with its end, so that the
+                    // history of its cell takes the round's time without it.
+                    let waited = clock.waited_ms();
+                    came.waited = (waited > 0).then_some(waited);
                     if let Some(reply) = inner.held.take(key) {
                         reply.ended(*came, Spent::NOTHING);
                     }
@@ -586,6 +633,10 @@ impl<H: Host> Inner<H> {
                         teller.outside_wrote_for_round(block, said);
                     }
                 };
+                // A work listed in a lot of more than one takes its step in it; one alone is checked by itself.
+                let listed = lot::list_of(&round.flow, &round.kept);
+                let list = listed.as_ref().map(|(_, list)| list.as_slice());
+                let in_lot = self.lots.place(lot::Act::Check, list, round.work);
                 let checked = check(
                     project,
                     &host,
@@ -594,6 +645,7 @@ impl<H: Host> Inner<H> {
                     (asking, at, stop, &reads),
                     &words.check,
                     &mut gate,
+                    in_lot.as_ref(),
                 );
                 match checked.await {
                     Ok(Some(checked)) => {
@@ -610,8 +662,13 @@ impl<H: Host> Inner<H> {
                             })));
                         }
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
-                        // A check that holds the work waits for main to move: the work waits for main, not the owner.
-                        let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
+                        // A check that holds the work waits for main to move: the work waits for main, not the owner. One
+                        // that left its lot waits for a list of its own.
+                        let left = (checked.lot.as_ref()).is_some_and(|lot| lot.left.is_some());
+                        let waits_for = match listed {
+                            Some((block, _)) if left => Some(block),
+                            _ => checked.held.as_ref().and_then(|_| main_block(&round.flow)),
+                        };
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
                             said: Box::new(Said {
@@ -635,7 +692,11 @@ impl<H: Host> Inner<H> {
             "landable" => {
                 let kept = self.host.kept_main();
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
-                let found = landable(project, checked.as_deref(), &kept, &self.repository, &words.landable).await?;
+                // A work's commit in a lot is made on the commits of the works before it, the first on main.
+                let listed = lot::list_of(&round.flow, &round.kept);
+                let beneath = lot::beneath(listed.as_ref().map(|(_, list)| list.as_slice()), round.work);
+                let checked = checked.as_deref().map(|checked| (checked, beneath));
+                let found = landable(project, checked, &kept, &self.repository, &words.landable).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "merge" => {
@@ -655,12 +716,29 @@ impl<H: Host> Inner<H> {
                     return Err(Failed::passing(fill(&words.merge.unreviewed, &[("head", &head)])));
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
-                let merged = merge(&host, &branch, checked.as_deref(), &self.repository, stop).await;
+                // A work listed in a lot of more than one lands with the others, by one push.
+                let listed = lot::list_of(&round.flow, &round.kept);
+                let list = listed.as_ref().map(|(_, list)| list.as_slice());
+                let in_lot = self.lots.place(lot::Act::Merge, list, round.work);
+                let merged = match (&in_lot, checked.as_deref()) {
+                    (Some(lot), Some(checked)) => {
+                        let lot = (lot, &words.merge.lot);
+                        merge_in_lot(&host, &branch, checked, &self.repository, lot, stop).await
+                    }
+                    _ => merge(&host, &branch, checked.as_deref(), &self.repository, stop)
+                        .await
+                        .map(Some),
+                };
                 // Merged or refused for a moved main, the watches look at main at once.
                 self.merged.notify_one();
                 self.lined.notify_one();
-                let merged = merged_or_failed(merged, &project.main, &words.merge);
-                let merged = merged?;
+                let merged = match merged {
+                    Ok(Some(merged)) => Ok(merged),
+                    // Stopped while it waited for the other works of its lot, as the list changed: it kept no request.
+                    Ok(None) => return Ok(Done::Stopped),
+                    Err(not) => Err(not),
+                };
+                let merged = merged_or_failed(merged, &project.main, &words.merge)?;
                 // What the check found of the commit it judged holds of the commit the merge landed where the two have
                 // the same tree: the merge is kept with both, so that main's new head has what the check found. Where
                 // they have not, or cannot be told to have, nothing is kept, and the round says so.
@@ -831,12 +909,150 @@ pub(crate) async fn merge(
 ) -> Result<String, NotMerged> {
     let _held = repository.lock().await;
     let commit = host.merge(branch, checked, stop).await?;
+    main_read(host).await?;
+    Ok(commit)
+}
+
+/// Reads the head of main after a merge, the repository held, so that the reference that holds it has the merge.
+async fn main_read(host: &impl Host) -> Result<(), NotMerged> {
     host.main().await.map_err(|why| {
         NotMerged::Failed(Failed::passing(format!(
             "the head of main could not be read after the merge: {why}"
         )))
     })?;
-    Ok(commit)
+    Ok(())
+}
+
+/// Merges the work's branch as one of a lot of more than one, `checked` being the commit the check made and passed on
+/// the commits of the works before it in the lot ([`check`]): the lot lands by one push, never forced, which the round
+/// of the lot's last work makes ([`Host::land`]). Each round makes its own merge ready, holding the repository
+/// ([`Host::ready`]), and waits for every other's, its clock not running ([`Stop::waiting`]); then it keeps its request,
+/// and once every request is kept the push is made, and each round settles its own request by what the push answered
+/// ([`Host::settle`]). Where one request is not kept, as where its round was stopped or failed before it, no push is
+/// made, and each request kept is settled as not landed ([`lot::Landed::Unkept`]). A merge found landed already, as one
+/// whose push landed before the engine stopped, is given as merged. A round that waits for the others ends held where
+/// the host held another's merge, and gives none where it is stopped first, having kept no request. `words` are the
+/// merge's words of a lot.
+pub(crate) async fn merge_in_lot(
+    host: &impl Host,
+    branch: &Branch<'_>,
+    checked: &str,
+    repository: &Mutex<()>,
+    (lot, words): (&lot::InLot, &flow::agents::MergeLot),
+    stop: &mut Stop,
+) -> Result<Option<String>, NotMerged> {
+    let (gather, at, size) = (&lot.gather, lot.at, lot.list.len());
+    // default: each place said is one of the lot's, which a round of the lot took; no other is named.
+    let other = |place: usize| lot.list.get(place).map(WorkNumber::to_string).unwrap_or_default();
+    let unkept = |by: usize| NotMerged::Failed(Failed::passing(fill(&words.unkept, &[("work", &other(by))])));
+    // A hold of this work's merge is taken away as its round is tried again.
+    lot.unhold();
+    let readied = {
+        let _held = repository.lock().await;
+        host.ready(branch, checked, at, stop).await
+    };
+    let ready = match readied {
+        Ok(Readied::Ready(ready)) => ready,
+        Ok(Readied::Landed(commit)) => {
+            let _held = repository.lock().await;
+            main_read(host).await?;
+            return Ok(Some(commit));
+        }
+        // Held by the host, the work's merge holds the others' too, which wait for it: each ends held as it did.
+        Err(NotMerged::Failed(failed)) if failed.kind == Some(decide::run::Failure::Held) => {
+            lot.hold(&failed);
+            return Err(NotMerged::Failed(failed));
+        }
+        // Main moved since the lot was checked: no work of it lands, and each is checked again, so that a round that
+        // waits for this work's merge, which is not tried again before its check, ends as moved too.
+        Err(NotMerged::Moved { main, checked }) => {
+            gather.moved(&main);
+            return Err(NotMerged::Moved { main, checked });
+        }
+        Err(not) => return Err(not),
+    };
+    let moved = |main: &str| NotMerged::Moved {
+        main: main.to_string(),
+        checked: checked.to_string(),
+    };
+    let mut joined = lot::Joined::of(gather, at, ready.clone());
+    lot.take_holds();
+    let landing = joined.landing;
+    // Every other work's merge is waited for, the clock not running: the round's limit judges its own steps.
+    let all_ready = stop.waiting(gather.when(stop, |shared| {
+        if let Some((by, failed)) = shared.held.as_ref().filter(|(by, _)| *by != at) {
+            return Some(Err(Err((*by, failed.clone()))));
+        }
+        let landing = &shared.landings[landing];
+        match &landing.ended {
+            Some(lot::Landed::Unkept(by)) => return Some(Err(Ok(Ok(*by)))),
+            Some(lot::Landed::Moved(main)) => return Some(Err(Ok(Err(main.clone())))),
+            _ => {}
+        }
+        (landing.ready.len() == size).then(|| Ok(landing.ready.values().cloned().collect::<Vec<_>>()))
+    }));
+    let lot_ready = match all_ready.await {
+        // Stopped, as the list changed: no request was kept, and the landing ends without a push.
+        None => return Ok(None),
+        Some(Err(Ok(Ok(by)))) => return Err(unkept(by)),
+        Some(Err(Ok(Err(main)))) => return Err(moved(&main)),
+        Some(Err(Err((by, failed)))) => {
+            let held = failed.said(|why| fill(&words.held, &[("work", &other(by)), ("why", &why)]));
+            return Err(NotMerged::Failed(held));
+        }
+        Some(Ok(lot_ready)) => lot_ready,
+    };
+    // The request is kept before the push: one the engine did not keep is not sent, so that a request in flight is
+    // always known to be.
+    if let Some((number, url)) = &ready.pull
+        && !stop.merge_sent(*number, checked).await
+    {
+        return Err(NotMerged::Failed(Failed::passing(format!(
+            "the engine did not keep the request to merge the pull request {url}, so it was not sent"
+        ))));
+    }
+    joined.kept();
+    // Every other request is waited for, the clock not running; no round leaves the landing before it says whether it
+    // kept its request ([`lot::Joined`]), so that the wait ends.
+    let every_kept = gather.until(|shared| {
+        let landing = &shared.landings[landing];
+        if let Some(ended) = &landing.ended {
+            return Some(Some(ended.clone()));
+        }
+        (landing.kept.len() == size && landing.kept.values().all(|kept| *kept)).then_some(None)
+    });
+    let ended = match stop.waiting(every_kept).await {
+        Some(ended) => ended,
+        None if lot.last() => {
+            joined.pushing();
+            let pushed = {
+                let _held = repository.lock().await;
+                host.land(&lot_ready).await
+            };
+            joined.pushed(pushed)
+        }
+        // The push is waited for as the round's own: a push that does not end stops every round of the lot at its line.
+        None => gather.until(|shared| shared.landings[landing].ended.clone()).await,
+    };
+    match ended {
+        lot::Landed::Unkept(by) => {
+            if let Some((number, _)) = &ready.pull {
+                stop.merge_settled(*number, checked, false);
+            }
+            Err(unkept(by))
+        }
+        // A landing ends moved only before every work's merge is ready, so no request of it was kept.
+        lot::Landed::Moved(main) => Err(moved(&main)),
+        // A push whose answer was lost, or that the host failed of its own, says nothing of whether it landed: the next
+        // round reads main.
+        lot::Landed::Pushed(Err(failed)) => Err(NotMerged::Failed(failed)),
+        lot::Landed::Pushed(Ok(pushed)) => {
+            let _held = repository.lock().await;
+            let commit = host.settle(branch, &ready, at, &pushed, stop).await?;
+            main_read(host).await?;
+            Ok(Some(commit))
+        }
+    }
 }
 
 /// Makes the work's branch, and its worktree, holding the repository: from the head of main the host gives, or, where
@@ -953,6 +1169,16 @@ fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
 /// work. The head of main it is checked against is told to `reads` as it is read, the repository held, so that what the
 /// round read is said before any look at main after it. Says why where it could not check, and gives none where it was
 /// stopped; what failed is what was found, not a reason to fail.
+///
+/// A work `lot` lists among others is checked against the head of main the first of the lot's rounds to come read, and,
+/// once its gates pass, its commit is made on the commit of the work before it in the lot, where its branch merges onto
+/// that commit with no conflict and leaves the design tree in its forms; where it does not, nothing is asked of the
+/// host, and the work waits for a list of its own ([`Lotted::left`]). The lot's last work asks the host for the lot's
+/// verdict ([`crate::host::lot_verdict`]), and each work takes its share of it ([`lot::Share`]): a work whose commit is
+/// not the first that fails, in a lot that fails, gives nothing until it is stopped, as the list changes. The rounds of
+/// a lot's check are under way together, as the driver gives them (crate `driver`, `Driver::keeping_check`), so that
+/// what one waits for another gives.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn check(
     project: &Project,
     host: &impl Host,
@@ -961,6 +1187,7 @@ pub(crate) async fn check(
     (asking, at, stop, reads): (Asking, work::Time, &mut Stop, ReadsMain<'_>),
     words: &CheckWords,
     gate: &mut Gate<'_>,
+    lot: Option<&lot::InLot>,
 ) -> Result<Option<Checked>, Failed> {
     let place = branch.place;
     // The branch is read in the worktree, where the reads of the design tree and of the protected paths run too.
@@ -968,7 +1195,18 @@ pub(crate) async fn check(
     let (head, main, tree) = {
         let _held = repository.lock().await;
         git::configuration(project, place).await?;
-        let main = host.main().await?;
+        // A work of a lot is checked against the head of main its lot's rounds share, which the first of them to come
+        // reads.
+        let main = match lot {
+            Some(lot) => match lot.gather.read(|shared| shared.main.clone()) {
+                Some(main) => main,
+                None => {
+                    let read = host.main().await?;
+                    lot.gather.set(|shared| shared.main.get_or_insert(read).clone())
+                }
+            },
+            None => host.main().await?,
+        };
         reads(&main);
         // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out a merge,
         // which runs the merge drivers the configuration names, and another work's agent may have written it while the
@@ -985,6 +1223,7 @@ pub(crate) async fn check(
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            lot: None,
             hold: None,
         };
         let tree = match merged_tree(project, &main, &head, words).await? {
@@ -1020,6 +1259,10 @@ pub(crate) async fn check(
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
+        lot: lot.map(|lot| Lotted {
+            works: lot.works(&words.lot.between),
+            ..Lotted::default()
+        }),
         hold: None,
     };
     // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
@@ -1059,24 +1302,156 @@ pub(crate) async fn check(
             return Ok(Some(checked));
         }
     }
+    // The commit is made on the commit of the work before it in its lot, where it has one, else on main.
+    let before = match lot {
+        Some(lot) if lot.at > 0 => {
+            let at_before = lot.at - 1;
+            let Some(before) = lot
+                .gather
+                .when(stop, |shared| shared.commits.get(&at_before).cloned())
+                .await
+            else {
+                return Ok(None);
+            };
+            Some(before)
+        }
+        _ => None,
+    };
+    let (before, tree) = match before {
+        Some(before) => {
+            let design = (gate.tree, gate.protecting.tree.as_str());
+            match onto(project, place, repository, (&before, &head), design, words).await? {
+                Ok(tree) => (before, tree),
+                Err(left) => {
+                    if let Some(lotted) = &mut checked.lot {
+                        lotted.left = Some((before, left));
+                    }
+                    return Ok(Some(checked));
+                }
+            }
+        }
+        None => (checked.main.clone(), tree),
+    };
     let landing = host.landing(branch, &checked.main, &head, stop).await?;
     checked.commit = {
         let _held = repository.lock().await;
-        git::land(project, place, (&checked.main, &head, &tree), &landing, at).await?
+        git::land(project, place, (&before, &head, &tree), &landing, at).await?
     };
     checked.made = true;
-    let Some(verdict) = host
-        .verdict(branch, &checked.commit, &checked.main, asking, repository, stop)
-        .await?
-    else {
+    // The verdict, with the lot's commits in its order, which it judged.
+    let judged = match lot {
+        None => {
+            let judged = lot_verdict(
+                host,
+                branch,
+                std::slice::from_ref(&checked.commit),
+                &checked.main,
+                (asking, repository),
+                stop,
+            )
+            .await?;
+            judged.map(|judged| (judged, vec![checked.commit.clone()]))
+        }
+        Some(lot) => {
+            let made = checked.commit.clone();
+            lot.gather.set(|shared| shared.commits.insert(lot.at, made));
+            let judged = if lot.last() {
+                let commits: Vec<String> = lot.gather.read(|shared| shared.commits.values().cloned().collect());
+                let judged = lot_verdict(host, branch, &commits, &checked.main, (asking, repository), stop).await?;
+                if let Some(judged) = &judged {
+                    lot.gather.set(|shared| shared.judged = Some(judged.clone()));
+                }
+                judged
+            } else {
+                lot.gather.when(stop, |shared| shared.judged.clone()).await
+            };
+            // The lot's verdict is asked only once every commit of it is made.
+            judged.map(|judged| {
+                (
+                    judged,
+                    lot.gather.read(|shared| shared.commits.values().cloned().collect()),
+                )
+            })
+        }
+    };
+    let Some((judged, commits)) = judged else {
         return Ok(None);
     };
+    // default: the lot's verdict is asked only once every commit of it is made, the last among them.
+    let last_commit = commits.last().cloned().unwrap_or_default();
+    // Each round keeps its share of the verdict with its work: which works it was checked with, and how the lot came out.
+    if let Asking::Round(run, _) = asking {
+        let works: Vec<u64> = match lot {
+            Some(lot) => lot.list.iter().map(|work| work.0).collect(),
+            None => vec![branch.work.0],
+        };
+        stop.lot_checked(work::LotCheck {
+            run,
+            outcome: judged.outcome(&works),
+            works,
+            commit: checked.commit.clone(),
+            judged: last_commit.clone(),
+            steps: judged.steps,
+        });
+    }
+    let last = lot.is_none_or(lot::InLot::last);
+    // default: a work checked alone is the first and last of a lot of one.
+    let verdict = match judged.share(lot.map_or(0, |lot| lot.at)) {
+        lot::Share::Passed(verdict) | lot::Share::Held(verdict) => verdict,
+        lot::Share::Failed(verdict) => {
+            if let (Some(lotted), Some(lot)) = (&mut checked.lot, lot) {
+                let before = match lot.at {
+                    0 => checked.main.clone(),
+                    // default: the commit before the work's was made before the work's, on which it was made.
+                    at => commits.get(at - 1).cloned().unwrap_or_default(),
+                };
+                lotted.red = Some((before, judged.steps));
+            }
+            verdict
+        }
+        // Another work's commit is the first that fails: the list is to change, which stops this round.
+        lot::Share::Waits => {
+            stop.told().await;
+            return Ok(None);
+        }
+    };
+    if let Some(lotted) = &mut checked.lot {
+        lotted.last = Some(last_commit);
+    }
     checked.failed = verdict.failed;
     checked.held = verdict.held;
     checked.by = verdict.by;
     checked.notes = verdict.notes;
-    checked.observations = verdict.observations;
+    // What the host found beyond the work is the run's, which is the lot's last work's: it is observed once.
+    if last {
+        checked.observations = verdict.observations;
+    }
     Ok(Some(checked))
+}
+
+/// The tree the work's head at `head` makes merged onto `before`, the commit of the works before it in its lot; or,
+/// where it conflicts there, what keeps it from it, in the words of the check's `lot`, or, where it leaves the design
+/// tree's files out of their forms, as [`tree_faults`] says it. Worked out holding the repository, with nothing changed.
+async fn onto(
+    project: &Project,
+    place: &git::Place,
+    repository: &Mutex<()>,
+    (before, head): (&str, &str),
+    design: (&flow::agents::Tree, &str),
+    words: &CheckWords,
+) -> Result<Result<String, String>, String> {
+    let _held = repository.lock().await;
+    let tree = match git::merge_of(project, before, head).await? {
+        git::Merged::Clean(tree) => tree,
+        git::Merged::Conflict(conflict) => {
+            let slots = [("files", conflict.files.as_str()), ("kinds", conflict.kinds.as_str())];
+            return Ok(Err(fill(&words.lot.conflict, &slots)));
+        }
+    };
+    if let Some(faults) = tree_faults(project, place, (before, head, &tree), design, words).await? {
+        return Ok(Err(faults));
+    }
+    Ok(Ok(tree))
 }
 
 /// The tree the work's head at `head` makes merged into main's head at `main`, worked out with main's attributes and
@@ -1156,7 +1531,8 @@ pub(crate) async fn mergeable(
 }
 
 /// Looks at whether the commit the check passed lands on main as it is, as main moves or the check passes, the
-/// repository held: it does when main's head is its first parent, and main holding it already is no fault of it. What
+/// repository held: it does when main's head is its first parent, or, of a commit made on `beneath` commits of the works
+/// before it in its lot, the first parent of the first of them; and main holding it already is no fault of it. What
 /// it finds, where it does not, is said in the words of the act's `text`; none where it lands or main holds it, or
 /// where the flow has no check, so that nothing is checked to land. It changes nothing and reads no remote:
 /// `kept_main` is the reference that holds main's head as the host last gave it, which the watch of main and the check
@@ -1164,18 +1540,18 @@ pub(crate) async fn mergeable(
 /// moves after this look; the check then runs again on main's new head, as it does where main moves with no look.
 async fn landable(
     project: &Project,
-    checked: Option<&str>,
+    checked: Option<(&str, usize)>,
     kept_main: &str,
     repository: &Mutex<()>,
     words: &flow::agents::Landable,
 ) -> Result<Option<String>, Failed> {
-    let Some(checked) = checked else {
+    let Some((checked, beneath)) = checked else {
         return Ok(None);
     };
     let _held = repository.lock().await;
     let kept = format!("{kept_main}^{{commit}}");
     let main = git::git(Git::Read, &project.repo, &["rev-parse", "--verify", &kept]).await?;
-    Ok(match git::standing(&project.repo, &main, checked).await? {
+    Ok(match git::standing_on(&project.repo, &main, checked, beneath).await? {
         git::Standing::Apart => Some(fill(
             &words.text,
             &[("main", &project.main), ("head", &main), ("checked", checked)],
@@ -1353,6 +1729,26 @@ fn checked_in(
             .collect();
         after.push(fill(&words.notes, &[("notes", &notes)]));
     }
+    let lotted = checked.lot.as_ref();
+    // default: a work checked alone names no lot, and no words of a lot are said of it.
+    let works = lotted.map_or("", |lotted| lotted.works.as_str());
+    // A work that left its lot writes its choice alone, saying why: no cell is told of what is not the work's to mend.
+    if let Some((before, why)) = lotted.and_then(|lotted| lotted.left.as_ref()) {
+        let slots = [
+            slots.as_slice(),
+            &[("before", before.as_str()), ("works", works), ("why", why.as_str())],
+        ]
+        .concat();
+        return Ok(vec![Handed {
+            block: choice.clone(),
+            content: [first, fill(&words.lot.left, &slots)].join("\n\n"),
+            matters: true,
+            value: Some(words.values.failed.clone()),
+        }]);
+    }
+    if let Some(last) = lotted.and_then(|lotted| lotted.last.as_deref()) {
+        after.insert(0, fill(&words.lot.together, &[("works", works), ("last", last)]));
+    }
     let content = |line: String| [vec![first.clone(), line], after.clone()].concat().join("\n\n");
     let (value, line) = match (&checked.failed, &checked.held) {
         (None, None) => (&words.values.passed, fill(&words.passed, &[("checked", &said)])),
@@ -1369,6 +1765,23 @@ fn checked_in(
         value: Some(value.clone()),
     }];
     if let Some(why) = &checked.failed {
+        // The work whose commit is the first of its lot that fails is told so, with the commit before it, which passed.
+        let red = lotted.and_then(|lotted| Some((lotted.red.as_ref()?, lotted.last.as_deref()?)));
+        let why = match red {
+            Some(((before, steps), last)) => fill(
+                &words.lot.red,
+                &[
+                    ("works", works),
+                    ("last", last),
+                    ("commit", checked.commit.as_str()),
+                    ("before", before.as_str()),
+                    ("steps", &steps.to_string()),
+                    ("why", why.as_str()),
+                ],
+            ),
+            None => why.clone(),
+        };
+        let why = &why;
         let others = outputs
             .iter()
             .filter(|(block, values)| block != choice && values.is_none());
@@ -1524,6 +1937,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            lot: None,
             hold: None,
         }
     }
@@ -1842,6 +2256,7 @@ pub(crate) mod tests {
             (ROUND, AT, stop, &|_| {}),
             &words().check,
             &mut gate,
+            None,
         )
         .await
     }
@@ -1882,6 +2297,7 @@ pub(crate) mod tests {
             (ROUND, AT, &mut stop, &|_| {}),
             &words.check,
             &mut gate,
+            None,
         )
         .await;
         (checked, told.into_inner().unwrap())
@@ -2028,6 +2444,7 @@ pub(crate) mod tests {
             (ROUND, AT, &mut stop, &|_| {}),
             &words().check,
             &mut gate,
+            None,
         )
         .await
         .expect("the work is checked")
@@ -2313,6 +2730,31 @@ pub(crate) mod tests {
             stop: &mut Stop,
         ) -> Result<String, NotMerged> {
             self.fake.merge(branch, checked, stop).await
+        }
+
+        async fn ready(
+            &self,
+            branch: &Branch<'_>,
+            checked: &str,
+            beneath: usize,
+            stop: &mut Stop,
+        ) -> Result<crate::host::Readied, NotMerged> {
+            self.fake.ready(branch, checked, beneath, stop).await
+        }
+
+        async fn land(&self, lot: &[crate::host::Ready]) -> Result<crate::host::Pushed, Failed> {
+            self.fake.land(lot).await
+        }
+
+        async fn settle(
+            &self,
+            branch: &Branch<'_>,
+            ready: &crate::host::Ready,
+            beneath: usize,
+            pushed: &crate::host::Pushed,
+            stop: &mut Stop,
+        ) -> Result<String, NotMerged> {
+            self.fake.settle(branch, ready, beneath, pushed, stop).await
         }
 
         async fn continued(&self, what: &store::Continues) -> Result<String, Failed> {
@@ -2656,6 +3098,7 @@ pub(crate) mod tests {
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                lot: None,
                 hold: None,
             }
         );
@@ -2871,11 +3314,20 @@ pub(crate) mod tests {
         assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None), "no change at all");
     }
 
-    /// What the look at whether the commit lands finds of this commit against this main.
+    /// What the look at whether the commit lands finds of this commit against this main, the commit of a work alone.
     async fn what_the_landing_look_finds(
         repo: &Repo,
         main: &str,
         checked: Option<&str>,
+    ) -> Result<Option<String>, Failed> {
+        what_the_landing_look_finds_in_lot(repo, main, checked.map(|checked| (checked, 0))).await
+    }
+
+    /// As [`what_the_landing_look_finds`], of a commit made on this many commits of the works before it in its lot.
+    async fn what_the_landing_look_finds_in_lot(
+        repo: &Repo,
+        main: &str,
+        checked: Option<(&str, usize)>,
     ) -> Result<Option<String>, Failed> {
         landable(&repo.project, checked, main, &Mutex::new(()), &words().landable).await
     }
@@ -2940,6 +3392,31 @@ pub(crate) mod tests {
             "main holds it"
         );
         assert_eq!(what_the_landing_look_finds(&repo, &landing, None).await, Ok(None));
+    }
+
+    // In a lot, the commit of a work after the first is made on the commit of the work before it, the first on main: the
+    // look finds nothing of the second commit of a lot read at its place, and finds it cannot land where it is read as a
+    // work's alone, as the look did before it knew of lots. Fails where the look reads the commit's own first parent
+    // whatever its place, which would send every work after the first of a lot back to the check for good. Well under a
+    // second alone: a repository on disk.
+    #[tokio::test]
+    async fn the_landing_look_reads_the_commit_of_a_work_of_a_lot_on_the_commits_before_it() {
+        let repo = Repo::new("true");
+        let (place, main) = building(&repo).await;
+        let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let first = landing_on(&repo, &main, &head);
+        let second = landing_on(&repo, &first, &head);
+        assert_eq!(
+            what_the_landing_look_finds_in_lot(&repo, &main, Some((&second, 1))).await,
+            Ok(None),
+            "the second of a lot lands with the first"
+        );
+        assert!(
+            what_the_landing_look_finds_in_lot(&repo, &main, Some((&second, 0)))
+                .await
+                .is_ok_and(|found| found.is_some()),
+            "read as a work's alone, its first parent is not main's head"
+        );
     }
 
     // A merge begun in the worktree and not committed stands in the way of the check's own merge, which refuses; the

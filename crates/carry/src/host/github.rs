@@ -79,7 +79,10 @@ pub use looking::{Looked, look_together};
 pub use machines::Machines;
 pub use nightly::{NIGHTLY_EVERY, Nightly};
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
+use super::{
+    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, ToRun, Verdict, commit_to_run,
+    continuing,
+};
 use crate::git::{self, With};
 use crate::held::Stop;
 use crate::live::Swap;
@@ -749,6 +752,31 @@ impl<A: Api> Host for GitHub<A> {
             ));
         };
         self.merge_pull(branch, checked, stop).await
+    }
+
+    async fn ready(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        stop: &mut Stop,
+    ) -> Result<Readied, NotMerged> {
+        self.ready_pull(branch, checked, beneath, stop).await
+    }
+
+    async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        self.land_lot(lot).await
+    }
+
+    async fn settle(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
+        stop: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        self.settle_pull(branch, ready, beneath, pushed, stop).await
     }
 
     fn kept_main(&self) -> String {

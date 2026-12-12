@@ -1,33 +1,36 @@
 //! The installation's settings on the page: its file shown as it writes them, table by table, each key with its value,
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
-//! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
-//! engine goes on with, read from the project's main as it started and again as main moved, table by table as it writes
-//! them, or why the engine holds the project: the page shows what the engine runs with.
+//! Each project's tables of the file are shown with the project, with whether its checkout is a git checkout that has its
+//! main branch, and, where the engine holds the project because its declaration (`wf-agents.toml` on its main) cannot be
+//! used, why: the page shows what the engine runs with.
 //!
-//! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
+//! - `GET /api/v1/settings`: the file, and each project's checkout and why the engine holds it, if it does ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), answered with what was changed in words
 //!   and the projects the engine would hold as it starts on what was written ([`Saved`]).
 //! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
 //!   the rounds under way have ended, for the system to start it again, with the owner's choice for the works going on
 //!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start.
-//! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for and
-//!   what the service last said of its usage, the one in use, and, for each program an account may be added for, how a
-//!   token to add is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
+//! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for,
+//!   whether it is at its usage limit now and until when, and what the service last said of its usage; the one in use,
+//!   every account taken in the last seven days, and, for each program an account may be added for, how a token to add
+//!   is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
 //! - `POST /api/v1/settings/accounts`: the owner adds, for the agents' program they name (with a token, or with a login
-//!   directory signed in), takes or removes an account, or lets the engine move to another
-//!   account at a usage limit or does not ([`AccountAsked`]), through the engine's loop, answered with what came of it
+//!   directory signed in), takes or removes an account, marks one open to moves (the engine may take it at a usage
+//!   limit) or closed to them, or lets the engine move to another account at a usage limit or does not
+//!   ([`AccountAsked`]), through the engine's loop, answered with what came of it
 //!   ([`AccountDone`]).
 //! - `POST /api/v1/settings/accounts/look`: the owner opens the accounts: the engine looks under each whose usage it last
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`).
 //!
-//! The owner changes on the page each key the engine's table of them names (`carry_base::settings::keys`, handed in as
+//! The owner changes on the page each key the engine's table of them names (`carry_base::settings::page_keys`, handed in as
 //! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
 //! and when a change takes effect. Each key of the table is listed, a key of a table the file leaves out as well, so
 //! that the owner may give it, and a key may be left out of the file again. No key of the file names the program the
 //! rounds run with: a round runs with the program of the account it runs under, so a program's table is written in the
 //! file, from the sample, before an account is added for it. A project is added by writing its tables in one change.
-//! What the file holds beyond the table's keys, as which levels and programs it names, only the file changes. The
+//! What the file holds beyond the table's keys, as which levels and programs it names, and the keys the table names as the
+//! file's alone, only the file changes. The
 //! accounts the agents' programs run under are no key of the file: they are the engine's own state, which takes a
 //! change at once, and taking one as the one in use changes the program the rounds run with. A value is checked here
 //! only for its kind; what the engine refuses of it, the engine's own reading of the file refuses, and the page runs
@@ -77,14 +80,15 @@ pub struct Install {
     pub read: ReadSettings,
     /// The settings the engine runs with: those it read as it started.
     pub running: JsonValue,
-    /// Each project's declaration as the engine goes on with it, by the project's name, or why the engine holds the
-    /// project, as the engine has it now: it reads a declaration as it starts and again as main moves. A project the
-    /// engine did not start with has none.
+    /// Why the engine holds each project it holds, by the project's name, as the engine has it now: it reads a
+    /// declaration as it starts and again as main moves, and holds a project whose declaration it cannot use.
     pub declarations: ShownDeclarations,
     /// How git is run, as the engine runs its own, so that nothing the repository's configuration names is run.
     pub git: RunGit,
     /// The agents' programs the engine's binary registers, in the order of their names.
     pub programs: Vec<Registered>,
+    /// The lines of the flows the engine runs whose rounds run above their item's level.
+    pub raised: Vec<RaisedLine>,
     /// What the engine knows of each key of the file that the page may change.
     pub keys: Vec<KeyFacts>,
     /// What the engine would find wrong as it starts with a text as its settings, and which projects it would hold.
@@ -114,6 +118,18 @@ pub struct KeyFacts {
     pub least: Option<u64>,
     /// The key whose value this key's is no more than; none where it has no such key.
     pub at_most: Option<String>,
+    /// For each `_` of the path, in order, where its names also come from besides those the file gives; none for a `_`
+    /// that stands for the file's names alone.
+    pub listed: Vec<Option<Listed>>,
+}
+
+/// Where the names a `_` of a key's path stands for come from besides those the file gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// The agents' programs the engine's binary registers, whether or not the file has a table of them.
+    Programs,
+    /// The levels the file names.
+    Levels,
 }
 
 /// When a key's new value takes effect.
@@ -165,15 +181,20 @@ pub struct Registered {
     pub cache_minutes: Option<u64>,
 }
 
-/// What the engine goes on with of each project's declaration, as it has it when the page asks.
-pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, Result<DeclarationText, String>> + Send + Sync>;
-
-/// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeclarationText {
-    pub at: String,
-    pub text: String,
+/// A line of a flow whose rounds run above their item's level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RaisedLine {
+    /// The line's name, as the flow's files write it.
+    pub line: String,
+    /// How many levels above its item's its rounds run at, as the line's file writes it (`levels_above`). Holding it
+    /// down to the highest level rounds may run at is the page's, from the settings it shows.
+    pub above: u32,
 }
+
+/// Why the engine holds each project whose declaration it cannot use, by the project's name, as it has it when the page
+/// asks: a project it goes on with has none.
+pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
 
 /// The file as it writes the settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,22 +209,25 @@ pub struct SettingsPage {
     /// The file's tables in the order it writes them, the keys of its own first where it has any; then the tables it
     /// leaves out of which the engine runs with values. A project's tables are its own ([`ProjectSettings`]).
     pub tables: Vec<SettingsTable>,
-    /// The names of the levels the file gives, for the highest level an item may be at and the highest one round may
-    /// run at.
+    /// The names of the levels the file gives, lowest first as the engine orders its levels, for the highest level an
+    /// item may be at and the highest one round may run at.
     pub levels: Vec<String>,
+    /// The lines of the flows whose rounds run above their item's level, each with how many levels above, the lines in
+    /// the order the flows list them.
+    #[serde(default)]
+    pub raised_lines: Vec<RaisedLine>,
     /// The agents' programs the engine's binary registers, each with what the page says of the keys of its table: the
     /// context its sessions may be compacted at, and whether it reports no cost of its rounds.
     pub programs: Vec<Registered>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
-    /// The file each project declares what is its own in, at the root of its repository.
-    pub declaration_file: String,
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
     /// runs that it leaves out.
     pub projects: Vec<ProjectSettings>,
 }
 
-/// A project's settings: what the installation's file holds of it, and what it declares itself.
+/// A project's settings: what the installation's file holds of it, and what the engine says of its checkout and of its
+/// declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
@@ -211,25 +235,24 @@ pub struct ProjectSettings {
     pub name: String,
     /// Its tables of the file, `[projects.<name>]` and those under it, as the file's others are shown.
     pub tables: Vec<SettingsTable>,
-    /// What the engine holds of its declaration.
-    pub declaration: DeclarationRead,
-    /// How many of its slots are taken by rounds of its works now; none where the engine does not run the project, as
-    /// one added to the file since it started.
+    /// Whether the checkout the file gives is a git checkout that has the main branch it gives; none where the file
+    /// gives no checkout or no main branch of the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taken: Option<u64>,
+    pub checkout: Option<Checkout>,
+    /// Why the engine holds the project, whose works pause, in the engine's words; none where it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
-/// main moves.
+/// What git says of a project's checkout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum DeclarationRead {
-    /// Read: where, and its tables in the order it writes them, each key with its value as written.
-    Read { at: String, tables: Vec<SettingsTable> },
-    /// The engine holds the project, whose works pause: why, in the engine's words.
-    Held { why: String },
-    /// The engine read none: the file did not name the project as the engine started.
-    NotRead,
+#[serde(rename_all = "camelCase")]
+pub struct Checkout {
+    /// Whether the directory is a git checkout that has the main branch.
+    pub found: bool,
+    /// Where it is not found, why, in git's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A table of the settings.
@@ -346,7 +369,7 @@ pub struct AccountsPage {
     pub in_use: Option<String>,
     /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
     pub moving_on: bool,
-    /// The latest moves the engine made at a usage limit, newest first, at most [`MOVES_SHOWN`].
+    /// Every account taken in the last [`MOVES_SPAN_MS`], by the owner or by the engine at a usage limit, newest first.
     pub moves: Vec<AccountMove>,
     /// The agents' programs an account may be added for, in the order of their names, each with what it says of its
     /// accounts.
@@ -370,17 +393,28 @@ pub struct AccountProgramPage {
     pub usage_reported: bool,
 }
 
-/// How many of the engine's latest moves the accounts show: a bound on what the owner reads, chosen by judgment.
-pub const MOVES_SHOWN: usize = 5;
+/// How far back the accounts show the accounts taken: seven days, the span the owner reads the agents' week by (judgment).
+pub const MOVES_SPAN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// A move the engine made: at this time it took the account `to`, which the agents ran under in place of the account
-/// `from`, whose usage limit it left; `left_resets` is when that limit resets, where it was said.
+/// Who took an account as the one the agents run under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountMoveBy {
+    Owner,
+    Engine,
+}
+
+/// A change of the account the agents run under: at this time the account `to` was taken, which the agents ran under in
+/// place of the account `from` (none where none was in use), by the owner or by the engine at a usage limit; where the
+/// engine took it, `left_resets` is when the usage limit of the account it left resets, where it was said and was still
+/// to come.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountMove {
     pub at: u64,
     pub from: Option<String>,
     pub to: String,
+    pub by: AccountMoveBy,
     pub left_resets: Option<u64>,
 }
 
@@ -395,25 +429,26 @@ pub struct Account {
     pub added: u64,
     /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
     pub login: bool,
+    /// Whether the account is open to moves: the engine may take it at a usage limit, which the owner may take away
+    /// from it and give it again. An account added is open.
+    pub open_to_moves: bool,
     /// Until when its token lasts: the life the agents' program gives a token, from when it was added; none where a
     /// token has no end, and for an account of a login directory.
     pub lasts: Option<u64>,
-    /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
-    /// the reset it waits for, where one was said.
-    pub limit: Option<AccountLimit>,
+    /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's
+    /// rounds met, and until when; none where it is not ([`driver::usage::limited`]).
+    pub limited: Option<AccountLimited>,
     /// What the agents' service last said of its usage.
     pub usage: AccountUsage,
 }
 
-/// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
-/// account's calls naming none, that the account is at its limit; whether a look under it is under way; and why the
-/// latest look under it failed, where it did, and whether that was the program that could not run under the account.
+/// What the agents' service last said of an account's usage: each window it named; whether a look under it is
+/// under way; and why the latest look under it failed, where it did, and whether that was the program that could not run
+/// under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
-    pub seen: Option<u64>,
     pub windows: Vec<UsageWindow>,
-    pub at_limit: Option<AtLimit>,
     pub looking: bool,
     pub failed: Option<String>,
     /// Whether the latest look failed because the agents' program could not run under the account: the failure a new
@@ -421,16 +456,17 @@ pub struct AccountUsage {
     pub cannot_run: bool,
 }
 
-/// That the service refused the account's calls and named no window: the account is at its limit, which resets then,
-/// where it said.
+/// That an account is at its usage limit now, until when: the latest reset still to come, where one was said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AtLimit {
+pub struct AccountLimited {
     pub resets: Option<u64>,
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it
-/// resets, where the service says; and whether the service lets the account's calls through in it without a warning.
+/// resets, where the service says; whether the service lets the account's calls through in it without a warning, and
+/// whether it refuses them (a window neither allowed nor refused lets them through with a warning); and whether it is
+/// the window an unused quota is lost at, the week the accounts are compared by.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
@@ -438,6 +474,8 @@ pub struct UsageWindow {
     pub utilization: Option<f64>,
     pub resets: Option<u64>,
     pub allowed: bool,
+    pub refused: bool,
+    pub lapses: bool,
 }
 
 /// What the owner's opening of the accounts looks under: the accounts whose usage the engine looks at now.
@@ -447,16 +485,10 @@ pub struct Looking {
     pub looking: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountLimit {
-    pub since: u64,
-    pub resets: Option<u64>,
-}
-
 /// What the owner does to an account: adds one under a name, for the agents' program they name, with its token, or one
-/// whose login directory the owner has signed the program in in, takes one as the one the agents run under, or removes one; or lets the engine
-/// move to another account at a usage limit, or does not.
+/// whose login directory the owner has signed the program in in, takes one as the one the agents run under, or removes
+/// one; marks one open to moves, which is that the engine may take it at a usage limit, or closed to them; or lets the
+/// engine move to another account at a usage limit, or does not.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AccountAsked {
@@ -474,6 +506,11 @@ pub enum AccountAsked {
     },
     Remove {
         name: String,
+    },
+    /// Marks the account open to moves, or closed to them.
+    SetOpenToMoves {
+        name: String,
+        open: bool,
     },
     /// Lets the engine move to another account at a usage limit, or does not.
     SetMovingOn {
@@ -497,6 +534,11 @@ fn facts_of<'a>(keys: &'a [KeyFacts], path: &[String]) -> Option<&'a KeyFacts> {
     keys.iter().find(|facts| {
         facts.path.len() == path.len() && facts.path.iter().zip(path).all(|(own, part)| own == "_" || own == part)
     })
+}
+
+/// The names of the levels the file gives, in the order the engine keeps its levels in.
+fn levels_of(doc: &DocumentMut) -> Vec<String> {
+    service::ordered_levels(named_under(doc, "levels"))
 }
 
 /// The names of the tables the file gives under `[agents.<table>]`, in the order it writes them.
@@ -557,7 +599,7 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
 }
 
 /// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now,
-/// and how many of them are taken.
+/// and what git says of each project's checkout.
 async fn page(State(at): State<Installed>) -> Response {
     let held = match at.handle.read(|driver| driver.slots()).await {
         Ok(held) => held,
@@ -566,13 +608,14 @@ async fn page(State(at): State<Installed>) -> Response {
     let slots: BTreeMap<String, usize> = (held.iter())
         .map(|(project, slots)| (project.clone(), slots.slots))
         .collect();
-    match on_a_thread(move || shown(&at.install, &slots)).await {
-        Ok(mut page) => {
-            for project in &mut page.projects {
-                project.taken = held.get(&project.name).map(|slots| slots.taken as u64);
-            }
-            Json(page).into_response()
-        }
+    let asked = on_a_thread(move || {
+        let mut page = shown(&at.install, &slots)?;
+        checked(&at.install, &mut page.projects);
+        Ok(page)
+    })
+    .await;
+    match asked {
+        Ok(page) => Json(page).into_response(),
         Err(Refused(status, why)) => fail(status, why),
     }
 }
@@ -646,19 +689,24 @@ async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
 }
 
 /// The accounts of every program as the engine holds them, each with the program it was added for, when its token lasts
-/// until, the usage limit the engine holds its rounds at where one stands, and what the service last said of its usage.
-/// Reading spends nothing: a look is the owner's act ([`look`]).
+/// until, whether it is at its usage limit now and until when, and what the service last said of its usage; and every
+/// account taken in the last [`MOVES_SPAN_MS`]. Reading spends nothing: a look is the owner's act ([`look`]).
 async fn accounts(State(at): State<Accounted>) -> Response {
     let read = at.handle.read_at(|driver, now| {
         let accounts = driver.accounts();
         let in_use = accounts.in_use().map(str::to_string);
         let usage = driver.usage().clone();
-        let moves: Vec<AccountMove> = (driver.moves().into_iter())
-            .take(MOVES_SHOWN)
+        let since = work::Time(now.0.saturating_sub(MOVES_SPAN_MS));
+        let moves: Vec<AccountMove> = driver
+            .moves_since(since)
             .map(|moved| AccountMove {
                 at: moved.at.0,
                 from: moved.from,
                 to: moved.to,
+                by: match moved.by {
+                    store::AccountTaker::Owner => AccountMoveBy::Owner,
+                    store::AccountTaker::Engine => AccountMoveBy::Engine,
+                },
                 left_resets: moved.left_resets.map(|at| at.0),
             })
             .collect();
@@ -693,12 +741,14 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                 .find(|program| program.name == live.program)
                 .and_then(|program| program.life_ms);
             Account {
-                limit: limits.get(&live.name).map(|limit| AccountLimit {
-                    since: limit.since.0,
-                    resets: limit.resets.map(|at| at.0),
+                limited: driver::usage::limited(limits.get(&live.name), usage.of(&live.name), now).map(|limited| {
+                    AccountLimited {
+                        resets: limited.resets.map(|at| at.0),
+                    }
                 }),
                 added: live.added.0,
                 login: live.kind == store::AccountKind::Login,
+                open_to_moves: live.open_to_moves,
                 lasts: life
                     .filter(|_| live.kind == store::AccountKind::Token)
                     .map(|life| live.added.0.saturating_add(life)),
@@ -722,31 +772,26 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 
 /// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.
 fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
-    // default: an account the service has said nothing of is given with no `seen`, no windows and no limit, which the
-    // page reads as nothing known.
+    // default: an account the service has said nothing of is given with no windows, which the page reads as nothing
+    // known.
     let usage = usage.cloned().unwrap_or_default();
-    let (seen, said) = usage.seen.unzip();
-    let (windows, at_limit) = match said {
-        Some(driver::Said::Windows(windows)) => (windows, None),
-        Some(driver::Said::Limit { resets }) => (
-            Vec::new(),
-            Some(AtLimit {
-                resets: resets.map(|at| at.0),
-            }),
-        ),
-        None => (Vec::new(), None),
+    let windows = match usage.seen {
+        Some((_, driver::Said::Windows(windows))) => windows,
+        // default: an account the service refused with no window named has none to say; `limited` says it is at its
+        // limit.
+        Some((_, driver::Said::Limit { .. })) | None => Vec::new(),
     };
     AccountUsage {
-        seen: seen.map(|at| at.0),
         windows: (windows.into_iter())
             .map(|window| UsageWindow {
                 name: window.name,
                 utilization: window.utilization,
                 resets: window.resets.map(|at| at.0),
                 allowed: window.allowed,
+                refused: window.refused,
+                lapses: window.lapses,
             })
             .collect(),
-        at_limit,
         looking: usage.looking,
         failed: usage.failed,
         cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),
@@ -790,6 +835,9 @@ async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
             })
         }
         AccountAsked::Take { name } => (at.handle.take_account(name).await).map(|()| AccountDone::default()),
+        AccountAsked::SetOpenToMoves { name, open } => {
+            (at.handle.set_account_open_to_moves(name, open).await).map(|()| AccountDone::default())
+        }
         AccountAsked::SetMovingOn { on } => (at.handle.set_moving_on(on).await).map(|()| AccountDone::default()),
         AccountAsked::Remove { name } => (at.handle.remove_account(name).await).map(|left| AccountDone {
             not_let_go: left,
@@ -891,6 +939,7 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         Err(_) => running.clone(),
     };
     let mut tables = written(&doc);
+    let registered: Vec<String> = install.programs.iter().map(|program| program.name.clone()).collect();
     // Each value written beside the engine's, where they differ as the engine reads them: `5` and `5.0` are one value
     // to it, and a table written in part is filled with what the engine takes for the rest. Where the file does not
     // read, its values are taken as TOML writes them.
@@ -912,24 +961,37 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         }
     }
     left_out(&running, &mut Vec::new(), &doc, &install.keys, &mut tables);
-    absent(&install.keys, &shape, &doc, &mut tables);
+    absent(
+        &install.keys,
+        &shape,
+        &Names {
+            registered,
+            levels: levels_of(&doc),
+        },
+        &doc,
+        &mut tables,
+    );
     for table in &mut tables {
         let base = path_of(&table.name);
         for key in &mut table.keys {
             let path: Vec<String> = base.iter().cloned().chain(path_of(&key.key)).collect();
             marked(&install.keys, &path, key);
+            // The engine takes the slots of a project it runs at once; those of one it does not run, as it starts again.
+            if key.takes.is_some() && slots_of(&path).is_some_and(|project| !slots.contains_key(project)) {
+                key.takes = Some(Takes::AtStart);
+            }
         }
     }
-    let projects = projects_of(&mut tables, &(install.declarations)())?;
+    let projects = projects_of(&mut tables, &(install.declarations)());
     Ok(SettingsPage {
         file: install.file.display().to_string(),
         base: digest(&text),
         unreadable: read.err(),
         tables,
-        levels: named_under(&doc, "levels"),
+        levels: levels_of(&doc),
+        raised_lines: install.raised.clone(),
         programs: install.programs.clone(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
-        declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
     })
 }
@@ -937,12 +999,9 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
 /// The table of the file that names the projects, each by a table of its own under it.
 const PROJECTS: &str = "projects";
 
-/// The projects, their tables taken out of the file's: each in the order of its first table, with its tables and what
-/// the engine holds of its declaration; then each the engine holds a declaration of that no table names.
-fn projects_of(
-    tables: &mut Vec<SettingsTable>,
-    declarations: &BTreeMap<String, Result<DeclarationText, String>>,
-) -> Result<Vec<ProjectSettings>, Refused> {
+/// The projects, their tables taken out of the file's: each in the order of its first table, with its tables and why the
+/// engine holds it, if it does; then each the engine holds that no table names.
+fn projects_of(tables: &mut Vec<SettingsTable>, held: &BTreeMap<String, String>) -> Vec<ProjectSettings> {
     let mut named: Vec<(String, Vec<SettingsTable>)> = Vec::new();
     let mut rest = Vec::new();
     for table in tables.drain(..) {
@@ -955,42 +1014,65 @@ fn projects_of(
         }
     }
     *tables = rest;
-    for name in declarations.keys() {
+    for name in held.keys() {
         if !named.iter().any(|(n, _)| n == name) {
             named.push((name.clone(), Vec::new()));
         }
     }
     (named.into_iter())
-        .map(|(name, tables)| {
-            let declaration = declaration_read(declarations.get(&name))?;
-            Ok(ProjectSettings {
-                name,
-                tables,
-                declaration,
-                taken: None,
-            })
+        .map(|(name, tables)| ProjectSettings {
+            held: held.get(&name).cloned(),
+            name,
+            tables,
+            checkout: None,
         })
         .collect()
 }
 
-/// What the engine holds of a project's declaration, the text it read split into its tables as it writes them.
-fn declaration_read(held: Option<&Result<DeclarationText, String>>) -> Result<DeclarationRead, Refused> {
-    Ok(match held {
-        None => DeclarationRead::NotRead,
-        Some(Err(why)) => DeclarationRead::Held { why: why.clone() },
-        Some(Ok(read)) => {
-            let doc: DocumentMut = read.text.parse().map_err(|e| {
-                Refused(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("{} is not TOML: {e}", read.at),
-                )
-            })?;
-            DeclarationRead::Read {
-                at: read.at.clone(),
-                tables: written(&doc),
-            }
-        }
-    })
+/// Whether each project's checkout is a git checkout that has its main branch, as the file gives them: git is asked once
+/// for each project, with `rev-parse --verify` of the branch in the checkout, which finds a branch however the checkout
+/// keeps its references, and, in the same call, whether the directory is in a work tree and where in it, since git finds
+/// the branch from any directory inside a checkout and from its git directory. A project the file gives no checkout or
+/// main branch of is not asked.
+fn checked(install: &Install, projects: &mut [ProjectSettings]) {
+    for project in projects {
+        let (Some(repo), Some(main)) = (written_text(project, "repo"), written_text(project, "main")) else {
+            continue;
+        };
+        let branch = format!("refs/heads/{main}^{{commit}}");
+        let found = git(
+            install,
+            Path::new(&repo),
+            &[
+                "rev-parse",
+                "--is-inside-work-tree",
+                "--show-prefix",
+                "--verify",
+                "--quiet",
+                &branch,
+            ],
+        );
+        project.checkout = Some(match found {
+            Ok(said) => rooted(&repo, &said),
+            Err(why) => Checkout {
+                found: false,
+                why: Some(if why.trim().is_empty() {
+                    format!("{repo} has no branch {main}")
+                } else {
+                    why
+                }),
+            },
+        });
+    }
+}
+
+/// The text of a key of the project's own table in the file: none where the file does not write it, or writes no text.
+fn written_text(project: &ProjectSettings, key: &str) -> Option<String> {
+    let own = project.tables.iter().find(
+        |t| matches!(path_of(&t.name).as_slice(), [projects, name] if projects == PROJECTS && name == &project.name),
+    )?;
+    let written = own.keys.iter().find(|k| k.key == key)?.written.as_deref()?;
+    json_of(written)?.as_str().map(str::to_string)
 }
 
 /// A key's parts as written: the parts the TOML parser reads of the dotted key, a quoted part with its escapes read
@@ -1183,9 +1265,27 @@ fn left_out(
     }
 }
 
+/// The names a key of the engine's table may be listed over besides those the file gives ([`Listed`]).
+struct Names {
+    /// The agents' programs the engine's binary registers.
+    registered: Vec<String>,
+    /// The levels the file gives, in the order the engine keeps them in.
+    levels: Vec<String>,
+}
+
+impl Names {
+    fn of(&self, listed: Listed) -> &[String] {
+        match listed {
+            Listed::Programs => &self.registered,
+            Listed::Levels => &self.levels,
+        }
+    }
+}
+
 /// Adds a row for each key of the engine's table that the file does not write and that has no row yet, over the names
-/// the file gives, so that the page lists every key it may change, those of a table the file leaves out as well.
-fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
+/// the file gives and those the key lists besides, so that the page lists every key it may change, those of a table the
+/// file leaves out as well, and those a registered program's table or a level the file names lacks.
+fn absent(keys: &[KeyFacts], shape: &JsonValue, names: &Names, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
     let mut present: BTreeSet<Vec<String>> = BTreeSet::new();
     for table in tables.iter() {
         let base = path_of(&table.name);
@@ -1194,7 +1294,7 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut 
         }
     }
     for facts in keys {
-        for path in expanded(&facts.path, shape) {
+        for path in expanded(&facts.path, &facts.listed, shape, names) {
             let Some((last, parents)) = path.split_last() else {
                 continue;
             };
@@ -1224,17 +1324,31 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut 
     }
 }
 
-/// The paths a pattern of the engine's table stands for, each `_` over the names the settings give at that place.
-fn expanded(pattern: &[String], shape: &JsonValue) -> Vec<Vec<String>> {
+/// The paths a pattern of the engine's table stands for, each `_` over the names the settings give at that place and
+/// those its key lists besides (`listed`, one for each `_` in order), each name once.
+fn expanded(pattern: &[String], listed: &[Option<Listed>], shape: &JsonValue, known: &Names) -> Vec<Vec<String>> {
     let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+    let mut blanks = 0;
     for part in pattern {
+        let also: &[String] = if part == "_" {
+            blanks += 1;
+            // default: a `_` the key lists nothing for stands for the file's names alone.
+            (listed.get(blanks - 1).copied().flatten()).map_or(&[], |from| known.of(from))
+        } else {
+            &[]
+        };
         let mut next: Vec<Vec<String>> = Vec::new();
         for prefix in &paths {
-            let names: Vec<String> = match (part == "_", at(shape, prefix).and_then(JsonValue::as_object)) {
-                (false, _) => vec![part.clone()],
-                (true, Some(members)) => members.keys().cloned().collect(),
-                // Where the settings have no table to give names, `_` stands for none.
-                (true, None) => Vec::new(),
+            let names: Vec<String> = if part == "_" {
+                // Where the settings have no table to give names, `_` stands for those listed alone.
+                let mut names: Vec<String> = (at(shape, prefix).and_then(JsonValue::as_object))
+                    .map(|members| members.keys().cloned().collect())
+                    .unwrap_or_default(); // default: a place with no table has no names of the file's, only those listed
+                let missing: Vec<String> = also.iter().filter(|name| !names.contains(name)).cloned().collect();
+                names.extend(missing);
+                names
+            } else {
+                vec![part.clone()]
             };
             for name in names {
                 next.push(prefix.iter().cloned().chain([name]).collect());
@@ -1300,6 +1414,26 @@ fn place(install: &Install) -> Result<(PathBuf, String), String> {
     Ok((dir.to_path_buf(), name))
 }
 
+/// What git's answer to `rev-parse --is-inside-work-tree --show-prefix --verify <branch>` says of a directory that has the
+/// branch: its first line says whether the directory is in a work tree, its second where in the work tree it is (nothing at
+/// the root), its third the branch's commit. Only a work tree's root is a checkout.
+fn rooted(repo: &str, said: &str) -> Checkout {
+    let mut lines = said.lines().map(str::trim);
+    let why = match (lines.next(), lines.next()) {
+        (Some("true"), Some("")) => None,
+        (Some("true"), Some(prefix)) => Some(format!(
+            "{repo} is inside a git checkout, not its root: it is {prefix} of it"
+        )),
+        (Some("false"), Some(_)) => Some(format!("{repo} is a git directory with no work tree, not a checkout")),
+        // A missing line or another word is no answer git gives for a branch, and is no checkout found.
+        _ => Some(format!("git said of {repo} what it does not say of a branch: {said:?}")),
+    };
+    Checkout {
+        found: why.is_none(),
+        why,
+    }
+}
+
 /// How git keeps the file; none where the directory it is in is no work tree of git, or does not keep it.
 fn kept(install: &Install) -> Result<Option<Kept>, String> {
     let (dir, name) = place(install)?;
@@ -1325,7 +1459,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e| refused(format!("the file is not TOML: {e}")))?;
-    let levels = named_under(&doc, "levels");
+    let levels = levels_of(&doc);
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);

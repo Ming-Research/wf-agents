@@ -21,7 +21,7 @@
 //! Nothing is kept for it beyond those records and the flow.
 
 use crate::flow::{CellId, Flow};
-use crate::index::RunsRead;
+use crate::index::{Indexed, RunsRead};
 use crate::records::{Records, Seq};
 use crate::walk::{Decision, Waited, Walk, decide, decide_before, decide_on, ended, ended_in, read_then};
 
@@ -34,6 +34,13 @@ pub struct Room {
     /// another work of its project holds the turn, or has wanted it longer. None where the turn is the work's, or the
     /// work wants none (a work that comes to no cell that takes the turn is held by nothing of it).
     pub turn: Option<TurnWait>,
+    /// What keeps the work, which holds the turn in a lot, from beginning a round of its lot's check, a cell that takes
+    /// the turn and that a datum stopping the engine's acts runs ([`checks_a_lot`]): another work of the lot, which is
+    /// to check with it and cannot begin yet, or is past its check, which is then to be checked again with it; or, where
+    /// the work's check would run on a version of the list that a run of it ended on, another work of the lot, until the
+    /// list is written anew. None where nothing does. A cell of the turn that is not such a check is held by
+    /// [`Room::turn`] alone.
+    pub check: Option<TurnWait>,
 }
 
 /// Whose the turn to check and merge is, where it is not the work's, and since when the work has wanted it: the one
@@ -49,7 +56,20 @@ pub struct TurnWait {
 
 impl Room {
     /// Room for everything: a slot is free, and nothing keeps the work from the turn.
-    pub const FREE: Room = Room { slot: true, turn: None };
+    pub const FREE: Room = Room {
+        slot: true,
+        turn: None,
+        check: None,
+    };
+
+    /// What keeps the work from beginning a round of this cell for the turn: the turn, where the cell takes it; else,
+    /// where the cell is a lot's check, what keeps that check from beginning.
+    pub fn turn_at(&self, flow: &Flow, cell: &CellId) -> Option<TurnWait> {
+        if !takes_turn(flow, cell) {
+            return None;
+        }
+        self.turn.or(self.check.filter(|_| checks_a_lot(flow, cell)))
+    }
 }
 
 impl Default for Room {
@@ -95,6 +115,15 @@ fn takes_turn(flow: &Flow, cell: &CellId) -> bool {
     flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
 }
 
+/// Whether the cell of this id is a lot's check: it takes the turn, and a datum that stops the engine's acts runs it
+/// ([`crate::Outsiders::stops_acts`]), as the list of the works checked together does. A cell the flow no longer has is
+/// none.
+pub fn checks_a_lot(flow: &Flow, cell: &CellId) -> bool {
+    flow.place(cell)
+        .map(|i| &flow.cells()[i])
+        .is_some_and(|cell| cell.turn && cell.runs_on.iter().any(|block| flow.stops_acts(block)))
+}
+
 /// Whether a hold of the turn goes on at the cell of this id: it takes the turn, or it is an act of the engine's own,
 /// which no agent carries out and which runs as soon as it may. An agent's cell that takes no slot is no such act. A
 /// cell the flow no longer has is neither.
@@ -136,7 +165,8 @@ pub fn keeps_turn_before(flow: &Flow, records: &Records, before: Option<Seq>) ->
 }
 
 /// Whether a work that has wanted the turn still wants it: its walk stands at a cell that takes the turn or at an act of
-/// the engine's own, as for a hold ([`keeps_turn`]). The look at whether the work merges, which the engine makes again
+/// the engine's own, as for a hold ([`keeps_turn`]), or waits there for a list of its own ([`comes_to_turn`]). The look
+/// at whether the work merges, which the engine makes again
 /// as main moves while the work waits for the turn, breaks no wait; a work whose walk goes anywhere else (it was sent
 /// back, waits for an answer or for the owner's word, was cancelled, has ended) gave the wait up, and wants the turn
 /// from the time it comes to it again.
@@ -223,7 +253,9 @@ fn stays_on(flow: &Flow, walk: &Walk<'_>, stay: Stay) -> bool {
         None if stay == Stay::Hold => return false,
         None => {}
     }
-    turn_held_by(flow, &decide_on(walk, Room::FREE))
+    turn_held_by(flow, &decide_on(walk, Room::FREE), stay, || {
+        waits_for_a_list_in(flow, ix)
+    })
 }
 
 /// Whether the work's walk stands where a hold of the turn or a wait for it goes on ([`stays_before`]), on these records
@@ -271,27 +303,49 @@ fn stays_whole(flow: &Flow, records: &Records, stay: Stay) -> bool {
         None if stay == Stay::Hold => return false,
         None => {}
     }
-    turn_held_by(flow, &decide(flow, records))
+    turn_held_by(flow, &decide(flow, records), stay, || {
+        waits_for_a_list_whole(flow, records)
+    })
 }
 
-/// Whether the work, its own pauses read, keeps the turn on this decision: the walk stands at a cell within the turn,
-/// to run it, go on with it or wait for its run's calls the engine makes.
-fn turn_held_by(flow: &Flow, decision: &Decision) -> bool {
+/// Whether the work, its own pauses read, stands where a hold of the turn or a wait for it goes on, on this decision:
+/// the walk stands at a cell within the turn, to run it, go on with it or wait for its run's calls the engine makes; or,
+/// for a wait, waits there only for a list of its own ([`waits_anew`]). A check that left its lot and runs again, as
+/// where main moved, holds no turn while it still waits for a list of its own, which `waits_for_a_list` says.
+fn turn_held_by(flow: &Flow, decision: &Decision, stay: Stay, waits_for_a_list: impl Fn() -> bool) -> bool {
     match decision {
+        // A check that left its lot runs again where main moved, but still waits for a list of its own: it holds no
+        // turn, and wants it.
+        Decision::Run { cell, .. } | Decision::Paused { cell }
+            if stay == Stay::Hold && takes_turn(flow, cell) && waits_for_a_list() =>
+        {
+            false
+        }
         // Held back by a pause only of a batch, for any other has been read above.
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => within_turn(flow, cell),
         Decision::Wait { at, on } => {
             within_turn(flow, at)
                 && !on.is_empty()
-                && (on.iter()).all(|waited| matches!(waited, Waited::Halt { on: None, .. }))
+                && ((on.iter()).all(|waited| matches!(waited, Waited::Halt { on: None, .. }))
+                    || (stay == Stay::Want && waits_for_acts_anew(flow, on)))
         }
         _ => false,
     }
 }
 
+/// Whether each of these is a wait for a new version of a block that stops the engine's acts
+/// ([`crate::Outsiders::stops_acts`]), which only its source outside the work writes: a check that left a lot waits for
+/// a list of its own, and so for its project's turn, which the list comes with. Such a work wants the turn and holds
+/// none.
+fn waits_for_acts_anew(flow: &Flow, on: &[Waited]) -> bool {
+    !on.is_empty()
+        && (on.iter()).all(|waited| matches!(waited, Waited::Outside { source, .. } if flow.source_stops_acts(source)))
+}
+
 /// Whether the work's walk comes to a cell that takes the turn of its project, to begin a round of it, or, its own pause
-/// holding it back, would. A work that comes to one and does not hold the turn wants it, and the one that has wanted it
-/// longest has it next.
+/// holding it back, would; or waits at the cells of the turn only for a new version of a block that stops the engine's
+/// acts, which comes with the turn, as a check that left its lot waits for a list of its own. A work that comes to one
+/// and does not hold the turn wants it, and the one that has wanted it longest has it next.
 pub fn comes_to_turn(flow: &Flow, records: &Records) -> bool {
     comes_to_turn_before(flow, records, None)
 }
@@ -302,6 +356,78 @@ pub fn comes_to_turn(flow: &Flow, records: &Records) -> bool {
 pub fn comes_to_turn_before(flow: &Flow, records: &Records, before: Option<Seq>) -> bool {
     match decide_before(flow, records, Room::FREE, before) {
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => takes_turn(flow, &cell),
+        // A check that left a lot waits at the cells of the turn for a list of its own, which comes with the turn.
+        Decision::Wait { at, on } => within_turn(flow, &at) && waits_for_acts_anew(flow, &on),
         _ => false,
     }
+}
+
+/// Whether the work's walk waits at the cells of the turn only for a new version of a block that stops the engine's
+/// acts ([`comes_to_turn`]): a check that left its lot, as its work does not merge onto the works before it in the
+/// list, waits for a list of its own, which the driver does not give it with those works. Read through the index kept of
+/// the records where it can read them (`walk::read_then`), and else on the records whole.
+pub fn waits_anew(flow: &Flow, records: &Records) -> bool {
+    let read = read_then(records, None, |ix| {
+        let walk = Walk::new(flow, ix);
+        waits_anew_on(flow, &decide_on(&walk, Room::FREE), || {
+            waits_for_a_list_in(flow, walk.ix())
+        })
+    });
+    // default: records the index cannot read are read whole, as the doc says.
+    read.unwrap_or_else(|| waits_anew_on(flow, &decide(flow, records), || waits_for_a_list_whole(flow, records)))
+}
+
+/// Whether the work waits for a list of its own ([`waits_anew`]) on this decision, `waits_for_a_list` saying whether its
+/// check's latest run said it waits for one that has not come.
+fn waits_anew_on(flow: &Flow, decision: &Decision, waits_for_a_list: impl FnOnce() -> bool) -> bool {
+    match decision {
+        Decision::Wait { at, on } => within_turn(flow, at) && waits_for_acts_anew(flow, on),
+        // Another block new to the cell, as main moving, runs it again, but what it waits for has not come.
+        Decision::Run { cell, .. } | Decision::Paused { cell } => takes_turn(flow, cell) && waits_for_a_list(),
+        _ => false,
+    }
+}
+
+/// Whether the latest finished run of a cell that takes the turn said that what it wrote waits for a new version of a
+/// block that stops the engine's acts, and since it finished no version of that block was written and no run of such a
+/// cell began: a check that left its lot still waits for a list of its own, though another block new to it, as main
+/// moving, would run it again. Read through the index kept of the records, on the records it reads.
+fn waits_for_a_list_in(flow: &Flow, ix: &Indexed<'_>) -> bool {
+    let of_turn = || (flow.cells().iter()).filter(|cell| cell.turn).map(|cell| &cell.id);
+    let Some(latest) = of_turn()
+        .filter_map(|cell| ix.finished_of(cell).next_back())
+        .max_by_key(|fin| fin.finish.at)
+    else {
+        return false;
+    };
+    let at = latest.finish.at;
+    let Some(waits) = &latest.finish.waits_for else {
+        return false;
+    };
+    let came = ix.block(waits).is_some_and(|b| ix.raw(b, b.count() - 1).at > at);
+    let began = of_turn().any(|cell| ix.runs_of(cell).next_back().is_some_and(|run| run.started.at > at));
+    stops_acts_by_source(flow, waits) && !came && !began
+}
+
+/// Whether the latest finished run of a cell that takes the turn said that it waits for a list that has not come
+/// ([`waits_for_a_list_in`]), on these records whole, which the index cannot read.
+fn waits_for_a_list_whole(flow: &Flow, records: &Records) -> bool {
+    let of_turn = |run| (records.started.iter()).any(|s| s.run == run && takes_turn(flow, &s.cell));
+    let Some(latest) = (records.finished.iter())
+        .filter(|finished| of_turn(finished.run))
+        .max_by_key(|finished| finished.at)
+    else {
+        return false;
+    };
+    let Some(waits) = &latest.waits_for else {
+        return false;
+    };
+    let came = (records.written.iter()).any(|w| w.block == *waits && w.at > latest.at);
+    let began = (records.started.iter()).any(|s| s.at > latest.at && takes_turn(flow, &s.cell));
+    stops_acts_by_source(flow, waits) && !came && !began
+}
+
+/// Whether the block is written by a source outside the work whose blocks stop the engine's acts.
+fn stops_acts_by_source(flow: &Flow, block: &crate::flow::BlockId) -> bool {
+    (flow.outsiders(block).and_then(|o| o.outside.as_deref())).is_some_and(|s| flow.source_stops_acts(s))
 }

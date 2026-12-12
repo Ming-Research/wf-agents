@@ -180,10 +180,12 @@ pub enum Abandoning {
     MergeLanded,
     /// Its cell is skipped now, or is no longer in the flow.
     NoLongerApplies,
-    /// The owner turned to this cell before it, by a new version of this block, and the cell is to run first: the
-    /// round under way, which cannot be told to hand in what it has, is stopped, and its cell runs again later (design
-    /// document `data-and-context`, 35). A round cannot be told where its cell is an act of the engine's, which has
-    /// nothing to hand in, or one that ends the work, whose finish would end it with no later run.
+    /// A new version of this block turned the walk to this cell, and the cell is to run first: the round under way is
+    /// stopped, and its cell runs again later. Either the owner turned to a cell before the run's, and the round cannot
+    /// be told to hand in what it has (design document `data-and-context`, 35), as where its cell is an act of the
+    /// engine's, which has nothing to hand in, or one that ends the work, whose finish would end it with no later run;
+    /// or the round is an act of the engine's and the block stops such acts ([`crate::Outsiders::stops_acts`]), new to
+    /// the run's own cell or to one before it: what the act was doing was for the version before.
     Stopped { cell: CellId, block: BlockId },
     /// Its work never ends, and the run guard stopped its round twice, the second time in a new session: what it was
     /// given stays new to its cell, for a run in a new session, and the work goes on ([`guard_abandons`]).
@@ -455,8 +457,16 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
             run: run.started.run,
         };
     }
-    // A round under way is dealt with only for a cell before it that the owner turned to.
+    // A round under way is dealt with only for a cell before it that the owner turned to, and, of an act of the
+    // engine's, for a new version of a block that stops it.
     if let Some(run) = ix.open().find(|r| r.under_way()) {
+        if let Some((cell, block)) = walk.restarting(&run) {
+            return Decision::Abandon {
+                cell: run.started.cell.clone(),
+                run: run.started.run,
+                because: Abandoning::Stopped { cell, block },
+            };
+        }
         if let Some((turned_to, block, version)) = walk.stopping(&run) {
             // An agent's round is told to hand in what it has, and its cell runs again later, whether or not it takes
             // a slot and wherever it stands in the order. An act of the engine's has nothing to be told, and the finish
@@ -567,7 +577,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         if let Some(gathering) = walk.gathering(i, &because) {
             return wait(vec![gathering]);
         }
-        if let Some(turn) = room.turn.filter(|_| cell.turn) {
+        if let Some(turn) = room.turn_at(walk.flow, &cell.id) {
             return wait(vec![Waited::Turn(turn)]);
         }
         if cell.slot && !room.slot {
@@ -1147,7 +1157,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
         let Some(r) = walk.ix().run(run) else {
             return Hold::Rounds;
         };
-        if room.turn.is_some() && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
+        if room.turn_at(flow, &r.started.cell).is_some() {
             return Hold::Rounds;
         }
         if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
@@ -2101,6 +2111,38 @@ impl<'a> Walk<'a> {
             })
             .collect();
         (owed.into_iter().map(|c| c.halt).collect(), open)
+    }
+
+    /// Where the run's round under way is an act of the engine's, the cell and the block by which it is to begin again
+    /// ([`Abandoning::Stopped`]): its own cell, where a block that stops acts and that it watches has a version later
+    /// than the one its round was told of, which it did not write; else the first cell before it that applies to which
+    /// such a block is new. None of an agent's round, which is told to hand in what it has instead.
+    fn restarting(&self, run: &RunView<'a>) -> Option<(CellId, BlockId)> {
+        let place = self.flow.place(&run.started.cell)?;
+        let cells = self.flow.cells();
+        let own = &cells[place];
+        if own.agent {
+            return None;
+        }
+        let later = (own.runs_on.iter().filter(|block| self.flow.stops_acts(block))).find(|block| {
+            let told = self.ix().told(run, block);
+            (self.ix().block(block)).is_some_and(|b| {
+                (self.ix().candidates_between(b, 0, b.count()).rev())
+                    .map(|k| (k, self.ix().raw(b, k)))
+                    .take_while(|(_, v)| Some(v.at) > told)
+                    .any(|(k, v)| !self.own(&own.id, &v) && self.changes(block, b, k))
+            })
+        });
+        if let Some(block) = later {
+            return Some((own.id.clone(), block.clone()));
+        }
+        (0..place).filter(|&j| self.applies(j)).find_map(|j| {
+            let block = self.needs(j).into_iter().find_map(|cause| match cause {
+                Cause::Changed { block, .. } if self.flow.stops_acts(&block) => Some(block),
+                _ => None,
+            })?;
+            Some((cells[j].id.clone(), block))
+        })
     }
 
     /// The cell before the run's that the owner turned to and that is to run, with the block by which the owner turned

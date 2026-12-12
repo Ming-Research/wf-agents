@@ -25,6 +25,7 @@ use work::{Back, Measures, RanOn, Spent, Why, Work};
 
 use crate::prices::ModelOf;
 use crate::timed::Suites;
+use crate::versions::RoundLine;
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -437,20 +438,18 @@ impl Lately {
     }
 }
 
-/// The line of each cell, and the source outside the work each block is written by, as the version a work is on has
-/// them; and the line of a cell at a place, as the version the work was on there has it: what a tally reads the work's
-/// rounds, its item's record and its usage by ([`Tally::catch_up`]).
+/// The source outside the work each block is written by, as the version a work is on has it; and the line of a cell at
+/// a place, as the version the work was on there has it: what a tally reads the work's rounds, its item's record and
+/// its usage by ([`Tally::catch_up`]).
 pub type OfVersion<'a> = (
-    &'a dyn Fn(&CellId) -> Option<String>,
     &'a dyn Fn(&decide::BlockId) -> Option<String>,
-    &'a dyn Fn(&CellId, decide::Seq) -> Option<String>,
+    &'a dyn Fn(&CellId, decide::Seq) -> RoundLine,
 );
 
-/// The line of a cell at any place, as `line_of` gives it: what a work that was on one version only gives the usage.
-pub fn line_now<'a>(
-    line_of: &'a dyn Fn(&CellId) -> Option<String>,
-) -> impl Fn(&CellId, decide::Seq) -> Option<String> + 'a {
-    move |cell, _| line_of(cell)
+/// The line of a cell at any place, as `line_of` gives it, an engine's act where it gives none: what a work that was on
+/// one version only gives the tally.
+pub fn line_now<'a>(line_of: &'a dyn Fn(&CellId) -> Option<String>) -> impl Fn(&CellId, decide::Seq) -> RoundLine + 'a {
+    move |cell, _| RoundLine::of(line_of(cell))
 }
 
 /// What a round of a work ran on as its usage tells rounds apart: the level, model and effort its last try recorded.
@@ -578,6 +577,11 @@ pub struct Tally {
     cells: BTreeMap<RunId, CellId>,
     /// Where each round of each run began, in order, with the round's position in the list of rounds.
     began: BTreeMap<RunId, Vec<(usize, decide::Seq)>>,
+    /// The line each round ran in, by its run and number: its cell's, as the version the work was on as the round began
+    /// puts it (principle the-past-as-it-ran). None for a round of a run that never started.
+    lines: BTreeMap<(RunId, usize), RoundLine>,
+    /// The first round, by its run and number, whose line the version the work was on cannot say ([`RoundLine::Unreadable`]).
+    first_unreadable: Option<(RunId, usize)>,
     /// Where each round of each run came back, in order.
     returns: BTreeMap<RunId, Vec<decide::Seq>>,
     /// The position of the latest try of each round, by its run and number, in the list of tries.
@@ -652,7 +656,8 @@ pub struct Tally {
 /// first start, and its calls, by their positions in their lists; each call's first result, and each run's first finish
 /// and first abandonment, by their positions; each round's tries, and each try's fills, by their positions; the first try
 /// each call's result was filled into; each line's rounds, where each began and its run, in the order of their places,
-/// each run's line as the version the work is on puts it; and each line's new sessions in the order of their places. And
+/// each as the version the work was on as the round began puts its cell's line; and each line's new sessions in the
+/// order of their places. And
 /// where the writes of a person and those from outside the work are, so that a part of the history reads the writes that
 /// can be its steps alone, and none of those from outside that cannot. Each map grows by an entry for each run, call, try,
 /// session or write of the work's life, as the records do: the driver's holding of only a recent part of a work's records
@@ -1013,9 +1018,10 @@ impl TookInAll {
 impl Tally {
     /// Reads the entries the work added since the tally was last caught up, and works out each round that has both
     /// begun and come back since: `by` is the version of its flow the work is on, none where none was kept, and how many
-    /// readings its records were read through; the line of each round's cell is as `line_of` tells it, and the source
-    /// each block is written from outside the work by as `from` tells it, of the version the work is on; its cell as
-    /// `now` reads it on the flow installed, and its model by the name `model_of` gives it. What a later entry could
+    /// readings its records were read through; the line of each round's cell is as `line_was` tells it at the place the
+    /// round began, of the version the work was on there, and the source each block is written from outside the work by
+    /// as `from` tells it, of the version the work is on; its cell as `now` reads it on the flow installed, and its
+    /// model by the name `model_of` gives it. What a later entry could
     /// change of what it worked out starts it over ([`Tally`]).
     pub fn catch_up(
         &mut self,
@@ -1051,7 +1057,7 @@ impl Tally {
         tally.catch_up(
             (None, work.readings.len()),
             work,
-            (&line_of, &from, &line_now(&line_of)),
+            (&from, &line_now(&line_of)),
             &|cell: &CellId| Some(cell.clone()),
             &as_recorded,
         );
@@ -1272,7 +1278,7 @@ impl Tally {
     fn read(
         &mut self,
         work: &Work,
-        (line_of, from, line_was): OfVersion<'_>,
+        (from, line_was): OfVersion<'_>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
@@ -1368,12 +1374,19 @@ impl Tally {
             let number = began.len();
             begun.push((round.run, number, round.at));
             self.ran.open_rounds.insert((round.run, number));
-            if let Some(line) = self.cells.get(&round.run).and_then(line_of) {
-                self.detail
-                    .line_rounds
-                    .entry(line)
-                    .or_default()
-                    .push((round.at, round.run));
+            if let Some(cell) = self.cells.get(&round.run) {
+                let line = line_was(cell, round.at);
+                if line == RoundLine::Unreadable && self.first_unreadable.is_none() {
+                    self.first_unreadable = Some((round.run, number));
+                }
+                if let RoundLine::Line(name) = &line {
+                    self.detail
+                        .line_rounds
+                        .entry(name.clone())
+                        .or_default()
+                        .push((round.at, round.run));
+                }
+                self.lines.insert((round.run, number), line);
             }
             // The run's round before, which the host kept from running, waited no longer once this one began.
             self.ran.held_waiting.remove(&(round.run, number - 1));
@@ -1403,8 +1416,8 @@ impl Tally {
             if held_back && self.began.get(&ended.run).is_none_or(|began| began.len() <= number) {
                 self.ran.held_waiting.insert((ended.run, number));
             }
-            if let Some(line) = self.cells.get(&ended.run).and_then(line_of) {
-                self.last_returns.insert(line, (ended.run, ended.at));
+            if let Some(line) = self.line_of_round(ended.run, number) {
+                self.last_returns.insert(line.to_string(), (ended.run, ended.at));
             }
             // The engine records a round's spend with its return.
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
@@ -1568,7 +1581,7 @@ impl Tally {
                 .began
                 .get(&t.run)
                 .and_then(|began| began.get(t.round.checked_sub(1)?));
-            let line = self.cells.get(&t.run).and_then(line_of);
+            let line = self.line_of_round(t.run, t.round).map(str::to_string);
             if let (Some(&(position, began)), Some(line)) = (round, line) {
                 let session = self.number_at(&line, began);
                 let contexts = self.contexts.entry((line, session)).or_default();
@@ -1622,7 +1635,7 @@ impl Tally {
         }
         // The usage: the rounds that began, the calls made and those that had their result, then the rounds that came back.
         for (run, number, began) in begun {
-            self.use_begun(work, (run, number, began), line_was);
+            self.use_begun(work, (run, number, began));
         }
         for (j, h) in halted.iter().enumerate() {
             self.use_made(work, h, m.halted.len + j);
@@ -1631,8 +1644,8 @@ impl Tally {
             self.use_done(work, d.halt, d.at);
         }
         for (i, run, number) in complete {
-            self.work_out(work, (i, run, number), line_of, now, model_of);
-            self.use_ended(work, (run, number), line_was);
+            self.work_out(work, (i, run, number), now, model_of);
+            self.use_ended(work, (run, number));
         }
         // The rows of runs that only ask for calls ended by the runs that finished since: read from the cells of those
         // runs alone.
@@ -1682,18 +1695,13 @@ impl Tally {
         (time, start, number)
     }
 
-    /// The session of its line a round of this cell that began at this place runs in: its line as the version the work
-    /// was on there has it (`line_was`), and the number of the sessions with an id of their own the line recorded before
-    /// it. None for a cell on no line.
-    fn session_of(
-        &self,
-        cell: &CellId,
-        began: decide::Seq,
-        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
-    ) -> Option<(String, u32)> {
-        let line = line_was(cell, began)?;
-        let number = self.number_at(&line, began);
-        Some((line, number))
+    /// The session of its line the round of this number of the run, begun at this place, runs in: its line as the
+    /// version the work was on as it began has it ([`Tally::line_of_round`]), and the number of the sessions with an id
+    /// of their own the line recorded before it. None for a round on no line.
+    fn session_of(&self, run: RunId, number: usize, began: decide::Seq) -> Option<(String, u32)> {
+        let line = self.line_of_round(run, number)?.to_string();
+        let session = self.number_at(&line, began);
+        Some((line, session))
     }
 
     /// Why the line's session of this number began: the reason of the line's session with an id of its own that the
@@ -1713,12 +1721,7 @@ impl Tally {
 
     /// Counts in the usage a round that began: for its cell, and as the first of its session where it is, the session's
     /// row made in the order the sessions' first rounds began.
-    fn use_begun(
-        &mut self,
-        work: &Work,
-        (run, number, began): (RunId, usize, decide::Seq),
-        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
-    ) {
+    fn use_begun(&mut self, work: &Work, (run, number, began): (RunId, usize, decide::Seq)) {
         let Some(cell) = self.cells.get(&run).cloned() else {
             // default: a round of a run that never started is no round of the usage, as it reads the runs that started.
             return;
@@ -1736,7 +1739,7 @@ impl Tally {
         });
         row.rounds += 1;
         row.first = row.first.min(key);
-        let Some((line, session)) = self.session_of(&cell, began, line_was) else {
+        let Some((line, session)) = self.session_of(run, number, began) else {
             return;
         };
         match self.session_first.get(&(line.clone(), session)).copied() {
@@ -1809,12 +1812,7 @@ impl Tally {
 
     /// Counts in the usage a round that came back: whether it recorded a try, its end, and what it took, to its cell, to
     /// its cell's rows by what it ran on and to its session.
-    fn use_ended(
-        &mut self,
-        work: &Work,
-        (run, number): (RunId, usize),
-        line_was: &dyn Fn(&CellId, decide::Seq) -> Option<String>,
-    ) {
+    fn use_ended(&mut self, work: &Work, (run, number): (RunId, usize)) {
         let (Some(cell), Some(&(_, began)), Some(&ended)) = (
             self.cells.get(&run).cloned(),
             self.began.get(&run).and_then(|began| began.get(number - 1)),
@@ -1864,7 +1862,7 @@ impl Tally {
         row.first = row.first.min(key);
         row.took = row.took.with(took);
         row.ms += ms;
-        if let Some((line, session)) = self.session_of(&cell, began, line_was)
+        if let Some((line, session)) = self.session_of(run, number, began)
             && let Some(&first) = self.session_first.get(&(line, session))
             && let Some(row) = self.used.session(first)
         {
@@ -1883,7 +1881,6 @@ impl Tally {
         &mut self,
         work: &Work,
         (i, run, number): (usize, RunId, usize),
-        line_of: &dyn Fn(&CellId) -> Option<String>,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
@@ -1907,13 +1904,19 @@ impl Tally {
         if !matches!(back, None | Some(Back::Failed { .. }))
             && let (Some(cell), Some(ms)) = (&cell, ms)
         {
-            self.act_rounds.push(ActRound { cell: now(cell), ms });
+            // The time it waited for the other works of its lot, which its limit did not judge, is no time of its own.
+            // default: a round that waited for no other work of a lot has no time kept of a wait.
+            let waited = work.waited.get(&key).copied().unwrap_or(0);
+            self.act_rounds.push(ActRound {
+                cell: now(cell),
+                ms: ms.saturating_sub(waited),
+            });
         }
         let Some(cell) = cell else {
             // default: a round of a run that never started has no cell, so no line and no session it tells.
             return;
         };
-        let line = line_of(&cell);
+        let line = self.line_of_round(run, number).map(str::to_string);
         let guarded = matches!(
             back,
             Some(Back::Failed {
@@ -2272,6 +2275,24 @@ impl Tally {
         self.cells.get(&run)
     }
 
+    /// The line the round of this number of the run ran in, as the version the work was on as the round began puts its
+    /// cell; none for a round of a run that never started.
+    pub fn round_line(&self, run: RunId, number: usize) -> Option<&RoundLine> {
+        self.lines.get(&(run, number))
+    }
+
+    /// The line of the round of this number of the run, where its cell is an agent's, as [`Tally::round_line`] reads it.
+    pub fn line_of_round(&self, run: RunId, number: usize) -> Option<&str> {
+        self.round_line(run, number)?.line()
+    }
+
+    /// The first round whose line the version the work was on cannot say ([`RoundLine::Unreadable`]), by its run, its
+    /// number and its cell: a defect of the engine, with which the work is held at fault.
+    pub fn first_unreadable(&self) -> Option<(RunId, usize, &CellId)> {
+        let (run, number) = self.first_unreadable?;
+        Some((run, number, self.cells.get(&run)?))
+    }
+
     /// The line's latest round that came back, in the order of the list of returns: its run and where it came back.
     pub fn last_return(&self, line: &str) -> Option<(RunId, decide::Seq)> {
         self.last_returns.get(line).copied()
@@ -2360,10 +2381,11 @@ pub struct ActRound {
     pub ms: u64,
 }
 
-/// The rounds of a work that came back, each with how long it took as the work's moments tell, and its cell as `now`
-/// reads it on the flow installed, read from the whole of its records. A round that failed or was dropped with its run,
-/// as one stopped at the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work;
-/// this reading of the whole is what the tests hold the tally to.
+/// The rounds of a work that came back, each with how long it took as the work's moments tell, less the time it waited
+/// for the other works of its lot, which its limit did not judge either, and its cell as `now` reads it on the flow
+/// installed, read from the whole of its records. A round that failed or was dropped with its run, as one stopped at
+/// the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work; this reading of the
+/// whole is what the tests hold the tally to.
 #[cfg(test)]
 pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
     let r = &work.records;
@@ -2401,9 +2423,11 @@ pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellI
         let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(*ended)) else {
             continue;
         };
+        // default: a round that waited for no other work of a lot has no time kept of a wait.
+        let waited = work.waited.get(&(round.run, number)).copied().unwrap_or(0);
         out.push(ActRound {
             cell: now(cell),
-            ms: to.0.saturating_sub(from.0),
+            ms: to.0.saturating_sub(from.0).saturating_sub(waited),
         });
     }
     out
@@ -2877,7 +2901,7 @@ pub(crate) fn last_prompt_by(
     run: RunId,
     number: usize,
 ) -> Option<u64> {
-    let on_line = |r: RunId| {
+    let on_line = |r: RunId, _: usize| {
         let cell = work.records.started.iter().find(|s| s.run == r).map(|s| &s.cell);
         cell.and_then(line_of).as_deref() == Some(line)
     };
@@ -2937,7 +2961,7 @@ pub fn context_before(
 /// in came back with, where one came back with anything: the session has held it only since that round, and the round
 /// is given it beside its message. None where the round begins its session.
 pub fn last_return<'a>(flow: &Compiled, work: &'a Work, line: &str, run: RunId, number: usize) -> Option<&'a Back> {
-    let on_line = |r: RunId| line_of_run(flow, work, r) == Some(line);
+    let on_line = |r: RunId, _: usize| line_of_run(flow, work, r) == Some(line);
     let (session, begins) = work::sessions::of_round(work, line, on_line, run, number);
     if begins {
         return None;
@@ -2949,7 +2973,7 @@ pub fn last_return<'a>(flow: &Compiled, work: &'a Work, line: &str, run: RunId, 
     for round in &r.rounds {
         counted.push(round.run);
         let k = counted.iter().filter(|x| **x == round.run).count();
-        if !on_line(round.run) {
+        if !on_line(round.run, k) {
             continue;
         }
         let began = work::sessions::start(work, round.run, k);
@@ -3277,6 +3301,27 @@ mod tests {
                 cell: Some(CellId::from("merge")),
                 ms: 90
             }]
+        );
+    }
+
+    // A round of the merge that waited for the other works of its lot is history by its own time alone, the time its
+    // limit judged: the wait kept with its return is taken out, and a round that waited for none is as long as it took.
+    // Fails where the history takes a round's wait for its lot as its own time, which would draw the line of the act
+    // from what the limit does not judge.
+    #[test]
+    fn a_round_that_waited_for_its_lot_is_history_by_its_time_without_the_wait() {
+        let mut work = rounds_of("merge", &[(1_000, 9_040, Some(true)), (20_000, 55, Some(true))]);
+        work.waited.insert((RunId(1), 1), 9_000);
+        let read = act_rounds_read(&work, &|cell| Some(cell.clone()));
+        let ms: Vec<u64> = read.iter().map(|round| round.ms).collect();
+        assert_eq!(ms, [40, 55]);
+        let mut tally = Tally::default();
+        agrees(
+            &mut tally,
+            &work,
+            "1",
+            &|cell| Some(cell.clone()),
+            "a round that waited for its lot",
         );
     }
 
@@ -3875,7 +3920,7 @@ mod tests {
                 );
                 assert_eq!(
                     tally.began_on(work, line, session),
-                    work::sessions::began_on(work, line, on_line, session),
+                    work::sessions::began_on(work, line, |run, _| on_line(run), session),
                     "what session {session} of {line} began on, {what}"
                 );
                 assert_eq!(
@@ -3940,7 +3985,7 @@ mod tests {
                 .filter_map(|number| crate::cache::miss_read(&line_of_cell, work, LIFE_MS, run, number))
                 .collect();
             assert_eq!(
-                crate::cache::misses_of(&line_of_cell, work, tally, LIFE_MS, &[(run, rounds)]),
+                crate::cache::misses_of(work, tally, LIFE_MS, &[(run, rounds)]),
                 read,
                 "the misses of {run:?}, {what}"
             );
@@ -3966,7 +4011,7 @@ mod tests {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
-            (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+            (&from_of_block, &crate::history::line_now(&line_of_cell)),
             now,
             &as_named,
         );
@@ -4174,7 +4219,7 @@ mod tests {
         );
         assert!(tally.unpriced(), "a round whose cost is not known");
         assert!(
-            !crate::cache::misses(&line_of_cell, &grown.work, &tally, LIFE_MS).is_empty(),
+            !crate::cache::misses(&grown.work, &tally, LIFE_MS).is_empty(),
             "a round that missed its session's cache"
         );
         assert_eq!(
@@ -4266,7 +4311,7 @@ mod tests {
         tally.catch_up(
             (Some("1"), work.readings.len()),
             work,
-            (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+            (&from_of_block, &crate::history::line_now(&line_of_cell)),
             now,
             &as_named,
         );
@@ -4487,7 +4532,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+                (&from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4531,6 +4576,102 @@ mod tests {
         assert_eq!(caught(&untimed), Err("the entry at 1 has no time".to_string()));
     }
 
+    /// A tally of the work, its rounds' lines as `line_was` places them.
+    fn caught_with(work: &Work, line_was: &dyn Fn(&CellId, decide::Seq) -> RoundLine) -> Tally {
+        let mut tally = Tally::default();
+        tally.catch_up(
+            (Some("2"), 0),
+            work,
+            (&from_of_block, line_was),
+            &|cell: &CellId| Some(cell.clone()),
+            &as_named,
+        );
+        tally
+    }
+
+    // A version that moves a cell to another line moves none of the rounds that ran before it: the cell `plan` ran on
+    // the line `old` until the place `moved`, and runs on `engineer` after it. Every reading of a round's line, which
+    // rounds a line has, its last return, the lines of the samples and the session each line's rounds count, gives the
+    // round the line it began on. Fails where a round is read on the line the version the work is on now gives its cell.
+    #[test]
+    fn a_round_is_on_the_line_the_version_the_work_was_on_as_it_began_gives_its_cell() {
+        let mut grown = Grown::default();
+        grown.start(1, "plan");
+        grown.session("old", Why::Owner);
+        grown.round(1, "haiku", Some(measures(3, 500, 2_000)));
+        grown.back(1, Some(spent_of(1_000, Some(2_500))), Some(back_of(true)));
+        let moved = grown.place;
+        grown.session("engineer", Why::Owner);
+        grown.round(1, "opus", Some(measures(3, 500, 2_000)));
+        grown.back(1, Some(spent_of(1_000, Some(3_000))), Some(back_of(true)));
+        let line_was = |cell: &CellId, at: decide::Seq| match cell.as_str() {
+            "plan" if at.0 <= moved => RoundLine::Line("old".to_string()),
+            "plan" => RoundLine::Line("engineer".to_string()),
+            _ => RoundLine::Engine,
+        };
+        let tally = caught_with(&grown.work, &line_was);
+        let run = RunId(1);
+        assert_eq!(tally.line_of_round(run, 1), Some("old"));
+        assert_eq!(tally.line_of_round(run, 2), Some("engineer"));
+        let [first, second] = [0, 1].map(|i| grown.work.records.rounds[i].at);
+        let lines = &tally.detail().line_rounds;
+        assert_eq!(lines.get("old"), Some(&vec![(first, run)]));
+        assert_eq!(lines.get("engineer"), Some(&vec![(second, run)]));
+        let returned = |i: usize| grown.work.records.returned[i].at;
+        assert_eq!(tally.last_return("old"), Some((run, returned(0))));
+        assert_eq!(tally.last_return("engineer"), Some((run, returned(1))));
+        let sampled: Vec<Option<&str>> = tally.samples().iter().map(|sample| sample.line.as_deref()).collect();
+        assert_eq!(sampled, [Some("old"), Some("engineer")]);
+        assert_eq!(tally.first_unreadable(), None);
+        // The sessions each line's rounds count: the session of `old` began before the first round and the one of
+        // `engineer` between the two rounds, so the first round is in the first session of `old` and in no session of
+        // `engineer`; what each session was begun on, and the context each last told, is that of the round of its line.
+        let work = &grown.work;
+        assert_eq!(tally.number_at("old", first), 1);
+        assert_eq!(tally.number_at("engineer", first), 0);
+        assert_eq!(tally.number_at("engineer", second), 1);
+        let began_on = |line: &str, session: u32| tally.began_on(work, line, session).map(|on| on.model.as_str());
+        assert_eq!(began_on("old", 1), Some("haiku"));
+        assert_eq!(began_on("engineer", 1), Some("opus"));
+        assert_eq!(
+            began_on("engineer", 0),
+            None,
+            "no round of `engineer` ran before its first session"
+        );
+        let now = work.tick();
+        assert_eq!(tally.context_before("old", 1, now), Some(2_500));
+        assert_eq!(tally.context_before("engineer", 1, now), Some(3_000));
+        assert_eq!(tally.context_before("engineer", 0, now), None);
+    }
+
+    // A round of an engine's act is on no line, and a work kept before versions has none to read: neither is a fault.
+    // A round whose cell the version has none of is the engine's fault, found by its run, number and cell. Fails where
+    // either is taken for the other.
+    #[test]
+    fn a_round_on_no_line_is_no_fault_and_one_whose_cell_its_version_lacks_is() {
+        let mut grown = Grown::default();
+        grown.start(1, "merge");
+        grown.round(1, "opus", None);
+        grown.start(2, "plan");
+        grown.round(2, "opus", None);
+        let kind = |cell: &CellId, _: decide::Seq| match cell.as_str() {
+            "merge" => RoundLine::Engine,
+            _ => RoundLine::BeforeVersions,
+        };
+        let tally = caught_with(&grown.work, &kind);
+        assert_eq!(tally.round_line(RunId(1), 1), Some(&RoundLine::Engine));
+        assert_eq!(tally.round_line(RunId(2), 1), Some(&RoundLine::BeforeVersions));
+        assert_eq!(tally.line_of_round(RunId(1), 1), None);
+        assert_eq!(tally.first_unreadable(), None);
+        let lacks = |cell: &CellId, _: decide::Seq| match cell.as_str() {
+            "plan" => RoundLine::Unreadable,
+            _ => RoundLine::Engine,
+        };
+        let tally = caught_with(&grown.work, &lacks);
+        assert_eq!(tally.first_unreadable(), Some((RunId(2), 1, &CellId::from("plan"))));
+        assert_eq!(tally.line_of_round(RunId(2), 1), None);
+    }
+
     // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
     // up reads the starts, rounds, returns, tries or pings of the work again through the tally. What it counts is what
     // the tally counts it read; a plain scan of a list of the work, as of the tries or the measures in `work_out`, is
@@ -4554,7 +4695,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+                (&from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4563,7 +4704,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+                (&from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4716,7 +4857,7 @@ mod tests {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
-            (&line_of_cell, from, &crate::history::line_now(&line_of_cell)),
+            (from, &crate::history::line_now(&line_of_cell)),
             &now,
             &as_named,
         );
@@ -4910,7 +5051,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+                (&from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );
@@ -4919,7 +5060,7 @@ mod tests {
             tally.catch_up(
                 (Some("1"), 0),
                 &grown.work,
-                (&line_of_cell, &from_of_block, &crate::history::line_now(&line_of_cell)),
+                (&from_of_block, &crate::history::line_now(&line_of_cell)),
                 &now,
                 &as_named,
             );

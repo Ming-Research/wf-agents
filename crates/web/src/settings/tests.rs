@@ -51,6 +51,7 @@ output = 4.0
 
 [items]
 default_level = "1"
+root_level = "2"
 title_max = 40
 children_warn = 10
 children_max = 15
@@ -102,6 +103,7 @@ const KNOWN: [(&str, &[&str]); 3] = [
         "items",
         &[
             "default_level",
+            "root_level",
             "highest_level",
             "title_max",
             "children_warn",
@@ -142,6 +144,9 @@ fn read(text: &str) -> Result<JsonValue, String> {
             }
         }
     }
+    let first_level = (json["agents"]["levels"].as_object())
+        .and_then(|levels| levels.keys().next().cloned())
+        .unwrap_or_default();
     let programs = json["agents"]["programs"]
         .as_object_mut()
         .ok_or("agents.programs: no table")?;
@@ -152,6 +157,12 @@ fn read(text: &str) -> Result<JsonValue, String> {
         let program = program
             .as_object_mut()
             .ok_or(format!("agents.programs.{name}: no table"))?;
+        // The engine gives each level a model: a table with none refuses the first level's.
+        if !program.contains_key("models") {
+            return Err(format!(
+                "agents.programs.{name}.models: level {first_level:?} has no model"
+            ));
+        }
         program
             .entry("compact_at")
             .or_insert(serde_json::json!({ "1": 500000, "2": 500000 }));
@@ -187,6 +198,16 @@ fn install(dir: &Path, text: &str) -> Install {
             registered("other", true, (50_000, 1_000_000), false),
             registered("third", true, (50_000, 500_000), true),
         ],
+        raised: vec![
+            RaisedLine {
+                line: "plan_reviewer".to_string(),
+                above: 1,
+            },
+            RaisedLine {
+                line: "study".to_string(),
+                above: 1,
+            },
+        ],
         keys: keys(),
         start: Box::new(|_| StartReading::default()),
     }
@@ -202,20 +223,47 @@ fn keys() -> Vec<KeyFacts> {
         default,
         least: None,
         at_most: None,
+        listed: Vec::new(),
     };
     let later = |path: &str, change: Change, default: Fallback| facts(path, change, Takes::AtStart, default);
     vec![
         later("owner.language", Change::Name, Fallback::Required),
         later("agents.highest_level", Change::Level, Fallback::Unset),
         later("items.highest_level", Change::Level, Fallback::Unset),
-        later("agents.programs._.command", Change::Name, Fallback::Required),
-        later("agents.programs._.models._", Change::Name, Fallback::Required),
-        later("agents.programs._.compact_at._", Change::Count, Fallback::Required),
-        later("agents.programs._.prices._.input", Change::Price, Fallback::Required),
-        later("agents.programs._.prices._.cached", Change::Price, Fallback::Required),
-        later("agents.programs._.prices._.output", Change::Price, Fallback::Required),
+        listing(
+            later("agents.programs._.command", Change::Name, Fallback::Required),
+            &[Some(Listed::Programs)],
+        ),
+        listing(
+            later("agents.programs._.models._", Change::Name, Fallback::Required),
+            &[Some(Listed::Programs), Some(Listed::Levels)],
+        ),
+        listing(
+            later("agents.programs._.compact_at._", Change::Count, Fallback::Required),
+            &[Some(Listed::Programs), Some(Listed::Levels)],
+        ),
+        listing(
+            later("agents.programs._.prices._.input", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
+        listing(
+            later("agents.programs._.prices._.cached", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
+        listing(
+            later("agents.programs._.prices._.output", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
         facts("projects._.slots", Change::Count, Takes::AtOnce, Fallback::Required),
     ]
+}
+
+/// A key of the engine's table whose `_`s are listed over these names besides those the file gives.
+fn listing(facts: KeyFacts, listed: &[Option<Listed>]) -> KeyFacts {
+    KeyFacts {
+        listed: listed.to_vec(),
+        ..facts
+    }
 }
 
 /// A program as the page is given it: its name, whether it reports no cost, the range of the context it compacts at, and
@@ -351,8 +399,11 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
             "agents.programs.other.prices.small",
             "items",
             "agents.programs.claude.compact_at",
+            "agents.programs.third",
+            "agents.programs.third.models",
+            "agents.programs.third.compact_at",
         ],
-        "the file's tables in its order, then those it leaves out"
+        "the file's tables in its order, then those it leaves out, a registered program's among them"
     );
     let language = key(&page, "owner", "language");
     assert_eq!(
@@ -463,7 +514,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     assert!(text.contains("\n2 = \"claude-opus-5-5\"\n"), "{text}");
     assert!(
         text.contains(
-            "[items]\ndefault_level = \"1\"\ntitle_max = 40\nchildren_warn = 10\nchildren_max = 15\n\
+            "[items]\ndefault_level = \"1\"\nroot_level = \"2\"\ntitle_max = 40\nchildren_warn = 10\nchildren_max = 15\n\
              highest_level = \"2\"\n"
         ),
         "{text}"
@@ -581,6 +632,167 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_in_one_change
             .as_deref(),
         Some("1.5"),
         "the table of a model with a dot in its name is named with the name quoted"
+    );
+}
+
+// A program the engine's binary registers and the file gives no table of is listed with the keys of its table, each as a
+// key the file leaves out that the page changes: its command, and the model and the context of each level the file
+// names; its prices are the model's and come with a model. A program the file has a table of, whose table lacks a level
+// the file names, is listed with that level's model and context. A table the file has is listed no more than once, and
+// a key it writes is shown as it writes it. Fails where a registered program with no table gets no row, where a row
+// is listed twice, where a level the file names is left out for a program whose table lacks it, or where the written
+// keys change.
+#[test]
+fn a_registered_program_the_file_gives_no_table_of_and_a_level_its_table_lacks_are_listed_to_be_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = install(dir.path(), FILE);
+    let page = shown(&plain, &as_written()).map_err(|r| r.1).unwrap();
+    let row = |table: &str, name: &str| {
+        let key = key(&page, table, name);
+        (key.written.clone(), key.running.clone(), key.change)
+    };
+    assert!(
+        table(&page, "agents.programs.third").left_out,
+        "the file leaves the table out"
+    );
+    assert_eq!(
+        row("agents.programs.third", "command"),
+        (None, None, Some(Change::Name))
+    );
+    for level in ["1", "2"] {
+        assert_eq!(
+            row("agents.programs.third.models", level),
+            (None, None, Some(Change::Name))
+        );
+        assert_eq!(
+            row("agents.programs.third.compact_at", level),
+            (None, None, Some(Change::Count))
+        );
+    }
+    assert_eq!(
+        key(&page, "agents.programs.third", "command").default,
+        None,
+        "a command is required: the engine refuses the file without it"
+    );
+    assert!(
+        page.tables
+            .iter()
+            .all(|t| !t.name.starts_with("agents.programs.third.prices")),
+        "the prices are of a model, which the file does not name yet"
+    );
+    assert_eq!(
+        row("agents.programs.claude", "command").0.as_deref(),
+        Some("\"claude\""),
+        "a table the file has is shown as it writes it"
+    );
+    let rows: usize = (page
+        .tables
+        .iter()
+        .filter(|t| t.name.starts_with("agents.programs.claude")))
+    .map(|t| t.keys.len())
+    .sum();
+    assert_eq!(
+        rows,
+        1 + 2 + 2,
+        "the command, two models and two contexts of claude, each once"
+    );
+
+    // A level the file names that a program's table lacks a model and a context of.
+    let text = FILE.replace(
+        "[agents.levels.2]\ndesc = \"Ordinary work\"\n",
+        "[agents.levels.2]\ndesc = \"Ordinary work\"\n\n[agents.levels.3]\ndesc = \"Hard work\"\n",
+    );
+    let more = install(dir.path(), &text);
+    let page = shown(&more, &as_written()).map_err(|r| r.1).unwrap();
+    for program in ["claude", "other", "third"] {
+        let models = format!("agents.programs.{program}.models");
+        let given = |level: &str| {
+            (table(&page, &models).keys.iter())
+                .find(|k| k.key == level)
+                .map(|k| k.written.clone())
+        };
+        assert_eq!(
+            given("3"),
+            Some(None),
+            "level 3 is listed for {program}, to be given: no value written"
+        );
+        let contexts = format!("agents.programs.{program}.compact_at");
+        assert!(
+            table(&page, &contexts)
+                .keys
+                .iter()
+                .any(|k| k.key == "3" && k.written.is_none()),
+            "level 3's context is listed for {program}"
+        );
+    }
+}
+
+// What the page lists for a program with no table is what it may save: the command, the models and the contexts given in
+// one change are written as the program's tables, and the file then reads as settings. A change that gives the command
+// alone is refused with the engine's words and the file is left as it was. Fails where the listed keys are not
+// accepted, where the file written is not what was asked, or where a change that the engine would refuse is written.
+#[test]
+fn the_keys_listed_for_a_program_with_no_table_are_saved_together_and_a_table_with_no_models_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    for (table_name, name) in [
+        ("agents.programs.third", "command"),
+        ("agents.programs.third.models", "1"),
+        ("agents.programs.third.models", "2"),
+        ("agents.programs.third.compact_at", "1"),
+        ("agents.programs.third.compact_at", "2"),
+    ] {
+        let listed = key(&page, table_name, name);
+        assert_eq!(
+            (listed.written.as_deref(), listed.change.is_some()),
+            (None, true),
+            "{table_name}.{name} is listed to be given"
+        );
+    }
+    let refused = changed(
+        &install,
+        &set(
+            &page.base,
+            &[("agents.programs.third.command", serde_json::json!("third"))],
+        ),
+    );
+    let (status, why) = refusal(refused);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+    assert!(
+        why.contains("agents.programs.third.models: level \"1\" has no model"),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&install.file).unwrap(),
+        FILE,
+        "the file is as it was"
+    );
+    let (saved, _) = changed(
+        &install,
+        &set(
+            &page.base,
+            &[
+                ("agents.programs.third.command", serde_json::json!("third")),
+                ("agents.programs.third.models.1", serde_json::json!("big-1")),
+                ("agents.programs.third.models.2", serde_json::json!("big-2")),
+                ("agents.programs.third.compact_at.1", serde_json::json!(100000)),
+                ("agents.programs.third.compact_at.2", serde_json::json!(200000)),
+            ],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert!(saved.said.contains("agents.programs.third.command"), "{}", saved.said);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert_eq!(page.unreadable, None);
+    assert_eq!(
+        key(&page, "agents.programs.third", "command").written.as_deref(),
+        Some("\"third\"")
+    );
+    assert!(
+        !table(&page, "agents.programs.third").left_out,
+        "the table is the file's once it is written"
     );
 }
 
@@ -976,6 +1188,7 @@ fn more_keys() -> Vec<KeyFacts> {
         default,
         least: None,
         at_most: None,
+        listed: Vec::new(),
     };
     let value = |text: &str| Fallback::Value {
         value: text.to_string(),
@@ -1003,6 +1216,25 @@ fn install_with_more(dir: &Path, text: &str) -> Install {
     let mut install = install(dir, text);
     install.keys.extend(more_keys());
     install
+}
+
+// The levels the page is given are in the order the engine keeps its levels in, whatever order the file writes them in, and
+// the lines whose rounds run above their item's level are the engine's, each by its name. Fails where the levels come in
+// the file's order (`10` and `2` the wrong way round) or the lines are not given.
+#[test]
+fn the_levels_come_in_the_engines_order_and_with_the_lines_that_run_above_their_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = FILE
+        .replace(
+            "[agents.levels.1]\ndesc = \"Easy work\"\n\n[agents.levels.2]\ndesc = \"Ordinary work\"\n",
+            "[agents.levels.10]\ndesc = \"Hard work\"\n\n[agents.levels.2]\ndesc = \"Ordinary work\"\n\n[agents.levels.1]\ndesc = \"Easy work\"\n",
+        );
+    assert_ne!(text, FILE, "the file's levels are written out of order");
+    let install = install(dir.path(), &text);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert_eq!(page.levels, ["1", "2", "10"]);
+    let raised: Vec<(&str, u32)> = page.raised_lines.iter().map(|l| (l.line.as_str(), l.above)).collect();
+    assert_eq!(raised, [("plan_reviewer", 1), ("study", 1)]);
 }
 
 // Every key of the engine's table is listed, each with what the engine takes for it where the file leaves it out: a key
@@ -1172,7 +1404,96 @@ fn a_project_added_in_one_change_is_written_with_its_github_table_and_runs_from_
         (Some("3"), Some("none")),
         "not run by the engine until it starts again"
     );
-    assert_eq!(fresh.taken, None, "the engine holds no slots of it");
+    assert_eq!(
+        slots.takes,
+        Some(Takes::AtStart),
+        "the engine does not run it, so it takes its slots as it starts again"
+    );
+    assert_eq!(
+        project_key(&page, "trial", "slots").takes,
+        Some(Takes::AtOnce),
+        "a project the engine runs takes its slots at once"
+    );
+}
+
+// The page says, of each project whose file gives a checkout and a main branch, whether the checkout is a git checkout
+// that has the branch, and git's words where it is not: a checkout with the branch, one without it, a directory that is
+// no repository, one that is not there, one inside a checkout, the git directory of one, and a project whose file gives
+// no checkout are each told apart. Fails where one of them is taken for another, or a project with no checkout is asked
+// about.
+#[test]
+fn a_projects_checkout_is_told_found_only_where_git_finds_its_main_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = |name: &str| dir.path().join(name);
+    let (with, without, plain) = (repo("with"), repo("without"), repo("plain"));
+    for place in [&with, &without, &plain] {
+        std::fs::create_dir(place).unwrap();
+    }
+    for place in [&with, &without] {
+        git_in(place, &["init", "-q", "-b", "trunk"]);
+        git_in(place, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+    // A directory inside a checkout and the git directory of one find the branch too, and are no checkout.
+    let (inside, gitdir) = (with.join("crates"), with.join(".git"));
+    std::fs::create_dir(&inside).unwrap();
+    let file = format!(
+        "{FILE}\n[projects.kept]\nrepo = {with:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.wrong]\nrepo = {without:?}\nmain = \"main\"\nslots = 1\n\n\
+         [projects.plain]\nrepo = {plain:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.inside]\nrepo = {inside:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.gitdir]\nrepo = {gitdir:?}\nmain = \"trunk\"\nslots = 1\n\n\
+         [projects.gone]\nrepo = {gone:?}\nmain = \"trunk\"\nslots = 1\n",
+        gone = repo("gone"),
+    );
+    let install = install_with_more(dir.path(), &file);
+    let mut page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert!(
+        page.projects.iter().all(|p| p.checkout.is_none()),
+        "the page's own read starts no git: {:?}",
+        page.projects
+    );
+    checked(&install, &mut page.projects);
+    let of = |name: &str| {
+        (page.projects.iter())
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no project {name}"))
+            .checkout
+            .clone()
+    };
+    assert_eq!(of("kept"), Some(Checkout { found: true, why: None }));
+    let why = |name: &str| of(name).and_then(|checkout| checkout.why).unwrap_or_default();
+    assert!(
+        why("inside").contains("inside a git checkout, not its root"),
+        "{}",
+        why("inside")
+    );
+    assert!(why("gitdir").contains("no work tree"), "{}", why("gitdir"));
+    for name in ["wrong", "plain", "gone", "inside", "gitdir"] {
+        let checkout = of(name).unwrap_or_else(|| panic!("{name} has a checkout and a main branch in the file"));
+        assert!(!checkout.found, "{name}: {checkout:?}");
+        assert!(
+            checkout.why.as_deref().is_some_and(|why| !why.trim().is_empty()),
+            "{name}: git's words are given: {checkout:?}"
+        );
+    }
+}
+
+// Git answers for a directory that has the branch with three lines: whether it is in a work tree, where in it, and the
+// branch's commit. An answer with a line missing or another word in its first is none git gives, and is no checkout found,
+// said with the answer; the three lines of a root are found. Fails where a missing line is read as an empty one, so that
+// the directory is found, or another word is read as no work tree.
+#[test]
+fn an_answer_of_git_that_is_not_the_lines_it_gives_of_a_branch_is_no_checkout_found() {
+    for said in ["", "true", "true\n", "maybe\n\nabc\n", "false"] {
+        let checkout = super::rooted("/repo", said);
+        assert!(!checkout.found, "{said:?}: {checkout:?}");
+        let why = checkout.why.expect("a reason is given");
+        assert!(why.contains("what it does not say of a branch"), "{said:?}: {why}");
+        assert!(why.contains(&format!("{said:?}")), "{said:?} is said: {why}");
+    }
+    assert!(super::rooted("/repo", "true\n\nabc\n").found);
+    assert!(!super::rooted("/repo", "true\ncrates/\nabc\n").found);
+    assert!(!super::rooted("/repo", "false\n\nabc\n").found);
 }
 
 // A list of names is written as a TOML array of strings, and a value that is no list of names on one line each is

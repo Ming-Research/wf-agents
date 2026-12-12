@@ -81,6 +81,18 @@ export type Body = {
 export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
   news.some((r) => r.kind === 'section' && r.block === title);
 
+/// The areas new in the item that a window shows: those it held, and those the engine says are new that it did not hold
+/// yet. An area the owner's look cleared stays among them until the window goes, as it was when first shown, so that
+/// nothing lit changes under the owner's eyes (principle owner-keeps-their-place). Gives `held` itself where nothing
+/// was added.
+export function holdNews(held: readonly Region[], now: readonly Region[]): readonly Region[] {
+  const same = (a: Region, b: Region): boolean =>
+    (a.kind === 'section' && b.kind === 'section' && a.block === b.block) ||
+    (a.kind === 'part' && b.kind === 'part' && a.part === b.part);
+  const added = now.filter((r) => !held.some((h) => same(h, r)));
+  return added.length === 0 ? held : [...held, ...added];
+}
+
 /// Whether a part the page shows of every work, by the word the card names it by (`did`), is new to the owner, as the
 /// engine's areas new in the item say.
 export const partIsNew = (news: readonly Region[], part: string): boolean =>

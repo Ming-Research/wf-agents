@@ -1,0 +1,18 @@
+# The works of the project checked and merged together with this one, as one lot, in the order their commits are made
+# one on another, this work among them: the engine writes a version into each work of a lot as the lot is given the
+# project's turn; again into each work still in it where the list changes, as where a work of it is sent back, paused,
+# cancelled or left out, and others are put in; and again, the same list, into each work of it where a work's check is
+# to run while another's is past, as after a restart between the lot's hand-ins, or would run again on a version it ran
+# on, as where main moved under the check, so that the lot is checked together and once on each version of its list.
+# A new version stops the work's check or merge under way, which begins again on the new list: what it was doing was
+# for the list before. The engine reads the list back from what it wrote, so `text` holds `{works}` once.
+what = "The works checked and merged together with this one, as one lot, in the order their commits are made one on another, this work among them."
+from = "lot"
+stops_acts = true
+shown = true
+
+# What the engine writes as the list changes. Filled in a run: `{works}` each work of the lot, as W and its number, with
+# `between` between two.
+[writes]
+text = "Checked and merged together, in this order: {works}."
+between = ", "

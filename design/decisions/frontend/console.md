@@ -48,3 +48,11 @@ m and M go to the next and the previous message not read, in the item open and t
 ### decision the-windows-place-is-kept-in-the-history-record
 The console's item window keeps where it is scrolled in the history record, and goes back to it once on arriving at that record; a record the page makes holds none.
 - rejected: an agent proposed keeping the place by item in the browser's sessionStorage and restoring it whenever the item's window is drawn; the owner rejected it, because the window would move to an old place when the owner opens an item anew, which the owner did not ask for.
+
+### decision an-item-is-cleared-once-the-owner-has-looked-at-it
+The page clears what an item's window showed as new after the owner has looked at it for 3 seconds with the tab in front, and as the owner shuts it, changes item, hides the tab or leaves.
+- replaced: Clearing only as the owner leaves the item, with the sections staying new meanwhile, was on main; the owner changed it, because an item left open stayed new on the page and in `wf-agents show` after the owner had looked at it.
+
+### decision what-is-new-is-told-by-a-word-and-lit-where-it-differs
+A section new to the owner is told by the word New in its head, a text in a frame by the word in its version line; the ground of what is new lies only under what differs from the text beside it.
+- replaced: A ground under the whole of a new section, and of a draft sharing no line with the policy in force, was on main; the owner changed it, because it spent the strongest mark on a whole text and stood out of line with its frame (principle scarce-emphasis).

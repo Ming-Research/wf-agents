@@ -1478,13 +1478,13 @@ impl Inner {
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
     /// one it works out for it, `session`; where the program does, the one its tries said, as the work's records keep
-    /// it, `on_line` saying whether a run is of the line; none of a session it has said none of.
+    /// it, `on_line` saying whether a round is of the line; none of a session it has said none of.
     fn session_id(
         &self,
         using: &Using,
         work: &Work,
         line: &str,
-        on_line: impl Fn(RunId) -> bool,
+        on_line: impl Fn(RunId, usize) -> bool,
         number: u32,
         session: Uuid,
     ) -> Option<String> {
@@ -2331,7 +2331,7 @@ impl Inner {
                 &using,
                 work,
                 line,
-                |run| line_of_run(run).as_deref() == Some(line),
+                |run, _| line_of_run(run).as_deref() == Some(line),
                 of_session,
                 session,
             ),
@@ -4270,6 +4270,7 @@ mod tests {
                 "head",
                 "test_times",
                 "expected_files",
+                "lot",
                 "fork_runs",
                 "test_runs",
                 "tree",
@@ -5401,6 +5402,7 @@ mod tests {
                 resets: Some(work::Time(1_795_129_200_000)),
                 allowed: true,
                 lapses: true,
+                refused: false,
             }]))
         );
         let mut kept = (*fork.kept).clone();
@@ -5427,6 +5429,7 @@ mod tests {
                 "home".to_string(),
                 driver::Limit {
                     since: work::Time(9_000_000),
+                    met: work::Time(9_000_000),
                     resets: Some(work::Time(resets)),
                 },
             )]),

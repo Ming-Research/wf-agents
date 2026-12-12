@@ -16,6 +16,10 @@ A move records only the version, and a work's records, kept under the names they
 A work that ended stays on its version and is decided, let go of and drawn by it; at each start every other work is put on the version installed, and a reopened work as it reopens.
 - replaced: Reading every work by the flow installed was on main; the owner changed it, because a work that ended was then read by a flow it never ran on, and a cell added after its last would make a merged work go on (principle the-past-as-it-ran).
 
+### decision a-round-is-read-on-the-line-of-the-version-it-began-on
+A round's line is its cell's on the version the work was on as the round began, read as it begins and kept in the tally, not stored; a round whose cell its version lacks holds its work at fault.
+- rejected: an agent proposed storing the line in each round's record; the owner rejected it, because it stores what the records and the outline give (principle state-from-records), needs a migration, leaves old rounds read as before, and is a second source beside the usage page's reading.
+
 ### decision a-work-keeps-what-its-time-went-to
 As a work ends, the engine keeps what its time went to as its version reads it, and when it held or wanted its project's turn; its bar is drawn from the first, the project's bars read the second.
 - rejected: an agent proposed drawing the bar of a work that ended from its records alone, a pause as a pause and every other wait as not known; the owner rejected it, because no ended work would show what waited on the owner or on items, and reading those again would need a second definition.

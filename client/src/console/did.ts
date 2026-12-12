@@ -50,9 +50,13 @@ export function heldSince(held: DidHeld, since: number, count: number, part: Did
   if (part.blocks.length >= count) return null;
   const runs = new Set(part.blocks.map((b) => b.run));
   const kept = held.blocks.filter((b) => b.at < since && !runs.has(b.run));
+  // A run read again that was new where it was held stays so: the owner's look may have cleared it in the engine since,
+  // and what is lit does not change under the owner's eyes (principle owner-keeps-their-place).
+  const stayedNew = new Set(held.blocks.filter((b) => b.new).map((b) => b.run));
+  const again = part.blocks.map((b) => (!b.new && stayedNew.has(b.run) ? { ...b, new: true } : b));
   // The runs before the place, as the read counts them, are those still held and those before the oldest held.
   return {
-    blocks: [...part.blocks, ...kept],
+    blocks: [...again, ...kept],
     earlier: Math.max(0, part.earlier - kept.length),
     fresh: part.fresh,
     read: part.read,

@@ -14,7 +14,7 @@ use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Verdict};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, Verdict};
 use crate::held::Stop;
 
 /// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
@@ -53,6 +53,10 @@ pub(crate) struct Fake {
     /// The commits it leaves out of its answer of the pull requests commits came in by, as a host that does not say
     /// each commit it is asked of.
     pulls_left_out: Mutex<Vec<String>>,
+    /// The failures it gives, in order, each to one merge of a lot it is asked to make ready, before it makes one ready.
+    unready: Mutex<VecDeque<NotMerged>>,
+    /// What it answers, in order, each to one push of a lot, before it lands each it is asked to.
+    pushes: Mutex<VecDeque<Result<Pushed, Failed>>>,
     /// The branches it keeps apart from the local repository, each by its name with its commit, where it is given any;
     /// with none given it keeps none, as the local repository.
     branches: Mutex<Option<Vec<(String, String)>>>,
@@ -98,6 +102,12 @@ pub(crate) enum Asked {
     RunTests(Named),
     /// To merge, the check having passed this commit.
     Merge(Option<String>),
+    /// To make ready the merge in a lot of this commit, which the check passed.
+    Ready(String),
+    /// To land these commits of a lot, by one push.
+    Land(Vec<String>),
+    /// To settle the merge in a lot of this commit, as the push answered.
+    Settle(String, Pushed),
     /// To let go of what it holds for the branch, the work having merged or not.
     End(String, bool),
     /// To take up again what it held for the branch, the work having been reopened.
@@ -134,9 +144,27 @@ impl Fake {
             pulling: Mutex::new(None),
             pulls_held: None,
             pulls_left_out: Mutex::new(Vec::new()),
+            unready: Mutex::new(VecDeque::new()),
+            pushes: Mutex::new(VecDeque::new()),
             branches: Mutex::new(None),
             closing: Mutex::new(None),
         }
+    }
+
+    /// Refuses the next merge of a lot it is asked to make ready with this, before it makes one ready.
+    pub(crate) fn unready(&self, not: NotMerged) {
+        lock(&self.unready).push_back(not);
+    }
+
+    /// Answers the next push of a lot with this, before it lands each it is asked to.
+    pub(crate) fn pushes(self, answer: Result<Pushed, Failed>) -> Fake {
+        lock(&self.pushes).push_back(answer);
+        self
+    }
+
+    /// Main moves to this commit, as another's merge moves it.
+    pub(crate) fn moves(&self, to: &str) {
+        *lock(&self.main) = to.to_string();
     }
 
     /// Says this of each pull request it is asked to close from now on.
@@ -286,6 +314,58 @@ impl Host for Fake {
         self.given(branch);
         lock(&self.asked).push(Asked::Merge(checked.map(str::to_string)));
         Ok(lock(&self.main).clone())
+    }
+
+    /// A commit main is at has landed; any other is ready, with the pull request of the work's number.
+    async fn ready(&self, branch: &Branch<'_>, checked: &str, _: usize, _: &mut Stop) -> Result<Readied, NotMerged> {
+        self.given(branch);
+        lock(&self.asked).push(Asked::Ready(checked.to_string()));
+        if let Some(not) = lock(&self.unready).pop_front() {
+            return Err(not);
+        }
+        if *lock(&self.main) == checked {
+            return Ok(Readied::Landed(checked.to_string()));
+        }
+        let number = branch.work.0;
+        Ok(Readied::Ready(Ready {
+            checked: checked.to_string(),
+            head: format!("head of {}", branch.place.branch),
+            reference: branch.place.reference(),
+            pull: Some((number, format!("https://example.test/pull/{number}"))),
+        }))
+    }
+
+    /// Main moves to the last commit, unless it was told to answer otherwise.
+    async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        let commits: Vec<String> = lot.iter().map(|ready| ready.checked.clone()).collect();
+        lock(&self.asked).push(Asked::Land(commits.clone()));
+        if let Some(answer) = lock(&self.pushes).pop_front() {
+            return answer;
+        }
+        if let Some(last) = commits.last() {
+            *lock(&self.main) = last.clone();
+        }
+        Ok(Pushed::Landed)
+    }
+
+    /// The request is settled as the push answered, as GitHub's merge settles it.
+    async fn settle(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        _: usize,
+        pushed: &Pushed,
+        stop: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        self.given(branch);
+        lock(&self.asked).push(Asked::Settle(ready.checked.clone(), pushed.clone()));
+        if let Some((number, _)) = &ready.pull {
+            stop.merge_settled(*number, &ready.checked, *pushed == Pushed::Landed);
+        }
+        match pushed {
+            Pushed::Landed => Ok(ready.checked.clone()),
+            Pushed::Refused(words) => Err(NotMerged::refused(words.clone())),
+        }
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {

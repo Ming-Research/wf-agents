@@ -627,10 +627,13 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
         for (number, item) in &page.items {
             for waited in item["work"]["now"]["on"].as_array().into_iter().flatten() {
                 if waited["kind"] == "turn" {
-                    holders
-                        .entry(*number)
-                        .or_default()
-                        .insert(waited["holder"].as_u64().unwrap());
+                    let holder = waited["holder"].as_u64().unwrap();
+                    // The lot that holds the turn is sent with the wait, its holder among its works.
+                    let lot: Vec<u64> = (waited["lot"].as_array().unwrap().iter())
+                        .map(|work| work.as_u64().unwrap())
+                        .collect();
+                    assert!(lot.contains(&holder), "{waited}");
+                    holders.entry(*number).or_default().insert(holder);
                 }
             }
         }

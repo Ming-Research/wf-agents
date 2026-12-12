@@ -6,7 +6,7 @@
 // together, each project's said on pointing at them. All of them are
 // the engine's own, and with the mocks shown (`mock-data.ts`) the made-up ones of engine-mock.ts stand in for them.
 
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 import { useMockEngine } from './engine-mock';
 import { mocksShown } from './mock-data';
@@ -15,7 +15,7 @@ import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
 import { ARCHITECT_ANSWERS_WORDS, SERVED_WORDS, clock } from './works/words';
-import { useChanges, useItems, useReading, useSource } from './works/source';
+import { useEngine, useItems, useSource } from './works/source';
 
 /// The sum of these numbers.
 const sum = (numbers: number[]) => numbers.reduce((all, n) => all + n, 0);
@@ -42,12 +42,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const [mock, change] = useMockEngine();
   const mocks = mocksShown();
   const source = useSource();
-  const loadEngine = useCallback(
-    () => (source.loadEngine === undefined ? Promise.resolve(null) : source.loadEngine()),
-    [source],
-  );
-  const { value: real, read: readEngine } = useReading(loadEngine);
-  useChanges(readEngine, readEngine);
+  const { value: real, read: readEngine } = useEngine();
   const [sending, setSending] = useState(false);
   // Why the engine refused the act the owner sent last, or why it could not be sent; none once another is sent.
   const [refused, setRefused] = useState<string | null>(null);

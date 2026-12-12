@@ -19,21 +19,21 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-check-judges-the-commit-that-lands
-The check makes, outside the work's branch, the commit the merge would land, main's head its first parent and its tree main merged with the work's head, and the merge lands that very commit.
+The check makes, outside the work's branch, the commit a merge lands: its first parent main's head or, in a lot, the work's before it, its tree that merged with the work's head.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 - replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
 - rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
 
 ### decision a-commit-that-cannot-land-is-made-again-by-the-check
-A look between the check and the merge sends the work back to the check where the commit the check passed has not main's head as its parent and main does not hold it; the check makes it again.
+A look between the check and the merge sends the work back where main's head is not the parent of the commit passed, or of its lot's first, and main does not hold it; the check makes it again.
 - replaced: The merge refusing such a commit and trying again after a wait, the check running again only once main moved, was on main; the owner changed it, because with main unmoved the work held the project's turn through merges that could not land, and the others waited.
 
 ### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
-On GitHub the check pushes the commit it judges, forced, to a branch only the engine writes, `wf-check/<the work's branch>/run/<run>`, and deletes it once it has a verdict.
+On GitHub the check pushes each commit it judges, forced, to a branch only the engine writes, `wf-check/<the branch>/run/<run>`, a lot's last work's, and deletes it once it has a verdict.
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check runs the full workflows together on the exact commit, each once or twice, judged by JUnit and jobs, and the declared first checks beside them; a first check red cancels them.
+The check runs the full workflows together on a lot's last commit, and each commit a search judges, each once or twice, judged by JUnit and jobs, the first checks beside them; one red cancels them.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 - replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
@@ -54,7 +54,7 @@ A fault of GitHub's on any look at a run ends that workflow's wait and so the ro
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
+Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: one that passes is flaky, one red on main holds the lot, else the first red commit's work fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
 - replaced: Running again on main only the tests that failed, and failing the work at once for a check run by name that was red, was on main; the owner changed it, because while main's lint was red every work was sent back with a red it had not made.
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
@@ -68,7 +68,7 @@ Where a full workflow's job is red with no failed test of its own to explain it,
 - rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
-A merge is kept with the commit the check judged where the commit it landed has the same tree; main's new head then has the passes of the judged commit's full and first runs, which end a red of main.
+A merge is kept with the commit the check judged where the landed one has the same tree; main's new head, a lot's last, has the passes of that commit's full and first runs, which end a red of main.
 - replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
 - rejected: an agent proposed waiting only for the nightly full run on main to give a new head its pass; the owner rejected it, because a red between a fix and the next night would not be reported for up to a day.
 - rejected: an agent proposed that the engine run the fast workflow on the new head after a merge that fixes main, as a cell of the flow; the owner rejected it, because every such merge would cost another CI run, and the step needs a cell of its own in the protected flow.
@@ -85,9 +85,11 @@ A measurement on a machine the installation names engine-only closes it and wait
 - replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
-### decision a-measurement-clears-only-its-own-runners-scratch-directory
-The scratch directory of a measurement job is named by its runner, and the job removes only that one when it begins.
+### decision a-measurement-keeps-its-scratch-in-its-runners-temporary-directory
+A measurement job keeps its scratch directory, with its build directories, in its runner's temporary directory on the machine's disk, which the runner empties as each job begins and ends.
 - replaced: The job removed every measurement scratch directory of the machine when it began was on main; the owner changed it, because the NUC has two runners and a job on the other runner lost its directory.
+- replaced: A scratch directory in memory (`/dev/shm`), named by its runner and cleared by the job, was on main; the owner changed it, because a slice of rust-build with a request ran out of its 15.6 GiB on the NUC and passed on the disk (data: `research/rust-build-scratch-measured.md`).
+- rejected: an agent proposed keeping it in memory, the NUC's memory disk raised to about 24 GiB; the owner rejected it, because on 32 GB a slice's builds already need over 16 beside the compilers, and the sources grew 39% in 8 days (data: `research/rust-build-scratch-measured.md`).
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
 The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.
@@ -135,11 +137,11 @@ The engine counts a machine's idle runners from the lists it can read, takes non
 - rejected: an agent proposed only adding the reason to the queue, hold and beside observations, with no observation of its own; the owner rejected it, because runs go to github and no longer queue, so those observations would seldom appear and the fault would be unseen again.
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
-The engine makes the commit a merge lands, by the installation's identity, before the check judges it, and the merge puts that very commit on main, never forced; only main settles a merge request.
+The engine makes the commit a merge lands, by the installation's identity, before it is judged; the merge puts that very commit on main, a lot's by one push, never forced; main settles a request.
 - replaced: Asking GitHub to merge the pull request (`merge-async`) was on main; the owner changed it, because GitHub's API takes no author or committer, and its merge commit is by the App and committed by `GitHub <noreply@github.com>`.
 - rejected: an agent proposed keeping GitHub's merge, so that the App needs no bypass of the rules of main; the owner rejected it, because every merge commit on main would stay GitHub's, and the identity would hold for the works' branches alone.
 - replaced: Accepting `rebase` as a project's merge method was on main; the owner changed it, because a rebase may land a tree other than the one the check judged, and GitHub's rebase writes itself as every commit's committer.
 
 ### decision a-merge-request-is-kept-before-it-is-sent
-The engine keeps each merge request before it pushes it, and each answer it learns for certain: GitHub's refusal of the push, the push taken, its commit on main, or the pull request closed with none.
+The engine keeps each merge request before it pushes, a lot's push waiting for all of them, and each answer it learns for certain: a refusal, the push taken, its commit on main, or a close.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.

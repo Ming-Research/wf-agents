@@ -88,7 +88,7 @@ pub use carriers::{
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
 pub use fork_tool::written as fork_written;
-pub use levels::{Level, Levels, LevelsFault};
+pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
 pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
@@ -196,12 +196,14 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
 pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 
 /// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
-/// removes it, or takes it as the one the agents run under.
+/// removes it, takes it as the one the agents run under, or marks it open to moves (the engine may take it at a usage
+/// limit) or closed to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountChange {
     Add { kind: AccountKind, program: String },
     Remove,
     Take,
+    OpenToMoves { open: bool },
 }
 
 /// What the loop takes, one at a time, in the order it came.
@@ -369,8 +371,8 @@ pub enum Message {
     Look {
         reply: oneshot::Sender<Result<Vec<String>, Refusal>>,
     },
-    /// A look under the account of this name heard this.
-    Looked { account: String, heard: Heard },
+    /// A look under the account of this name, which began at `began`, heard this.
+    Looked { account: String, began: Time, heard: Heard },
     /// The service the round under way of this run reaches answered it: the agents' service an agent's round, with a
     /// message that is no error, or the host an act, at a request of it that the host answered without an error.
     Answered { work: WorkNumber, run: RunId },
@@ -695,6 +697,9 @@ impl Service {
         .map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);
+        }
+        if let Some(level) = carriers.root_level.clone() {
+            driver.hold_root_level(level);
         }
         // What the engine could not hold of a work's records as it started is told the architect beside the others.
         // From here a failure of opening ends the launch the driver kept as a fault, as one of the driver's own does.
@@ -1101,7 +1106,7 @@ impl Service {
                 // it is no time the driver was told.
                 let in_use = self.driver.accounts().in_use().map(str::to_string);
                 let todos = match (&wake.candidate, heard) {
-                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, account, heard.found),
+                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, wake.at, account, heard.found),
                     (_, heard) => {
                         // A check began at the time its wake names, never before, whatever came to the works while it
                         // ran.
@@ -1146,7 +1151,11 @@ impl Service {
                     tokio::spawn(async move {
                         let heard = outside.check(Some(checked)).await;
                         // default: the send fails only where the loop has ended, and no one is left to hear the look.
-                        let _ = to.send(Message::Looked { account, heard });
+                        let _ = to.send(Message::Looked {
+                            account,
+                            began: now,
+                            heard,
+                        });
                     });
                 }
                 if !looks.is_empty() {
@@ -1156,12 +1165,15 @@ impl Service {
                 let _ = reply.send(Ok(looks));
                 return Ok(());
             }
-            Message::Looked { account, heard } => {
+            Message::Looked { account, began, heard } => {
                 let now = self.now()?;
-                if self.driver.looked(now, &account, &heard.found, heard.usage) {
-                    self.tell_accounts();
-                }
-                return Ok(());
+                // A look that finds the account well is a check that does: it ends the account's usage limit, and the
+                // rounds that held begin.
+                let (changed, todos) = (self.driver)
+                    .look_found(now, began, &account, &heard.found, heard.usage)
+                    .map_err(Fault::Driver)?;
+                accounts = changed;
+                self.hand(now, todos)?;
             }
             Message::Along { work, under, along } => {
                 // What an agent's round has come to is told alone: it changes with every call of the round, and
@@ -1454,6 +1466,7 @@ impl Service {
                     } => (self.driver.add_account(now, &name, &program)).map(|()| Vec::new()),
                     AccountChange::Remove => self.driver.remove_account(now, &name).map(|()| Vec::new()),
                     AccountChange::Take => self.driver.take_account(now, &name),
+                    AccountChange::OpenToMoves { open } => self.driver.set_open_to_moves(now, &name, open),
                 };
                 match done {
                     Ok(todos) => {
@@ -3025,6 +3038,12 @@ impl Handle {
         self.account(name, AccountChange::Take).await
     }
 
+    /// Marks the account of this name open to moves, which is that the engine may take it at a usage limit, or closed to
+    /// them: the engine's own state, which holds when it starts again. It is refused where there is no such account.
+    pub async fn set_account_open_to_moves(&self, name: String, open: bool) -> Result<(), Refusal> {
+        self.account(name, AccountChange::OpenToMoves { open }).await
+    }
+
     /// Removes the account of this name, which is not the one in use, and then lets go of the token of every account
     /// removed, until it is: gives the tokens that could not be let go of, with why, the account being removed all the
     /// same and its token let go of again at the next removal and as the engine opens.
@@ -3747,19 +3766,6 @@ mod tests {
         );
     }
 
-    /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell, `V1`, is the
-    /// engine's.
-    fn deliver() -> Compiled {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
-        let has = Has {
-            sources: [driver::DEPENDENCIES.to_string()].into(),
-            acts: ["deliver".to_string()].into(),
-            ..Has::default()
-        };
-        flow::compile(&source, &has).expect("the deliver flow compiles")
-    }
-
     /// The item of one work on the deliver flow and the work's head, as the store keeps them, with an earlier version
     /// of the flow, on which `V1` is an agent's and `W1` the engine's, where the flow installed has `V1` as the engine's
     /// and no `W1`.
@@ -3773,7 +3779,7 @@ mod tests {
 
     impl Stored {
         fn new() -> Stored {
-            let installed = deliver();
+            let installed = repo_flows::deliver();
             let mut outline = flow::Outline::of(&installed);
             let v1 = (outline.cells.iter_mut())
                 .find(|c| c.id.as_str() == "V1")
@@ -3949,21 +3955,7 @@ mod tests {
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
             let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            // The home the work stands under is on the deliver flow of the repository, named `home`, as one whose items
-            // stand at a root (`root = true`): it only delivers, where the repository's flow whose items stand at a
-            // root, the architect's, runs agents.
-            let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-                .expect("the deliver flow is read");
-            source.flow = source
-                .flow
-                .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-            let has = Has {
-                sources: [driver::DEPENDENCIES.to_string()].into(),
-                texts: driver::texts(),
-                acts: ["deliver".to_string()].into(),
-                ..Has::default()
-            };
-            let deliver = flow::compile(&source, &has).expect("the flow of the home compiles");
+            let deliver = repo_flows::home();
             let (mut service, inbox) = Service::open(
                 Box::new(store),
                 vec![trial, deliver],
@@ -3974,7 +3966,8 @@ mod tests {
             .expect("it opens");
             let home = NewItem {
                 title: "Home".to_string(),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "trial".to_string(),
                 flow: "home".to_string(),
                 why: Some("The work stands under it.".to_string()),
@@ -3992,7 +3985,8 @@ mod tests {
             let (home, _, _) = answer.try_recv().expect("answered").expect("the home is added");
             let item = NewItem {
                 title: "Greet the user".to_string(),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "trial".to_string(),
                 depends_on: Vec::new(),
                 tags: Vec::new(),

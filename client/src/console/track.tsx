@@ -5,7 +5,8 @@
 
 import type { CSSProperties } from 'react';
 
-import { failureWords, obstacleWords, STATE } from '../works/words';
+import type { BarLot } from '../works-api';
+import { failureWords, LOT_WORDS, obstacleWords, STATE } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
 /// for the owner, was paused, waited for the items its item depends on, waited for its project's turn to check and
@@ -27,7 +28,14 @@ export type BarKind = TrackKind | 'slot' | OutsideKind;
 export const TRACK_KINDS: TrackKind[] = ['model', 'tool', 'owner', 'paused', 'items', 'turn', 'gap', 'unknown'];
 
 /// One stretch of a track, from `left` for `width`, both in percent of the track.
-export type TrackSpan = { key: string; kind: BarKind; left: number; width: number };
+export type TrackSpan = {
+  key: string;
+  kind: BarKind;
+  left: number;
+  width: number;
+  /// The lots the work was in over the cells of the block, where it was in any: said on pointing at the block.
+  lots?: BarLot[];
+};
 
 /// The kind of each character of the engine's bar (`Summary.bar`).
 export const BAR_KINDS: Record<string, BarKind> = {
@@ -72,9 +80,20 @@ const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 :
 
 /// One block of a track, in the colour of what it was, saying what it is on pointing at it, and then `note` where one is
 /// given: the track draws it where the time was, and the legend draws it as a sample of the colour.
-export function TrackBlock({ kind, style, note }: { kind: BarKind; style?: CSSProperties; note?: string }) {
-  const title = note === undefined ? TRACK_WORDS[kind] : `${TRACK_WORDS[kind]}\n${note}`;
-  return <span className={`us-block us-${kind}`} title={title} style={style} />;
+export function TrackBlock({
+  kind,
+  style,
+  note,
+  lots,
+}: {
+  kind: BarKind;
+  style?: CSSProperties;
+  note?: string;
+  lots?: BarLot[];
+}) {
+  // default: a block that lay in no lot says no lot.
+  const said = [TRACK_WORDS[kind], ...(note === undefined ? [] : [note]), ...(lots ?? []).map(LOT_WORDS.onBar)];
+  return <span className={`us-block us-${kind}`} title={said.join('\n')} style={style} />;
 }
 
 /// A work's time laid out from its first round's start to its last round's end, each block at least two pixels wide,
@@ -88,6 +107,7 @@ export function TimeTrack({ spans, note }: { spans: TrackSpan[]; note?: string }
           key={s.key}
           kind={s.kind}
           note={note}
+          lots={s.lots}
           style={{ left: `${s.left}%`, width: `max(${s.width}%, 2px)` }}
         />
       ))}
@@ -101,8 +121,9 @@ export function TimeTrack({ spans, note }: { spans: TrackSpan[]; note?: string }
 /// `l` the account's usage limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit, `f` a fault of
 /// GitHub's, `r` no machine to run the project's CI, `.` anything else, `?` not known. A run of the same character is
 /// one block; the bar begins where the work's time does, so that its first cells are what the work waited for before its
-/// first round, and ends where its last round does: the end after the last block that is not `.` is left bare.
-export function barSpans(bar: string): TrackSpan[] {
+/// first round, and ends where its last round does: the end after the last block that is not `.` is left bare. Each block
+/// holds the lots whose cells reach its own (`lots`, the engine's `bar_lots`).
+export function barSpans(bar: string, lots: BarLot[] = []): TrackSpan[] {
   const cells = [...bar];
   const last = cells.length - 1 - [...cells].reverse().findIndex((c) => c !== '.');
   if (last >= cells.length) return [];
@@ -111,8 +132,17 @@ export function barSpans(bar: string): TrackSpan[] {
     let j = i;
     while (j < last && cells[j + 1] === cells[i]) j++;
     const kind = BAR_KINDS[cells[i]];
-    if (kind !== undefined)
-      spans.push({ key: String(i), kind, left: pct(i, cells.length), width: pct(j - i + 1, cells.length) });
+    if (kind !== undefined) {
+      // The lots whose cells reach the block's, from the earliest.
+      const lay = lots.filter((lot) => lot.from <= j && lot.to >= i);
+      spans.push({
+        key: String(i),
+        kind,
+        left: pct(i, cells.length),
+        width: pct(j - i + 1, cells.length),
+        ...(lay.length > 0 ? { lots: lay } : {}),
+      });
+    }
     i = j + 1;
   }
   return spans;

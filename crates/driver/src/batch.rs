@@ -1521,6 +1521,7 @@ impl OnCopies<'_> {
                 Room {
                     slot: false,
                     turn: None,
+                    check: None,
                 },
                 &mut copies.added[k].held,
             ),
@@ -1706,6 +1707,7 @@ impl OnCopies<'_> {
         let room = Room {
             slot: false,
             turn: None,
+            check: None,
         };
         // The item is new and pinned to none: the rounds the waits every work shares hold.
         let gate = driver.holding().shared;
@@ -1756,6 +1758,7 @@ impl OnCopies<'_> {
                 letting_go: false,
                 placed: false,
                 starts: changes::starts(&flow),
+                root_level: changes::root_level(&flow, driver.root_level.as_deref()),
                 main_dependent: None,
             },
         );

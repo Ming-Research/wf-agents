@@ -12,7 +12,7 @@ use store::{Continues, ItemChange, Store};
 use tokio::sync::oneshot;
 use work::Spent;
 
-use crate::works::{START, act_on, add_to, deliver_flow, home_flow, trial_script};
+use crate::works::{START, act_on, add_to, trial_script};
 
 /// The flow `placing`: the act that starts a work, then the act that merges it.
 fn placing() -> Compiled {
@@ -113,7 +113,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     let clock: Arc<dyn service::Clock> = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![placing(), home_flow(), deliver_flow()],
+        vec![placing(), repo_flows::home(), repo_flows::deliver()],
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),
@@ -121,7 +121,8 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     .expect("the loop opens");
     let item = NewItem {
         title: "Continue the old work".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),

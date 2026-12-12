@@ -92,6 +92,59 @@ pub(crate) struct Stop {
     /// The measurements that are refused a machine, by the step that failed there for several works: what a request
     /// naming a measurement is placed by.
     machine_faults: Vec<NotPlaced>,
+    /// How long what is carried out has run, and how long of it it waited for the other works of its lot.
+    clock: Clock,
+}
+
+/// How long what is carried out has run, less the time it waited for the other works of its lot ([`Stop::waiting`]):
+/// the time the limit of a round of an act judges, which the history of its cell keeps (decision
+/// an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history). Shared by the copies taken of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Clock(Arc<Mutex<Ticking>>);
+
+#[derive(Debug)]
+struct Ticking {
+    began: tokio::time::Instant,
+    /// The time waited, of the waits that have ended.
+    waited: std::time::Duration,
+    /// Since when it waits, where it does now.
+    since: Option<tokio::time::Instant>,
+}
+
+impl Clock {
+    fn new() -> Clock {
+        Clock(Arc::new(Mutex::new(Ticking {
+            began: tokio::time::Instant::now(),
+            waited: std::time::Duration::ZERO,
+            since: None,
+        })))
+    }
+
+    fn ticking(&self) -> MutexGuard<'_, Ticking> {
+        // default: the times kept stay whole whatever panicked while they were held: each change is one assignment.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The time waited, the wait under way included.
+    fn waited_until(ticking: &Ticking, now: tokio::time::Instant) -> std::time::Duration {
+        // default: where no wait is under way, the time waited is that of the waits that ended.
+        ticking.waited + ticking.since.map_or(std::time::Duration::ZERO, |since| now - since)
+    }
+
+    /// How long it has run, less the time it waited.
+    pub(crate) fn run(&self) -> std::time::Duration {
+        let ticking = self.ticking();
+        let now = tokio::time::Instant::now();
+        (now - ticking.began).saturating_sub(Self::waited_until(&ticking, now))
+    }
+
+    /// How long it waited, in whole milliseconds.
+    pub(crate) fn waited_ms(&self) -> u64 {
+        let ticking = self.ticking();
+        let waited = Self::waited_until(&ticking, tokio::time::Instant::now());
+        // default: a wait too long for 64 bits of milliseconds is kept as the longest that can be.
+        u64::try_from(waited.as_millis()).unwrap_or(u64::MAX)
+    }
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -132,7 +185,24 @@ impl Stop {
             began: None,
             built_on: None,
             machine_faults: Vec::new(),
+            clock: Clock::new(),
         }
+    }
+
+    /// The clock of what is carried out, shared with it.
+    pub(crate) fn clock(&self) -> Clock {
+        self.clock.clone()
+    }
+
+    /// Waits for `wait`, what is carried out waiting meanwhile for the other works of its lot: its clock does not run.
+    pub(crate) async fn waiting<T>(&self, wait: impl std::future::Future<Output = T>) -> T {
+        self.clock.ticking().since = Some(tokio::time::Instant::now());
+        let waited = wait.await;
+        let mut ticking = self.clock.ticking();
+        if let Some(since) = ticking.since.take() {
+            ticking.waited += tokio::time::Instant::now() - since;
+        }
+        waited
     }
 
     /// The stop, through which where it stands is said this way.
@@ -295,6 +365,14 @@ impl Stop {
     pub(crate) fn merged(&self, checked: &str, commit: &str) {
         if let Some(hosting) = &self.hosting {
             hosting.merged(checked.to_string(), commit.to_string());
+        }
+    }
+
+    /// Says that a round of the check took its share of a verdict on the lot the work was checked in, as `check` says
+    /// it; nothing where nobody listens.
+    pub(crate) fn lot_checked(&self, check: work::LotCheck) {
+        if let Some(hosting) = &self.hosting {
+            hosting.lot_checked(check);
         }
     }
 

@@ -33,6 +33,8 @@ struct Expected {
     live: Vec<(String, u64, AccountKind, String)>,
     in_use: Option<String>,
     moves: Vec<(u64, Option<String>, String, Option<u64>)>,
+    /// Every account taken, by the owner or the engine, with the account it left.
+    takes: Vec<(u64, Option<String>, String, AccountTaker)>,
     taken_at: Option<u64>,
 }
 
@@ -52,6 +54,7 @@ fn expected(records: &[AccountRecord]) -> Expected {
                 takes.retain(|n| *n != r.name);
             }
             AccountAct::Taken => {
+                out.takes.push((r.at.0, takes.last().cloned(), r.name.clone(), r.taker));
                 if r.taker == AccountTaker::Engine {
                     out.moves.push((
                         r.at.0,
@@ -63,9 +66,11 @@ fn expected(records: &[AccountRecord]) -> Expected {
                 takes.push(r.name.clone());
                 out.taken_at = Some(r.at.0);
             }
+            AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
         }
     }
     out.moves.reverse();
+    out.takes.reverse();
     out.in_use = takes.last().cloned();
     out
 }
@@ -91,7 +96,7 @@ fn held(records: &[AccountRecord]) -> BTreeMap<String, String> {
             AccountAct::Removed => {
                 held.remove(&r.name);
             }
-            AccountAct::Taken => {}
+            AccountAct::Taken | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
         }
     }
     held
@@ -215,10 +220,15 @@ fn the_accounts_are_those_the_rule_of_the_records_gives_over_histories_of_any_or
                 program,
                 "program in use: {context}"
             );
-            let moves: Vec<_> = (accounts.moves().into_iter())
+            let moves: Vec<_> = (accounts.moves_since(Time(0)))
+                .filter(|m| m.by == AccountTaker::Engine)
                 .map(|m| (m.at.0, m.from, m.to, m.left_resets.map(|t| t.0)))
                 .collect();
             assert_eq!(moves, want.moves, "moves: {context}");
+            let takes: Vec<_> = (accounts.moves_since(Time(0)))
+                .map(|m| (m.at.0, m.from, m.to, m.by))
+                .collect();
+            assert_eq!(takes, want.takes, "every take: {context}");
             assert_eq!(accounts.taken_at().map(|t| t.0), want.taken_at, "taken at: {context}");
             for name in NAMES {
                 assert_eq!(

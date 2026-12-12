@@ -339,7 +339,7 @@ describe("the work's state line", () => {
     });
     expect(said(OWNERS[2][1], [OWNERS[2][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
     expect(said(OWNERS[1][1], [OWNERS[1][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
-    expect(said({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, since: 0 }] })).toEqual({
+    expect(said({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12], since: 0 }] })).toEqual({
       word: 'Waiting for W12',
       cell: 'M2',
       keys: null,

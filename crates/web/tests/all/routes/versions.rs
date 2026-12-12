@@ -23,7 +23,7 @@ fn kept(path: &Path) {
     let store = Store::open(path).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
@@ -34,7 +34,8 @@ fn kept(path: &Path) {
     for title in ["First", "Second"] {
         let new = driver::NewItem {
             title: title.to_string(),
-            level: "2".to_string(),
+            level: Some("2".to_string()),
+            default_level: "2".to_string(),
             project: "trial".to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

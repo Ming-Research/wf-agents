@@ -336,29 +336,23 @@ class Phases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             c = Checkout(Path(tmp), arguments="file=crates/upper/src/lib.rs", MEASURE_PIECE="whole",
                          MEASURE_PIECES="whole")
-            for phase in (["pieces"], ["prepare", "--room-gib", "0"], ["time", "--core", "2"]):
+            for phase in (["pieces"], ["prepare"], ["time", "--core", "2"]):
                 code, said, _ = c.run(*phase, "--profile", "ci")
                 self.assertEqual(code, 1)
                 self.assertIn("file is given without tests", said)
             self.assertEqual(c.calls(), [])
             self.assertEqual(c.written(), [])
 
-    def test_prepare_checks_the_room_then_builds_the_directory_of_each_piece_named_on_every_core_untimed(self):
+    def test_prepare_builds_the_directory_of_each_piece_named_on_every_core_untimed(self):
         for pieces, tools in [("whole request", ["whole", "fast"]), ("request", ["fast"]), ("whole", ["whole"])]:
             with self.subTest(pieces=pieces), tempfile.TemporaryDirectory() as tmp:
                 c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECES=pieces)
-                self.assertEqual(c.run("prepare", "--profile", "ci", "--room-gib", "0")[:2], (0, ""))
+                self.assertEqual(c.run("prepare", "--profile", "ci")[:2], (0, ""))
                 calls = c.calls()
                 self.assertEqual([call["tool"] for call in calls], tools)
                 self.assertFalse(any("--core" in call["args"] or "--json" in call["args"] for call in calls))
                 self.assertTrue(all(call["jobs"] is None for call in calls))
                 self.assertEqual(c.written(), [])
-        with tempfile.TemporaryDirectory() as tmp:
-            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECES="whole")
-            code, said, _ = c.run("prepare", "--profile", "ci", "--room-gib", "1e9")
-            self.assertEqual(code, 1)
-            self.assertIn("GiB free, and the build directories of a side need 1e+09", said)
-            self.assertEqual(c.calls(), [])
 
 
 if __name__ == "__main__":

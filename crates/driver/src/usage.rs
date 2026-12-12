@@ -13,7 +13,8 @@
 //! ([`crate::along`]), and nothing that decides what a work does reads it: only the engine's choice of the account to
 //! move to at a usage limit does, by when the window a quota lapses at resets ([`Usages::resets_of`]). Lost in a stop,
 //! it is said again at the next call under the account, or the next look, and every account is checked again before
-//! one is moved to, which says it.
+//! one is moved to, which says it. What a look found of the outside, that it was well, is no usage: the driver takes
+//! it as it takes any check's, and it ends the account's usage limit ([`crate::Driver::look_found`]).
 
 use std::collections::BTreeMap;
 
@@ -21,6 +22,7 @@ use work::Time;
 
 use crate::Found;
 use crate::accounts::Accounts;
+use crate::outage::Limit;
 
 /// How long after an account's usage was last heard of a look is taken under it as the owner opens the accounts, in
 /// milliseconds: usage moves slowly, and a look costs a short request (judgment).
@@ -37,6 +39,9 @@ pub struct Window {
     pub resets: Option<Time>,
     /// Whether the service lets the account's calls through in it without a warning.
     pub allowed: bool,
+    /// Whether the service refuses the account's calls in it. A window neither allowed nor refused lets them through
+    /// with a warning, which is no limit.
+    pub refused: bool,
     /// Whether it is the window an unused quota is lost at, as the program says it: the one the accounts are compared
     /// by where the engine chooses the account to move to.
     pub lapses: bool,
@@ -74,6 +79,40 @@ impl Usage {
         let seen = self.seen.as_ref().map(|(at, _)| *at);
         seen.max(self.looked)
     }
+}
+
+/// That an account cannot run now, and until when: the latest reset among the limits that stand, where any says one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limited {
+    pub resets: Option<Time>,
+}
+
+/// Whether an account is at its usage limit now, and until when, as the owner reads it to choose the account to run
+/// under. It is when the service's latest word refuses a window or the whole account and its reset is still to come or
+/// not said, or when the engine's rounds met a limit that stands (`limit`) and the service has not spoken since the
+/// latest of them without refusing: an account the service finds able to run, after the round that met its limit, is
+/// not held by that record. A window the service lets calls through in with a warning is no limit.
+pub fn limited(limit: Option<&Limit>, usage: Option<&Usage>, now: Time) -> Option<Limited> {
+    let standing = |resets: Option<Time>| resets.is_none_or(|resets| resets > now);
+    let seen = usage.and_then(|usage| usage.seen.as_ref());
+    let mut resets: Vec<Option<Time>> = Vec::new();
+    match seen.map(|(_, said)| said) {
+        Some(Said::Windows(windows)) => (windows.iter())
+            .filter(|window| window.refused && standing(window.resets))
+            .for_each(|window| resets.push(window.resets)),
+        Some(Said::Limit { resets: said }) if standing(*said) => resets.push(*said),
+        _ => {}
+    }
+    let service_refuses = !resets.is_empty();
+    if let Some(limit) = limit.filter(|limit| standing(limit.resets)) {
+        let spoken_since = seen.is_some_and(|(at, _)| *at > limit.met);
+        if !(spoken_since && !service_refuses) {
+            resets.push(limit.resets);
+        }
+    }
+    (!resets.is_empty()).then(|| Limited {
+        resets: resets.into_iter().flatten().max(),
+    })
 }
 
 /// The usage of every account, by its name.
@@ -190,6 +229,7 @@ mod tests {
             resets: Some(Time(9_000_000)),
             allowed,
             lapses: true,
+            refused: !allowed,
         }])
     }
 
@@ -311,12 +351,159 @@ mod tests {
         assert_eq!(usages.of("home"), None);
     }
 
+    /// A window as the service names it: how it stands, and when it resets.
+    fn named(name: &str, how: &str, resets: Option<u64>) -> Window {
+        Window {
+            name: name.to_string(),
+            utilization: Some(0.5),
+            resets: resets.map(Time),
+            allowed: how == "allowed",
+            refused: how == "rejected",
+            lapses: name == "seven_day",
+        }
+    }
+
+    fn heard_at(at: u64, windows: Vec<Window>) -> Usage {
+        Usage {
+            seen: Some((Time(at), Said::Windows(windows))),
+            ..Usage::default()
+        }
+    }
+
+    fn held(met: u64, resets: Option<u64>) -> Limit {
+        Limit {
+            since: Time(met),
+            met: Time(met),
+            resets: resets.map(Time),
+        }
+    }
+
+    // Microseconds, nothing run: what the owner reads to choose an account by. A window the service refuses is a limit
+    // whichever window it is, a window it only warns of is none, and the time is the latest reset still to come. Fails
+    // where only the weekly window counts, where a warning counts, or where a reset that has passed counts.
+    #[test]
+    fn an_account_is_at_its_limit_by_a_window_the_service_refuses_and_not_by_one_it_warns_of() {
+        let now = Time(1_000);
+        let at = |usage: Usage| limited(None, Some(&usage), now);
+        assert_eq!(
+            at(heard_at(900, vec![named("five_hour", "rejected", Some(2_000))])),
+            Some(Limited {
+                resets: Some(Time(2_000))
+            })
+        );
+        assert_eq!(
+            at(heard_at(
+                900,
+                vec![
+                    named("five_hour", "rejected", Some(2_000)),
+                    named("seven_day", "rejected", Some(5_000))
+                ]
+            )),
+            Some(Limited {
+                resets: Some(Time(5_000))
+            }),
+            "the latest reset of those that stand"
+        );
+        assert_eq!(
+            at(heard_at(
+                900,
+                vec![
+                    named("five_hour", "warned", Some(2_000)),
+                    named("seven_day", "allowed", Some(5_000))
+                ]
+            )),
+            None,
+            "a warning lets the calls through"
+        );
+        assert_eq!(
+            at(heard_at(900, vec![named("five_hour", "rejected", Some(500))])),
+            None,
+            "a reset that has passed ends it"
+        );
+        assert_eq!(
+            at(heard_at(900, vec![named("five_hour", "rejected", None)])),
+            Some(Limited { resets: None }),
+            "refused with no reset said"
+        );
+        assert_eq!(
+            at(Usage {
+                seen: Some((
+                    Time(900),
+                    Said::Limit {
+                        resets: Some(Time(3_000))
+                    }
+                )),
+                ..Usage::default()
+            }),
+            Some(Limited {
+                resets: Some(Time(3_000))
+            }),
+            "the account refused with no window named"
+        );
+        assert_eq!(limited(None, None, now), None, "nothing known is no limit");
+    }
+
+    // Microseconds, nothing run: the engine's record of a limit its rounds met holds the account until the service says
+    // otherwise after the latest of those rounds. Fails where a later word that lets the account run does not end it, or
+    // where a word before the round does.
+    #[test]
+    fn a_limit_the_rounds_met_holds_until_the_service_speaks_of_the_account_after_them() {
+        let now = Time(1_000);
+        let limit = held(500, Some(4_000));
+        let ok = |at: u64| heard_at(at, vec![named("seven_day", "allowed", Some(9_000))]);
+        assert_eq!(
+            limited(Some(&limit), None, now),
+            Some(Limited {
+                resets: Some(Time(4_000))
+            }),
+            "the record alone"
+        );
+        assert_eq!(
+            limited(Some(&limit), Some(&ok(400)), now),
+            Some(Limited {
+                resets: Some(Time(4_000))
+            }),
+            "a word from before the round that met it says nothing of now"
+        );
+        assert_eq!(
+            limited(Some(&limit), Some(&ok(500)), now),
+            Some(Limited {
+                resets: Some(Time(4_000))
+            }),
+            "at the same time"
+        );
+        assert_eq!(
+            limited(Some(&limit), Some(&ok(600)), now),
+            None,
+            "a later word that lets the account run"
+        );
+        let refused = heard_at(600, vec![named("seven_day", "rejected", Some(7_000))]);
+        assert_eq!(
+            limited(Some(&limit), Some(&refused), now),
+            Some(Limited {
+                resets: Some(Time(7_000))
+            }),
+            "a later word that refuses it keeps it, to the later reset"
+        );
+        assert_eq!(
+            limited(Some(&held(500, Some(900))), None, now),
+            None,
+            "a record whose reset has passed"
+        );
+        assert_eq!(
+            limited(Some(&held(500, None)), None, now),
+            Some(Limited { resets: None }),
+            "a record that names no reset"
+        );
+    }
+
     fn window(name: &str, resets: u64, lapses: bool) -> Window {
         Window {
             name: name.to_string(),
             utilization: Some(0.5),
             resets: Some(Time(resets)),
             allowed: true,
+            refused: false,
             lapses,
         }
     }

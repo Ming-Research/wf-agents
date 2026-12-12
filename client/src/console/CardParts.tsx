@@ -18,7 +18,7 @@
 import { Fragment, useEffect, useState } from 'react';
 
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
-import { Coded, Fold } from '../parts';
+import { Coded, Fold, NewMark } from '../parts';
 import { hashOf } from '../route';
 import type {
   BlockPage,
@@ -84,7 +84,6 @@ export function DidPart({ held, failed, isNew, open, show, more, shut, onTurn }:
     <Fold
       title={WINDOW_SECTIONS.did}
       isNew={isNew}
-      edits
       note={held !== null && held.fresh > 0 ? DID_WORDS.fresh(held.fresh) : undefined}
       shut={shut}
       onTurn={onTurn}
@@ -376,8 +375,14 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
 
 /// The line of the version of a datum a section of the card shows, over its text: who wrote it and when, or the words
 /// its block's file gives in their place (`[page] version`), `{age}` how long ago it was written; muted over the first
-/// datum, as every line of who wrote what is, and over a later one the head of its frame.
-export function VersionLine({ version, words, muted }: { version: Version; words: BlockPage; muted: boolean }) {
+/// datum, as every line of who wrote what is, and over a later one the head of its frame. `isNew` says that the engine
+/// counts the version new to the owner: the word New stands after the line, as it does after the name of a new section.
+export function VersionLine({ version, words, muted, isNew = false }: {
+  version: Version;
+  words: BlockPage;
+  muted: boolean;
+  isNew?: boolean;
+}) {
   return (
     <div className="status-line cw-version-line">
       {words.version !== undefined ? (
@@ -391,6 +396,7 @@ export function VersionLine({ version, words, muted }: { version: Version; words
           <span className="mono muted">{ago(version.time)}</span>
         </>
       )}
+      {isNew && <NewMark />}
     </div>
   );
 }

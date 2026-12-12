@@ -1070,6 +1070,9 @@ pub struct Carriers {
     /// How many open children an act may leave an item with, as the installation's settings say
     /// ([`driver::Driver::hold_children`]); none where no settings say, when no act is held to a number of them.
     pub children: Option<driver::Children>,
+    /// The level of an item on a flow whose items stand at a root, as the installation's settings say
+    /// ([`driver::Driver::hold_root_level`]); none where no settings say, when no such item is held to a level.
+    pub root_level: Option<String>,
     /// The check of the outside the agents' rounds need, while they wait for it.
     pub outside: Arc<dyn Outside>,
     /// The look at the network to the host the acts reach; none where no network reaches it, as the local repository.
@@ -1440,6 +1443,14 @@ impl Hosting {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
+    /// A round of the check took its share of a verdict on the lot the work was checked in, as `check` says it; said
+    /// again for the same verdict, it is kept once.
+    pub fn lot_checked(&self, check: work::LotCheck) {
+        let event = Event::LotChecked { check };
+        // default: where the loop has ended, the process is stopping: the round given again judges the lot again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
     /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
     /// commit `checked`. Gives whether the work kept the request, which is waited for: a request that is not kept is not
     /// sent, so that one sent is always known to have been (decision `a-merge-request-is-kept-before-it-is-sent`). It
@@ -1778,6 +1789,7 @@ mod tests {
             slots: BTreeMap::new(),
             engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             children: None,
+            root_level: None,
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),

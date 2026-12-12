@@ -18,7 +18,8 @@ words = '''
   - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
     `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
-    it is given; `{"observations": n}`, On whole.
+    it is given; with `"oldest": true` the oldest first, and `"after": n` only those numbered above n;
+    `{"observations": n}`, On whole.
   - `{"owner": 0}`: what in your project waits on the owner.
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
@@ -79,7 +80,8 @@ line_chars = 160
 # `worked_out` first; `view` before each view, `{view}` the view as asked; `past_count` and `past_total` last, `{views}`
 # the views not run, `{most}` the most views of a request, `{bytes}` the most bytes of it. Of a view that is not given:
 # `refused`, `{why}` one of `no_view` (`{views}` the views there are), `two_views` (`{views}` the views it names),
-# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part` or `before_not_course`),
+# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part`, `before_not_course`,
+# `after_without_oldest` or `to_with_oldest`),
 # `not_a_value` (`{key}` and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view
 # takes only with another value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts),
 # `no_block`, `no_item`, `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound,
@@ -99,6 +101,8 @@ two_views = "it names more than one view: {views}"
 not_taken = "`{view}` takes no {keys}"
 from_without_part = "`from` without `part`"
 before_not_course = "`before` without the part `course`"
+after_without_oldest = "`after` without `oldest`"
+to_with_oldest = "`to` with `oldest`"
 no_part = "an item has no part `{part}`; its parts are {parts}"
 not_a_value = "`{key}` holds {value}, which it does not take"
 no_block = "`text` names no `block`"
@@ -340,15 +344,17 @@ field_text = "text"
 again = " (more mentions in it: {count})"
 search_left = "(Matches left out: {count}; narrow the search.)"
 # The observations: `observation` writes one's number, and `observation_named` one with its `{title}`.
-# `observations_head` of `{project}`, `{tag}` as `tagged` says it or nothing, `{count}` how many stand, or
-# `observations_none`; a line `observation_line`, `{tags}` its tags, `{by}` who reported it, as `reported_run` (`{cell}`,
+# `observations_head` of `{project}`, `{tag}` as `tagged` says it or nothing, `{first}` as `newest_first` or
+# `oldest_first` says it, `{count}` how many stand, or `observations_none`; a line `observation_line`, `{tags}` its tags, `{by}` who reported it, as `reported_run` (`{cell}`,
 # `{work}` and `{run}` the run whose return carried it) or `reported_project` says it, then its first lines, each
 # `text_line`, and `more_lines` where more are left; `observations_cut` where observations are left out. One whole:
 # `observation_head`, `{taken}` as `taken_in` or `not_taken_in` says it, `{bytes}` the bytes of its text, then its text;
 # `no_observation` where there is none of that number. `observations_unread` where the store could not be read.
 observation = "O{number}"
 observation_named = "{observation} \"{title}\""
-observations_head = "Observations of {project} no item has taken in{tag}, newest first, {count}:"
+observations_head = "Observations of {project} no item has taken in{tag}, {first}, {count}:"
+newest_first = "newest first"
+oldest_first = "oldest first"
 observations_none = "No observation of {project}{tag} stands that no item has taken in."
 tagged = ", tagged {tag}"
 observation_line = "- {named}: tags {tags}; reported by {by} at {at}"
@@ -457,4 +463,4 @@ nightly_unread = "- {workflow}: not read yet"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

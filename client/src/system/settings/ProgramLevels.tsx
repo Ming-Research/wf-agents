@@ -1,0 +1,267 @@
+// One agents' program's table of the Levels section: for each level the model its rounds run on, what the engine counts a
+// million tokens of it at (for a program that reports no cost of its rounds), and the context at which its session is
+// compacted. The head line says whether the program is the one the rounds run with and whether it reports what a round
+// costs. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
+
+import { useState } from 'react';
+
+import { SETTINGS_LEVEL_WORDS as WORDS, SETTINGS_PROGRAM_WORDS } from '../../works/words';
+import type { ProgramFacts } from '../api';
+import { ViewTable } from '../parts';
+import { Stepper } from './controls';
+import { highestAt } from './levels';
+import { type Changeable, keyText, problem, type Range, type SectionProps } from './model';
+
+/// How much a click on a stepper of the context at which a session is compacted moves it.
+const COMPACT_STEP = 50_000;
+
+/// What a program's table of the Levels section needs besides the keys.
+interface ProgramProps extends SectionProps {
+  program: ProgramFacts;
+  /// How the program stands among the accounts: it is the one the rounds run with, it has accounts but is not that,
+  /// it has none; none while the accounts are not read.
+  standing: 'in use' | 'has accounts' | 'none' | null;
+}
+
+/// A context as the page says it, in thousands of tokens: `500k`, `1M`.
+export function tokensShort(n: number): string {
+  if (n >= 1_000_000) return `${n / 1_000_000}M`;
+  return `${n / 1_000}k`;
+}
+
+/// The model a key of a program's prices is of, where the key is such a price: the program, the model and which price.
+export function priceOf(key: string): { program: string; model: string; price: string } | null {
+  const found = /^agents\.programs\.([^.]+)\.prices\.(?:"((?:[^"\\]|\\.)*)"|([^."]+))\.(input|cached|output)$/.exec(key);
+  if (found === null) return null;
+  // default: a quoted model is read as the file writes a string; one that does not read is taken as it stands.
+  const model = found[2] === undefined ? found[3] : tryJson(`"${found[2]}"`) ?? found[2];
+  return { program: found[1], model, price: found[4] };
+}
+
+function tryJson(text: string): string | undefined {
+  try {
+    return JSON.parse(text) as string;
+  } catch { // default: a text that does not read is left to the caller
+    return undefined;
+  }
+}
+
+/// The keys of one program's table the section draws, in the order it draws them: for each level its model, its prices and
+/// its context.
+export function programKeys(program: string, levels: string[], keys: Changeable[], valueOf: (c: Changeable) => string): Changeable[] {
+  const byKey = new Map(keys.map((c) => [c.key, c]));
+  const out: Changeable[] = [];
+  for (const level of levels) {
+    const model = byKey.get(`agents.programs.${program}.models.${keyText(level)}`);
+    if (model !== undefined) out.push(model);
+    // The prices are the model's: those of a model that an earlier level has are already among the keys.
+    out.push(...pricesOf(program, model === undefined ? '' : valueOf(model), byKey).filter((c) => !out.includes(c)));
+    const compact = byKey.get(`agents.programs.${program}.compact_at.${keyText(level)}`);
+    if (compact !== undefined) out.push(compact);
+  }
+  return out;
+}
+
+/// The three prices of a model of a program, where the keys hold them.
+export function pricesOf(program: string, model: string, byKey: Map<string, Changeable>): Changeable[] {
+  if (model.trim() === '') return [];
+  return ['input', 'cached', 'output'].flatMap((price) => {
+    const c = byKey.get(`agents.programs.${program}.prices.${keyText(model.trim())}.${price}`);
+    return c === undefined ? [] : [c];
+  });
+}
+
+/// The models a program's table names: those of its levels as they stand and those the file gives prices of, each once.
+function modelsOf(program: string, levels: string[], keys: Changeable[], valueOf: (c: Changeable) => string): string[] {
+  const named = [
+    ...levels.flatMap((level) => {
+      const c = keys.find((k) => k.key === `agents.programs.${program}.models.${keyText(level)}`);
+      return c === undefined ? [] : [c.value, valueOf(c)];
+    }),
+    ...keys.flatMap((c) => {
+      const price = priceOf(c.key);
+      return price !== null && price.program === program && !c.opened ? [price.model] : [];
+    }),
+  ];
+  return [...new Set(named.map((m) => m.trim()).filter((m) => m !== ''))];
+}
+
+/// What the model's pick holds for its entry that opens a box to type another model in.
+export const OTHER = '__other__';
+
+/// A pick of a model among those the file names, with an entry that opens a box to type one the file does not name; the
+/// box has a cross that goes back to the pick.
+function ModelPick({ c, value, options, onChange }: {
+  c: Changeable;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  const [typing, setTyping] = useState(false);
+  const unsaved = value === c.value ? '' : ' unsaved';
+  const tip = value === c.value ? c.key : `In the file: ${c.value}. ${c.key}`;
+  if (typing) {
+    return (
+      <span className="model-typing">
+        <input
+          className={`field mono${unsaved}`}
+          aria-label={c.key}
+          title={tip}
+          // default: a box that opens at the owner's pick is the one to type in.
+          autoFocus
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button type="button" className="tag-out" aria-label={WORDS.pickModel} title={WORDS.pickModel} onClick={() => setTyping(false)}>
+          <svg className="stroke" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 7 L17 17 M17 7 L7 17" />
+          </svg>
+        </button>
+      </span>
+    );
+  }
+  return (
+    <select
+      className={`select mono${unsaved}`}
+      aria-label={c.key}
+      title={tip}
+      value={value}
+      onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}
+    >
+      {!options.includes(value) && <option value={value}>{value === '' ? WORDS.toGive : value}</option>}
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+      <option value={OTHER}>{WORDS.otherModel}</option>
+    </select>
+  );
+}
+
+/// A box of one of a model's prices, as the file writes the number.
+function PriceBox({ c, value, wrong, onChange }: {
+  c: Changeable;
+  value: string;
+  wrong: string | null;
+  onChange: (value: string) => void;
+}) {
+  const unsaved = value === c.value ? '' : ' unsaved';
+  const given = c.opened === true && value.trim() === '';
+  let title: string;
+  if (wrong !== null) title = wrong;
+  else if (given) title = `Still to be given: ${c.key}`;
+  else if (value === c.value) title = c.key;
+  else title = `In the file: ${c.value === '' ? 'nothing' : c.value}. ${c.key}`;
+  return (
+    <input
+      className={`field mono price-box${unsaved}`}
+      aria-label={c.key}
+      aria-invalid={wrong !== null}
+      title={title}
+      inputMode="decimal"
+      placeholder={given ? 'to give' : undefined}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+export function ProgramLevels({ page, keys, valueOf, set, named, program, standing }: ProgramProps) {
+  const p = program.name;
+  const byKey = new Map(keys.map((c) => [c.key, c]));
+  const roundsKey = byKey.get('agents.highest_level');
+  // The file has a table of the program where it writes its command.
+  const command = byKey.get(`agents.programs.${p}.command`);
+  const noTable = command !== undefined && command.leftOut;
+  // default: no highest level for rounds among the keys is the top level, which no level is above.
+  const roundsAt = roundsKey === undefined ? page.levels.length - 1 : highestAt(valueOf(roundsKey), page.levels);
+  const models = modelsOf(p, page.levels, keys, valueOf);
+  // The level whose row draws a model's prices: the first that has the model, as the prices are the model's.
+  const firstUse = new Map<string, string>();
+  for (const level of page.levels) {
+    const c = byKey.get(`agents.programs.${p}.models.${keyText(level)}`);
+    const model = c === undefined ? '' : valueOf(c).trim();
+    if (model !== '' && !firstUse.has(model)) firstUse.set(model, level);
+  }
+  const range: Range = {
+    min: program.compactRange[0],
+    max: program.compactRange[1],
+    minFrom: SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange),
+    maxFrom: SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange),
+  };
+  return (
+    <div className="program-levels" aria-label={`${p} levels`} role="group">
+      <div className="program-head">
+        <b className="mono">{p}</b>
+        {standing === 'in use' && <span className="settings-tag strong">{WORDS.inUse}</span>}
+        {standing === 'none' && <span className="settings-tag">{WORDS.noAccount}</span>}
+        {noTable && (
+          <span className="settings-tag" title={WORDS.noTableTitle(p)}>
+            {WORDS.noTable}
+          </span>
+        )}
+        <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
+      </div>
+      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt]} shares={[8, 30, 40, 22]} label={`${p} levels`}>
+        {page.levels.map((level, at) => {
+          const model = byKey.get(`agents.programs.${p}.models.${keyText(level)}`);
+          const compact = byKey.get(`agents.programs.${p}.compact_at.${keyText(level)}`);
+          const modelValue = model === undefined ? '' : valueOf(model);
+          const prices = pricesOf(p, modelValue, byKey);
+          // The level whose row has this model's prices; a level with no model has none.
+          const first = firstUse.get(modelValue.trim());
+          const rowUnsaved = [model, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
+          const above = roundsAt >= 0 && at > roundsAt;
+          const wrongOf = (c: Changeable) => (valueOf(c) === c.value ? null : problem(c, valueOf(c), named));
+          return (
+            <tr key={level} className={above ? 'above-rounds' : undefined}>
+              <td
+                className={rowUnsaved ? 'mono dimmable unsaved-row' : 'mono dimmable'}
+                title={above ? WORDS.noRoundHere(level, page.levels[roundsAt]) : undefined}
+              >
+                {level}
+              </td>
+              <td>
+                {model !== undefined && (
+                  <ModelPick c={model} value={modelValue} options={models} onChange={(v) => set(model.key, v)} />
+                )}
+              </td>
+              {program.priced ? (
+                <td>
+                  {first === undefined || first === level || prices.length === 0 ? (
+                    <span className="price-boxes">
+                      {prices.map((c) => (
+                        <PriceBox key={c.key} c={c} value={valueOf(c)} wrong={wrongOf(c)} onChange={(v) => set(c.key, v)} />
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="muted small" title={WORDS.pricesAbove(first)}>
+                      {WORDS.pricesAsLevel(first)}
+                    </span>
+                  )}
+                </td>
+              ) : (
+                <td className="muted" title={WORDS.priceReported(p)}>
+                  —
+                </td>
+              )}
+              <td>
+                {compact !== undefined && (
+                  <Stepper
+                    c={compact}
+                    value={valueOf(compact)}
+                    step={COMPACT_STEP}
+                    range={range}
+                    drawn={(v) => (v.trim() === '' ? WORDS.toGive : Number.isFinite(Number(v)) ? tokensShort(Number(v)) : v)}
+                    onChange={(v) => set(compact.key, v)}
+                  />
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </ViewTable>
+    </div>
+  );
+}

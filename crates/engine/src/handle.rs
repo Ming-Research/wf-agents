@@ -20,8 +20,8 @@ use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::timed::Asked;
 use work::{
-    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, Measured, Merged, Moment, Pinged,
-    Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
+    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured, Merged, Moment,
+    Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -399,6 +399,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
+        | Event::LotChecked { .. }
         | Event::MergeSent { .. }
         | Event::MergeSettled { .. }
         | Event::MergesNotLanded { .. }
@@ -601,6 +602,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             });
             let number = rounds_ended(work, run);
             work.spent.insert((run, number), spent);
+            if let Some(waited) = came.waited {
+                work.waited.insert((run, number), waited);
+            }
             if kept {
                 // A return that does not say what it dealt with dealt with everything that ran its round.
                 let dealt_with = match came.dealt_with {
@@ -1050,6 +1054,14 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.merges.push(Merged { at, checked, commit });
         }
+        Event::LotChecked { check } => {
+            // Said again by a round tried again on the same verdict, it is kept once.
+            if work.lot_checks.iter().any(|kept| kept.check == check) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.lot_checks.push(LotChecked { at, check });
+        }
         Event::MergeSent { pull, checked } => {
             let at = work.tick();
             work.records.push_merge_sent(MergeSent { at, pull, checked });
@@ -1370,9 +1382,10 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         }
         Step::Rest { .. } | Step::UnderWay | Step::Held => return Ok(false),
     };
+    let anew = told_anew(flow, work, run, &cell);
     let at = work.tick();
     work.records.push_rounds(Round { run, at });
-    for (block, version) in written_over {
+    for (block, version) in written_over.into_iter().chain(anew) {
         let at = work.tick();
         work.records.push_put_in(PutIn {
             run,
@@ -1937,6 +1950,29 @@ fn says_now<'a>(work: &'a Work, block: &BlockId) -> Option<&'a str> {
 /// as the index kept of the records finds them.
 fn told_of(work: &Work, run: RunId, block: &BlockId) -> Option<Seq> {
     work.records.run_told(run, block)
+}
+
+/// The versions a round of the run, of this cell, is told of as it begins beside what the run was told: where the cell
+/// is an act of the engine's, the latest version of each block that stops such acts and that the cell runs on, where
+/// the run was told of an earlier one, as where it was written while the run rested. An act reads the work as it stands
+/// as its round begins, so what the round does is for that version, and the walk stops the round only for a later one
+/// (`decide::Abandoning::Stopped`). None for an agent's cell, whose round is told to hand in what it has instead.
+fn told_anew(flow: &Compiled, work: &Work, run: RunId, cell: &CellId) -> Vec<(BlockId, Seq)> {
+    let Some(own) = flow.flow.place(cell).map(|i| &flow.flow.cells()[i]) else {
+        return Vec::new();
+    };
+    if own.agent {
+        return Vec::new();
+    }
+    (own.runs_on.iter())
+        .filter(|block| flow.flow.stops_acts(block))
+        .filter_map(|block| {
+            let latest = decide::latest_version(&work.records, block, None)?;
+            told_of(work, run, block)
+                .is_none_or(|told| told < latest)
+                .then(|| (block.clone(), latest))
+        })
+        .collect()
 }
 
 /// Whether the run started and has neither finished nor been abandoned, as the index kept of the records finds it.

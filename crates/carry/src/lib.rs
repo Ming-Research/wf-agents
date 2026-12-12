@@ -457,6 +457,7 @@ fn carry_keeping(
     }
     let slots = settings.slots();
     let children = Some(settings.items.children());
+    let root_level = Some(settings.items.root_level.clone());
     let engine_project = settings.engine.project.clone();
     // A check of the outside is the check of the program an account was added for: one for each program the settings
     // name a table of.
@@ -473,6 +474,7 @@ fn carry_keeping(
         slots,
         engine_project,
         children,
+        root_level,
         agents: Arc::new(Agents::new(
             settings,
             programs,

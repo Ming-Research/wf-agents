@@ -6,19 +6,22 @@ import { afterEach, describe, expect, it } from 'vitest';
 import keysRs from '../../../../crates/carry_base/src/settings/keys.rs?raw';
 import type { SettingsKey, SettingsPage } from '../api';
 import { fixtureSettings } from '../fixtures';
-import { box, cleanUp, draw, known, settingsSource, settle } from './harness';
+import { cleanUp, draw, known, settingsSource, settle } from './harness';
 import { levelsLabels } from './LevelsSection';
-import { changeables, type Changeable, type Label } from './model';
+import { changeables, type Changeable, type Label, machinesOf } from './model';
 import { othersLabels } from './OthersSection';
 import { projectsLabels } from './ProjectsSection';
 import { runningLabels } from './RunningSection';
 
 afterEach(cleanUp);
 
-/// The paths of the keys the engine lets the page change, as its table of keys writes them (`_` stands for any name).
-const PATTERNS = [...keysRs.slice(keysRs.indexOf('pub fn keys()')).matchAll(/(?:required|by_default|key)\(\s*"([a-z_.]+)"/g)].map(
-  (m) => m[1],
-);
+/// The paths of the keys of the engine's table as it writes them (`_` stands for any name), and those of them it names as the
+/// file's alone, which the page has no box for.
+const TABLE = keysRs.slice(keysRs.indexOf('pub fn keys()'));
+const KEY = /(?:required|by_default|key)\(\s*"([a-z_.]+)"/;
+const ALONE = [...TABLE.matchAll(new RegExp(`file_only\\(\\s*${KEY.source}`, 'g'))].map((m) => m[1]);
+/// The paths of the keys the engine lets the page change.
+const PATTERNS = [...TABLE.matchAll(new RegExp(KEY.source, 'g'))].map((m) => m[1]).filter((p) => !ALONE.includes(p));
 
 const matches = (pattern: string, key: string) =>
   new RegExp(`^${pattern.split('.').map((p) => (p === '_' ? '[^.]+' : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('\\.')}$`).test(key);
@@ -65,7 +68,7 @@ function owners(lists: Record<string, Label[]>, key: string): string[] {
 }
 
 const listsOf = (page: SettingsPage, keys: Changeable[]) => ({
-  levels: levelsLabels(keys),
+  levels: levelsLabels(page, keys, (c) => c.value),
   running: runningLabels(keys),
   projects: projectsLabels(keys),
   others: othersLabels(page, keys),
@@ -77,6 +80,23 @@ describe("the keys of the engine's table and the sections of the Settings view",
     expect(PATTERNS).toContain('agents.programs._.prices._.output');
     expect(PATTERNS).toContain('projects._.slots');
     expect(PATTERNS).toContain('github_app.app_id');
+  });
+
+  it('leaves the keys the table names as the file’s alone to the file: the page lists them as written and no box changes them', () => {
+    expect(ALONE).toEqual([
+      'projects._.allowed_config',
+      'projects._.github.remote',
+      'projects._.github.start_minutes',
+      'projects._.github.gh',
+    ]);
+    const page = completePage();
+    const listed = page.projects.flatMap((p) => p.tables.flatMap((t) => t.keys.map((k) => `${t.name}.${k.key}`)));
+    const keys = changeables(page).map((c) => c.key);
+    for (const alone of ALONE) {
+      const at = listed.filter((k) => matches(alone, k));
+      expect(at.length, `${alone} is listed in the file's tables`).toBeGreaterThan(0);
+      expect(keys.filter((k) => matches(alone, k)), `${alone} is changed by a box`).toEqual([]);
+    }
   });
 
   it('has a key in the page for each key of the engine’s table and none that the table does not have', () => {
@@ -110,9 +130,19 @@ describe("the keys of the engine's table and the sections of the Settings view",
     const page0 = completePage();
     const page = draw(settingsSource(page0).source);
     await settle();
+    const columns = machinesOf(changeables(page0)).length;
+    // The highest level of items and of rounds is a radio for each level, each named by the column and the level; every
+    // other key is one control named by its key.
+    const radios: Record<string, string> = { 'items.highest_level': 'Items up to', 'agents.highest_level': 'Rounds up to' };
     for (const c of changeables(page0)) {
-      expect(box(page, c.key), `no control for ${c.key}`).not.toBeNull();
-      expect(page.querySelectorAll(`[aria-label="${c.key}"]`).length, `${c.key} drawn once`).toBe(1);
+      const names = c.key in radios ? page0.levels.map((l) => `${radios[c.key]} ${l}`) : [c.key];
+      for (const name of names) {
+        // A control is named by its key, or is one of the boxes that hold the key between them: a list of machines is a box to
+        // tick for each machine of the table, so it has as many boxes as the table has columns.
+        const controls = page.querySelectorAll(`[aria-label="${name}"], input[data-key="${name}"]`).length;
+        expect(controls, `no control for ${c.key}: ${name}`).toBeGreaterThan(0);
+        expect(controls, `${name} drawn once`).toBe(c.key.endsWith('.github.runners') ? columns : 1);
+      }
     }
   });
 });

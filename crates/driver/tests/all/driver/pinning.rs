@@ -133,6 +133,26 @@ fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_othe
     );
 }
 
+// A mark that closes an account to moves says only where the engine may move at a limit: an item is pinned to such an
+// account as to any, and its rounds begin under it. Fails where a closed account is no account to pin an item to, or
+// its items wait.
+#[test]
+fn an_item_pinned_to_an_account_closed_to_moves_is_pinned_and_begins_its_rounds() {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("first");
+    h.set_open_to_moves("second", false);
+    let (kept, work) = h.add(new_item("kept", &[], "plain"));
+    h.change(kept, pin("second"));
+    assert_eq!(pinned(&h, work).expect("the item is pinned").account, "second");
+    assert_eq!(
+        agents_rounds(&h.let_on(work)),
+        vec![(work, "write".to_string(), 1)],
+        "an item pinned to the account closed to moves goes on"
+    );
+}
+
 // The account in use at its limit holds the works of the items pinned to none, and an item pinned to another account
 // goes on under it. Fails where the limit of the account in use holds a pinned work.
 #[test]
@@ -179,7 +199,7 @@ fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_i
     );
     let todos = h.tick_candidate(wake.at, "first", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "the account in use stays");
-    assert_eq!(h.d().moves(), vec![], "nothing was moved");
+    assert_eq!(h.engine_moves(), vec![], "nothing was moved");
     assert!(
         h.d().pinned_waits().is_empty(),
         "the check found the pinned account well"
@@ -189,6 +209,39 @@ fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_i
         1,
         "the item pinned to it goes on under it, as it had no other account to go on under"
     );
+}
+
+// A check that finds a pinned account well ends its limit as a check of the wait does, whether it is the look the
+// owner's opening of the accounts took or one asked for to move to it: its item's round begins. One that began before
+// the limit was met is of the outside before, and ends nothing. Fails where a look ends no pinned limit, or where a
+// check that began before the limit was met ends it.
+#[test]
+fn a_check_that_finds_a_pinned_account_well_ends_its_limit_only_where_it_began_after_it_was_met() {
+    let met = |h: &H| h.d().limits().get("first").expect("the account is at its limit").since;
+    let check = |h: &mut H, look: bool, began: Time| {
+        let at = Time(h.clock + 1_000);
+        if look {
+            h.look_found(at, began, "first", Found::Well)
+        } else {
+            h.tick_candidate_begun(at, began, "first", Found::Well)
+        }
+    };
+    for look in [true, false] {
+        let (mut h, _) = limited();
+        let before = Time(met(&h).0 - 1);
+        assert_eq!(agents_rounds(&check(&mut h, look, before)), vec![], "look: {look}");
+        assert!(h.d().limits().contains_key("first"), "look: {look}");
+        assert_eq!(h.d().pinned_waits().len(), 1, "look: {look}");
+        let after = Time(met(&h).0 + 1);
+        let todos = check(&mut h, look, after);
+        assert_eq!(
+            agents_rounds(&todos).len(),
+            1,
+            "the item pinned to it goes on, look: {look}"
+        );
+        assert!(!h.d().limits().contains_key("first"), "look: {look}");
+        assert!(h.d().pinned_waits().is_empty(), "look: {look}");
+    }
 }
 
 /// Like [`limited`], with the number of the pinned item's work too.
@@ -333,7 +386,7 @@ fn the_engine_moving_from_the_account_in_use_leaves_an_item_pinned_to_it_waiting
     let todos = h.tick_candidate(wake.at, "first", Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(pinned_work, "write".to_string(), 2)]);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "nothing moved back");
-    assert_eq!(h.d().moves().len(), 1);
+    assert_eq!(h.engine_moves().len(), 1);
 }
 
 /// Two works of the plain flow, the account `first` in use and the engine let move: the first work is pinned to

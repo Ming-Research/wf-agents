@@ -76,6 +76,13 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
       },
     ];
   });
+  const commands = page.programs.map(
+    (p): Row => ({
+      key: `agents.programs.${p.name}.command`,
+      label: page.programs.length > 1 ? `Command that runs ${p.name}` : 'Command that runs the agents',
+      control: { kind: 'text' },
+    }),
+  );
   const count = (key: string, label: string, unit: string, own: { least: number; most: number }, step = 1): Row => ({
     key,
     label,
@@ -86,6 +93,7 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
       name: 'Items',
       rows: rows([
         { key: 'items.default_level', label: 'A new item starts at', control: { kind: 'levels' } },
+        { key: 'items.root_level', label: 'A project’s root item is at', control: { kind: 'levels' } },
         count('items.title_max', 'A title has at most', 'words', OWN.title),
         count('items.children_warn', 'Warn past', 'open children', OWN.children),
         count('items.children_max', 'Refuse past', 'open children', OWN.children),
@@ -99,6 +107,7 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
           count('agents.subagents.most', 'A round may start', 'subagents', OWN.subagents),
         ]),
         ...rows(warm),
+        ...rows(commands),
         ...rows([{ key: 'agents.env', label: 'Passed on to agents', control: { kind: 'names' } }]),
       ],
     },

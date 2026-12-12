@@ -27,7 +27,8 @@ fn add_at(
 ) -> (ItemNumber, WorkNumber) {
     let new = driver::NewItem {
         title: title.to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         depends_on: depends_on.to_vec(),
         flow: "trial".to_string(),
@@ -603,6 +604,128 @@ fn the_observations_past_their_bound_go_on_from_the_first_left_out_and_give_each
         .collect();
     let newest_first: Vec<u64> = added.into_iter().rev().collect();
     assert_eq!(given, newest_first);
+}
+
+// The observations no item has taken in are given oldest first where `oldest` is asked, of one tag where one is named,
+// and `after` leaves out those numbered at most that number, so that a second ask passes over what the first left: one
+// taken in or of another project is not given, and `after` without `oldest` and `to` with `oldest` are refused saying
+// what they lack. Fails where the list runs newest first, `after` gives a number it was told to pass, a taken-in or
+// another project's observation is given, or a refusal does not name `oldest`.
+#[test]
+fn the_observations_are_listed_oldest_first_from_after_a_number_and_a_refusal_names_what_is_lacking() {
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (a, _) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[root], &[]);
+    let first = observe(&dir, START, ("First step", &["perf"], "trial", "One."));
+    let taken = observe(&dir, START + S, ("Docs gap", &["docs"], "trial", "A gap."));
+    let elsewhere = observe(&dir, START + 2 * S, ("Other", &["perf"], "other", "Not ours."));
+    let second = observe(&dir, START + 3 * S, ("Second step", &["perf"], "trial", "Two."));
+    let third = observe(&dir, START + 4 * S, ("Third step", &["docs"], "trial", "Three."));
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    let took = [(taken, ObservationChange::TakenIn(a))];
+    observations
+        .change("The item holds it.", &took, Time(START + 5 * S))
+        .unwrap()
+        .unwrap();
+    let looking = looking(|_| {});
+    let now = START + HOUR;
+    let result = look(
+        &driver,
+        &looking,
+        now,
+        "trial",
+        r#"[{"observations": 0, "oldest": true}]"#,
+    );
+    let view = first_view(&result);
+    assert!(
+        view.starts_with("Observations of trial no item has taken in, oldest first, 3:\n"),
+        "{view}"
+    );
+    in_order(
+        view,
+        &[
+            format!("\n- O{first} \"First step\""),
+            format!("\n- O{second} \"Second step\""),
+            format!("\n- O{third} \"Third step\""),
+        ],
+    );
+    assert!(
+        !view.contains(&format!("O{taken} ")) && !view.contains(&format!("O{elsewhere} ")),
+        "{view}"
+    );
+    // A second ask from the first's number passes it over.
+    let input = format!(r#"[{{"observations": 0, "oldest": true, "after": {first}}}]"#);
+    let result = look(&driver, &looking, now, "trial", &input);
+    let view = first_view(&result);
+    assert!(!view.contains(&format!("O{first} ")), "{view}");
+    in_order(view, &[format!("\n- O{second} "), format!("\n- O{third} ")]);
+    let input = r#"[{"observations": 0, "oldest": true, "tag": "docs"}]"#;
+    let result = look(&driver, &looking, now, "trial", input);
+    let view = first_view(&result);
+    assert!(view.contains(&format!("O{third} ")), "{view}");
+    assert!(
+        !view.contains(&format!("O{first} ")) && !view.contains(&format!("O{second} ")),
+        "{view}"
+    );
+    // Past the last number, none stands.
+    let input = format!(r#"[{{"observations": 0, "oldest": true, "after": {third}}}]"#);
+    let result = look(&driver, &looking, now, "trial", &input);
+    assert_eq!(
+        first_view(&result),
+        "No observation of trial stands that no item has taken in."
+    );
+    let result = look(&driver, &looking, now, "trial", r#"[{"observations": 0, "after": 3}]"#);
+    assert!(
+        result.ends_with("Not given: `observations` takes no `after` without `oldest`."),
+        "{result}"
+    );
+    let input = r#"[{"observations": 0, "oldest": true, "to": 3}]"#;
+    let result = look(&driver, &looking, now, "trial", input);
+    assert!(
+        result.ends_with("Not given: `observations` takes no `to` with `oldest`."),
+        "{result}"
+    );
+    let input = format!(r#"[{{"observations": {first}, "oldest": true}}]"#);
+    let result = look(&driver, &looking, now, "trial", &input);
+    let refused = format!("Not given: `oldest` is not taken with `observations` of {first}.");
+    assert!(result.ends_with(&refused), "{result}");
+    let result = look(&driver, &looking, now, "trial", r#"[{"observations": 0, "oldest": 1}]"#);
+    assert!(
+        result.ends_with("Not given: `oldest` holds 1, which it does not take."),
+        "{result}"
+    );
+}
+
+// The oldest observations past the view's bound are cut at an entry, and the note asks for the rest after the last
+// given: asked by the notes in turn, the pieces give every observation once, oldest first. Fails where a piece passes
+// the bound, or an observation is lost or given twice between pieces.
+#[test]
+fn the_oldest_observations_past_their_bound_go_on_after_the_last_given_and_give_each_once() {
+    let (dir, driver) = opened();
+    let added: Vec<u64> = (0..40)
+        .map(|n| {
+            observe(
+                &dir,
+                START + n * S,
+                (&format!("Finding {n}"), &[], "trial", "One line."),
+            )
+        })
+        .collect();
+    let bound = 1500;
+    let looking = looking(|bounds| bounds.observations = bound);
+    let input = r#"[{"observations": 0, "oldest": true}]"#;
+    let pieces = pieces(&driver, &looking, START + HOUR, input, bound);
+    assert!(pieces.len() > 2, "{pieces:?}");
+    let given: Vec<u64> = (pieces.iter())
+        .flat_map(|piece| entries(piece))
+        .map(|line| {
+            let number = line.strip_prefix("- O").and_then(|rest| rest.split(' ').next());
+            number
+                .and_then(|number| number.parse().ok())
+                .expect("an observation's number")
+        })
+        .collect();
+    assert_eq!(given, added);
 }
 
 // One observation past the view's bound is cut, saying how many bytes are left and the view that gives the rest; asked

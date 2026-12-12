@@ -445,6 +445,18 @@ impl Records {
         self.with_index(|index, checked, _| self.first_start(index, checked, run))
     }
 
+    /// Of the runs of these cells, the one that started latest, with whether it was abandoned and whether it finished,
+    /// as the index kept of the records finds them: none where no run of them started.
+    pub fn latest_run_of<'c>(&self, cells: impl IntoIterator<Item = &'c CellId>) -> Option<(RunId, bool, bool)> {
+        self.with_index(|index, _, _| {
+            let runs = super::RunsRead::new(self, index);
+            (cells.into_iter())
+                .filter_map(|cell| runs.runs_of(cell).next_back())
+                .max_by_key(|run| run.started.at)
+                .map(|run| (run.started.run, run.abandoned, run.finished.is_some()))
+        })
+    }
+
     /// The first start of the run ([`Records::started_of`]), read through this index of the records.
     fn first_start(&self, index: &Index, checked: &Checked<'_>, run: RunId) -> Option<&Started> {
         match checked.result() {

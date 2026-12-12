@@ -45,13 +45,22 @@ describe("the Settings view's Others section", () => {
       'Look',
     ]);
     const rows = (name: string) => [...group(page, name).querySelectorAll('.settings-field-label')].map(text);
-    expect(rows('Items')).toEqual(['A new item starts at', 'A title has at most', 'Warn past', 'Refuse past']);
+    expect(rows('Items')).toEqual([
+      'A new item starts at',
+      'A project’s root item is at',
+      'A title has at most',
+      'Warn past',
+      'Refuse past',
+    ]);
     expect(rows('Agents')).toEqual([
       'Agents write to the owner in',
       'A round may start',
       'Keep a session warm',
+      'Command that runs the agents',
       'Passed on to agents',
     ]);
+    // The command of the program, which the Levels section no longer holds, is a box here.
+    expect(box(page, 'agents.programs.claude.command').value).toBe('claude');
     expect(rows('Waits')).toEqual(['For a machine', "In GitHub's queue", "For the project's turn"]);
     expect(rows('Backup')).toEqual(['Copies go to', 'Copies kept', 'Copies are pushed with']);
     expect(rows('GitHub App')).toEqual(['App ID', 'Installation ID', 'Private key']);
@@ -141,11 +150,22 @@ describe("the Settings view's Others section", () => {
     const levels = () => [...el(page, 'items.default_level').querySelectorAll('button')];
     expect(levels().map(text)).toEqual(['1', '2', '3']);
     expect(levels().map((b) => b.disabled)).toEqual([false, false, false]);
-    type(box(page, 'items.highest_level'), '1');
-    expect(levels().map((b) => b.disabled)).toEqual([false, true, true]);
-    expect(levels()[1].title).toBe('No higher than 1: the highest level an item may be at (items.highest_level)');
+    act(() => box(page, 'Items up to 2').click());
+    expect(levels().map((b) => b.disabled)).toEqual([false, false, true]);
+    expect(levels()[2].title).toBe('No higher than 2: the highest level an item may be at (items.highest_level)');
     press(levels()[0]);
     expect(levels().map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+  });
+
+  it('does not let a project’s root item be above the highest level an item may be at', async () => {
+    const page = draw(settingsSource().source);
+    await settle();
+    const levels = () => [...el(page, 'items.root_level').querySelectorAll('button')];
+    expect(levels().map(text)).toEqual(['1', '2', '3']);
+    expect(levels().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
+    act(() => box(page, 'Items up to 2').click());
+    expect(levels().map((b) => b.disabled)).toEqual([false, false, true]);
+    expect(levels()[2].title).toBe('No higher than 2: the highest level an item may be at (items.highest_level)');
   });
 
   it('keeps a session warm for fewer minutes than the program keeps it in its cache, and draws no row for a program with none', async () => {
@@ -193,6 +213,7 @@ describe("the Settings view's Others section", () => {
       'A round may start',
       'Keep a claude session warm',
       'Keep a codex session warm',
+      'Command that runs claude',
       'Passed on to agents',
     ]);
     expect(end(page, 'agents.programs.codex.warm_minutes', 'More').disabled).toBe(true);

@@ -1099,3 +1099,117 @@ fn the_table_of_the_switches_refuses_a_name_a_person_and_a_state_it_has_not_each
         "two switches have one name"
     );
 }
+
+// An account marked open or closed to moves is kept as a row of its own, in order among the rows that add, take and
+// remove it, and read back as it was kept across an opening; such a row carries no kind and no program, as the table
+// holds for every row that does not add an account. Fails where a mark is not kept or comes back as another act, where
+// the order is lost, or where a mark with a kind or a program is kept.
+#[test]
+fn an_account_marked_open_or_closed_to_moves_is_kept_in_order_and_read_back_across_an_opening() {
+    let db = Db::new();
+    let mut store = db.open();
+    let record = |name: &str, what: AccountAct, at: u64| AccountRecord {
+        name: name.to_string(),
+        what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
+        at: Time(START + at),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    let kept = [
+        record("work", AccountAct::Added, 0),
+        record("home", AccountAct::Added, 1000),
+        record("home", AccountAct::ClosedToMoves, 2000),
+        record("work", AccountAct::Taken, 3000),
+        record("home", AccountAct::OpenedToMoves, 4000),
+    ];
+    for record in &kept {
+        store.keep_account(record).expect("it is kept");
+    }
+    assert_eq!(store.accounts(), Ok(kept.to_vec()));
+    for refused in [
+        AccountRecord {
+            kind: Some(AccountKind::Token),
+            ..record("home", AccountAct::ClosedToMoves, 5000)
+        },
+        AccountRecord {
+            program: Some("claude".to_string()),
+            ..record("home", AccountAct::OpenedToMoves, 5000)
+        },
+    ] {
+        assert!(store.keep_account(&refused).is_err(), "{refused:?} is kept");
+    }
+    assert_eq!(store.accounts(), Ok(kept.to_vec()), "a refused row is kept as none");
+    drop(store);
+    assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+}
+
+// The accounts of a file made before an account could be marked are kept whole by the migration that makes the table
+// anew, row for row and in order, and the migrated table takes the marks. Fails where a row is lost or changed by the
+// migration, or where the migrated table refuses a mark.
+#[test]
+fn the_accounts_of_a_file_made_before_they_could_be_marked_are_kept_and_the_migrated_table_takes_the_marks() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202612111400");
+        for (n, name, what, kind, program, taker, left_resets) in [
+            (1, "work", "Added", Some("Token"), Some("claude"), "Owner", None),
+            (2, "plan", "Added", Some("Login"), Some("codex"), "Owner", None),
+            (3, "work", "Taken", None, None, "Owner", None),
+            (4, "plan", "Taken", None, None, "Engine", Some(START + 900_000)),
+            (5, "plan", "Removed", None, None, "Owner", None),
+        ] {
+            file.execute(
+                "INSERT INTO accounts (n, name, what, time, taker, left_resets, kind, program) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rusqlite::params![n, name, what, START + n * 1000, taker, left_resets, kind, program],
+            )
+            .expect("an account is kept as the version kept it");
+        }
+    }
+    let mut store = db.open();
+    let read = store.accounts().expect("the accounts are read");
+    let said: Vec<(String, AccountAct, Option<String>, AccountTaker)> = read
+        .iter()
+        .map(|r| (r.name.clone(), r.what, r.program.clone(), r.taker))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "work".to_string(),
+                AccountAct::Added,
+                Some("claude".to_string()),
+                AccountTaker::Owner
+            ),
+            (
+                "plan".to_string(),
+                AccountAct::Added,
+                Some("codex".to_string()),
+                AccountTaker::Owner
+            ),
+            ("work".to_string(), AccountAct::Taken, None, AccountTaker::Owner),
+            ("plan".to_string(), AccountAct::Taken, None, AccountTaker::Engine),
+            ("plan".to_string(), AccountAct::Removed, None, AccountTaker::Owner),
+        ]
+    );
+    assert_eq!(read[3].left_resets, Some(Time(START + 900_000)));
+    let marked = AccountRecord {
+        name: "work".to_string(),
+        what: AccountAct::ClosedToMoves,
+        kind: None,
+        program: None,
+        at: Time(START + 6000),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    store
+        .keep_account(&marked)
+        .expect("a mark is kept by the migrated table");
+    assert_eq!(store.accounts().map(|all| all.len()), Ok(6));
+}

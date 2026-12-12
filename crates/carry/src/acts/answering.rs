@@ -8,7 +8,7 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use crate::held::Stop;
-use crate::host::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Verdict};
+use crate::host::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, Verdict};
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
 /// tells the round that the host answered it ([`Teller::answered`]), as an agent's round tells the first message of the
@@ -72,6 +72,37 @@ impl<H: Host> Host for Answering<H> {
         let merged = self.host.merge(branch, checked, stop).await;
         self.tell(merged.is_ok());
         merged
+    }
+
+    async fn ready(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        stop: &mut Stop,
+    ) -> Result<Readied, NotMerged> {
+        let readied = self.host.ready(branch, checked, beneath, stop).await;
+        self.tell(readied.is_ok());
+        readied
+    }
+
+    async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        let pushed = self.host.land(lot).await;
+        self.tell(pushed.is_ok());
+        pushed
+    }
+
+    async fn settle(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
+        stop: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        let settled = self.host.settle(branch, ready, beneath, pushed, stop).await;
+        self.tell(settled.is_ok());
+        settled
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {

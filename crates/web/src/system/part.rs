@@ -371,6 +371,11 @@ impl ByTime {
         }
     }
 
+    /// Whether a round of these runs ended at or after this time: a round still under way has not ended.
+    pub(super) fn round_ended_since(&self, from: u64) -> bool {
+        self.ended.last().is_some_and(|ended| ended.0 >= from)
+    }
+
     /// The latest end of a round or result of a call of these runs; `u64::MAX` while a round is under way or a call
     /// with no result is not withdrawn, as a span shows each such as under way.
     fn latest(&self, runs: &[PartRun]) -> Option<u64> {
@@ -471,6 +476,8 @@ pub(super) struct PartRound {
     pub(super) failed: Option<(String, Failure)>,
     /// What it ran on ([`RanOn::of`]).
     pub(super) on: RanOn,
+    /// The level its last try ran at; none for a round with no try recorded, as an engine's act's.
+    pub(super) level: Option<String>,
 }
 
 /// How a work ended, and when, with what the System view says of a merged work.
@@ -1054,8 +1061,8 @@ fn placed_of(runs: &[PartRun]) -> BTreeMap<u64, usize> {
 }
 
 /// A run of the work as the System view reads it: its calls of tools, each withdrawn, where it has no result, if its run
-/// was abandoned or the work is withdrawn (`withdrawn`); and its rounds, each with the model its last try ran on, as the
-/// driver keeps the tries of each round.
+/// was abandoned or the work is withdrawn (`withdrawn`); and its rounds, each with the model and the level its last try ran on, as
+/// the driver keeps the tries of each round.
 fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRun {
     count_detail_read(1);
     let abandoned = tally.detail().abandoned.contains_key(&RunId(run.run));
@@ -1078,9 +1085,8 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
             .map(|round| {
                 count_detail_read(1);
                 let tries = tally.detail().tries.get(&(RunId(run.run), round.number));
-                let model = tries
-                    .and_then(|tries| tries.last())
-                    .map(|&at| &kept.work.ran[at].on.model);
+                let last = tries.and_then(|tries| tries.last()).map(|&at| &kept.work.ran[at].on);
+                let model = last.map(|on| &on.model);
                 PartRound {
                     number: round.number,
                     began: round.began,
@@ -1095,6 +1101,7 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
                         _ => None,
                     },
                     on: RanOn::of(kept, &run.cell, model),
+                    level: last.map(|on| on.level.clone()),
                 }
             })
             .collect(),
@@ -2024,10 +2031,14 @@ mod tests {
             );
             // A try of the first run, changed after the part before, is not read again: the first run is untouched.
             built.work.ran[0].on.model = "changed".to_string();
+            built.work.ran[0].on.level = "9".to_string();
             let again = writer.part_at(&built.work, None, now, Some(before));
             assert_eq!(
-                format!("{:?}", again.runs[0].rounds[0].on),
-                format!("{:?}", carried.runs[0].rounds[0].on)
+                format!("{:?}", (&again.runs[0].rounds[0].on, &again.runs[0].rounds[0].level)),
+                format!(
+                    "{:?}",
+                    (&carried.runs[0].rounds[0].on, &carried.runs[0].rounds[0].level)
+                )
             );
             read
         };

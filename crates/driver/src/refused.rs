@@ -66,6 +66,7 @@ impl Source {
             Event::Pinged { line, .. } => Source::Ping { line: line.clone() },
             Event::Pulled { .. }
             | Event::Merged { .. }
+            | Event::LotChecked { .. }
             | Event::MergeSent { .. }
             | Event::MergeSettled { .. }
             | Event::MergesNotLanded { .. }

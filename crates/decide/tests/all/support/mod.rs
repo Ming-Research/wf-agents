@@ -202,6 +202,18 @@ impl World {
         self.install(self.flow.cells().to_vec());
     }
 
+    /// Makes this source outside the work the writer of the block, each new version of which stops a round under way of
+    /// an act of the engine's at a cell it is new to or after one: as the list of the works checked and merged together.
+    pub fn listing(&mut self, block: &str, source: &str) {
+        let outsiders = Outsiders {
+            outside: Some(source.to_string()),
+            stops_acts: true,
+            ..Outsiders::default()
+        };
+        self.outsiders.insert(block.into(), outsiders);
+        self.install(self.flow.cells().to_vec());
+    }
+
     /// Makes this source outside the work the writer of the block, what it writes changing only as the owner acts, as
     /// the record of the questions changes only as the owner answers them.
     pub fn written_outside_by_owner(&mut self, block: &str, source: &str) {

@@ -25,6 +25,7 @@ unicode-width.workspace = true
 work = { path = "../work" }
 
 [dev-dependencies]
+repo_flows = { path = "../repo_flows" }
 rusqlite.workspace = true
 tempfile.workspace = true
 toml.workspace = true

@@ -105,6 +105,31 @@ fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_b
     );
 }
 
+// Observations taken into an item the same batch adds name it by the add's `as`, as the place of the add among the
+// batch's adds, so that an item is made and takes in what it holds in one batch. Fails where the label is read as no
+// item, or as another add.
+#[test]
+fn observations_are_taken_into_an_item_the_same_batch_adds_by_its_as() {
+    let input = request(concat!(
+        r##"{"add": "Speed up the greeting", "as": "a", "flow": "engineer", "under": ["#1"]}, "##,
+        r##"{"observations": ["O12", "O13"], "take_into": "a"}"##,
+    ));
+    let acts = acts(&input);
+    assert_eq!(
+        acts[1..],
+        [
+            BatchAct::TakeIn {
+                observation: 12,
+                item: Named::Added(0),
+            },
+            BatchAct::TakeIn {
+                observation: 13,
+                item: Named::Added(0),
+            },
+        ]
+    );
+}
+
 // A change reads each key into its own change of the item, all of them one act of the request: the title, the level,
 // each tag given and each taken off, each item it comes to depend on and no longer depends on, its main dependency,
 // what it continues (`{}` for nothing), each text written, and last its end as merged outside the engine, which takes

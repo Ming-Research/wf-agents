@@ -598,6 +598,13 @@ impl Fake {
         }
     }
 
+    /// Writes into the file each push GitHub takes from now on, as a line `push` and then a line for each reference it
+    /// updates (its commit before, its commit after and its name), as git gives a whole push to the hook that sees it.
+    pub(crate) fn log_pushes(&self, to: &std::path::Path) {
+        let to = to.display().to_string().replace('\'', "'\\''");
+        self.hooked("pre-receive", &format!("{{ echo push; cat; }} >> '{to}'\n"));
+    }
+
     /// Moves main on GitHub on by a commit of someone else's, as a merge of another work does: gives main's new head.
     pub(crate) fn moves_main(&self) -> String {
         let moved = main_moved_on(&self.bare).expect("main moves");

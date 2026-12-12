@@ -555,6 +555,7 @@ mod tests {
             resets: Some(Time(1_795_399_200_000)),
             allowed: true,
             lapses: true,
+            refused: false,
         }
     }
 
@@ -665,6 +666,7 @@ mod tests {
                 resets: Some(Time(1_793_394_000_000)),
                 allowed: false,
                 lapses: true,
+                refused: true,
             }]))
         );
     }

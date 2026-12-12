@@ -3,7 +3,7 @@ import '../dom-setup';
 
 import { StrictMode, act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
@@ -17,6 +17,7 @@ import { cellRunState, pulses } from '../works/state-marks';
 import {
   BAR_WORDS,
   CANCELLED_WHY,
+  LOT_WORDS,
   MESSAGE_BOX,
   NEW_WORD,
   PART_WORDS,
@@ -811,7 +812,7 @@ describe("the work's state line, one part for every state", () => {
       [{ kind: 'round', cell: 'implement', run: 9, round: 2, since, at: null }, cellsAt('implement', 'running'), 'implement'],
       [{ kind: 'round', cell: 'merge', run: 9, round: 1, since, at: null }, cellsAt('merge', 'calling'), 'merge'],
       [
-        { kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, since }] },
+        { kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, lot: [7], since }] },
         cellsAt('check', 'resting'),
         'check',
       ],
@@ -873,7 +874,7 @@ describe("the work's state line, one part for every state", () => {
   });
 
   it('says an act that waits for the turn as waiting for the work that holds it, in the line', () => {
-    const el = at({ kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, since }] }, cellsAt('check', 'resting'));
+    const el = at({ kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, lot: [7], since }] }, cellsAt('check', 'resting'));
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .dot')?.className).toBe('dot');
     expect(lines(el)[1]).toContain('Waiting for W7 check Check with the latest main');
     expect(noKeys(el)).toBe(true);
@@ -1482,7 +1483,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     unread = UNREAD,
     unreads: (Region[] | null)[] = [],
     open = true,
-    actWith: (work: number, what: Act) => Promise<unknown> = answered(sent),
+    actWith: (work: number, what: Act, keepalive?: boolean) => Promise<unknown> = answered(sent),
   ) {
     const { item, page } = spoken(news, followed, solution, unread);
     if (root !== undefined) act(() => root?.unmount());
@@ -1543,8 +1544,8 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   });
 
   // Reference: #589 as the owner settled it: a new section holds on the ground only the blocks that changed since what the
-  // engine counts as read. Fails where the whole section stands on the ground, where an unchanged block does, where a
-  // changed one is left out, or where a lit block counts as an area of its own.
+  // engine counts as read, and is told new by the word New in its head. Fails where an unchanged block stands on the
+  // ground, where a changed one is left out, or where a lit block counts as an area of its own.
   it('lights only the blocks of a new section that changed since what the engine counts as read, and counts the section once', async () => {
     const by = { kind: 'run', run: 1, cell: 'research' } as const;
     const solution = [
@@ -1555,7 +1556,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     const news: Region[] = [{ kind: 'section', block: 'solution', read: 10 }];
     const { el } = await panel([], news, [], true, [], solution);
     const fold = el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
-    expect([fold.classList.contains('cw-fold-edits'), fold.hasAttribute('data-new')]).toEqual([true, true]);
+    expect(fold.hasAttribute('data-new')).toBe(true);
     expect(el.querySelectorAll('[data-new]')).toHaveLength(1);
     const lit = [...fold.querySelectorAll('.cw-md-edit')];
     expect(lit.map((e) => [e.tagName, e.textContent, e.hasAttribute('data-edit')])).toEqual([
@@ -1570,18 +1571,16 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     expect(unlit('.cw-md > p:not(.cw-md-edit)')).toEqual(['Intro stays.', 'End stays.']);
     expect(unlit('.cw-md li:not(.cw-md-edit)')).toEqual(['one']);
     expect(unlit('.cw-md tr:not(.cw-md-edit)')).toEqual(['ab', 'x1']);
-    // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself. The first
-    // version of the solution has the paragraphs at each end of the latest, so that a section compared with the first
-    // version, in place of standing whole, would have some blocks lit and not all.
+    // The section the owner has no earlier version of has no block lit by itself. The first version of the solution has
+    // the paragraphs at each end of the latest, so that a section compared with the first version, in place of standing
+    // as new in its head alone, would have some blocks lit and not all.
     const whole = await panel([], [{ kind: 'section', block: 'solution', read: null }], [], true, [], solution);
     const wholeFold = whole.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
-    expect(wholeFold.classList.contains('cw-fold-edits')).toBe(false);
     expect(wholeFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
     // So does one that changed in every block.
     const every = [said(7, 1, by, { reply: false }), said(10, 2, by, { reply: false }), said(40, 4, by, { reply: false })];
     const all = await panel([], news, [], true, [], every);
     const allFold = all.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
-    expect(allFold.classList.contains('cw-fold-edits')).toBe(false);
     expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
   });
 
@@ -1932,6 +1931,161 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       root = undefined;
       await later();
       expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
+  });
+
+  // Reference: the owner's choice that what is new in an item is cleared once the owner has looked at its window for 3
+  // seconds, the tab shown and in front, and as the tab is hidden or the page left, and that what was lit stays lit as
+  // the window held it until the window goes. Fails where nothing is cleared while the window stands, where the look
+  // begins with the tab hidden or not in front or goes on after it was lost, where it is not begun again when
+  // something new arrives, where it clears past the place the window had when it began, where the lit sections go out
+  // as the engine counts them cleared, or where a clear is sent for the page left that the browser may cut off.
+  describe('as the owner looks at the item', () => {
+    let focused = true;
+    beforeEach(() => {
+      focused = true;
+      vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(document, 'visibilityState');
+    });
+    const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+    /// The window told that the tab was shown or hidden, or gained or lost the focus.
+    const hide = (hidden: boolean) =>
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    const focus = (on: boolean) =>
+      act(() => {
+        focused = on;
+        window.dispatchEvent(new Event(on ? 'focus' : 'blur'));
+      });
+    /// The item and its page as read again with these areas new and the work at this latest place.
+    const readWith = (item: Item, page: PageState, news: Region[], seen: number) => {
+      if (page === null || !('page' in page)) throw new Error('no page');
+      return {
+        item: { ...item, work: { ...item.work, seen, news } },
+        page: { page: { ...page.page, summary: { ...page.page.summary, seen, news } } },
+      };
+    };
+
+    it('clears what is new after 3 seconds, once, and keeps it lit as it was until the window goes', async () => {
+      const sent: Sent = [];
+      const { el, render, item, page } = await panel(sent);
+      await pass(2900);
+      expect(sent).toEqual([]);
+      await pass(100);
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      // The engine now says nothing is new: the window lights what it lit before, and sends nothing more.
+      const cleared = readWith(item, page, [], SEEN);
+      render(undefined, cleared.item, true, cleared.page);
+      await act(async () => undefined);
+      await pass(10_000);
+      expect(el.querySelectorAll('.cw-fold-new .new-mark')).toHaveLength(1);
+      expect(sent).toHaveLength(1);
+      act(() => root?.unmount());
+      root = undefined;
+      await pass(10);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('keeps the blocks that changed lit after the clear, and stops lighting them once the window is shut', async () => {
+      const by = { kind: 'run', run: 1, cell: 'research' } as const;
+      const solution = [said(7, 1, by, { reply: false }), said(10, 2, by, { reply: false }), said(30, 3, by, { reply: false })];
+      const news: Region[] = [{ kind: 'section', block: 'solution', read: 10 }];
+      const sent: Sent = [];
+      const { el, render, item, page } = await panel(sent, news, [], true, [], solution);
+      const lit = () => [...el.querySelectorAll('.cw-md-edit')].map((e) => e.textContent);
+      const before = lit();
+      expect(before.length).toBeGreaterThan(0);
+      await pass(3000);
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      const cleared = readWith(item, page, [], SEEN);
+      render(undefined, cleared.item, true, cleared.page);
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(lit()).toEqual(before);
+      render(undefined, cleared.item, false, cleared.page);
+      await act(async () => undefined);
+      expect(el.querySelectorAll('.cw-fold-new')).toHaveLength(0);
+    });
+
+    it('does not begin the look with the window not in front, begins it once it is, and stops it where it is lost', async () => {
+      focused = false;
+      const sent: Sent = [];
+      await panel(sent);
+      await pass(5000);
+      expect(sent).toEqual([]);
+      await focus(true);
+      await pass(3000);
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      const lost: Sent = [];
+      focused = true;
+      await panel(lost);
+      await pass(2000);
+      await focus(false);
+      await pass(5000);
+      expect(lost).toEqual([]);
+    });
+
+    it('clears at once as the tab is hidden, by a request that finishes after the page, and does not begin the look while it is hidden', async () => {
+      const calls: [number, Act, boolean | undefined][] = [];
+      const record = (work: number, what: Act, keepalive?: boolean) => {
+        calls.push([work, what, keepalive]);
+        return Promise.resolve(null);
+      };
+      await panel([], NEWS, [], true, [], undefined, UNREAD, [], true, record);
+      await pass(1000);
+      await hide(true);
+      expect(calls).toEqual([[12, { kind: 'clear', upto: SEEN }, true]]);
+      // Closing the tab hides it and then leaves the page: the clear sent as it was hidden is the one that finishes, and
+      // none is sent again up to the same place.
+      act(() => void window.dispatchEvent(new Event('pagehide')));
+      expect(calls).toHaveLength(1);
+      const apart: Sent = [];
+      await panel(apart);
+      await pass(5000);
+      expect(apart).toEqual([]);
+      await hide(false);
+      await pass(3000);
+      expect(apart).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
+
+    it('begins the look again where another area is new, and clears up to the place the window had when the look began', async () => {
+      const sent: Sent = [];
+      const { render, item, page } = await panel(sent);
+      await pass(2000);
+      // The item read again at a later place, nothing more new: the look goes on, and clears up to where it began.
+      const later = readWith(item, page, NEWS, SEEN + 2);
+      render(undefined, later.item, true, later.page);
+      await pass(1000);
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      // Another area new at a later place begins it again: it clears 3 seconds after, up to that place.
+      const more = readWith(item, page, [...NEWS, { kind: 'section', block: 'request', read: null }], SEEN + 5);
+      render(undefined, more.item, true, more.page);
+      await pass(2900);
+      expect(sent).toHaveLength(1);
+      await pass(100);
+      expect(sent).toEqual([
+        [12, { kind: 'clear', upto: SEEN }],
+        [12, { kind: 'clear', upto: SEEN + 5 }],
+      ]);
+    });
+
+    it('sends the clear for the page left by a request that finishes after it, once, and not up to a place already cleared', async () => {
+      focused = false;
+      const calls: [number, Act, boolean | undefined][] = [];
+      await panel([], NEWS, [], true, [], undefined, UNREAD, [], true, (work, what, keepalive) => {
+        calls.push([work, what, keepalive]);
+        return Promise.resolve(null);
+      });
+      act(() => void window.dispatchEvent(new Event('pagehide')));
+      expect(calls).toEqual([[12, { kind: 'clear', upto: SEEN }, true]]);
+      act(() => void window.dispatchEvent(new Event('pagehide')));
+      expect(calls).toHaveLength(1);
     });
   });
 
@@ -2735,5 +2889,52 @@ describe('a round asked for from outside the window', () => {
     await show(asking, asksPage, { round, stop });
     expect(atCard()).toHaveLength(1);
     expect(tab()).toBe('Item');
+  });
+});
+
+describe("a work's lots in the item's window", () => {
+  /// The page of item 16's work with these verdicts and this lot it is in now.
+  const withLots = (extra: Pick<Partial<WorkPage>, 'lots' | 'lotNow'>): PageState => {
+    const p = pageOf(itemOf(16));
+    if (p === null || !('page' in p)) throw new Error('no page');
+    return { page: { ...p.page, ...extra } };
+  };
+  const lot = {
+    run: 4,
+    at: 40,
+    time: Date.now() - 3_600_000,
+    works: [
+      { work: 5, share: 'waits' as const },
+      { work: 16, share: 'failed' as const },
+    ],
+    result: { kind: 'failed' as const, red: 16 },
+    steps: 1,
+  };
+  const heads = (el: HTMLElement) =>
+    [...el.querySelectorAll('.cw-fold-head')].map((h) => h.textContent ?? '').filter((t) => t !== '');
+
+  // The window draws the part under Agents and above the record of changes, with the verdicts the page holds, and the
+  // lot the work is in now; a work in no lot has no part. Fails where the part is not wired into the window, or is drawn
+  // for a work with no lot.
+  it('draws the lots of the work between Agents and Changes, and none for a work in no lot', () => {
+    const none = draw(16, answered([]));
+    expect(heads(none).some((h) => h.startsWith(WINDOW_SECTIONS.lots))).toBe(false);
+    const el = draw(16, answered([]), withLots({ lots: [lot], lotNow: { works: [5, 16], since: Date.now() - 60_000 } }));
+    const names = heads(el).map((h) => h.replace(/\d+$/, '').trim());
+    const at = (name: string) => names.findIndex((h) => h.startsWith(name));
+    expect(at(WINDOW_SECTIONS.lots)).toBeGreaterThan(-1);
+    expect(at(WINDOW_SECTIONS.lots)).toBeLessThan(at(WINDOW_SECTIONS.changes));
+    expect(text(el, '[data-lot-now]')).toHaveLength(1);
+    expect(text(el, '[data-lot-run] td:nth-child(2)')).toEqual(['W5 stays; W16 red, sent back']);
+  });
+
+  // A block of the work's bar that lay in a lot says it on pointing at it. Fails where the window gives the page's lots
+  // of the bar no way into the track.
+  it("says the lot a block of the work's bar lay in, on pointing at it", () => {
+    const barLot = { from: 2, to: 3, works: [5, 16], result: { kind: 'passed' as const }, steps: 0 };
+    const i = itemOf(2);
+    const el = draw({ ...i, work: { ...i.work, bar: 'mmttmm', barLots: [barLot] } }, answered([]));
+    const titles = [...el.querySelectorAll<HTMLElement>('.cw-track .us-block')].map((b) => b.title);
+    expect(titles.filter((t) => t.includes(LOT_WORDS.onBar(barLot)))).toHaveLength(1);
   });
 });

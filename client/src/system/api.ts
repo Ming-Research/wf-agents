@@ -6,13 +6,16 @@
 //   until now (`System`). The page cuts the weeks at Monday's midnight in the browser's time zone.
 // - `GET  /api/v1/system/under-way`: what the calls of each agent's round under way have come to so far (`Going`),
 //   read each time the stream of changes says `going`.
-// - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's declaration as
-//   the engine holds it (`SettingsPage`).
+// - `GET  /api/v1/system/works-spent?days=`: what the works that ended a round in the last days spent in all their lives,
+//   as the budget counts it (`WorksSpent`); none where no such work spent anything.
+// - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's checkout and why
+//   the engine holds it, where it does (`SettingsPage`).
 // - `POST /api/v1/settings`: the owner's change of a few keys (`SettingsChange`), answered with what changed (`Saved`).
 // - `GET  /api/v1/settings/accounts`: the accounts of every agents' program, as the engine holds them, and what each
 //   program an account may be added for says of its accounts (`AccountsPage`).
 // - `POST /api/v1/settings/accounts`: the owner adds, for the program they name (with a token, or with a login directory
-//   signed in), takes or removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
+//   signed in), takes or removes one, marks one open to moves (the engine may take it at a usage limit) or closed to
+//   them (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
 //   added, and no answer holds one.
 // - `POST /api/v1/settings/accounts/look`: the owner opens the accounts, and the engine looks under each whose usage it
 //   last heard of long enough ago, answering at once with their names (`Looking`); the stream of changes says the
@@ -172,6 +175,12 @@ export interface ModelSpent {
   spent: Spent;
 }
 
+/// What the rounds that ran at one level took.
+export interface LevelSpent {
+  level: string;
+  spent: Spent;
+}
+
 export interface WorkSpent {
   work: number;
   item: number;
@@ -242,6 +251,9 @@ export interface System {
   byProject: ProjectSpent[];
   byCell: CellSpent[];
   byModel: ModelSpent[];
+  /// By the level an agent's round ran at, the levels in the order the engine keeps them in: the engine's own acts and
+  /// rounds with no level recorded are in none.
+  byLevel: LevelSpent[];
   byWork: WorkSpent[];
   merged: Merged[];
   cancelled: Cancelled[];
@@ -659,15 +671,23 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
+  /// The lines of the flows whose rounds run above their item's level, each by its name as the flow's file writes it.
+  raisedLines: RaisedLine[];
   /// The agents' programs the engine knows, with what the page says of the keys of each one's table.
   programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
-  /// The file each project declares what is its own in, at the root of its repository.
-  declarationFile: string;
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
   /// runs that it leaves out.
   projects: ProjectSettings[];
+}
+
+/// A line of a flow whose rounds run above their item's level.
+export interface RaisedLine {
+  line: string;
+  /// How many levels above its item's its rounds run at, as the line's file writes it (`levels_above`). Holding it
+  /// down to the highest level rounds may run at is the page's, from the settings it shows.
+  above: number;
 }
 
 /// An agents' program the engine knows, with what the page needs of the keys of its table.
@@ -686,24 +706,34 @@ export interface ProgramFacts {
 }
 
 /// A project's settings: its tables of the installation's file, `[projects.<name>]` and those under it, and what the
-/// engine holds of its declaration.
+/// engine says of its checkout and of its declaration.
 export interface ProjectSettings {
   name: string;
   tables: SettingsTable[];
-  declaration: DeclarationRead;
-  /// How many of its slots are taken by rounds of its works now. Absent for a project the engine does not run, as one added
-  /// to the file since it started.
-  taken?: number;
+  /// Whether the checkout the file gives is a git checkout that has the main branch it gives. Absent where the file gives
+  /// no checkout or no main branch of the project.
+  checkout?: Checkout;
+  /// Why the engine holds the project, whose works pause, in its words. Absent where it does not.
+  held?: string;
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
-/// main moves: the declaration it went on with, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or
-/// why it holds the project, whose works pause, in its words; or none, the file not naming the project as the engine
-/// started.
-export type DeclarationRead =
-  | { kind: 'read'; at: string; tables: SettingsTable[] }
-  | { kind: 'held'; why: string }
-  | { kind: 'notRead' };
+/// What git says of a project's checkout: whether the directory is a git checkout with the main branch, and, where it
+/// is not, why, in git's words.
+export interface Checkout {
+  found: boolean;
+  why?: string;
+}
+
+/// What the works that ended a round in the last days spent in all their lives, as the budget counts it, in millionths
+/// of a dollar: how many they are, the median, the ninth decile and the largest, and how many of them have calls whose
+/// price is not known, so that they spent more.
+export interface WorksSpent {
+  works: number;
+  medianUsdMicros: number;
+  ninthDecileUsdMicros: number;
+  mostUsdMicros: number;
+  unpricedWorks: number;
+}
 
 /// What the owner chooses for the works going on as the engine restarts: they go on, or wait for the owner to let them on.
 export type OnRestart = 'GoOn' | 'Held';
@@ -729,43 +759,48 @@ export interface Account {
   added: number;
   /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
   login: boolean;
+  /// Whether the account is open to moves: the engine may take it at a usage limit. An account added is open.
+  openToMoves: boolean;
   /// Until when its token lasts; none where a token has no end, and for an account of a login directory.
   lasts: number | null;
-  /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
-  /// the reset it waits for, where one was said.
-  limit: { since: number; resets: number | null } | null;
+  /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's rounds
+  /// met, and until when, where a reset still to come was said; none where it is not.
+  limited: { resets: number | null } | null;
   /// What the agents' service last said of its usage.
   usage: AccountUsage;
 }
 
-/// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
-/// account's calls naming none, that the account is at its limit, with its reset where it said; whether a look under
-/// it is under way; and why the latest look under it failed, where it did, and whether that was the program that could
-/// not run under the account (what a new sign-in of a login mends, which a network that is down is not).
+/// What the agents' service last said of an account's usage: each window it named; whether a look under it is under
+/// way; and why the latest look under it failed, where it did, and whether that was the program that could not run under
+/// the account (what a new sign-in of a login mends, which a network that is down is not).
 export interface AccountUsage {
-  seen: number | null;
   windows: UsageWindow[];
-  atLimit: { resets: number | null } | null;
   looking: boolean;
   failed: string | null;
   cannotRun: boolean;
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it
-/// resets, where the service says; and whether the service lets the account's calls through in it without a warning.
+/// resets, where the service says; whether the service lets the account's calls through in it without a warning, and
+/// whether it refuses them (one neither allowed nor refused lets them through with a warning); and whether it is the
+/// window an unused quota is lost at, the account's week.
 export interface UsageWindow {
   name: string;
   utilization: number | null;
   resets: number | null;
   allowed: boolean;
+  refused: boolean;
+  lapses: boolean;
 }
 
-/// A move the engine made: at this time it took the account `to`, which the agents ran under in place of the account
-/// `from`, whose usage limit it left; `leftResets` is when that limit resets, where it was said.
+/// A change of the account the agents run under: at this time the account `to` was taken, which the agents ran under in
+/// place of the account `from`, by the owner or by the engine at a usage limit; of one the engine took, `leftResets` is
+/// when the usage limit of the account it left resets, where it was said and was still to come.
 export interface AccountMove {
   at: number;
   from: string | null;
   to: string;
+  by: 'owner' | 'engine';
   leftResets: number | null;
 }
 
@@ -778,7 +813,7 @@ export interface AccountsPage {
   inUse: string | null;
   /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
   movingOn: boolean;
-  /// The latest moves the engine made at a usage limit, newest first.
+  /// Every account taken in the last seven days, by the owner or by the engine, newest first.
   moves: AccountMove[];
   /// The agents' programs an account may be added for, in the order of their names.
   programs: AccountProgram[];
@@ -809,6 +844,7 @@ export type AccountAsked =
   | { kind: 'addLogin'; program: string; name: string }
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
+  | { kind: 'setOpenToMoves'; name: string; open: boolean }
   | { kind: 'setMovingOn'; on: boolean };
 
 /// What came of it: of an account added, whether its token is at its usage limit and when that resets; of one removed,
@@ -849,6 +885,8 @@ export interface SystemSource {
   loadSystem(weeks: number[]): Promise<System>;
   /// What the calls of each agent's round under way have come to so far.
   loadUnderWay(): Promise<Going[]>;
+  /// What the works that ended a round in the last days spent in all their lives; none where none spent anything.
+  loadWorksSpent(days: number): Promise<WorksSpent | null>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
   /// The engine stops once the rounds under way have ended, for the system to start it again, with the owner's choice for
@@ -864,6 +902,7 @@ export interface SystemSource {
 export const INTERFACE: SystemSource = {
   loadSystem: (weeks) => read<System>(`/api/v1/system?weeks=${weeks.join(',')}`),
   loadUnderWay: () => read<Going[]>('/api/v1/system/under-way'),
+  loadWorksSpent: (days) => read<WorksSpent | null>(`/api/v1/system/works-spent?days=${days}`),
   loadSettings: () => read<SettingsPage>('/api/v1/settings'),
   saveSettings: (change) => send<Saved>('/api/v1/settings', change),
   restart: (works) => sendOnly('/api/v1/settings/restart', { works }),
@@ -878,6 +917,7 @@ export const FIXTURES: SystemSource = {
   loadSystem: async (weeks) =>
     (await import('./fixtures')).fixtureSystem(weeks, projectsAsked(window.location.search)),
   loadUnderWay: async () => (await import('./fixtures')).fixtureUnderWay(),
+  loadWorksSpent: async () => (await import('./fixtures')).fixtureWorksSpent(),
   loadSettings: async () => (await import('./fixtures')).fixtureSettings(),
   saveSettings: async (change) => {
     console.info('settings', change);

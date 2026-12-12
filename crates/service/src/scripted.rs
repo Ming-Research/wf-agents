@@ -70,6 +70,7 @@ impl Scripted {
                 .collect(),
             engine_project: Scripted::ENGINE_PROJECT.to_string(),
             children: None,
+            root_level: None,
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
             tokens: Arc::new(KeptTokens::new()),

@@ -189,6 +189,7 @@ describe('the settings the page changes', () => {
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
       ['items.default_level', '2', null, false],
+      ['items.root_level', '3', null, false],
       ['items.highest_level', '3', null, false],
       ['items.title_max', '20', null, false],
       ['items.children_warn', '10', null, false],
@@ -203,23 +204,23 @@ describe('the settings the page changes', () => {
       ['projects.wf-agents.repo', '/path/to/wf-agents', null, false],
       ['projects.wf-agents.main', 'main', null, false],
       ['projects.wf-agents.slots', '3', '2', false],
-      ['projects.wf-agents.allowed_config', '[]', '[]', true],
       ['projects.wf-agents.github.repository', 'owner/wf-agents', null, false],
-      ['projects.wf-agents.github.remote', 'upstream', null, false],
-      ['projects.wf-agents.github.start_minutes', '30', '30', true],
-      ['projects.wf-agents.github.gh', 'gh', '"gh"', true],
       ['projects.wf-agents.github.runners', '["github", "14900k"]', null, false],
       ['projects.site.repo', '/path/to/site', null, false],
       ['projects.site.main', 'trunk', null, false],
       ['projects.site.slots', '1', null, false],
-      ['projects.site.allowed_config', '[]', '[]', true],
+      ['projects.site.github.repository', 'owner/site', null, false],
+      ['projects.site.github.runners', '["github", "nuc"]', null, false],
       ['projects.notes.repo', '/path/to/notes', null, false],
       ['projects.notes.main', 'main', null, false],
       ['projects.notes.slots', '1', null, false],
-      ['projects.notes.allowed_config', '[]', '[]', true],
+      ['projects.notes.github.repository', 'owner/notes', null, false],
+      ['projects.notes.github.runners', '["github"]', null, false],
       ['projects.drafts.repo', '/path/to/drafts', 'none', false],
       ['projects.drafts.main', 'main', 'none', false],
       ['projects.drafts.slots', '1', 'none', false],
+      ['projects.drafts.github.repository', 'owner/drafts', 'none', false],
+      ['projects.drafts.github.runners', '["github"]', 'none', false],
     ]);
     // A project's keys are the project's, and the installation's own have none.
     expect([...new Set(keys.flatMap((k) => (k.project === undefined ? [] : [k.project])))]).toEqual([
@@ -229,11 +230,11 @@ describe('the settings the page changes', () => {
       'drafts',
     ]);
     expect(keys.filter((k) => k.project === undefined).every((k) => !k.key.startsWith('projects.'))).toBe(true);
+    // The slots of a project the engine runs take effect at once; those of `drafts`, which it does not run, after a restart.
     expect(keys.filter(atOnce).map((k) => k.key)).toEqual([
       'projects.wf-agents.slots',
       'projects.site.slots',
       'projects.notes.slots',
-      'projects.drafts.slots',
     ]);
     expect(atOnce(keys.find((k) => k.key === 'owner.language')!)).toBe(false);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
@@ -247,8 +248,8 @@ describe('the settings the page changes', () => {
     const named = { levels: ['1', '2', '3'] };
     expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
-    // No slots at all is the engine's to refuse, as the change is saved.
-    expect(problem(of('projects.wf-agents.slots'), '0', named)).toBeNull();
+    // No slots at all is refused as the engine's table of keys says it: the least of the slots is 1.
+    expect(problem(of('projects.wf-agents.slots'), '0', named)).toBe('projects.wf-agents.slots is a whole number, 1 at least');
     expect(problem(of('projects.wf-agents.slots'), '2.5', named)).toBe('projects.wf-agents.slots is a whole number');
     expect(problem(of('owner.language'), ' English', named)).toBeNull();
     expect(problem(of('owner.language'), 'Eng\nlish', named)).toBe('owner.language is a name on one line');

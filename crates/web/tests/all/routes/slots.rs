@@ -15,9 +15,7 @@ use web::Flows;
 use web::settings::Install;
 
 use crate::routes::engine::add_let_on;
-use crate::routes::{
-    START, deliver_flow, get_json, home_flow, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script,
-};
+use crate::routes::{START, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script};
 
 /// The route of the settings.
 const PATH: &str = "/api/v1/settings";
@@ -52,7 +50,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
     let carriers = Scripted::new(script).carriers(&projects());
     let (service, inbox) = Service::open(
         Box::new(store),
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),
@@ -69,6 +67,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         programs: Vec::new(),
+        raised: Vec::new(),
         keys: vec![web::settings::KeyFacts {
             path: ["projects", "_", "slots"].map(String::from).to_vec(),
             change: web::settings::Change::Count,
@@ -76,6 +75,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
             default: web::settings::Fallback::Required,
             least: None,
             at_most: None,
+            listed: Vec::new(),
         }],
         // A file the engine would not start with, for the tests of a restart: one that says so in a comment.
         start: Box::new(|text| web::settings::StartReading {
@@ -133,16 +133,24 @@ async fn shown(router: &Router, project: &str) -> (Value, Value) {
     (slots["written"].clone(), slots["running"].clone())
 }
 
-/// How many slots of the project the page says are taken, beside the project; null where it says none.
-async fn taken(router: &Router, project: &str) -> Value {
+/// When the page says a change of the project's slots takes effect, as the engine says it of the key.
+async fn takes(router: &Router, project: &str) -> Value {
     let page = get_json(router, PATH).await;
-    (page["projects"].as_array().expect("the projects"))
+    let own = (page["projects"].as_array().expect("the projects"))
         .iter()
         .find(|shown| shown["name"] == project)
         .expect("the project")
-        .get("taken")
-        .cloned()
-        .unwrap_or(Value::Null)
+        .clone();
+    let table = (own["tables"].as_array().expect("its tables"))
+        .iter()
+        .find(|table| table["name"] == format!("projects.{project}"))
+        .expect("the project's own table")
+        .clone();
+    (table["keys"].as_array().expect("its keys"))
+        .iter()
+        .find(|key| key["key"] == "slots")
+        .expect("the slots")["takes"]
+        .clone()
 }
 
 /// What the engine says of the project's slots: how many it has, and how many are taken.
@@ -175,11 +183,10 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
     }
     assert_eq!(engine(router, "trial").await, (json!(1), json!(1)));
     assert_eq!(
-        taken(router, "trial").await,
-        json!(1),
-        "the page says how many slots are taken"
+        takes(router, "trial").await,
+        json!("atOnce"),
+        "the engine takes the slots of a project it runs at once"
     );
-    assert_eq!(taken(router, "other").await, json!(0));
     assert_eq!(now(router, &[2, 4, 6]).await, ["round", "waits", "waits"]);
     // Three slots of the project: the file holds them, and the two works that waited for one go on at once; the other
     // project's slots stay as they were.
@@ -241,17 +248,17 @@ async fn the_slots_set_of_one_project_on_the_page_are_that_projects_alone() {
 }
 
 // A project the file gives that the engine did not start with has no slots to take: the change is written, no refusal
-// comes of the engine, and the page shows no slots taken beside it, with the engine running none of it.
+// comes of the engine, and the page says the engine takes them as it starts again, with the engine running none of it.
 #[tokio::test(start_paused = true)]
 async fn the_slots_of_a_project_the_engine_did_not_start_with_are_written_and_not_taken() {
     let (router, _handle, _dir) = serving();
     let router = &router;
     assert_eq!(set_slots(router, "fresh", 2).await.0, StatusCode::OK);
     assert_eq!(shown(router, "fresh").await, (json!("2"), json!("none")));
-    assert_eq!(taken(router, "fresh").await, Value::Null);
+    assert_eq!(takes(router, "fresh").await, json!("atStart"));
     // The projects the engine runs are as they were.
     assert_eq!(engine(router, "trial").await, (json!(1), json!(0)));
-    assert_eq!(taken(router, "trial").await, json!(0));
+    assert_eq!(takes(router, "trial").await, json!("atOnce"));
 }
 
 // The slots the owner sets on the page are the slots the System view counts the works against: over a span the most

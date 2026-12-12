@@ -64,6 +64,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             from: None,
             bar: String::new(),
             bar_span: None,
+            bar_lots: Vec::new(),
             sent_back: 0,
             waits: Vec::new(),
             ahead: 0,
@@ -193,6 +194,8 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         blocks: Vec::new(),
         steps,
         earlier: None,
+        lots: Vec::new(),
+        lot_now: None,
         questions,
         speaking: Vec::new(),
     }

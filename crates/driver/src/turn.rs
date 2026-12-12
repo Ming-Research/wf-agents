@@ -1,15 +1,16 @@
 //! The turn of a project to check and merge, as the driver reads it from the records of the project's works (decision
-//! `one-work-checks-and-merges-at-a-time`).
+//! `a-project-checks-and-merges-a-lot-at-a-time`). The works that have it together make a lot ([`crate::lot`]).
 //!
 //! The deciding code says, of one work's records as they are, whether its walk stands where a hold of the turn goes on
 //! and whether it comes to a cell that takes the turn ([`decide::keeps_turn`], [`decide::comes_to_turn`]). A work holds
 //! the turn from the moment a round of such a cell of it began, for as long as its walk keeps it at every moment after,
 //! at such cells or at an act of the engine's own;
 //! once it lets go, it holds the turn again only from its next round of such a cell, which begins only where the turn
-//! is given to it, so that no two works of a project hold the turn at once. A work that comes to such a cell and does
-//! not hold the turn wants it. The driver alone sees every work, so it alone says whose turn it is in a project: the
-//! work that holds it; or, where none does, the one that has wanted it longest, the lower number first where two began
-//! to want it at one time. A work that its own pause holds is passed over, and keeps the place it has wanted the turn
+//! is given to it, so that no works of a project hold the turn at once but those of one lot. A work that comes to such a
+//! cell and does not hold the turn wants it. The driver alone sees every work, so it alone says which lot has the turn
+//! in a project ([`crate::lot::choose`]): the works that hold it, with the works that have wanted it longest where the
+//! project lets the lot hold more, the lower number first where two began to want it at one time. A work that its own
+//! pause holds is passed over, and keeps the place it has wanted the turn
 //! from, a pause of its own not breaking the stretch it has wanted it. Nor does the engine's look at whether the work
 //! merges, which it makes again as main moves while the work waits: the stretch of wanting is broken only where the
 //! work's walk leaves the cells that take the turn and the engine's own acts ([`decide::keeps_wanting`]).
@@ -214,53 +215,58 @@ pub(crate) fn stood(spans: &[TurnSpan], at: Option<Time>) -> Option<Stood> {
     })
 }
 
-/// Whose turn it is to check and merge in a project, from how its works stand: the work that holds it, the one that
-/// began to hold it first where more than one does, as records kept before one work alone could hold it can say; else
-/// the one that has wanted it longest, the lower number first where two began to want it at one time, a work that its
-/// own pause holds passed over. None where no work holds or wants it.
-pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>) -> Option<WorkNumber> {
+/// Which works had the turn to check and merge in a project at a time, from how its works stood then, as the stretches
+/// they kept say: those that held it, in the order they began to hold it, the works of a lot holding it together;
+/// else the one that had wanted it longest, the lower number first where two began to want it at one time, a work that
+/// its own pause held passed over. None where no work held or wanted it. The lists the lots were written are not in the
+/// stretches: a work that wanted the turn while others held it is read as kept from it by them.
+pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>) -> Option<Vec<WorkNumber>> {
     let works: Vec<(WorkNumber, Stood)> = works
         .into_iter()
         .filter_map(|(number, stood)| Some((number, stood?)))
         .collect();
-    let holder = (works.iter())
+    let mut holders: Vec<(Time, WorkNumber)> = (works.iter())
         .filter_map(|(number, stood)| match stood {
             Stood::Holds { from } => Some((*from, *number)),
             Stood::Wants { .. } => None,
         })
-        .min();
-    let next = || {
-        (works.iter())
-            .filter_map(|(number, stood)| match stood {
-                Stood::Wants {
-                    since,
-                    passed_over: false,
-                } => Some((*since, *number)),
-                _ => None,
-            })
-            .min()
-    };
-    holder.or_else(next).map(|(_, number)| number)
+        .collect();
+    holders.sort();
+    if !holders.is_empty() {
+        return Some(holders.into_iter().map(|(_, number)| number).collect());
+    }
+    (works.iter())
+        .filter_map(|(number, stood)| match stood {
+            Stood::Wants {
+                since,
+                passed_over: false,
+            } => Some((*since, *number)),
+            _ => None,
+        })
+        .min()
+        .map(|(_, number)| vec![number])
 }
 
-/// What keeps the work from the turn, where `whose` is the work that has it in the work's project: that work and since
-/// when the work has wanted the turn; none where the turn is the work's, or none has it, or the work stands neither
-/// holding nor wanting it, which the walk of the records the work stands on does not bring to a cell that takes it. The
-/// one reading of both that the walk, what holds a work back, the page and the bar of a work all take.
+/// What keeps the work from the turn, where `lot` is the lot that has it in the work's project: the first work of that
+/// lot and since when the work has wanted the turn; none where the work is in the lot, or no lot has it, or the work
+/// stands neither holding nor wanting it, which the walk of the records the work stands on does not bring to a cell
+/// that takes it. The one reading of both that the walk, what holds a work back, the page and the bar of a work all
+/// take.
 ///
 /// Where the walk is asked of records one thing ahead of how the work stands, a thing taken at `coming`, a work that
 /// stands neither holding nor wanting is one that thing brings to a cell that takes the turn: it wants it from then.
 pub(crate) fn standing_of(
-    whose: Option<WorkNumber>,
+    lot: Option<&[WorkNumber]>,
     work: WorkNumber,
     stood: Option<Stood>,
     coming: Option<Time>,
 ) -> Option<TurnWait> {
-    let holder = whose.filter(|holder| *holder != work)?;
+    let lot = lot.filter(|lot| !lot.contains(&work))?;
+    let holder = lot.first()?;
     let since = match stood {
         Some(Stood::Wants { since, .. }) => since,
-        // A work that holds the turn where another that began to hold it first holds it too, as records kept before one
-        // work alone could hold it can say, has waited since its hold began.
+        // A work that holds the turn and is in no lot, as records kept before one work alone could hold it can say,
+        // has waited since its hold began.
         Some(Stood::Holds { from }) => from,
         None => coming?,
     };
@@ -287,7 +293,7 @@ pub(crate) fn standing_at<'a>(
             (number, stood)
         })
         .collect();
-    standing_of(whose(stands), work, mine, None)
+    standing_of(whose(stands).as_deref(), work, mine, None)
 }
 
 /// Each stretch of each work of each project that held or wanted the turn, kept by its project in the order of the
@@ -450,6 +456,13 @@ mod tests {
     /// A work whose writer's round, a cell that takes the turn, is under way, held on the flow as the driver holds it.
     fn holding() -> Held {
         let flow = flow();
+        let on = On::installed_flow(&flow);
+        holding_on(flow, on).expect("the held work is made")
+    }
+
+    /// The work of [`holding`], held on this version of the flow, or refused as the driver refuses a work it cannot
+    /// read.
+    fn holding_on(flow: Compiled, on: On) -> Result<Held, engine::Refused> {
         let mut work = Work::default();
         let wrote = Event::Wrote {
             block: "request".into(),
@@ -474,8 +487,38 @@ mod tests {
             continues: None,
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
-        let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, (None, None)).expect("the held work is made")
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, (None, None))
+    }
+
+    // A round is read on the line the version the work was on as it began puts its cell on, kept by the tally: the
+    // writer's, on the line `main`. Fails where the round is on none.
+    #[test]
+    fn a_round_of_an_agents_cell_is_on_the_line_its_version_puts_the_cell_on() {
+        let held = holding();
+        let run = held.work.records.rounds.first().expect("the writer's round began").run;
+        assert_eq!(
+            held.tally.round_line(run, 1),
+            Some(&crate::versions::RoundLine::Line("main".to_string()))
+        );
+    }
+
+    // A work with a round whose cell the version the work is on has none of is no history the engine can read: it is
+    // refused, as the engine holds it at fault as it starts, naming the run, where it was read on none and said nothing.
+    // Fails where the work is held, its round read on no line.
+    #[test]
+    fn a_work_with_a_round_whose_cell_its_version_has_none_of_is_refused() {
+        let flow = flow();
+        let mut outline = flow::Outline::of(&flow);
+        outline.cells.retain(|cell| cell.id.as_str() != "write");
+        let on = On::Installed {
+            version: "without-the-writer".to_string(),
+            outline: Arc::new(outline),
+        };
+        let refused = holding_on(flow, on).err();
+        assert!(
+            matches!(refused, Some(engine::Refused::RunLacks { run, .. }) if run == RunId(1)),
+            "{refused:?}"
+        );
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is
@@ -504,12 +547,12 @@ mod tests {
         fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>); 2] {
             [(WorkNumber(1), held.now()), (WorkNumber(2), waiting.now())]
         }
-        assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(1)));
+        assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(1)]));
         let kept = held.work.clone();
         held.hold_at_fault(kept, None);
         assert_eq!(held.standing, Standing::AtFault);
         assert_eq!(held.turned.now(), None);
-        assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));
+        assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(2)]));
     }
 
     // A driver opened on the store works the turn out at every moment of a work, each moment but the last read before
@@ -564,34 +607,36 @@ mod tests {
         let later = [wants(200, None, 200, false)];
         let both = |at| [(WorkNumber(1), stood(&paused, at)), (WorkNumber(2), stood(&later, at))];
         // Before its pause the first wants it longest; once it is paused the second has the turn.
-        assert_eq!(whose(both(Some(Time(250)))), Some(WorkNumber(1)));
-        assert_eq!(whose(both(Some(Time(350)))), Some(WorkNumber(2)));
+        assert_eq!(whose(both(Some(Time(250)))), Some(vec![WorkNumber(1)]));
+        assert_eq!(whose(both(Some(Time(350)))), Some(vec![WorkNumber(2)]));
         // The first is kept from it by the second, since 100, whether or not its pause passes it over.
         let kept_from = |at| {
             let works = both(at);
-            standing_of(whose(works), WorkNumber(1), works[0].1, None)
+            standing_of(whose(works).as_deref(), WorkNumber(1), works[0].1, None)
         };
         let since_100 = Some(TurnWait { holder: 2, since: 100 });
         assert_eq!(kept_from(Some(Time(350))), since_100);
         assert_eq!(kept_from(None), since_100);
         assert_eq!(kept_from(Some(Time(250))), None, "it has the turn itself");
         // A work that stands neither holding nor wanting is kept by nothing, and the work that has the turn by none.
-        assert_eq!(standing_of(Some(WorkNumber(2)), WorkNumber(1), None, None), None);
+        let second = [WorkNumber(2)];
+        assert_eq!(standing_of(Some(&second), WorkNumber(1), None, None), None);
         // Unless the thing the walk is asked ahead for, taken at 400, brings it to the turn: it wants it from then.
         assert_eq!(
-            standing_of(Some(WorkNumber(2)), WorkNumber(1), None, Some(Time(400))),
+            standing_of(Some(&second), WorkNumber(1), None, Some(Time(400))),
             Some(TurnWait { holder: 2, since: 400 })
         );
         assert_eq!(
-            standing_of(Some(WorkNumber(1)), WorkNumber(1), stood(&paused, None), None),
+            standing_of(Some(&[WorkNumber(1)]), WorkNumber(1), stood(&paused, None), None),
             None
         );
     }
 
-    // The turn goes to the work that holds it, the one that began to hold it first where records kept before one work
-    // alone could hold it have two, and else to the one that has wanted it longest, the lower number first at one time.
+    // As the stretches read, the turn is the works' that hold it, in the order they began to hold it, as the works of a
+    // lot hold it together, and else the one's that has wanted it longest, the lower number first at one time. Fails
+    // where a work that holds the turn is read as kept from it by another that holds it too.
     #[test]
-    fn the_turn_goes_to_the_holder_and_else_to_the_one_that_has_wanted_it_longest() {
+    fn the_turn_is_the_holders_and_else_the_one_that_has_wanted_it_longest() {
         let holds = |from| Some(Stood::Holds { from: Time(from) });
         let wanting = |since, passed_over| {
             Some(Stood::Wants {
@@ -608,14 +653,23 @@ mod tests {
         };
         assert_eq!(
             at([wanting(1, false), holds(9), wanting(2, false)]),
-            Some(WorkNumber(2))
+            Some(vec![WorkNumber(2)])
         );
-        assert_eq!(at([holds(9), holds(5), None]), Some(WorkNumber(2)));
+        let both = at([holds(9), holds(5), None]);
+        assert_eq!(both, Some(vec![WorkNumber(2), WorkNumber(1)]));
+        assert_eq!(
+            standing_of(both.as_deref(), WorkNumber(1), holds(9), None),
+            None,
+            "it holds the turn too"
+        );
         assert_eq!(
             at([wanting(3, false), wanting(2, false), wanting(2, false)]),
-            Some(WorkNumber(2))
+            Some(vec![WorkNumber(2)])
         );
-        assert_eq!(at([wanting(1, true), None, wanting(7, false)]), Some(WorkNumber(3)));
+        assert_eq!(
+            at([wanting(1, true), None, wanting(7, false)]),
+            Some(vec![WorkNumber(3)])
+        );
         assert_eq!(at([wanting(1, true), None, None]), None);
     }
 

@@ -16,6 +16,10 @@
 //! have come to so far against the lines the run guard judges the round by ([`Going`]): it changes with every call, which
 //! no record of a work holds, and the page reads it each time the engine's stream of changes says `going`.
 //!
+//! `GET /api/v1/system/works-spent?days=` gives what the works that ended a round in the last days spent in all their lives
+//! ([`WorksSpent`]), as the budget counts it: the figures the Settings view sets beside the budget of a work. It reads the
+//! same kept parts, and a work whose flow never ends, which has no budget, is left out.
+//!
 //! The span is the weeks the page gives, `weeks`: when each begins, in milliseconds since 1970, the earliest first. The
 //! page cuts them at Monday's midnight in the owner's time zone, which knows when its clocks change and the engine does
 //! not. The span begins with the first and lasts until now; with no week given, it is all time, not cut into weeks. A
@@ -46,7 +50,7 @@ use service::Handle;
 
 use crate::interface::{fail, refused};
 use crate::outside::OutsideMain;
-use crate::works::{Against, Failure, Judged, Line, Spent, Unmet};
+use crate::works::{Against, Broken, Failure, Judged, Line, Spent, Unmet};
 
 /// What the view asks for: when each week of the span begins, joined by commas; none for all time.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -93,6 +97,10 @@ pub struct System {
     /// By the model a round ran on, the costliest first: an agent's round's model, the engine's own acts, which run on
     /// none, and an agent's round whose model was not recorded.
     pub by_model: Vec<ModelSpent>,
+    /// By the level an agent's round ran at, as its last try recorded, the levels in the order the engine keeps them in:
+    /// what the span's rounds took, the engine's own acts and rounds with no level recorded left out.
+    #[serde(default)]
+    pub by_level: Vec<LevelSpent>,
     /// By work, the costliest first: each work a round or a keep-warm ping of which ended in the span.
     pub by_work: Vec<WorkSpent>,
     /// The works merged in the span, the latest first.
@@ -939,6 +947,14 @@ pub struct ModelSpent {
     pub spent: Spent,
 }
 
+/// What the rounds that ran at one level took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelSpent {
+    pub level: String,
+    pub spent: Spent,
+}
+
 /// What a round ran on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -1239,6 +1255,107 @@ pub(crate) async fn under_way(State(handle): State<Handle>) -> Response {
     }
 }
 
+/// What the works that ended a round lately spent in all their lives, as the budget counts it: how many they are, the
+/// median, the ninth decile and the largest of what each spent, in millionths of a dollar, and how many of them have
+/// calls whose price is not known, so that they spent more than that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorksSpent {
+    pub works: usize,
+    pub median_usd_micros: u64,
+    pub ninth_decile_usd_micros: u64,
+    pub most_usd_micros: u64,
+    pub unpriced_works: usize,
+}
+
+impl WorksSpent {
+    /// What these works spent, each by its cost; none where there are none. A value at a rank is the one at that fraction
+    /// of the sorted costs by the nearest rank: the one at place `ceil(fraction * works)` from one.
+    fn of(mut costs: Vec<driver::budget::Cost>) -> Option<WorksSpent> {
+        costs.sort_by_key(|cost| cost.usd_micros);
+        let works = costs.len();
+        let at = |tenths: usize| {
+            costs
+                .get((works * tenths).div_ceil(10).saturating_sub(1))
+                .map(|cost| cost.usd_micros)
+        };
+        Some(WorksSpent {
+            works,
+            median_usd_micros: at(5)?,
+            ninth_decile_usd_micros: at(9)?,
+            most_usd_micros: at(10)?,
+            unpriced_works: costs.iter().filter(|cost| cost.unpriced).count(),
+        })
+    }
+}
+
+/// What the page asks of what works spent: over how many days back from now.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Days {
+    pub days: u64,
+}
+
+/// The most days back a read of what works spent goes.
+const MOST_DAYS: u64 = 365;
+
+/// How long a day is, in milliseconds.
+const DAY_MS: u64 = 86_400_000;
+
+impl Parts {
+    /// What the works spent in all their lives that had a round end in the last `days` days up to `now`, of the works
+    /// whose flow ends: a work whose flow never ends has no budget, and what it spends is no figure to set one by
+    /// (decision a-work-that-never-ends-is-held-to-no-budget). Each work is counted as the budget counts it
+    /// ([`driver::budget::spent`]).
+    pub fn works_spent(&mut self, driver: &Driver, now: work::Time, days: u64) -> Result<Option<WorksSpent>, Broken> {
+        self.bring_up(driver, now)?;
+        let from = now.0.saturating_sub(days.saturating_mul(DAY_MS));
+        let costs = (self.reaching(Some(from)).into_iter())
+            .filter(|number| {
+                self.kept
+                    .get(number)
+                    .is_some_and(|(_, _, part)| part.by_time.round_ended_since(from))
+            })
+            .filter_map(|number| driver.work(number))
+            .filter(|kept| !kept.flow.flow.never_ends())
+            .map(|kept| driver::budget::spent(kept.work))
+            .collect::<Vec<_>>();
+        Ok(WorksSpent::of(costs))
+    }
+}
+
+/// Answers `GET /api/v1/system/works-spent?days=`: what the works spent that ended a round in the last days, worked out
+/// from the parts the system view keeps ([`Parts`]), which the engine's loop alone reads. The answer is `null` where no
+/// such work spent anything; a count of days that is none of 1 to 365 is refused.
+pub(crate) async fn works_spent(
+    State(handle): State<Handle>,
+    parts: Arc<Mutex<Parts>>,
+    days: Result<Query<Days>, QueryRejection>,
+) -> Response {
+    let days = match days.map_err(|rejection| rejection.body_text()) {
+        Ok(Query(Days { days })) if (1..=MOST_DAYS).contains(&days) => days,
+        Ok(Query(Days { days })) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The days cannot be {days}: they are a whole number from 1 to {MOST_DAYS}."),
+            );
+        }
+        Err(why) => return fail(StatusCode::BAD_REQUEST, format!("The days cannot be read: {why}.")),
+    };
+    let read = move |driver: &Driver, now| {
+        // default: a poisoned lock over parts that each stand at their own revision is taken over.
+        let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
+        parts.works_spent(driver, now, days)
+    };
+    match handle.read_at(read).await {
+        Ok(Ok(spent)) => Json(spent).into_response(),
+        Ok(Err(broken)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("What the works spent cannot be shown: {}.", broken.0),
+        ),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
 /// Answers `GET /api/v1/system`, from the parts of the works these keep between reads ([`Parts`]): the engine's loop
 /// alone reads and brings them up, one read after another. What the samples of the engine's load say is read from the
 /// store's file off the loop first, through a connection of its own, and put into the answer ([`crate::load::Load`]);
@@ -1317,6 +1434,7 @@ mod tests {
             by_project: Vec::new(),
             by_cell: Vec::new(),
             by_model: Vec::new(),
+            by_level: Vec::new(),
             by_work: Vec::new(),
             merged,
             cancelled: Vec::new(),
@@ -1337,6 +1455,33 @@ mod tests {
             load: crate::load::Load::default(),
             whole: Whole::default(),
         }
+    }
+
+    // What works spent is read by the nearest rank: of ten works the median is the fifth by cost, the ninth decile the
+    // ninth and the largest the tenth; of three, the second, the third and the third; of one, it is all three; of none,
+    // there is nothing. The works with a call of an unknown price are counted. Fails where a rank is read between two
+    // works or the largest stands for the ninth decile.
+    #[test]
+    fn what_works_spent_is_read_by_the_nearest_rank_and_is_none_where_there_are_no_works() {
+        let cost = |usd_micros, unpriced| driver::budget::Cost { usd_micros, unpriced };
+        let of = |costs: Vec<driver::budget::Cost>| WorksSpent::of(costs);
+        assert_eq!(of(Vec::new()), None);
+        let figures = |works, median, ninth, most, unpriced| {
+            Some(WorksSpent {
+                works,
+                median_usd_micros: median,
+                ninth_decile_usd_micros: ninth,
+                most_usd_micros: most,
+                unpriced_works: unpriced,
+            })
+        };
+        assert_eq!(of(vec![cost(7, false)]), figures(1, 7, 7, 7, 0));
+        assert_eq!(
+            of(vec![cost(30, false), cost(10, true), cost(20, false)]),
+            figures(3, 20, 30, 30, 1)
+        );
+        let ten = [9, 3, 10, 1, 7, 5, 2, 8, 4, 6].map(|n| cost(n * 1_000_000, n == 6 || n == 10));
+        assert_eq!(of(ten.to_vec()), figures(10, 5_000_000, 9_000_000, 10_000_000, 2));
     }
 
     /// What cost this many millionths of a dollar, in one round.

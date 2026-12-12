@@ -92,9 +92,12 @@ enum View {
         ended: bool,
         project: Option<String>,
     },
-    /// The project's observations no item has taken in, of the tag where one is named, numbered at most `to` where
-    /// that is named.
-    Observations { tag: Option<String>, to: Option<u64> },
+    /// The project's observations no item has taken in, of the tag where one is named, the newest first and numbered
+    /// at most `to` where that is named, or the oldest first, numbered above `after` where that is named.
+    Observations {
+        tag: Option<String>,
+        order: observations::Order,
+    },
     /// One observation whole, from a byte of its text on.
     Observation { number: u64, from: usize },
     /// What in the project waits on the owner.
@@ -211,9 +214,12 @@ impl Looking {
                 (&text, ended, project.as_deref()),
                 left.min(self.bounds.search),
             ),
-            Ok(View::Observations { tag, to }) => {
-                observations::list(driver, said, (tag.as_deref(), to), left.min(self.bounds.observations))
-            }
+            Ok(View::Observations { tag, order }) => observations::list(
+                driver,
+                said,
+                (tag.as_deref(), order),
+                left.min(self.bounds.observations),
+            ),
             Ok(View::Observation { number, from }) => {
                 observations::one(driver, said, (number, from), left.min(self.bounds.observations))
             }
@@ -241,7 +247,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "text" => &["block", "version", "from"],
         "recent" => &["to"],
         "search" => &["ended", "project"],
-        "observations" => &["tag", "to", "from"],
+        "observations" => &["tag", "to", "from", "oldest", "after"],
         _ => &[],
     };
     let more: Vec<&str> = (object.keys().map(String::as_str))
@@ -335,11 +341,34 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         }
         "observations" => match own {
             0 if object.contains_key("from") => Err(not_with("from")),
-            0 => Ok(View::Observations {
-                tag: named_by("tag")?,
-                to: whole("to")?,
-            }),
-            _ => match ["tag", "to"].into_iter().find(|key| object.contains_key(*key)) {
+            0 => {
+                let oldest = match object.get("oldest") {
+                    None => false,
+                    Some(Value::Bool(oldest)) => *oldest,
+                    Some(other) => return Err(not_a_value(said, "oldest", other)),
+                };
+                let (to, after) = (whole("to")?, whole("after")?);
+                let order = match (oldest, to, after) {
+                    (true, Some(_), _) => {
+                        let keys = said.text("to_with_oldest", &[]);
+                        return Err(said.text("not_taken", &[("view", name), ("keys", &keys)]));
+                    }
+                    (true, None, after) => observations::Order::Oldest { after },
+                    (false, _, Some(_)) => {
+                        let keys = said.text("after_without_oldest", &[]);
+                        return Err(said.text("not_taken", &[("view", name), ("keys", &keys)]));
+                    }
+                    (false, to, None) => observations::Order::Newest { to },
+                };
+                Ok(View::Observations {
+                    tag: named_by("tag")?,
+                    order,
+                })
+            }
+            _ => match ["tag", "to", "oldest", "after"]
+                .into_iter()
+                .find(|key| object.contains_key(*key))
+            {
                 Some(key) => Err(not_with(key)),
                 None => Ok(View::Observation {
                     number: own,

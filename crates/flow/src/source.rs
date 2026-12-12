@@ -373,8 +373,8 @@ pub struct LineFile {
     /// compacts at that number leaves it out.
     #[serde(default)]
     pub anew_at_limit: bool,
-    /// How many levels above its item's the line's rounds run at, none above the highest level the installation lets
-    /// one round run at; none where it is left out.
+    /// How many levels above its item's level the line's file writes, as written; none where it is left out. It is not
+    /// the level a round really runs at: the work's `cell_level` and `raise` say that.
     #[serde(default)]
     pub levels_above: u32,
     /// The sets of rules for the agents that the system prompt of the line's session holds, each by its name in
@@ -439,6 +439,9 @@ pub struct BlockDef {
     /// The most lines a version of the block holds, where its file says (`most_lines`): a return that writes it in
     /// more is sent back. Only a text, no choice and no block of a shape of its own, takes one.
     pub most_lines: Option<NonZeroUsize>,
+    /// Of a block a source outside the work writes, that a new version of it stops a round under way of an act of the
+    /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it.
+    pub stops_acts: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -523,6 +526,11 @@ pub struct BlockFile {
     /// block that leaves it out holds any number.
     #[serde(default)]
     pub most_lines: Option<NonZeroUsize>,
+    /// Of a block a source outside the work writes, that a new version of it stops a round under way of an act of the
+    /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it: what
+    /// the act was doing was for what the version before said.
+    #[serde(default)]
+    pub stops_acts: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -644,6 +652,7 @@ impl From<BlockFile> for BlockDef {
             interrupts: block.interrupts,
             names_item: block.names_item,
             most_lines: block.most_lines,
+            stops_acts: block.stops_acts,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,
@@ -738,7 +747,7 @@ pub struct CellFile {
     #[serde(default)]
     pub takes_main: bool,
     /// Whether the cell takes the turn of its work's project: the works of a project take turns at the cells that
-    /// say so, one work at a time, from its first round of such a cell while its walk stays at them.
+    /// say so, a lot of them at a time, from its first round of such a cell while its walk stays at them.
     #[serde(default)]
     pub takes_turn: bool,
     /// Whether each round of an agent cell takes one of the slots of its work's project: it does unless the cell says
