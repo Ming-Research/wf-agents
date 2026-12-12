@@ -496,7 +496,7 @@ async fn the_verdict_of_the_local_host() {
     let mut stop = crate::held::Stop::never();
     let (verdict, starts) = counted(
         &repo,
-        host.verdict(
+        host.verdict_at(
             &branch(&place),
             &commit,
             &main,

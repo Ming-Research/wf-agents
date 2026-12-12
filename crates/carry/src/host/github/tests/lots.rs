@@ -6,11 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::fast::{Request, Runs};
+use super::super::fast::{Request, Runs, Selection};
 use super::red::runs;
 use super::slow::{Case, SLOW, fast_in_turn, full};
 use super::*;
-use crate::host::{LotVerdict, NewTest, Part};
+use crate::host::{LotEntry, LotVerdict, NewTest, Part};
 
 /// The second work of a lot, beside the hub's own.
 const SECOND: WorkNumber = WorkNumber(2);
@@ -60,20 +60,32 @@ async fn four(hub: &Hub) -> [String; 4] {
 }
 
 /// The verdict on the lot's commits, as the round `asking` of the lot's last work, the hub's, asks for it.
-async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) -> LotVerdict {
+pub(super) async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) -> LotVerdict {
+    let entries = commits
+        .iter()
+        .enumerate()
+        .map(|(at, commit)| LotEntry {
+            work: at as u64 + 1,
+            item: at as u64 + 21,
+            head: commit.clone(),
+            commit: commit.clone(),
+        })
+        .collect::<Vec<_>>();
+    judge_entries(hub, &entries, asking).await.unwrap().unwrap()
+}
+
+async fn judge_entries(hub: &Hub, entries: &[LotEntry], asking: Asking) -> Result<Option<LotVerdict>, Failed> {
     let place = hub.place();
     let main = hub.main_on_github();
     crate::host::lot_verdict(
         &*hub.host,
         &branch(&place),
-        commits,
+        entries,
         &main,
         (asking, &Mutex::new(())),
         &mut Stop::never(),
     )
     .await
-    .expect("the lot is judged")
-    .expect("nothing stopped it")
 }
 
 /// What the check branches hold each time a run is asked for, from now on, in the order the runs are asked for.
@@ -121,7 +133,7 @@ fn counted(hub: &Hub) -> BTreeMap<(String, String), usize> {
 }
 
 /// The value a run of the hub's work is named by: of its round `asking`, on the commit, of the workflow, as `runs` says.
-fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str) -> String {
+fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str, named: Option<Named>) -> String {
     let given = hub.host.given();
     let request = Request {
         work: WORK,
@@ -130,8 +142,12 @@ fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str) 
         again: 0,
         runs,
         given: &given,
+        lot_input: None,
     };
-    hub.host.call(request, workflow)
+    match named {
+        Some(named) => hub.host.fast_call(request, workflow, &Selection::new(&named)),
+        None => hub.host.call(request, workflow),
+    }
 }
 
 // A lot of four whose last commit fails only by the lint, a check the fast workflow runs by name, which fails again there
@@ -194,7 +210,14 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
     for ((workflow, commit, call), heads) in calls(&hub).into_iter().zip(held).skip(3) {
         assert_eq!(
             call,
-            call_of(&hub, asking, &commit, Runs::Search, &workflow),
+            call_of(
+                &hub,
+                asking,
+                &commit,
+                Runs::Search,
+                &workflow,
+                Some(fast::named(&[], &["lint"]))
+            ),
             "{commit}"
         );
         assert!(
@@ -351,13 +374,18 @@ async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
         .filter(|(_, commit, _)| *commit == commits[0])
         .map(|(workflow, _, call)| (workflow, call))
         .collect();
-    let call = |runs: Runs, workflow: &str| (workflow.to_string(), call_of(&hub, asking, &commits[0], runs, workflow));
+    let call = |runs: Runs, workflow: &str, named| {
+        (
+            workflow.to_string(),
+            call_of(&hub, asking, &commits[0], runs, workflow, named),
+        )
+    };
     assert_eq!(
         on_first,
         [
-            call(Runs::Search, "fast.yml"),
-            call(Runs::Own, "ci.yml"),
-            call(Runs::Own, "fast.yml")
+            call(Runs::Search, "fast.yml", Some(fast::named(&["tools::tests::b"], &[]))),
+            call(Runs::Own, "ci.yml", None),
+            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &[])))
         ]
     );
 }

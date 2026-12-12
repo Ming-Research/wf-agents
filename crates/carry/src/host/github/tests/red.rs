@@ -115,7 +115,7 @@ impl Hub {
     pub(super) async fn verdict_of(&self, commit: &str, round: Asking) -> Option<Verdict> {
         let (place, main) = (self.place(), self.main_on_github());
         (self.host)
-            .verdict(
+            .verdict_at(
                 &branch(&place),
                 commit,
                 &main,
@@ -132,7 +132,7 @@ impl Hub {
     async fn verdict_knowing(&self, commit: &str, known: Vec<Known>) -> Verdict {
         let (place, main) = (self.place(), self.main_on_github());
         (self.host)
-            .verdict(
+            .verdict_at(
                 &branch(&place),
                 commit,
                 &main,
@@ -234,7 +234,7 @@ async fn the_run_on_mains_head_is_read_under_the_head_the_host_reads_whole() {
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("judged");
@@ -643,8 +643,8 @@ async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_
     let (mut first_stop, mut second_stop) = (Stop::never(), Stop::never());
     let (first, second) = tokio::join!(
         hub.host
-            .verdict(&first_branch, &head, &main, hub.round(), &repository, &mut first_stop),
-        hub.host.verdict(
+            .verdict_at(&first_branch, &head, &main, hub.round(), &repository, &mut first_stop),
+        hub.host.verdict_at(
             &other_branch,
             &head_of_other,
             &main,
@@ -681,7 +681,7 @@ async fn a_failed_test_with_no_time_and_how_each_job_ended_are_said_among_the_re
     let mut stop = Stop::never().hosting(reply.hosting());
     let (place, main) = (hub.place(), hub.main_on_github());
     hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("judged");

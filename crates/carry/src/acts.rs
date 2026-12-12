@@ -62,7 +62,7 @@ use crate::changed;
 use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
-use crate::host::{Asking, Branch, Failed, Host, NotMerged, Readied, lot_verdict};
+use crate::host::{Asking, Branch, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
 use crate::live::Swap;
 use crate::programs::Git;
 use crate::protected;
@@ -1308,7 +1308,9 @@ pub(crate) async fn check(
             let at_before = lot.at - 1;
             let Some(before) = lot
                 .gather
-                .when(stop, |shared| shared.commits.get(&at_before).cloned())
+                .when(stop, |shared| {
+                    shared.entries.get(&at_before).map(|entry| entry.commit.clone())
+                })
                 .await
             else {
                 return Ok(None);
@@ -1338,47 +1340,44 @@ pub(crate) async fn check(
         git::land(project, place, (&before, &head, &tree), &landing, at).await?
     };
     checked.made = true;
-    // The verdict, with the lot's commits in its order, which it judged.
+    let entry = LotEntry::new(branch, head, checked.commit.clone());
+    // The verdict and the commit the host judged in full.
     let judged = match lot {
         None => {
             let judged = lot_verdict(
                 host,
                 branch,
-                std::slice::from_ref(&checked.commit),
+                std::slice::from_ref(&entry),
                 &checked.main,
                 (asking, repository),
                 stop,
             )
             .await?;
-            judged.map(|judged| (judged, vec![checked.commit.clone()]))
+            judged.map(|judged| (judged, checked.commit.clone()))
         }
         Some(lot) => {
-            let made = checked.commit.clone();
-            lot.gather.set(|shared| shared.commits.insert(lot.at, made));
-            let judged = if lot.last() {
-                let commits: Vec<String> = lot.gather.read(|shared| shared.commits.values().cloned().collect());
-                let judged = lot_verdict(host, branch, &commits, &checked.main, (asking, repository), stop).await?;
+            lot.gather.set(|shared| shared.entries.insert(lot.at, entry));
+            if lot.last() {
+                let entries: Vec<_> = lot.gather.read(|shared| shared.entries.values().cloned().collect());
+                let judged = lot_verdict(host, branch, &entries, &checked.main, (asking, repository), stop).await?;
                 if let Some(judged) = &judged {
                     lot.gather.set(|shared| shared.judged = Some(judged.clone()));
                 }
-                judged
+                judged.map(|judged| (judged, checked.commit.clone()))
             } else {
-                lot.gather.when(stop, |shared| shared.judged.clone()).await
-            };
-            // The lot's verdict is asked only once every commit of it is made.
-            judged.map(|judged| {
-                (
-                    judged,
-                    lot.gather.read(|shared| shared.commits.values().cloned().collect()),
-                )
-            })
+                lot.gather
+                    .when(stop, |shared| {
+                        let judged = shared.judged.as_ref()?;
+                        let (_, tail) = shared.entries.last_key_value()?;
+                        Some((judged.clone(), tail.commit.clone()))
+                    })
+                    .await
+            }
         }
     };
-    let Some((judged, commits)) = judged else {
+    let Some((judged, last_commit)) = judged else {
         return Ok(None);
     };
-    // default: the lot's verdict is asked only once every commit of it is made, the last among them.
-    let last_commit = commits.last().cloned().unwrap_or_default();
     // Each round keeps its share of the verdict with its work: which works it was checked with, and how the lot came out.
     if let Asking::Round(run, _) = asking {
         let works: Vec<u64> = match lot {
@@ -1399,12 +1398,7 @@ pub(crate) async fn check(
     let verdict = match judged.share(lot.map_or(0, |lot| lot.at)) {
         lot::Share::Passed(verdict) | lot::Share::Held(verdict) => verdict,
         lot::Share::Failed(verdict) => {
-            if let (Some(lotted), Some(lot)) = (&mut checked.lot, lot) {
-                let before = match lot.at {
-                    0 => checked.main.clone(),
-                    // default: the commit before the work's was made before the work's, on which it was made.
-                    at => commits.get(at - 1).cloned().unwrap_or_default(),
-                };
+            if let Some(lotted) = &mut checked.lot {
                 lotted.red = Some((before, judged.steps));
             }
             verdict
@@ -2692,6 +2686,10 @@ pub(crate) mod tests {
     }
 
     impl Host for WritesAProgram {
+        type CheckSettings = ();
+
+        fn check_settings(&self) -> Self::CheckSettings {}
+
         async fn main(&self) -> Result<String, String> {
             if !self.judging {
                 self.names();
@@ -2712,8 +2710,8 @@ pub(crate) mod tests {
         async fn judge(
             &self,
             branch: &Branch<'_>,
-            commit: &str,
-            main: &str,
+            manifest: crate::host::Manifest<'_>,
+            settings: &Self::CheckSettings,
             part: &crate::host::Part,
             asking: Asking,
             repository: &Mutex<()>,
@@ -2723,7 +2721,7 @@ pub(crate) mod tests {
                 self.names();
             }
             (self.fake)
-                .judge(branch, commit, main, part, asking, repository, stop)
+                .judge(branch, manifest, settings, part, asking, repository, stop)
                 .await
         }
 
@@ -3932,7 +3930,7 @@ pub(crate) mod tests {
         let mut stop = Stop::never().hosting(reply.hosting());
         let lock = Mutex::new(());
         let verdict = host
-            .verdict(&branch(&work.place), &commit, &main, ROUND, &lock, &mut stop)
+            .verdict_at(&branch(&work.place), &commit, &main, ROUND, &lock, &mut stop)
             .await;
         assert_eq!(verdict.unwrap().expect("judged").failed, None);
         assert!(stopped(), "what the check left runs on after its verdict was given");
@@ -3991,7 +3989,7 @@ pub(crate) mod tests {
         let held = lock.lock().await;
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let (branched, mut stop) = (branch(&place), Stop::never());
-        let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
+        let verdict = host.verdict_at(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
             crate::git::tests::held_until_waited_for(&lock, held, || {
                 assert!(
@@ -4015,7 +4013,7 @@ pub(crate) mod tests {
         let lock = Mutex::new(());
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let (branched, mut stop) = (branch(&place), Stop::never());
-        let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
+        let verdict = host.verdict_at(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
             appears(&started).await;
             assert!(lock.try_lock().is_ok(), "the repository was held while the command ran");
@@ -4033,7 +4031,7 @@ pub(crate) mod tests {
         let lock = Mutex::new(());
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let (branched, mut stop) = (branch(&place), Stop::never());
-        let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
+        let verdict = host.verdict_at(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
             appears(&started).await;
             let held = lock.lock().await;

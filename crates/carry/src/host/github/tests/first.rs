@@ -95,7 +95,7 @@ impl Hub {
             }
         };
         let verdict = tokio::select! {
-            verdict = self.host.verdict(&on_branch, commit, &main, self.round(), &repository, &mut stop) => verdict,
+            verdict = self.host.verdict_at(&on_branch, commit, &main, self.round(), &repository, &mut stop) => verdict,
             _ = finishing => unreachable!("the finishing never ends"),
         };
         let verdict = verdict.expect("checked").expect("nothing stopped it");
@@ -324,7 +324,7 @@ async fn a_round_tried_again_after_a_first_check_failed_asks_for_no_full_workflo
         }
     };
     let verdict = tokio::select! {
-        verdict = hub.host.verdict(&on_branch, &head, &main, again, &repository, &mut stop) => verdict,
+        verdict = hub.host.verdict_at(&on_branch, &head, &main, again, &repository, &mut stop) => verdict,
         _ = finishing => unreachable!("the finishing never ends"),
     };
     let verdict = verdict.expect("checked").expect("nothing stopped it");
@@ -415,7 +415,7 @@ async fn the_page_is_told_the_full_run_while_both_go_on_and_the_run_of_the_first
     };
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, hub.round(), &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop),
         going
     );
     verdict.expect("checked").expect("nothing stopped it");
@@ -485,7 +485,7 @@ async fn the_page_is_told_the_full_run_while_the_first_checks_wait_for_their_mac
         }
     };
     let verdict = tokio::select! {
-        verdict = hub.host.verdict(&on_branch, &head, &main, hub.round(), &repository, &mut stop) => verdict,
+        verdict = hub.host.verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop) => verdict,
         () = going => unreachable!("the finishing never ends"),
     };
     verdict.expect("checked").expect("nothing stopped it");
@@ -870,7 +870,7 @@ async fn a_flaky_first_check_asks_anew_only_for_the_full_workflow_cancelled_besi
         }
     };
     let verdict = tokio::select! {
-        verdict = hub.host.verdict(&on_branch, &head, &main, hub.round(), &repository, &mut stop) => verdict,
+        verdict = hub.host.verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop) => verdict,
         () = going => unreachable!("the finishing never ends"),
     };
     let verdict = verdict.expect("checked").expect("nothing stopped it");

@@ -14,7 +14,7 @@ use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict};
+use super::{Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict};
 use crate::held::Stop;
 
 /// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
@@ -277,6 +277,10 @@ impl Fake {
 }
 
 impl Host for Fake {
+    type CheckSettings = ();
+
+    fn check_settings(&self) -> Self::CheckSettings {}
+
     async fn main(&self) -> Result<String, String> {
         lock(&self.asked).push(Asked::Main);
         match lock(&self.unreadable).clone() {
@@ -298,15 +302,16 @@ impl Host for Fake {
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: Manifest<'_>,
+        _: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
-        lock(&self.told).push(Told::of(stop, stop.known_on(main)));
+        let commit = manifest.tail();
+        lock(&self.told).push(Told::of(stop, stop.known_on(manifest.base)));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(match part {

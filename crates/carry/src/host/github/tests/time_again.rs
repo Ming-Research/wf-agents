@@ -407,7 +407,7 @@ async fn a_round_tried_again_after_the_run_again_for_time_asks_for_no_third_run(
         let mut stop = Stop::never().suites(super::ends::history_of_m_suites(20));
         let (place, main) = (hub.place(), hub.main_on_github());
         let verdict = (hub.host)
-            .verdict(
+            .verdict_at(
                 &branch(&place),
                 &head,
                 &main,
@@ -449,7 +449,7 @@ impl Hub {
             }
         };
         let verdict = tokio::select! {
-            verdict = (self.host).verdict(&on_branch, commit, &main, self.round(), &repository, &mut stop) => verdict,
+            verdict = (self.host).verdict_at(&on_branch, commit, &main, self.round(), &repository, &mut stop) => verdict,
             () = finishing => unreachable!("the finishing never ends"),
         };
         let verdict = verdict.expect("the check judges").expect("it was not told to stop");

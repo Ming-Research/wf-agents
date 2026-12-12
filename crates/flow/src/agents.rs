@@ -1310,6 +1310,7 @@ impl Declaration {
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             faults.extend(ci.full.first_checks_faults(&ci.fast));
+            faults.extend(ci.lot_input_faults());
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
             }
@@ -1633,6 +1634,9 @@ pub struct Tests {
 pub struct Ci {
     pub fast: CiFast,
     pub full: CiFull,
+    /// The optional string input both roles accept for the check's ordered lot manifest and its digest.
+    #[serde(default)]
+    pub lot_input: Option<String>,
     /// The measurements an agent may name to `run_tests`, each by its name; none where the project declares none.
     #[serde(default)]
     pub measure: BTreeMap<String, Measurement>,
@@ -1648,6 +1652,36 @@ pub struct Ci {
 }
 
 impl Ci {
+    fn lot_input_faults(&self) -> Vec<String> {
+        let Some(input) = &self.lot_input else {
+            return Vec::new();
+        };
+        if input.trim().is_empty() {
+            return vec!["ci.lot_input: names a workflow input".to_string()];
+        }
+        let fast = &self.fast;
+        let full = &self.full;
+        [
+            ("fast.runner_input", &fast.runner_input),
+            ("fast.commit_input", &fast.commit_input),
+            ("fast.call_input", &fast.call_input),
+            ("fast.tests_input", &fast.tests_input),
+            ("fast.checks_input", &fast.checks_input),
+            ("fast.test_stop_input", &fast.test_stop_input),
+            ("fast.budget_input", &fast.budget_input),
+            ("fast.work_input", &fast.work_input),
+            ("full.runner_input", &full.runner_input),
+            ("full.commit_input", &full.commit_input),
+            ("full.call_input", &full.call_input),
+            ("full.test_stop_input", &full.test_stop_input),
+            ("full.work_input", &full.work_input),
+        ]
+        .into_iter()
+        .filter(|(_, name)| *name == input)
+        .map(|(path, _)| format!("ci.lot_input: {input:?} is also named by ci.{path}"))
+        .collect()
+    }
+
     /// The longest one test run before every merge may take, in whole milliseconds; none where the project declares no
     /// limit. Reading the declaration refused one that is no time, so a limit given is a millisecond or more.
     pub fn test_limit_millis(&self) -> Option<u64> {

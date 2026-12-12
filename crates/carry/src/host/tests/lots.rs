@@ -52,6 +52,17 @@ fn failing(why: &str) -> Verdict {
     }
 }
 
+fn entries() -> Vec<LotEntry> {
+    (1..=4)
+        .map(|n| LotEntry {
+            work: n,
+            item: n,
+            head: format!("h{n}"),
+            commit: format!("c{n}"),
+        })
+        .collect()
+}
+
 /// The commits judged, in order.
 fn judged(host: &Fake) -> Vec<String> {
     (host.asked().into_iter())
@@ -68,7 +79,7 @@ fn judged(host: &Fake) -> Vec<String> {
 // a commit is judged that the halving does not need, or the verdict named is another commit's.
 #[tokio::test]
 async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_last_work_asks() {
-    let commits: Vec<String> = ["c1", "c2", "c3", "c4"].map(String::from).to_vec();
+    let entries = entries();
     let place = Place {
         branch: "w/4".to_string(),
         dir: std::path::PathBuf::from("/nowhere"),
@@ -83,7 +94,7 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     let found = lot_verdict(
         &host,
         &last(&place),
-        &commits,
+        &entries,
         "m",
         (asking, &Mutex::new(())),
         &mut Stop::never(),
@@ -100,7 +111,7 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     let found = lot_verdict(
         &host,
         &last(&place),
-        &commits,
+        &entries,
         "m",
         (asking, &Mutex::new(())),
         &mut Stop::never(),
@@ -121,7 +132,7 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     let found = lot_verdict(
         &host,
         &last(&place),
-        &commits,
+        &entries,
         "m",
         (asking, &Mutex::new(())),
         &mut Stop::never(),
@@ -138,7 +149,7 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
 // last named a part, or on another part than the last's.
 #[tokio::test]
 async fn each_step_of_a_search_is_judged_on_the_part_that_failed_the_last_commit() {
-    let commits: Vec<String> = ["c1", "c2", "c3", "c4"].map(String::from).to_vec();
+    let entries = entries();
     let place = Place {
         branch: "w/4".to_string(),
         dir: std::path::PathBuf::from("/nowhere"),
@@ -166,7 +177,7 @@ async fn each_step_of_a_search_is_judged_on_the_part_that_failed_the_last_commit
         let found = lot_verdict(
             &host,
             &last(&place),
-            &commits,
+            &entries,
             "m",
             (asking, &Mutex::new(())),
             &mut Stop::never(),

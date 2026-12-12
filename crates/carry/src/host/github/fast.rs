@@ -4,7 +4,7 @@
 //! (`results`), never guessed from a log.
 //!
 //! The value is the same each time the same call of `run_tests` or the same round of the check asks for the same
-//! workflow on the same commit, and is had by no other: given again after the engine started again, the request
+//! workflow on the same commit with the same selection and manifest, and is had by no other: given again after the engine started again, the request
 //! finds the run it asked for before and waits for it, or reads it where it has ended, and asks for a run again only
 //! where it finds none but runs that were cancelled, which judged nothing.
 //!
@@ -58,6 +58,7 @@ use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
 use super::api::{Api, Check, File, Outcome, Run, Runners, WINDOW};
+use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
@@ -91,9 +92,25 @@ pub(super) struct Request<'a> {
     pub(super) again: u32,
     /// Which of the runs of its call or its round this asks for, which names them and keeps their readings apart.
     pub(super) runs: Runs,
-    /// What the project's declaration gave as the request began: everything the request reads of the declaration it
-    /// reads from this, so that a refresh while it runs changes the next request and not this one.
+    /// The declaration read once for this lot or tool call.
     pub(super) given: &'a Given,
+    /// The manifest for the commit being judged, where the project accepts it.
+    pub(super) lot_input: Option<&'a LotInput<'a>>,
+}
+
+/// The test and check selections exactly as the fast workflow receives them.
+pub(super) struct Selection {
+    tests: String,
+    checks: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn new(named: &Named) -> Self {
+        Self {
+            tests: named.tests.iter().map(|name| format!("{}\n", name.trim())).collect(),
+            checks: (!named.checks.is_empty()).then(|| serde_json::json!(named.checks).to_string()),
+        }
+    }
 }
 
 /// Which of the runs of a call of `run_tests` or of a round of the check a request asks for: its call is named apart from
@@ -2320,8 +2337,18 @@ impl<A: Api> GitHub<A> {
     /// The run again of the same workflow on the same commit is named by how many came before it, and the runs are named
     /// by what they are for ([`Runs`]): the run of the checks the project runs first apart from the fast workflow's
     /// other runs on the commit, a step of a lot's search apart from the whole check of the same commit, and a full
-    /// workflow run on main's head apart from the others.
+    /// workflow run on main's head apart from the others. The manifest's input name and digest identify the view judged.
     pub(super) fn call(&self, request: Request<'_>, workflow: &str) -> String {
+        self.call_for(request, workflow, None)
+    }
+
+    /// A fast request of a check includes the selection it asks the workflow to run.
+    pub(super) fn fast_call(&self, request: Request<'_>, workflow: &str, selection: &Selection) -> String {
+        let selected = matches!(request.asking, Asking::Round(..)).then_some(selection);
+        self.call_for(request, workflow, selected)
+    }
+
+    fn call_for(&self, request: Request<'_>, workflow: &str, selection: Option<&Selection>) -> String {
         let mut name = format!(
             "work/{}/{}/workflow/{workflow}/commit/{}",
             request.work.0,
@@ -2337,6 +2364,16 @@ impl<A: Api> GitHub<A> {
             Runs::First => name.push_str("/first"),
             Runs::Search => name.push_str("/search"),
             Runs::Main => name.push_str("/main"),
+        }
+        if let Some(lot) = request.lot_input {
+            name.push_str(&format!("/lot/{}/{}/{}", lot.name.len(), lot.name, lot.sha256));
+        }
+        if let Some(selection) = selection {
+            let tests = &selection.tests;
+            name.push_str(&format!("/tests/{}/{tests}/checks/", tests.len()));
+            if let Some(checks) = &selection.checks {
+                name.push_str(checks);
+            }
         }
         let call = Uuid::new_v5(&self.config.installation, name.as_bytes());
         call.simple().to_string()
@@ -2376,7 +2413,8 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
-        let call = self.call(request, &fast.workflow);
+        let selection = Selection::new(named);
+        let call = self.fast_call(request, &fast.workflow, &selection);
         let (part, notes, pick) = match first {
             Some(FirstRun { part, listed, notes }) => {
                 let pick = self.place_listed(&fast.runners, listed, part, stop).await?;
@@ -2390,16 +2428,13 @@ impl<A: Api> GitHub<A> {
         let Some(Pick { placed, earlier }) = pick else {
             return Ok(None);
         };
-        let tests: String = (named.tests.iter()).map(|t| format!("{}\n", t.trim())).collect();
         let mut inputs = vec![
             (fast.commit_input.clone(), commit.to_string()),
             (fast.call_input.clone(), call.clone()),
             (fast.runner_input.clone(), placed.machine().to_string()),
-            (fast.tests_input.clone(), tests),
+            (fast.tests_input.clone(), selection.tests),
         ];
-        if !named.checks.is_empty() {
-            // default: serialising a list of strings to JSON cannot fail, so the default is never taken.
-            let checks = serde_json::to_string(&named.checks).unwrap_or_default();
+        if let Some(checks) = selection.checks {
             inputs.push((fast.checks_input.clone(), checks));
         }
         inputs.extend(test_stop(&fast.test_stop_input, stop));
@@ -2410,6 +2445,9 @@ impl<A: Api> GitHub<A> {
             inputs.push((fast.budget_input.clone(), budget.to_string()));
         }
         inputs.extend(work_number(&fast.work_input, request));
+        if let Some(lot) = request.lot_input {
+            lot.add(&fast.workflow, &mut inputs)?;
+        }
         let limit = flow::agents::span(&fast.too_long).map_err(|why| format!("ci.fast.too_long: {why}"))?;
         let plan = Plan {
             workflow: &fast.workflow,
@@ -2698,6 +2736,9 @@ impl<A: Api> GitHub<A> {
         ];
         inputs.extend(test_stop(&full.test_stop_input, stop));
         inputs.extend(work_number(&full.work_input, request));
+        if let Some(lot) = request.lot_input {
+            lot.add(workflow, &mut inputs)?;
+        }
         let plan = Plan {
             workflow,
             results: &full.results,
@@ -2809,7 +2850,7 @@ impl<A: Api> GitHub<A> {
         };
         let (red, seen) = tokio::sync::watch::channel(Vec::new());
         // What the round before found of the checks is read before any full workflow is asked for.
-        let call = self.call(first, &fast.workflow);
+        let call = self.fast_call(first, &fast.workflow, &Selection::new(named));
         let Some((listed, _, _)) = self
             .runs_for(&fast.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
             .await?
@@ -3384,6 +3425,7 @@ impl<A: Api> GitHub<A> {
                 again: 0,
                 runs: Runs::Own,
                 given: request.given,
+                lot_input: None,
             };
             let named_main = Named {
                 tests: main_tests.clone(),
@@ -3598,6 +3640,7 @@ impl<A: Api> GitHub<A> {
                     again: 0,
                     runs: Runs::Main,
                     given: request.given,
+                    lot_input: None,
                 };
                 let Some(settled) = self.execute_full(&view, at_main, main, None, Vec::new(), stop).await? else {
                     return Ok(None);
@@ -5434,6 +5477,7 @@ mod machines {
             again: 0,
             runs: Runs::Own,
             given: crate::host::github::tests::no_given(),
+            lot_input: None,
         };
         let read = reading(&ran, Source::Full, "ci.yml", request, &[], None);
         let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())

@@ -232,7 +232,7 @@ async fn the_run_again_is_asked_for_while_another_workflows_run_is_still_under_w
     let mut stop = Stop::never();
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         driving
     );
     let verdict = verdict.expect("checked").expect("nothing stopped it");
@@ -380,17 +380,7 @@ async fn a_lot_whose_last_commit_is_held_by_a_workflow_red_on_main_judges_no_com
     let main = hub.main_on_github();
     docs_red(&hub, &commits[2]);
     docs_red(&hub, &main);
-    let judged = crate::host::lot_verdict(
-        &*hub.host,
-        &branch(&place),
-        &commits,
-        &main,
-        (hub.round(), &Mutex::new(())),
-        &mut Stop::never(),
-    )
-    .await
-    .expect("the lot is judged")
-    .expect("nothing stopped it");
+    let judged = super::lots::lot_judged(&hub, &commits, hub.round()).await;
     assert!(judged.last.held.is_some() && judged.last.failed.is_none(), "{judged:?}");
     assert_eq!(
         (judged.red, judged.steps),
@@ -550,7 +540,7 @@ async fn what_the_records_know_of_a_workflow_on_mains_head_is_not_run_there_agai
     };
     let place = hub.place();
     let verdict = (hub.host)
-        .verdict(
+        .verdict_at(
             &branch(&place),
             &head,
             &main,

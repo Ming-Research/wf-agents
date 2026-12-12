@@ -53,7 +53,9 @@ impl Hub {
         let place = self.place();
         let (branch, main, mut stop) = (branch(&place), self.main_on_github(), Stop::never());
         let repository = Mutex::new(());
-        let verdict = self.host.verdict(&branch, commit, &main, round, &repository, &mut stop);
+        let verdict = self
+            .host
+            .verdict_at(&branch, commit, &main, round, &repository, &mut stop);
         verdict.await.map_err(String::from)
     }
 
@@ -209,7 +211,7 @@ async fn a_check_told_to_stop_while_its_full_runs_go_on_gives_no_verdict_and_ask
     let on_branch = branch(&place);
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         stopping
     );
     assert!(verdict.expect("no failure").is_none());
@@ -422,7 +424,7 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
     let on_branch = branch(&place);
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         stopping
     );
     assert!(verdict.expect("no failure").is_none());
@@ -449,7 +451,7 @@ async fn a_check_told_to_stop_while_one_full_workflow_was_refused_and_the_other_
     let on_branch = branch(&place);
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         stopping
     );
     assert!(verdict.expect("no failure").is_none());
@@ -733,6 +735,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         again: 0,
         runs: super::super::fast::Runs::Own,
         given: no_given(),
+        lot_input: None,
     };
     let (call, round) = (Asking::Call(HaltId(3)), Asking::Round(RunId(3), 1));
     let value = hub.host.call(request(1, call, "c0ffee"), "ci.yml");

@@ -13,7 +13,7 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
+    Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
     commit_to_run, continuing,
 };
 use crate::git;
@@ -108,6 +108,10 @@ impl Local {
 }
 
 impl Host for Local {
+    type CheckSettings = ();
+
+    fn check_settings(&self) -> Self::CheckSettings {}
+
     async fn main(&self) -> Result<String, String> {
         git::git(
             Git::Read,
@@ -152,8 +156,8 @@ impl Host for Local {
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        _: &str,
+        manifest: Manifest<'_>,
+        _: &Self::CheckSettings,
         _: &Part,
         asking: Asking,
         repository: &Mutex<()>,
@@ -163,7 +167,13 @@ impl Host for Local {
         let check = held.as_str();
         let dir = {
             let _held = repository.lock().await;
-            git::check_out(&self.project, branch.place, git::checking(branch.place), commit).await?
+            git::check_out(
+                &self.project,
+                branch.place,
+                git::checking(branch.place),
+                manifest.tail(),
+            )
+            .await?
         };
         let ran = process::run(process::shell(check, &dir, &self.env), None, None, stop).await;
         let taken = {
