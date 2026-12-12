@@ -211,6 +211,7 @@ pub const KEEPER: &str = "keeper";
 
 /// The flow of a project's root in the tests: the trial flow, named [`KEEPER`], whose items stand at a root
 /// (`root = true`), so that its work is a project's architect, and its build may ask for the tool `act`.
+/// Its plan runs while its items are open, so it can act on them.
 pub fn keeper_flow() -> Compiled {
     let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
     let named = "name = \"trial\"";
@@ -218,6 +219,8 @@ pub fn keeper_flow() -> Compiled {
     source.flow = source
         .flow
         .replacen(named, &format!("name = \"{KEEPER}\"\nroot = true"), 1);
+    let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
+    *plan = plan.replace("requires = { test = \"ready\" }\n", "");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
         acts: BTreeSet::from(["merge".to_string()]),
