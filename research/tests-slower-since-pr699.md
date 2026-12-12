@@ -1,8 +1,10 @@
 # Where PR 699 made the tests that were there before it slower
 
 For: the work of item #948, which finds and fixes the parts of PR 699 (319d1f80e) that made the tests already on main
-retire more instructions, and its reviewers.
-Kept: until the fixes of #948 are merged and measured; deleted then, git keeping it.
+retire more instructions, the works of the three items split from it (the flows the test harnesses compile, the store's
+cost per call, the scans of the sources), and their reviewers.
+Kept: until the fixes of #948 and of the three items split from it are merged and measured; deleted then, git keeping
+it.
 Written: 2026-12-11.
 
 ## The data
