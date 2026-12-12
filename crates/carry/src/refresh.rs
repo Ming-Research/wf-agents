@@ -497,6 +497,23 @@ mod tests {
         test_support::without_tables(&text, without)
     }
 
+    /// The repository's own declaration without every table of a measurement it declares and without the tables
+    /// `without` names: what a project that declares no measurement has, which its main then gains.
+    fn declaration_without_measurements(without: &[&str]) -> String {
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wf-agents.toml"))
+            .expect("the declaration is read");
+        let mut left_out: Vec<&str> = (text.lines())
+            .map(str::trim_end)
+            .filter(|line| line.starts_with("[ci.measure."))
+            .collect();
+        assert!(
+            !left_out.is_empty(),
+            "the repository's declaration declares no measurement"
+        );
+        left_out.extend(without);
+        test_support::without_tables(&text, &left_out)
+    }
+
     /// A project on GitHub whose repository is a git repository holding the files its declaration names.
     struct Started {
         _dir: tempfile::TempDir,
@@ -635,7 +652,7 @@ mod tests {
     // and says nothing. Two git repositories' starts of git per look at a moved head: about 0.2 s alone.
     #[tokio::test]
     async fn a_declaration_main_gains_after_the_start_is_gone_on_with_and_the_same_text_is_no_news() {
-        let started = declaration(&["[ci.measure.rust-build]", "[ci.nightly]"]);
+        let started = declaration_without_measurements(&["[ci.nightly]"]);
         let project = started_on(&started);
         assert!(project.given.get().ci.as_ref().expect("workflows").measure.is_empty());
         let head = commit(&project.repo, Some(&declaration(&[])));
@@ -797,7 +814,7 @@ mod tests {
     #[tokio::test]
     async fn the_heads_the_watch_says_are_looked_at_in_the_order_they_came_and_the_last_has_the_last_say() {
         let good = declaration(&[]);
-        let project = started_on(&declaration(&["[ci.measure.rust-build]"]));
+        let project = started_on(&declaration_without_measurements(&[]));
         let broken = format!("{good}\n[nonsense]\nkey = 1\n");
         let heads = [
             commit(&project.repo, Some(&good)),
@@ -941,7 +958,7 @@ mod tests {
     // is not said as the words say.
     #[tokio::test]
     async fn a_head_the_watch_reads_is_said_as_main_and_what_is_read_of_its_declaration_is_told_in_order() {
-        let started = declaration(&["[ci.measure.rust-build]", "[ci.nightly]"]);
+        let started = declaration_without_measurements(&["[ci.nightly]"]);
         let project = started_on(&started);
         let place = project.inputs.project.clone();
         let acts = crate::acts::Acts::new(
@@ -1018,7 +1035,7 @@ mod tests {
     // what follows is done before the host holds the new reading.
     #[tokio::test]
     async fn a_declaration_main_gains_replaces_what_each_carrier_takes_of_it_and_leaves_the_projects_own_locks() {
-        let project = started_on(&declaration(&["[ci.measure.rust-build]"]));
+        let project = started_on(&declaration_without_measurements(&[]));
         let (protecting, locking) = (project.cells.protecting.get(), project.cells.locking.get());
         assert_eq!(protecting.paths, ["old/"]);
         assert!(protecting.words.is_none());

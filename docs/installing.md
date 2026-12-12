@@ -386,6 +386,13 @@ result an agent is given says it beside how long the measurement's slices waited
 the machine and why it stopped; where the declaration leaves it out, the result says the project does not say. The
 engine keeps each turn a slice asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
 
+A measurement may count what the processor counts instead of timing. This project's `test-instructions` counts the
+instructions a test retires in user space, with the processor's own counter (`perf_event_open`, the generic event of
+instructions), so the machine it runs on must give the runners' user that counter: `/proc/sys/kernel/perf_event_paranoid`
+at 1 or less (the NUC has -1), and a processor with the generic event, which a virtual machine or a processor with two
+kinds of cores may not have (the 14900K gave none on 2026-12-11, `research/test-instructions-measured.md`). A machine
+without it fails the measurement's prepare step, naming the error the system gave, before anything is built.
+
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last
 run that measured, and takes the gate once for all of them: a night's commits take about 27 seconds each by the clock

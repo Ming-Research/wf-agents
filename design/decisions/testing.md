@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, and what the tests of several crates take from one crate.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what the tests of several crates take from one crate, and how a test's instructions are counted.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -83,7 +83,7 @@ The checks of the four guards are non-test code of the crate `repo_rules`, a dev
 - rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
 
 ### decision the-python-test-steps-run-only-in-the-full-workflow
-Eight `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
+Nine `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
 - rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
@@ -95,3 +95,7 @@ Each night this repository measures the whole rebuild at each commit main took s
 ### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate
 The tests take the repository's deliver flow, compiled once for a process, and the root flows derived from it from the crate `repo_flows`; its tests hold the derived flow equal to a compiled one.
 - rejected: an agent proposed a cached helper in the tests of each crate that uses the flow, each deriving its own home; the owner rejected it, because the derivation and its guard test would stay in 5 to 8 copies that drift apart.
+
+### decision a-tests-instructions-are-counted-by-a-declared-measurement-on-the-nuc
+A test's instructions are counted in user space by the declared measurement `test-instructions` on the NUC, one piece for each named test, and not by a probe in the tested programs.
+- rejected: an agent proposed counting them with a probe in the tested programs' allocator, run through `run_tests` on the 14900K; the owner rejected it, because the 14900K is a virtual machine that gives no counter, and the count belongs on the NUC, by a measurement the engine declares.
