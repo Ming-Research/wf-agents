@@ -201,7 +201,7 @@ struct RoundOf<'s> {
 
 /// What [`works::runs`] leaves out of each round that the usage reads, by the round's run and number: the session of its
 /// line it ran in, as the records count them ([`work::sessions::of_round`]), the line being its cell's on the version of
-/// the flow the work was on as the round began, and what its last try ran on.
+/// the flow the work was on as the round began ([`Tally::line_of_round`]), and what its last try ran on.
 #[derive(Debug, Default)]
 struct Placed {
     sessions: BTreeMap<(u64, usize), RoundSession>,
@@ -215,14 +215,9 @@ impl Placed {
     /// its cell's as the version of the flow the work was on as the round began puts it (principle the-past-as-it-ran),
     /// so that a version that moves a cell to another line moves none of the rounds that ran before it, and the sessions
     /// already shown keep their numbers.
-    fn of(kept: Kept<'_>) -> Placed {
+    fn of(kept: Kept<'_>, tally: &Tally) -> Placed {
         let work = kept.work;
         let records = &work.records;
-        let was_on = kept.was_on();
-        // The cell of each run, as the records name it.
-        let cells: BTreeMap<RunId, &CellId> = (records.started.iter())
-            .map(|started| (started.run, &started.cell))
-            .collect();
         let mut own: BTreeMap<&str, u32> = BTreeMap::new();
         let mut numbered: BTreeMap<RunId, usize> = BTreeMap::new();
         let mut recorded = work.sessions.iter().peekable();
@@ -236,8 +231,7 @@ impl Placed {
             let number = numbered.entry(round.run).or_default();
             *number += 1;
             // The line of the round's cell, where the version the work was on as it began puts it on one.
-            let line = (cells.get(&round.run)).and_then(|cell| was_on.cell(cell, round.at)?.line.as_deref());
-            if let Some(line) = line {
+            if let Some(line) = tally.line_of_round(round.run, *number) {
                 let session = RoundSession {
                     line: line.to_string(),
                     // default: a line that recorded no session with an id of its own before the round is in its first.
@@ -263,14 +257,14 @@ impl Placed {
     /// as the sessions with an id of their own its line recorded before it count it, and its last try as the tally keeps
     /// the tries of each round.
     fn of_runs(kept: Kept<'_>, tally: &Tally, runs: &[Run]) -> Placed {
-        let (work, was_on) = (kept.work, kept.was_on());
+        let work = kept.work;
         let mut placed = Placed::default();
         for run in runs {
-            let (id, cell) = (RunId(run.run), CellId::from(run.cell.as_str()));
+            let id = RunId(run.run);
             for round in &run.rounds {
                 let key = (run.run, round.number);
                 if let Some(began) = tally.began_at(id, round.number)
-                    && let Some(line) = was_on.cell(&cell, began).and_then(|cell| cell.line.as_deref())
+                    && let Some(line) = tally.line_of_round(id, round.number)
                 {
                     let session = RoundSession {
                         line: line.to_string(),
@@ -550,7 +544,7 @@ fn recent_kept(kept: Kept<'_>, tally: &Tally, start: u64, end: u64, now: u64) ->
             let placed = Placed::of_runs(kept, tally, &runs);
             (runs, placed)
         }
-        None => (works::runs(kept, tally)?, Placed::of(kept)),
+        None => (works::runs(kept, tally)?, Placed::of(kept, tally)),
     };
     let (rounds, calls) = rounds_and_calls(kept, &runs, &placed, now);
     Ok(recent(kept, &rounds, &calls, start, end, now))

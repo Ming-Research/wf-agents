@@ -5125,12 +5125,27 @@ fn answer_blocks(kept: Kept<'_>) -> Vec<BlockId> {
 /// runs in, a session with an id of its own is begun by the first round of the line after it, where that round runs in
 /// it, no later session with an id of its own coming first; one begun again under its id, or compacted, by the round of
 /// the line that began last before it, which was under way as it was recorded. Each round is placed where it began, as
-/// a round's session is counted ([`work::sessions::of_round`]).
+/// a round's session is counted ([`work::sessions::of_round`]). The lines are those the run's rounds ran in, each as the
+/// version the work was on as the round began puts it ([`Tally::line_of_round`]), which a version that moves the run's
+/// cell to another line does not change for the rounds before it.
 fn begun_by(kept: Kept<'_>, tally: &Tally, started: &decide::Started) -> Result<Vec<Step>, Broken> {
-    let work = kept.work;
-    let Some(line) = kept.cell(&started.cell).and_then(|cell| cell.line.as_deref()) else {
-        return Ok(Vec::new());
-    };
+    let (began, _) = tally.rounds_of(started.run);
+    let lines: BTreeSet<&str> = (1..=began.len())
+        .filter_map(|number| tally.line_of_round(started.run, number))
+        .collect();
+    let mut found = Vec::new();
+    for line in lines {
+        found.extend(begun_on(kept.work, tally, started, line)?);
+    }
+    found.sort_by_key(|step| match step {
+        Step::Session { at, .. } => *at,
+        _ => 0,
+    });
+    Ok(found)
+}
+
+/// The new sessions the run began on this line ([`begun_by`]).
+fn begun_on(work: &Work, tally: &Tally, started: &decide::Started, line: &str) -> Result<Vec<Step>, Broken> {
     let detail = tally.detail();
     // Where each round of the line began, and its run, and the line's new sessions, in the order of their places.
     // default: a line no round of which began has none, and one that began no new session has none.
@@ -6478,8 +6493,6 @@ fn in_detail<'r>(
     let detail = tally.detail();
     for r in runs {
         let run = RunId(r.run);
-        // The line of the run's cell, where the version the work is on puts it on one.
-        let line = (tally.cell(run)).and_then(|cell| kept.cell(cell)?.line.as_deref());
         // Where each of its rounds began, which the round's session is counted from.
         let (began, _) = tally.rounds_of(run);
         for halt in &mut r.halts {
@@ -6505,12 +6518,14 @@ fn in_detail<'r>(
                     },
                     unknown: m.cause == driver::cache::Cause::Unknown,
                 });
-            // A round runs in the session its line was in as it began, counted as the records count it
-            // ([`work::sessions::of_round`]) from the places of the line's sessions with an id of their own the driver keeps.
-            round.session = (line.zip(began.get(number - 1))).map(|(line, began)| RoundSession {
-                line: line.to_string(),
-                number: tally.number_at(line, *began),
-            });
+            // A round runs in the session its line was in as it began, its line as the version the work was on as it began
+            // puts its cell, counted as the records count it ([`work::sessions::of_round`]) from the places of the line's
+            // sessions with an id of their own the driver keeps.
+            round.session =
+                (tally.line_of_round(run, number).zip(began.get(number - 1))).map(|(line, began)| RoundSession {
+                    line: line.to_string(),
+                    number: tally.number_at(line, *began),
+                });
             // default: a round with no try recorded has none.
             let tries = detail.tries.get(&(run, number)).map_or(&[][..], Vec::as_slice);
             count_detail_read(tries.len());
@@ -6936,7 +6951,7 @@ pub(crate) mod tests {
         tally.catch_up(
             by,
             work,
-            (&|_| None, &|_| None, &|_, _| None),
+            (&|_| None, &|_, _| driver::versions::RoundLine::BeforeVersions),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -6948,9 +6963,8 @@ pub(crate) mod tests {
         driver::news::Words::whole(&kept, (kept.on.version(), kept.work.readings.len()))
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line and
-    /// each block's source as the version the work is on puts them, and a cell's line at a place as the version the work
-    /// was on there puts it.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each block's source as
+    /// the version the work is on puts it, and a cell's line at a place as the version the work was on there puts it.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         tally_up(&mut tally, kept);
@@ -6960,15 +6974,14 @@ pub(crate) mod tests {
     /// Catches the tally of the work kept up with its records, as [`tally_of`] reads them.
     pub(crate) fn tally_up(tally: &mut Tally, kept: Kept<'_>) {
         let by = (kept.on.version(), kept.work.readings.len());
-        let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
         let from = |block: &BlockId| kept.from(block).map(str::to_string);
         // A cell's line at a place, as the version the work was on there has it, as the driver reads it.
         let was_on = kept.was_on();
-        let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at).and_then(|cell| cell.line.clone());
+        let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at);
         tally.catch_up(
             by,
             kept.work,
-            (&line_of, &from, &line_was),
+            (&from, &line_was),
             &|cell| Some(cell.clone()),
             &|_, model| model.to_string(),
         );
@@ -10186,6 +10199,123 @@ pub(crate) mod tests {
             .map(|round| round.session.as_ref().map(|s| s.line.as_str()))
             .collect();
         assert_eq!(lines, [Some("writing")]);
+    }
+
+    /// A work whose writer ran on the line `old` on the version the work was first on, and runs on `main` on the version it
+    /// is on now, put on at place 5, with the version it was first on. The owner began a session of `old` at place 1 and
+    /// one of `main` at place 3; run 1's first round, before the move, began at place 2, its second at 7, and run 2's
+    /// first at 8.
+    fn moved_writer() -> (flow::Compiled, Work, [Arc<flow::Outline>; 1]) {
+        use decide::{Returned, Round, Started};
+        use work::Moment;
+
+        let flow = flow();
+        let mut work = Work {
+            flows: [(0, "first"), (5, "now")]
+                .into_iter()
+                .map(|(at, version)| work::OnFlow {
+                    at: Seq(at),
+                    version: Some(version.to_string()),
+                })
+                .collect(),
+            ..Work::default()
+        };
+        let started = |run: u64, at: u64| Started {
+            run: RunId(run),
+            cell: "write".into(),
+            at: Seq(at),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        };
+        work.records.extend_started([started(1, 1), started(2, 6)]);
+        work.records
+            .extend_rounds([(1, 2), (1, 7), (2, 8)].into_iter().map(|(run, at)| Round {
+                run: RunId(run),
+                at: Seq(at),
+            }));
+        work.records.push_returned(Returned {
+            run: RunId(1),
+            at: Seq(4),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        work.spent.insert((RunId(1), 1), work::Spent::NOTHING);
+        for (run, number, given) in [
+            (1, 1, GivenOf::Task),
+            (1, 2, GivenOf::SentBack(Vec::new())),
+            (2, 1, GivenOf::Task),
+        ] {
+            work.given.insert((RunId(run), number), given);
+        }
+        work.moments.push(Moment {
+            from: Seq(0),
+            at: Time(0),
+            launch: None,
+        });
+        for (at, line) in [(1, "old"), (3, "main")] {
+            work.sessions.push(work::Session {
+                at: Seq(at),
+                line: line.to_string(),
+                why: Why::Owner,
+            });
+        }
+        let mut earlier = flow::Outline::of(&flow);
+        for cell in (earlier.cells.iter_mut()).filter(|cell| cell.id.as_str() == "write") {
+            cell.line = Some("old".to_string());
+        }
+        (flow, work, [Arc::new(earlier)])
+    }
+
+    // A version that moves a cell to another line moves none of the rounds that ran before it: the first round of run 1,
+    // before the move, is in `old`'s session the owner began at place 1; its second and the first of run 2 are in
+    // `main`'s, begun at place 3. Fails where a round's session is read on the line the version the work is on now gives
+    // the run's cell, which puts the first round on `main`.
+    #[test]
+    fn a_rounds_session_is_on_the_line_of_its_version_as_the_round_began() {
+        let (flow, work, passed) = moved_writer();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = driver::Kept {
+            passed: &passed,
+            ..stored.kept(&flow, &on, &work)
+        };
+        let tally = tally_of(kept);
+        let mut read = runs(kept, &tally).expect("the runs are read");
+        in_detail(kept, &tally, &mut read, &[], &driver::judged::Judged::default())
+            .expect("the rounds are read in detail");
+        let sessions: Vec<_> = (read.iter().flat_map(|run| &run.rounds))
+            .map(|round| round.session.as_ref().map(|s| (s.line.as_str(), s.number)))
+            .collect();
+        assert_eq!(sessions, [Some(("old", 1)), Some(("main", 1)), Some(("main", 1))]);
+    }
+
+    // The sessions a run began are those of every line its rounds ran in, as the version of each round puts them: run 1
+    // began the `old` session at place 1, as its first round came after it, and the `main` session at place 3, by its
+    // second round; run 2 began none. Fails where they are read on the line the version the work is on now gives the
+    // run's cell, which loses the `old` session.
+    #[test]
+    fn the_sessions_a_run_began_are_those_of_the_lines_its_rounds_ran_in() {
+        let (flow, work, passed) = moved_writer();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = driver::Kept {
+            passed: &passed,
+            ..stored.kept(&flow, &on, &work)
+        };
+        let tally = tally_of(kept);
+        let began = |run: usize| -> Vec<(u64, String)> {
+            let started = &work.records.started[run];
+            (begun_by(kept, &tally, started)
+                .expect("the sessions are read")
+                .into_iter())
+            .filter_map(|step| match step {
+                Step::Session { at, line, .. } => Some((at, line)),
+                _ => None,
+            })
+            .collect()
+        };
+        assert_eq!(began(0), [(1, "old".to_string()), (3, "main".to_string())]);
+        assert_eq!(began(1), Vec::<(u64, String)>::new());
     }
 
     // Whether a work only delivers is as the version it is on has it, and a work on none kept is taken as one of its

@@ -3983,7 +3983,7 @@ impl Driver {
             return Vec::new();
         };
         match (self.policy.as_ref()).and_then(|policy| policy.warm_of(&held.item)) {
-            Some(warm) => cache::misses_of(&held.line_of(), &held.work, &held.tally, warm.life_ms, runs),
+            Some(warm) => cache::misses_of(&held.work, &held.tally, warm.life_ms, runs),
             None => Vec::new(),
         }
     }
@@ -3995,7 +3995,7 @@ impl Driver {
             return Vec::new();
         };
         match (self.policy.as_ref()).and_then(|policy| policy.warm_of(&held.item)) {
-            Some(warm) => cache::misses(&held.line_of(), &held.work, &held.tally, warm.life_ms),
+            Some(warm) => cache::misses(&held.work, &held.tally, warm.life_ms),
             None => Vec::new(),
         }
     }
@@ -7165,6 +7165,14 @@ impl Held {
             (None, None) => (Standing::Going, false, None),
         };
         self.tally_up(policy);
+        // A round whose cell the version the work was on as it began cannot place is no history the engine can read: the
+        // work is refused, and held at fault where the engine opens with it.
+        if let Some((run, ..)) = self.tally.first_unreadable() {
+            return Err(Refused::RunLacks {
+                run,
+                what: "a kept version of its flow that has the cell one of its rounds began on",
+            });
+        }
         let (number, version, outline) = (self.head.number, self.on.version(), self.on.outline());
         (self.rounds).catch_up(number, version, outline, &self.work, Some(&self.item))?;
         if self.on.installed() {
@@ -7296,14 +7304,6 @@ impl Held {
     /// The flow that decides the work: the installed one, where the work is on it.
     fn deciding(&self) -> Option<&Compiled> {
         self.on.installed().then_some(&*self.flow)
-    }
-
-    /// The line of each cell of the work, as the version it is on has it: none of a work on no version kept.
-    fn line_of(&self) -> impl Fn(&CellId) -> Option<String> + '_ {
-        move |cell: &CellId| {
-            let outline = self.on.outline()?;
-            outline.cell(cell).and_then(|c| c.line.clone())
-        }
     }
 
     fn kept(&self) -> Kept<'_> {
@@ -7574,16 +7574,11 @@ fn paused_by_a_miss(
     work: &Work,
     tally: &history::Tally,
     item: &Item,
-    on: &On,
     policy: Option<&Policy>,
     run: decide::RunId,
 ) -> Option<Event> {
     let life = policy?.warm_of(item)?.life_ms;
-    let line_of = |cell: &CellId| -> Option<String> {
-        let outline = on.outline()?;
-        outline.cell(cell).and_then(|c| c.line.clone())
-    };
-    let miss = cache::unexplained(&line_of, work, tally, life, run)?;
+    let miss = cache::unexplained(work, tally, life, run)?;
     let words = &flow.waits.paused;
     let text = if miss.fault() {
         &words.cache_miss_fault
@@ -7708,10 +7703,10 @@ fn release(released: &mut BTreeMap<(ItemNumber, Option<String>), Time>, item: &I
 }
 
 /// Catches the tally of a work's rounds up with its records ([`history::Tally`]), the work being on `on` and its flow
-/// `flow`: each round's line, and the source each block is written from outside by, as the version the work is on tells
-/// it, its cell as it is on the flow installed, through the renumberings since for a work on an earlier version, and
-/// none for a work on no version kept, whose rounds are history of the flow's alone; its model by the name the policy
-/// gives it. The policy is set only as the driver opens, so the names it gives do not change under a tally. Called as a
+/// `flow`: each round's line, as the version the work was on as the round began tells it, the source each block is
+/// written from outside by, as the version the work is on tells it, its cell as it is on the flow installed, through
+/// the renumberings since for a work on an earlier version, and none for a work on no version kept, whose rounds are
+/// history of the flow's alone; its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do not change under a tally. Called as a
 /// step reads the work, before the walk, and after it.
 fn tally_up(
     tally: &mut history::Tally,
@@ -7728,23 +7723,11 @@ fn tally_up(
     let now = |cell: &CellId| cell_now(flow, on, cell);
     // The source each block is written from outside by, as the version the work is on has it ([`Kept::from`]).
     let from = |block: &BlockId| on.outline().and_then(|outline| outline.from.get(block).cloned());
-    // A cell's line at a place, as the version the work was on there has it (principle the-past-as-it-ran): what the
-    // usage's sessions read.
+    // A cell's line at a place, as the version the work was on there has it (principle the-past-as-it-ran): what each
+    // round's line and the usage's sessions are read by.
     let was_on = versions::WasOn::of(work, on.outline(), passed);
-    let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at).and_then(|c| c.line.clone());
-    match on {
-        On::Installed { .. } => {
-            let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, (&line_of, &from, &line_was), &now, model_of(policy));
-        }
-        On::Earlier { outline, .. } => {
-            let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-            tally.catch_up(by, work, (&line_of, &from, &line_was), &now, model_of(policy));
-        }
-        On::NotKept { .. } => {
-            tally.catch_up(by, work, (&|_| None, &from, &|_, _| None), &|_| None, model_of(policy));
-        }
-    }
+    let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at);
+    tally.catch_up(by, work, (&from, &line_was), &now, model_of(policy));
 }
 
 /// What follows from outside a work on the installed version as a step reads it, before the walk ([`engine::handle_then`]):
@@ -7766,7 +7749,7 @@ pub(crate) fn follows(
     tally_up(tally, flow, (on, passed), work, policy);
     let mut events = sessions::follow(flow, number, work, tally, item, policy);
     events.extend(start(flow, work));
-    events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, item, on, policy, run)));
+    events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, item, policy, run)));
     events
 }
 

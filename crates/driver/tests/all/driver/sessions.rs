@@ -629,7 +629,7 @@ impl S {
 /// Which session of the engineer's line the round of this number of the run runs in, and whether it begins it, as the
 /// work's records say.
 fn engineer_in(work: &engine::Work, run: RunId, number: usize) -> (u32, bool) {
-    let on_line = |r: RunId| {
+    let on_line = |r: RunId, _: usize| {
         let cell = work
             .records
             .started
@@ -1244,7 +1244,7 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     // the new one.
     let again = s.round().0;
     assert_ne!(again, review);
-    let line = |r: RunId| r == review || r == again;
+    let line = |r: RunId, _: usize| r == review || r == again;
     assert_eq!(of_round(s.kept(), "review", line, again, 1), (1, true));
 }
 
@@ -1295,7 +1295,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
     // Given again, it goes on in the session it began in, as every round does: the session its line began as the engine
     // opened is the next round's.
-    let line = |r: RunId| r == review || r == again;
+    let line = |r: RunId, _: usize| r == review || r == again;
     assert_eq!(of_round(s.kept(), "review", line, again, 1), (0, false));
 }
 

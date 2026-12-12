@@ -26,7 +26,9 @@
 
 use std::collections::BTreeMap;
 
-use decide::{CellId, RunId};
+#[cfg(test)]
+use decide::CellId;
+use decide::RunId;
 use work::Work;
 
 use crate::history::Tally;
@@ -120,15 +122,15 @@ fn cut_down(first_context: Option<u64>, held: u64) -> bool {
 }
 
 /// Each round of the work that missed its session's prompt cache, which keeps a session `life_ms` after its last call,
-/// in the order the rounds began, the line of each run's cell as `line_of` tells it, of the version the work ran on, and
-/// its sessions as the work's tally, caught up with it, reads them ([`Tally`]). It reads every round of the work.
-pub fn misses(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, tally: &Tally, life_ms: u64) -> Vec<Miss> {
+/// in the order the rounds began, the line of each round and its sessions as the work's tally, caught up with it, reads
+/// them ([`Tally`]). It reads every round of the work.
+pub fn misses(work: &Work, tally: &Tally, life_ms: u64) -> Vec<Miss> {
     let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
     let mut out = Vec::new();
     for round in &work.records.rounds {
         let number = counted.entry(round.run).or_default();
         *number += 1;
-        out.extend(miss_of(line_of, work, tally, life_ms, round.run, *number));
+        out.extend(miss_of(work, tally, life_ms, round.run, *number));
     }
     out
 }
@@ -136,17 +138,9 @@ pub fn misses(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, tally: &
 /// Each round of these runs of the work that missed its session's prompt cache ([`misses`]), each run given with how
 /// many rounds it has, in the order of the runs and of their rounds: what a part of a work's history reads, rather than
 /// every round of the work.
-pub fn misses_of(
-    line_of: &dyn Fn(&CellId) -> Option<String>,
-    work: &Work,
-    tally: &Tally,
-    life_ms: u64,
-    runs: &[(RunId, usize)],
-) -> Vec<Miss> {
+pub fn misses_of(work: &Work, tally: &Tally, life_ms: u64, runs: &[(RunId, usize)]) -> Vec<Miss> {
     (runs.iter())
-        .flat_map(|&(run, rounds)| {
-            (1..=rounds).filter_map(move |number| miss_of(line_of, work, tally, life_ms, run, number))
-        })
+        .flat_map(|&(run, rounds)| (1..=rounds).filter_map(move |number| miss_of(work, tally, life_ms, run, number)))
         .collect()
 }
 
@@ -155,16 +149,10 @@ pub fn misses_of(
 /// the records do not say. None for a round that hit, for one whose miss is expected, and for one that made no call to
 /// the model: how the round ended does not matter, its miss was paid for all the same. Read through the work's tally,
 /// caught up with it.
-pub fn unexplained(
-    line_of: &dyn Fn(&CellId) -> Option<String>,
-    work: &Work,
-    tally: &Tally,
-    life_ms: u64,
-    run: RunId,
-) -> Option<Miss> {
+pub fn unexplained(work: &Work, tally: &Tally, life_ms: u64, run: RunId) -> Option<Miss> {
     let number = tally.returns_of(run);
     (number > 0)
-        .then(|| miss_of(line_of, work, tally, life_ms, run, number))
+        .then(|| miss_of(work, tally, life_ms, run, number))
         .flatten()
         .filter(|miss| !miss.expected())
 }
@@ -172,15 +160,8 @@ pub fn unexplained(
 /// The round of this number of the run, the first being one, where it missed its session's prompt cache ([`misses`]),
 /// read through the work's tally: its measures, the prompt its session had before it, the session's last call before
 /// it and its first try, each found where the tally keeps it.
-fn miss_of(
-    line_of: &dyn Fn(&CellId) -> Option<String>,
-    work: &Work,
-    tally: &Tally,
-    life_ms: u64,
-    run: RunId,
-    number: usize,
-) -> Option<Miss> {
-    let line = tally.cell_of(run).and_then(line_of)?;
+fn miss_of(work: &Work, tally: &Tally, life_ms: u64, run: RunId, number: usize) -> Option<Miss> {
+    let line = tally.line_of_round(run, number)?.to_string();
     let measures = tally.measures(work, run, number)?;
     // default: a round not yet begun is placed at the next place, as `work::sessions::start` documents.
     let start = tally.began_at(run, number).unwrap_or_else(|| work.tick());
@@ -301,7 +282,7 @@ pub(crate) fn last_call_read(
     run: RunId,
     number: usize,
 ) -> Option<(decide::Seq, Option<BTreeMap<String, String>>)> {
-    let on_line = |r: RunId| line_of_run(line_of, work, r).as_deref() == Some(line);
+    let on_line = |r: RunId, _: usize| line_of_run(line_of, work, r).as_deref() == Some(line);
     let (session, begins) = work::sessions::of_round(work, line, on_line, run, number);
     if begins {
         return None;
@@ -316,7 +297,7 @@ pub(crate) fn last_call_read(
         let began = work::sessions::start(work, round.run, k);
         let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(k - 1);
         if let Some(ended) = ended
-            && on_line(round.run)
+            && on_line(round.run, k)
             && began < at
             && ended.at < at
             && work::sessions::wrote_into(work, round.run, k)

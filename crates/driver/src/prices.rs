@@ -115,7 +115,7 @@ pub fn learned_by(
         }
     }
     for ping in work.pinged.iter().filter(|p| p.failed.is_none()) {
-        let on_line = |run: RunId| {
+        let on_line = |run: RunId, _: usize| {
             let started = work.records.started.iter().find(|s| s.run == run);
             started.and_then(|s| line_of(&s.cell)).as_deref() == Some(ping.line.as_str())
         };

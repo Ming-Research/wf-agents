@@ -456,6 +456,13 @@ mod tests {
     /// A work whose writer's round, a cell that takes the turn, is under way, held on the flow as the driver holds it.
     fn holding() -> Held {
         let flow = flow();
+        let on = On::installed_flow(&flow);
+        holding_on(flow, on).expect("the held work is made")
+    }
+
+    /// The work of [`holding`], held on this version of the flow, or refused as the driver refuses a work it cannot
+    /// read.
+    fn holding_on(flow: Compiled, on: On) -> Result<Held, engine::Refused> {
         let mut work = Work::default();
         let wrote = Event::Wrote {
             block: "request".into(),
@@ -480,8 +487,38 @@ mod tests {
             continues: None,
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
-        let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, (None, None)).expect("the held work is made")
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, (None, None))
+    }
+
+    // A round is read on the line the version the work was on as it began puts its cell on, kept by the tally: the
+    // writer's, on the line `main`. Fails where the round is on none.
+    #[test]
+    fn a_round_of_an_agents_cell_is_on_the_line_its_version_puts_the_cell_on() {
+        let held = holding();
+        let run = held.work.records.rounds.first().expect("the writer's round began").run;
+        assert_eq!(
+            held.tally.round_line(run, 1),
+            Some(&crate::versions::RoundLine::Line("main".to_string()))
+        );
+    }
+
+    // A work with a round whose cell the version the work is on has none of is no history the engine can read: it is
+    // refused, as the engine holds it at fault as it starts, naming the run, where it was read on none and said nothing.
+    // Fails where the work is held, its round read on no line.
+    #[test]
+    fn a_work_with_a_round_whose_cell_its_version_has_none_of_is_refused() {
+        let flow = flow();
+        let mut outline = flow::Outline::of(&flow);
+        outline.cells.retain(|cell| cell.id.as_str() != "write");
+        let on = On::Installed {
+            version: "without-the-writer".to_string(),
+            outline: Arc::new(outline),
+        };
+        let refused = holding_on(flow, on).err();
+        assert!(
+            matches!(refused, Some(engine::Refused::RunLacks { run, .. }) if run == RunId(1)),
+            "{refused:?}"
+        );
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is

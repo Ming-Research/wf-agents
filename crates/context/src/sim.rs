@@ -235,7 +235,7 @@ impl Sim {
     /// Whether the round begins its line's session, as the records count it.
     pub fn begins(&self, round: &Given) -> bool {
         let line = self.line(round);
-        let on_line = |r: RunId| {
+        let on_line = |r: RunId, _: usize| {
             let cell = self.work.records.started.iter().find(|s| s.run == r).map(|s| &s.cell);
             let spec = cell.and_then(|cell| self.flow.cells.iter().find(|c| c.id == *cell));
             spec.and_then(|c| c.line.as_deref()) == Some(line.as_str())

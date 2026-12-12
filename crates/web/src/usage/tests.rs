@@ -436,8 +436,9 @@ fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count
     work.ran = vec![tried(2, 1, 1, "claude-sonnet-5-5"), tried(2, 1, 2, "claude-opus-5-5")].into();
     let stored = Stored::new(&flow.name);
     let on = driver::On::installed_flow(&flow);
-    let placed = Placed::of(stored.kept(&flow, &on, &work));
-    let on_line = |run: RunId| run.0 != 3;
+    let kept = stored.kept(&flow, &on, &work);
+    let placed = Placed::of(kept, &crate::works::tests::tally_of(kept));
+    let on_line = |run: RunId, _: usize| run.0 != 3;
     for (run, number) in [(1, 1), (2, 1), (2, 2), (4, 1)] {
         let counted = work::sessions::of_round(&work, "main", on_line, RunId(run), number).0;
         let found = placed.sessions.get(&(run, number)).map(|session| session.number);
@@ -501,9 +502,11 @@ fn a_rounds_line_is_its_cells_on_the_version_the_work_was_on_as_the_round_began(
     let on = driver::On::installed_flow(&flow);
     let kept = stored.kept(&flow, &on, &work);
     let lines = |kept: driver::Kept<'_>| -> Vec<((u64, usize), String, u32)> {
-        (Placed::of(kept).sessions.into_iter())
-            .map(|(key, session)| (key, session.line, session.number))
-            .collect()
+        (Placed::of(kept, &crate::works::tests::tally_of(kept))
+            .sessions
+            .into_iter())
+        .map(|(key, session)| (key, session.line, session.number))
+        .collect()
     };
     let session = |run: u64, round: usize, line: &str, number: u32| ((run, round), line.to_string(), number);
     assert_eq!(
@@ -657,7 +660,7 @@ fn kept_as_whole(kept: driver::Kept<'_>, tally: &Tally, now: u64) -> UsagePage {
     let page = UsagePage::kept(kept, tally, now, None, SESSIONS).expect("the usage is read from what is kept");
     let runs = works::runs(kept, tally).expect("the runs are read");
     let beside = works::spent_beside_rounds(kept.work, &|_| true).expect("the calls beside the rounds are read");
-    let whole = UsagePage::from_runs(kept, &runs, &Placed::of(kept), beside, now, None, SESSIONS);
+    let whole = UsagePage::from_runs(kept, &runs, &Placed::of(kept, tally), beside, now, None, SESSIONS);
     assert_eq!(page, whole);
     page
 }
