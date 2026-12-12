@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included, Unbounded};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
@@ -61,30 +61,6 @@ enum Part {
 }
 
 impl Part {
-    /// The query of the rows of this part: the query of the whole, or that query also asking, after its first
-    /// condition, which is on the work (`?1`), for the rows where the table ends, or for those at the places asked for
-    /// (`?2` up to `?3`).
-    fn of(self, query: &str, end: End) -> String {
-        match self {
-            Part::Whole => query.to_string(),
-            Part::Ends => query.replacen("?1", &format!("?1 AND {}", end.condition()), 1),
-            Part::Places { .. } => {
-                let query = query.replacen("?1", &format!("?1 AND {}", end.places()), 1);
-                // A table whose rows are placed by what they are kept by is searched by that, and the few rows found
-                // are sorted in the order they came: ordered by the index of that order, the read would visit every
-                // row of the work.
-                match end.ordered_apart() {
-                    Some(by) => {
-                        let order = format!("ORDER BY {by}");
-                        debug_assert!(query.contains(&order), "{query} is ordered by {by}");
-                        query.replacen(&order, &format!("ORDER BY +{by}"), 1)
-                    }
-                    None => query,
-                }
-            }
-        }
-    }
-
     /// What the query of this part is bound to: the work's number, and for a part by place, where it begins and where
     /// it ends.
     fn values(self, work: u64) -> Vec<u64> {
@@ -145,7 +121,7 @@ enum End {
 
 impl End {
     /// The row of the latest place of the table, its column `at`.
-    fn at(table: &'static str) -> End {
+    const fn at(table: &'static str) -> End {
         End::Row {
             column: "at",
             table,
@@ -155,7 +131,7 @@ impl End {
     }
 
     /// The row of the latest value of this column of the table, which holds the row's place.
-    fn latest(table: &'static str, column: &'static str) -> End {
+    const fn latest(table: &'static str, column: &'static str) -> End {
         End::Row {
             column,
             table,
@@ -165,7 +141,7 @@ impl End {
     }
 
     /// The rows that belong to the latest row of the table by place, by this column, which both hold.
-    fn of(column: &'static str, table: &'static str) -> End {
+    const fn of(column: &'static str, table: &'static str) -> End {
         End::Row {
             column,
             table,
@@ -175,7 +151,7 @@ impl End {
     }
 
     /// The row kept last of a map the table keeps in the order its keys came, its rows lying by place as `placed` says.
-    fn kept(table: &'static str, placed: Placed) -> End {
+    const fn kept(table: &'static str, placed: Placed) -> End {
         End::Row {
             column: "rowid",
             table,
@@ -217,6 +193,66 @@ impl End {
     }
 }
 
+/// The query of the rows of a table of a work, for each part ([`Part`]): the query of the whole, or that query also
+/// asking, after its first condition, which is on the work (`?1`), for the rows where the table ends, or for those at the
+/// places asked for (`?2` up to `?3`). The text of a part is built at the first read of that part and kept, as the
+/// queries are fixed text: a read builds none.
+struct Query {
+    whole: &'static str,
+    end: End,
+    ends: OnceLock<String>,
+    places: OnceLock<String>,
+}
+
+impl Query {
+    const fn new(whole: &'static str, end: End) -> Query {
+        Query {
+            whole,
+            end,
+            ends: OnceLock::new(),
+            places: OnceLock::new(),
+        }
+    }
+
+    /// The text of the query for the part.
+    fn of(&self, part: Part) -> &str {
+        match part {
+            Part::Whole => self.whole,
+            Part::Ends => self.ends.get_or_init(|| {
+                #[cfg(test)]
+                crate::tests::BUILT.with(|built| built.set(built.get() + 1));
+                self.whole
+                    .replacen("?1", &format!("?1 AND {}", self.end.condition()), 1)
+            }),
+            Part::Places { .. } => self.places.get_or_init(|| {
+                #[cfg(test)]
+                crate::tests::BUILT.with(|built| built.set(built.get() + 1));
+                let query = self.whole.replacen("?1", &format!("?1 AND {}", self.end.places()), 1);
+                // A table whose rows are placed by what they are kept by is searched by that, and the few rows found
+                // are sorted in the order they came: ordered by the index of that order, the read would visit every
+                // row of the work.
+                match self.end.ordered_apart() {
+                    Some(by) => {
+                        let order = format!("ORDER BY {by}");
+                        debug_assert!(query.contains(&order), "{query} is ordered by {by}");
+                        query.replacen(&order, &format!("ORDER BY +{by}"), 1)
+                    }
+                    None => query,
+                }
+            }),
+        }
+    }
+}
+
+/// The text of the query of a table's rows for the part (`$part`), from the query of the whole (`$sql`) and where the
+/// table ends (`$end`): each use of the macro holds a [`Query`] of its own, which keeps the text it built.
+macro_rules! query {
+    ($part:expr, $sql:expr, $end:expr $(,)?) => {{
+        static QUERY: Query = Query::new($sql, $end);
+        QUERY.of($part)
+    }};
+}
+
 /// What the store keeps of the work, as the part says: the whole, or where each of its tables ends.
 fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let values = part.values(work.0);
@@ -226,7 +262,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut basis: BTreeMap<RunId, BTreeMap<BlockId, Option<Seq>>> = BTreeMap::new();
     for (run, block, version) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, block, version FROM basis WHERE work = ?1",
             End::of("run", "started"),
         ),
@@ -243,7 +280,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let started = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, cell, because FROM started WHERE work = ?1 ORDER BY at",
             End::at("started"),
         ),
@@ -270,7 +308,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_rounds(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run FROM rounds WHERE work = ?1 ORDER BY at",
             End::at("rounds"),
         ),
@@ -284,7 +323,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     let returned = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow, ended FROM returned WHERE work = ?1 \
              ORDER BY at",
             End::at("returned"),
@@ -325,7 +365,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     let called = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, halt, run, who FROM halted WHERE work = ?1 ORDER BY at",
             End::at("halted"),
         ),
@@ -351,7 +392,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_done(rows(
         db,
-        &part.of("SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", End::at("done")),
+        query!(
+            part,
+            "SELECT at, halt FROM done WHERE work = ?1 ORDER BY at",
+            End::at("done")
+        ),
         &values,
         |row| {
             Ok(Done {
@@ -363,7 +408,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     let held = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, halt, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
             End::at("held"),
         ),
@@ -390,7 +436,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut writes: BTreeMap<RunId, Vec<Write>> = BTreeMap::new();
     for (run, write) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, block, matters, value, empty FROM writes WHERE work = ?1 ORDER BY run, n",
             End::of("run", "finished"),
         ),
@@ -409,7 +456,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let finished = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, dealt_with, waits_for FROM finished WHERE work = ?1 ORDER BY at",
             End::at("finished"),
         ),
@@ -438,7 +486,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_abandoned(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, guarded FROM abandoned WHERE work = ?1 ORDER BY at",
             End::at("abandoned"),
         ),
@@ -454,7 +503,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_put_in(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
             End::at("put_in"),
         ),
@@ -471,7 +521,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_hurried(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, block, version FROM hurried WHERE work = ?1 ORDER BY at",
             End::at("hurried"),
         ),
@@ -488,7 +539,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     let written = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, block, writer, matters, value, said_to, empty FROM written WHERE work = ?1 ORDER BY at",
             End::at("written"),
         ),
@@ -519,7 +571,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_questions(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, name, cell, run, engine, waits, withdrawn FROM questions WHERE work = ?1 ORDER BY at",
             End::at("questions"),
         ),
@@ -538,7 +591,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     r.extend_answers(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, question, version, option, why FROM answers WHERE work = ?1 ORDER BY at",
             End::at("answers"),
         ),
@@ -556,7 +610,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     r.extend_let_go(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, cell FROM let_go WHERE work = ?1 ORDER BY at",
             End::at("let_go"),
         ),
@@ -570,7 +625,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     let follows = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
             End::at("follows"),
         ),
@@ -607,7 +663,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let clears = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, upto, reaches FROM clears WHERE work = ?1 ORDER BY at",
             End::at("clears"),
         ),
@@ -632,7 +689,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let marks = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, kind, block, reply_at, talk, read FROM read_marks WHERE work = ?1 ORDER BY at",
             End::at("read_marks"),
         ),
@@ -666,7 +724,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let pauses = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
             End::at("pauses"),
         ),
@@ -683,7 +742,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?;
     let waits = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, item FROM pause_waits WHERE work = ?1 ORDER BY at, item",
             End::at("pauses"),
         ),
@@ -705,7 +765,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let cancels = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, why FROM cancelled WHERE work = ?1 ORDER BY at",
             End::at("cancelled"),
         ),
@@ -720,7 +781,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     r.extend_outside_merges(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
             End::at("merged_outside"),
         ),
@@ -735,7 +797,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     let reopens = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
             End::at("reopened"),
         ),
@@ -748,7 +811,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     r.extend_releases(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at FROM released WHERE work = ?1 ORDER BY at",
             End::at("released"),
         ),
@@ -758,7 +822,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     out.contents = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT block, version, content FROM contents WHERE work = ?1",
             End::latest("contents", "version"),
         ),
@@ -772,7 +837,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     // ([`work::Keyed`]): what a save writes after is found where the store holds the key it kept last.
     for (round, given) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, round, given FROM given WHERE work = ?1 ORDER BY rowid",
             End::kept("given", Placed::Round),
         ),
@@ -783,7 +849,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     let filled = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, attempt, filled FROM filled WHERE work = ?1 ORDER BY at",
             End::at("filled"),
         ),
@@ -809,7 +876,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     for (round, back) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, round, back FROM back WHERE work = ?1 ORDER BY rowid",
             End::kept("back", Placed::Round),
         ),
@@ -820,7 +888,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     for (at, question) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, question FROM asked_at_finish WHERE work = ?1",
             End::at("asked_at_finish"),
         ),
@@ -832,7 +901,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     for (call, what) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT halt, what FROM halts WHERE work = ?1 ORDER BY rowid",
             End::kept("halts", Placed::Call),
         ),
@@ -843,7 +913,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.results = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT halt, result FROM results WHERE work = ?1 ORDER BY rowid",
             // A call's result is kept where the call had it, which may be long after it was made.
             End::kept(
@@ -861,7 +932,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .collect();
     out.made_again = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, halt FROM made_again WHERE work = ?1 ORDER BY at",
             End::at("made_again"),
         ),
@@ -877,7 +949,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     out.spent = rows(
         db,
-        &part.of(
+        query!(
+            part,
             concat!(
                 "SELECT run, round, ",
                 took_columns!(),
@@ -899,7 +972,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .collect();
     out.waited = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, round, millis FROM waited WHERE work = ?1 ORDER BY rowid",
             End::kept("waited", Placed::Round),
         ),
@@ -911,7 +985,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     out.sessions = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, line, why FROM sessions WHERE work = ?1 ORDER BY at",
             End::at("sessions"),
         ),
@@ -929,7 +1004,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .collect::<Result<_, Fault>>()?;
     out.ran = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, attempt, level, model, effort, directory, account, program FROM ran \
              WHERE work = ?1 ORDER BY at",
             End::at("ran"),
@@ -955,7 +1031,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     for (measured, before) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, attempt, input_tokens, cache_read_tokens, cache_written_tokens, thinking_tokens, \
              turns, model_calls, first_read, first_context, added, given, before, received, crossed, priced, \
              compacted_first FROM measured WHERE work = ?1 ORDER BY at",
@@ -996,7 +1073,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.said_sessions = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
             End::at("said_sessions"),
         ),
@@ -1014,7 +1092,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     for (at, of, processes) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
             End::at("left_behind"),
         ),
@@ -1029,7 +1108,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.pinged = rows(
         db,
-        &part.of(
+        query!(
+            part,
             concat!(
                 "SELECT at, line, session, ",
                 took_columns!(),
@@ -1055,7 +1135,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     out.fork_began = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
             End::at("fork_began"),
         ),
@@ -1072,7 +1153,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     out.began_on = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, round, head FROM began_on WHERE work = ?1 ORDER BY at",
             End::at("began_on"),
         ),
@@ -1089,7 +1171,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     out.forked = rows(
         db,
-        &part.of(
+        query!(
+            part,
             concat!(
                 "SELECT at, run, round, ",
                 took_columns!(),
@@ -1110,7 +1193,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     out.merges = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
             End::at("merges"),
         ),
@@ -1126,7 +1210,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     let lot_checks = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, run, works, commit_id, judged, outcome, red, steps FROM lot_checks WHERE work = ?1 ORDER BY at",
             End::at("lot_checks"),
         ),
@@ -1176,7 +1261,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.records.extend_merge_sent(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
             End::at("merge_sent"),
         ),
@@ -1191,7 +1277,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     out.records.extend_merge_settled(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
             End::at("merge_settled"),
         ),
@@ -1206,7 +1293,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     out.records.extend_gathered(rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, cell FROM gathered WHERE work = ?1 ORDER BY at",
             End::at("gathered"),
         ),
@@ -1220,7 +1308,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?);
     out.pulls = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
             End::at("pulls"),
         ),
@@ -1236,7 +1325,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     let runs = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, \
              picked_machine, picked_why, slice, run_id FROM timed WHERE work = ?1 ORDER BY at",
             End::at("timed"),
@@ -1262,7 +1352,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at, failed_step \
              FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
             End::at("timed"),
@@ -1290,7 +1381,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut tests: BTreeMap<Seq, Vec<Test>> = BTreeMap::new();
     for (at, test) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
              JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
              WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
@@ -1316,7 +1408,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut steps: BTreeMap<Seq, Vec<Step>> = BTreeMap::new();
     for (at, step) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
              JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
              WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
@@ -1372,7 +1465,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let mut short: BTreeMap<Seq, Vec<Short>> = BTreeMap::new();
     for (at, name, how, millis) in rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, name, how, millis FROM short_tests WHERE work = ?1 ORDER BY at, n",
             End::at("short_of_time"),
         ),
@@ -1394,7 +1488,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.short_of_time = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, call, budget FROM short_of_time WHERE work = ?1 ORDER BY at",
             End::at("short_of_time"),
         ),
@@ -1415,7 +1510,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.flows = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, version FROM on_flow WHERE work = ?1 ORDER BY at",
             End::at("on_flow"),
         ),
@@ -1430,7 +1526,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     .into();
     let kept_time = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, stretches, turn, separated FROM kept_time WHERE work = ?1 ORDER BY at",
             End::at("kept_time"),
         ),
@@ -1455,7 +1552,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
 
     out.moments = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
             End::latest("moments", "place"),
         ),
@@ -1472,7 +1570,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     // Who did each thing a person did, by the place its moment begins at.
     let acted = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT place, by, why FROM acted WHERE work = ?1 ORDER BY place",
             End::latest("acted", "place"),
         ),
@@ -1497,7 +1596,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     // The messages of the talk of the work's item, which are entries of the work's.
     let talked = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
              WHERE w.number = ?1 ORDER BY t.n",
             End::Talk,
@@ -1524,7 +1624,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     }
     out.remarks = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
             End::at("remarks"),
         ),
@@ -1542,7 +1643,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
-        &part.of(
+        query!(
+            part,
             "SELECT run, round, n FROM observations WHERE work = ?1 ORDER BY number",
             End::Row {
                 column: "number",

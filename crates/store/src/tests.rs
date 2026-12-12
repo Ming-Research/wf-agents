@@ -17,6 +17,8 @@ thread_local! {
     /// The steps SQLite's machine ran for the reads the store keeps ([`crate::cached`]), each read's counted as it is
     /// taken out again after it ran, on this thread: they grow with the rows a read visits.
     pub(crate) static READ_STEPS: Cell<i64> = const { Cell::new(0) };
+    /// How often the text of a table's query was built for a read of the store, on this thread.
+    pub(crate) static BUILT: Cell<usize> = const { Cell::new(0) };
 }
 
 /// An item to add, of the project `one`, depending on nothing.
@@ -48,6 +50,31 @@ fn a_load_of_another_work_compiles_none_of_the_statements_the_store_keeps_again(
         store.load(work).expect("the work loads");
     }
     assert_eq!(RECOMPILED.with(Cell::get), 0, "statements compiled again at their runs");
+}
+
+// A load, a part by places and a save, once each, build the text of the queries they ask; the same calls again build
+// none: the text of each table's query is built at its first use and kept, not at each call. Fails where a read builds
+// the text of a query anew at each call. Milliseconds, in memory.
+#[test]
+fn the_text_of_a_tables_query_is_built_once_and_not_at_each_call() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let (_, work) = (store.add(&item("one"), "a flow", Time(1), &Work::default(), Dependents::default()))
+        .expect("the item is added");
+    let calls = |store: &mut Store| {
+        store.load(work).expect("the work loads");
+        store.part(work, Seq(1), Seq(10)).expect("the part is read");
+        store.save(work, &Work::default()).expect("the work is saved");
+    };
+    calls(&mut store);
+    let first = BUILT.with(Cell::get);
+    for _ in 0..5 {
+        calls(&mut store);
+    }
+    assert_eq!(
+        BUILT.with(Cell::get) - first,
+        0,
+        "the texts built by five more rounds of a load, a part and a save"
+    );
 }
 
 /// What SQLite plans for a query of the store: each step of the plan, in words, and whether it is a step of a subquery.
