@@ -453,6 +453,50 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
     }
 }
 
+#[tokio::test]
+async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().fast.checks.push("proof".to_string());
+    });
+    let first = hub.committed().await;
+    let place = hub.place();
+    let second = commit(&place.dir, "one.txt", "The second work.\n");
+    let old_tail = commit(&place.dir, "old.txt", "The old tail.\n");
+    let new_tail = commit(&place.dir, "new.txt", "The new tail.\n");
+    let main = hub.main_on_github();
+    for (tail, name) in [(&old_tail, "lint"), (&new_tail, "proof")] {
+        hub.github().of_workflow("ci.yml", tail, vec![check(name, red())], None);
+        hub.github()
+            .of_workflow("fast.yml", tail, vec![check(name, red())], None);
+    }
+    for compared in [&main, &second] {
+        hub.github().of_workflow_in_turn(
+            "fast.yml",
+            compared,
+            vec![(vec![passed("lint")], None), (vec![passed("proof")], None)],
+        );
+    }
+    for (round, tail) in [(1, old_tail), (2, new_tail.clone()), (3, new_tail)] {
+        let lot = [first.clone(), second.clone(), tail];
+        let judged = super::lots::lot_judged(&hub, &lot, Asking::Round(RunId(1), round)).await;
+        let selected = |commit: &str| {
+            runs(&hub)
+                .into_iter()
+                .filter(|(_, on, _, _)| on == commit)
+                .map(|(_, _, tests, checks)| {
+                    assert!(tests.is_empty());
+                    checks
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = ["[\"lint\"]", "[\"proof\"]"];
+        let count = if round == 1 { 1 } else { 2 };
+        assert_eq!(selected(&main), expected[..count]);
+        assert_eq!(selected(&second), expected[..count]);
+        assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    }
+}
+
 // A test and a check that fail again are run on main's head together, by one run, and the commit is held only where both
 // fail there: where the check passes on main's head, it is the change's, and the commit fails, saying it and, after it,
 // the test that fails on main as well. Well under a second alone each way; no other test holds a test and a check that

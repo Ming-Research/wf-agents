@@ -10,7 +10,7 @@ use super::*;
 use crate::branch::Looking;
 use crate::git::tests::{Repo, commit, run};
 use crate::host::fake::{Asked, Fake};
-use crate::host::{Pushed, Verdict};
+use crate::host::{LotEntry, Pushed, Verdict};
 
 /// When the run of each check began, which the commit it makes is dated by.
 const AT: work::Time = work::Time(1_765_000_000_000);
@@ -19,7 +19,7 @@ const AT: work::Time = work::Time(1_765_000_000_000);
 fn branch_of(place: &git::Place, work: WorkNumber) -> Branch<'_> {
     Branch {
         work,
-        item: ItemNumber(work.0),
+        item: ItemNumber(work.0 + 100),
         title: "Greet the user",
         about: "",
         place,
@@ -110,6 +110,40 @@ fn first_parent(repo: &Repo, commit: &str) -> String {
     run(&repo.project.repo, &["rev-parse", &format!("{commit}^1")])
 }
 
+fn heads(places: &[git::Place]) -> Vec<String> {
+    places
+        .iter()
+        .map(|place| run(&place.dir, &["rev-parse", "HEAD"]))
+        .collect()
+}
+
+fn assert_manifest(
+    repo: &Repo,
+    recorded: &(String, Vec<LotEntry>),
+    base: &str,
+    list: &[WorkNumber],
+    heads: &[String],
+    commits: &[String],
+    merges: bool,
+) {
+    let (recorded_base, entries) = recorded;
+    assert_eq!(recorded_base, base);
+    assert_eq!(entries.len(), list.len());
+    let mut parent = base;
+    for (at, entry) in entries.iter().enumerate() {
+        assert_eq!((entry.work, entry.item), (list[at].0, list[at].0 + 100));
+        assert_eq!(entry.head, heads[at]);
+        assert_eq!(entry.commit, commits[at]);
+        let line = run(&repo.project.repo, &["rev-list", "--parents", "-n1", &entry.commit]);
+        let mut expected = vec![entry.commit.as_str(), parent];
+        if merges {
+            expected.push(&heads[at]);
+        }
+        assert_eq!(line.split_whitespace().collect::<Vec<_>>(), expected);
+        parent = &entry.commit;
+    }
+}
+
 /// A verdict that fails, for this reason.
 fn failing(why: &str) -> Verdict {
     Verdict {
@@ -141,6 +175,7 @@ async fn a_lot_of_three_makes_its_commits_one_on_another_and_its_last_work_asks_
         (3, "three.txt", "Three.\n"),
     ];
     let (list, places, main) = started(&repo, &works).await;
+    let heads = heads(&places);
     let host = Fake::new(&main).judges(Ok(Some(Verdict::default())));
     let (each, host) = three_checked(&repo, &places, &list, host).await;
     let commits: Vec<String> = each.iter().map(|c| c.commit.clone()).collect();
@@ -148,6 +183,7 @@ async fn a_lot_of_three_makes_its_commits_one_on_another_and_its_last_work_asks_
     assert_eq!(first_parent(&repo, &commits[1]), commits[0]);
     assert_eq!(first_parent(&repo, &commits[2]), commits[1]);
     assert_eq!(judged(&host), [commits[2].clone()], "one verdict, on the last commit");
+    assert_manifest(&repo, &host.manifests()[0], &main, &list, &heads, &commits, true);
     assert_eq!(
         host.askings(),
         [Asking::Round(RunId(3), 1)],
@@ -164,6 +200,39 @@ async fn a_lot_of_three_makes_its_commits_one_on_another_and_its_last_work_asks_
     let (again, _) = three_checked(&repo, &places, &list, host).await;
     let again: Vec<String> = again.iter().map(|c| c.commit.clone()).collect();
     assert_eq!(again, commits, "rounds given again make the same commits");
+}
+
+#[tokio::test]
+async fn a_singleton_and_a_squashed_lot_keep_the_original_branch_heads() {
+    let repo = Repo::new("true");
+    let works = [(9, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let heads = heads(&places);
+    for (count, merges) in [(1, true), (1, false), (2, false)] {
+        let host = Fake::new(&main).judges(Ok(Some(Verdict::default())));
+        let host = if merges { host } else { host.squashing() };
+        let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+        let commits = if count == 1 {
+            let one = checked(
+                &repo,
+                &host,
+                &places[0],
+                (&lots, &list[..1], list[0]),
+                &repository,
+                &mut Stop::never(),
+            )
+            .await;
+            vec![one.unwrap().unwrap().commit]
+        } else {
+            two_checked(&repo, &host, &places, (&lots, &list), &repository)
+                .await
+                .map(|c| c.commit)
+                .to_vec()
+        };
+        let recorded = host.manifests();
+        assert_eq!(recorded.len(), 1);
+        assert_manifest(&repo, &recorded[0], &main, &list[..count], &heads, &commits, merges);
+    }
 }
 
 // Where what fails on the lot's last commit fails on main as well, every work of the lot is held and none writes what
@@ -312,6 +381,7 @@ async fn a_work_that_does_not_merge_onto_the_work_before_it_leaves_the_lot_and_a
     let lotted = left.lot.as_ref().expect("it was checked in a lot");
     assert!(lotted.left.is_some(), "{lotted:?}");
     assert_eq!(judged(&host), Vec::<String>::new(), "no verdict is asked for");
+    assert!(host.manifests().is_empty());
     let handed = checked_in(&outputs(), &left, "main", &words().check).expect("it hands in");
     let blocks: Vec<&str> = handed.iter().map(|h| h.block.as_str()).collect();
     assert_eq!(blocks, ["checked"], "its choice alone");
@@ -748,6 +818,16 @@ async fn a_lot_checked_again_after_main_moved_is_made_on_the_new_main_and_the_me
         assert_eq!(first_parent(&repo, &again[0].commit), moved, "made on main's new head");
         assert_eq!(first_parent(&repo, &again[1].commit), again[0].commit);
         assert_eq!(judged(&host), [c2.clone(), again[1].commit.clone()], "a new verdict");
+        let commits = again.map(|c| c.commit);
+        assert_manifest(
+            &repo,
+            &host.manifests()[1],
+            &moved,
+            &list,
+            &heads(&places),
+            &commits,
+            true,
+        );
     };
     let (second, ()) = tokio::join!(
         merged(

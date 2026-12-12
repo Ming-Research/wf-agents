@@ -508,18 +508,19 @@ pub trait Host: Send + Sync + 'static {
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Landing, Failed>> + Send;
 
-    /// The verdict on the commit, the one a merge of the work would land ([`Host::landing`]), whose first parent is the
-    /// head of main `main`, as the round of the check that asks finds it, judged on the `part` of the check named: the
+    /// The verdict on the last commit in `manifest`, the one a merge would land ([`Host::landing`]). The manifest starts
+    /// at main's head as the check found it. The host judges the `part` of the check named: the
     /// whole check, or only what failed another commit of its lot, the host judging the whole check where that part
     /// cannot be judged on this commit; none where it was told to stop. The work's branch is not changed. A failure
     /// fails it, whatever else passes, but where the host runs tests by name and only tests failed: those are run on the
     /// commit again, a test that passes there no longer failing it and being observed, and what fails again is run on
-    /// `main`, a commit whose every such test fails there too being held ([`Verdict::held`]); and where a full workflow
-    /// failed only by a job nothing of its own explains, it is run on `main` as well, a commit each of whose such
+    /// the manifest's base, a commit whose every such test fails there too being held ([`Verdict::held`]); and where a full workflow
+    /// failed only by a job nothing of its own explains, it is run on the base as well, a commit each of whose such
     /// workflows fails there, and nothing else, being held. A verdict that failed says the part that failed it
     /// ([`Verdict::part`]). Checks that could not be run fail the round, with the kind of the cause where the host tells
     /// it ([`Failed`]). `repository` is the lock the acts hold while they work in the project's repository: a host whose
     /// verdict works there holds it for that work alone, never while it waits for the verdict.
+    #[allow(clippy::too_many_arguments)]
     fn judge(
         &self,
         branch: &Branch<'_>,

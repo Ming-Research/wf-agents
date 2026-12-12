@@ -47,7 +47,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A round tried again reads earlier rounds' runs, asks for workflows with none, none once a first check is red; a run is named by work, check run, workflow, commit, run again, and first, search or main.
+A retry reads earlier runs by work, check run, workflow, commit, retry kind, fast selection and any manifest input and digest, asking for a missing run unless a first check failed.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round

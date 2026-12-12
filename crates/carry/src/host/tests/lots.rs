@@ -103,6 +103,14 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     .expect("the host judges")
     .expect("not stopped");
     assert_eq!(judged(&host), ["c4", "c2", "c3"]);
+    assert_eq!(
+        host.manifests(),
+        [
+            ("m".to_string(), entries.clone()),
+            ("m".to_string(), entries[..2].to_vec()),
+            ("m".to_string(), entries[..3].to_vec()),
+        ]
+    );
     assert_eq!(host.askings(), [asking; 3]);
     assert_eq!(found.red, Some((2, failing("the third fails"))));
     assert_eq!((found.last, found.steps), (failing("the last fails"), 2));

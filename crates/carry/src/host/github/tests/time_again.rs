@@ -138,7 +138,7 @@ fn places_of(readings: &[work::Reading]) -> Vec<(String, String)> {
 // run's, which is what the machine's history keeps of this check. Before, the commit failed on the first run.
 #[tokio::test]
 async fn a_check_past_the_history_of_its_machine_that_is_within_it_when_run_again_passes_the_commit() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(super::lots::with_manifest);
     let head = hub.committed().await;
     hub.github()
         .of_workflow_in_turn("ci.yml", &head, vec![run_on_m(500), run_on_m(150)]);
@@ -162,6 +162,7 @@ async fn a_check_past_the_history_of_its_machine_that_is_within_it_when_run_agai
         "the run again is read above the first run, and is the check's"
     );
     assert_eq!(calls_of(&hub).len(), 2, "{:?}", calls_of(&hub));
+    super::lots::assert_manifest_inputs(&hub, std::slice::from_ref(&head));
 }
 
 // The tests took longer than the line in both runs: the commit fails, what it says opens with the first run's link and

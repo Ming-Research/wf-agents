@@ -191,7 +191,7 @@ async fn a_first_check_that_fails_on_mains_head_as_well_holds_the_commit_and_can
 // passing first check changes what the check says, or where the two are asked for one after the other.
 #[tokio::test]
 async fn first_checks_that_pass_leave_the_verdict_the_full_workflows_give_alone() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(super::lots::with_manifest);
     let head = hub.committed().await;
     hub.first_on(&head, vec![vec![passed("lint")]], vec![passed("lint")]);
     let alone = hub.verdict_of(&head, hub.round()).await.expect("judged");
@@ -216,6 +216,7 @@ async fn first_checks_that_pass_leave_the_verdict_the_full_workflows_give_alone(
     );
     assert_eq!(beside.by.as_deref(), Some(by.as_str()));
     assert_eq!(Verdict { by: None, ..beside }, Verdict { by: None, ..alone });
+    super::lots::assert_manifest_inputs(&hub, std::slice::from_ref(&head));
 }
 
 /// The lint run first, in a declaration given anew.

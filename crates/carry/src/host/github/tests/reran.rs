@@ -182,7 +182,7 @@ async fn only_the_workflow_with_a_job_red_that_nothing_explains_is_run_again() {
 // both runs of the workflow are read where they stand, and the verdict is the same.
 #[tokio::test]
 async fn a_check_given_again_reads_the_run_again_it_asked_for_and_asks_for_none() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(super::lots::with_manifest);
     let head = hub.committed().await;
     hub.github().of_workflow_in_turn(
         "ci.yml",
@@ -199,6 +199,7 @@ async fn a_check_given_again_reads_the_run_again_it_asked_for_and_asks_for_none(
         (&again.failed, &again.observations),
         (&first.failed, &first.observations)
     );
+    super::lots::assert_manifest_inputs(&hub, std::slice::from_ref(&head));
 }
 
 // The workflow is run again as soon as its own run has ended, not when the other workflows' have: the run again is asked
