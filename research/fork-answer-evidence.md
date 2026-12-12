@@ -1,7 +1,7 @@
 # What a fork that reported an empty block actually ran
 
-For the owner and engineers checking #1091. Keep this record until the original cases have been accounted for and
-the tests cover the ways the tool lost the reason. The evidence below is from the records read on 2026-12-12.
+For the owner and engineers checking #1091. Keep this record until the tests cover the ways the tool lost the
+reason and a call on the installed build has checked the new reply. The records below were read on 2026-12-12.
 
 ## Which calls
 
@@ -67,7 +67,7 @@ of the session's last try.
   Thus a program error with text, a plain reply and a structured return missing the requested text can all give
   the same sentence. No one of these paths can be selected from that sentence and the spend.
 
-## What would identify the original causes
+## What remains unknown
 
 W1004 has no `fork_runs` entries. The `study` flow uses the tool without that datum. The query interface gives the
 numbers of results (`given`, `results`), while `db/schema.sql` hides their contents. Even the tool reply kept by
@@ -78,8 +78,10 @@ For each row, the first start uses `rounds/<work>/<run>-<round>.fork.<n>.stream.
 matching `.answer` in place of `.stream.jsonl`. A second start under another account takes the next file number
 under the same beginning. Check the question in the matching `.message.md` when assigning starts.
 
-Compare W962 start 3 with W567 and W589 start 1 first. For each message separately, check for a reported model
-call, reported usage, an error and its kind, and a structured return or last attempt. Check whether the requested
-block holds nonblank text and whether the saved answer is structured or plain. Record only the findings and a
-short reason free of private data. Group other starts only when their records agree. A missing file leaves that
-fact unknown. A later retry can diagnose its own result only.
+For W962 start 3 and W567 and W589 start 1, the available records cannot say which message had a model call,
+what error the program reported, or whether the question produced a structured return. The same limits apply to
+the other empty-block replies. Their individual causes remain unknown.
+
+After installation, check a new reply against what that call reports about the question, separately from any
+opening message. A retry can diagnose its own result only. The original streams are unnecessary for checking
+whether the tool now preserves a reason the reader supplies.
