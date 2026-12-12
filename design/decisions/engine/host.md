@@ -85,9 +85,11 @@ A measurement on a machine the installation names engine-only closes it and wait
 - replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
-### decision a-measurement-clears-only-its-own-runners-scratch-directory
-The scratch directory of a measurement job is named by its runner, and the job removes only that one when it begins.
+### decision a-measurement-keeps-its-scratch-in-its-runners-temporary-directory
+A measurement job keeps its scratch directory, with its build directories, in its runner's temporary directory on the machine's disk, which the runner empties as each job begins and ends.
 - replaced: The job removed every measurement scratch directory of the machine when it began was on main; the owner changed it, because the NUC has two runners and a job on the other runner lost its directory.
+- replaced: A scratch directory in memory (`/dev/shm`), named by its runner and cleared by the job, was on main; the owner changed it, because a slice of rust-build with a request ran out of its 15.6 GiB on the NUC and passed on the disk (data: `research/rust-build-scratch-measured.md`).
+- rejected: an agent proposed keeping it in memory, the NUC's memory disk raised to about 24 GiB; the owner rejected it, because on 32 GB a slice's builds already need over 16 beside the compilers, and the sources grew 39% in 8 days (data: `research/rust-build-scratch-measured.md`).
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
 The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.

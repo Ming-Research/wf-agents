@@ -19,9 +19,7 @@ case "$MEASURE_PHASE" in
     if [ ! -f client/dist/index.html ]; then
       (cd client && npm ci --no-audit --no-fund && npm run build)
     fi
-    # A build directory of the tests from nothing is about 6 GB, and 8 GB after two changes
-    # (research/build-per-work-measured.md, "The machine"): one for each piece of a side.
-    python3 -I "$tool" prepare --profile ci --room-gib 16
+    python3 -I "$tool" prepare --profile ci
     ;;
   time)
     python3 -I "$tool" time --profile ci --core "$MEASURE_CORE"

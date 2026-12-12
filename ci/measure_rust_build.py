@@ -8,7 +8,7 @@ it reads in its environment, and names nothing of the project it runs in; `measu
 project's and the machine's.
 
     measure_rust_build.py pieces
-    measure_rust_build.py prepare --profile NAME --room-gib N
+    measure_rust_build.py prepare --profile NAME
     measure_rust_build.py time --profile NAME --core N
 
 What it is asked for: `MEASURE_ARGUMENTS`, the request's text, words `key=value` apart by spaces. With none, it
@@ -22,15 +22,14 @@ absolute, holds `..`, is no Rust file, or is not a file inside the checkout.
 The tools are the candidate's (`MEASURE_CANDIDATE`), so that every side is timed by the same ones. Each piece has a
 build directory of its own in the side's scratch directory (`MEASURE_SCRATCH`), `whole` and `request`: Cargo builds a
 directory again whole when the linker it gives rustc changes, and `whole_rebuild.py` gives it its own linker while
-`fast_rust_tests.py` leaves it as it is, so the two must not share one. The workflow keeps the scratch directory in
-memory and removes it.
+`fast_rust_tests.py` leaves it as it is, so the two must not share one. The workflow makes the scratch directory, and
+it is gone after the job.
 
 `pieces` writes to `MEASURE_ROWS` the pieces the request's text asks for: `whole`, and `request` where a file and tests
 are given. `prepare` brings the directory of each piece `MEASURE_PIECES` names up to date for its tool, on every core
-and untimed: it checks first that the scratch directory's file system has `--room-gib` free, then runs
-`whole_rebuild.py` once, or the request once. `time` measures the piece `MEASURE_PIECE`, each tool held to the
-processor `--core` with one job, and writes to `MEASURE_ROWS` the four metrics every piece has, in seconds: `total`,
-`compiling`, `linking` and `cargo`.
+and untimed: it runs `whole_rebuild.py` once, or the request once. `time` measures the piece `MEASURE_PIECE`, each
+tool held to the processor `--core` with one job, and writes to `MEASURE_ROWS` the four metrics every piece has, in
+seconds: `total`, `compiling`, `linking` and `cargo`.
 
 - `whole`: `whole_rebuild.py --lowest`, which adds a private function to the lowest crate, builds, and puts the file
   back and builds again itself. `compiling` is its library, program, test and third-party crates together, `linking`
@@ -52,7 +51,6 @@ import argparse
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -249,12 +247,8 @@ class Measurement:
             raise Refused(f"{name!r} is no piece of this request's: it measures {', '.join(self.pieces())}")
         return name
 
-    def prepare(self, pieces: list, room_gib: float) -> None:
+    def prepare(self, pieces: list) -> None:
         self.scratch.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(self.scratch).free / 2**30
-        if free < room_gib:
-            raise Refused(f"the scratch directory {self.scratch} has {free:.1f} GiB free, and the build directories "
-                          f"of a side need {room_gib:g}")
         if WHOLE in pieces:
             self.whole()
         if REQUEST in pieces:
@@ -291,7 +285,6 @@ def main(argv=None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("phase", choices=["pieces", "prepare", "time"])
     parser.add_argument("--profile", required=True, help="the Cargo profile, and nextest's, the fast check uses")
-    parser.add_argument("--room-gib", type=float, help="the room a side's two build directories need, in GiB")
     parser.add_argument("--core", type=int, help="the processor each measured tool is held to")
     options = parser.parse_args(argv)
     environ = dict(os.environ if environ is None else environ)
@@ -307,10 +300,8 @@ def main(argv=None, environ=None) -> int:
         if options.phase == "pieces":
             written = measurement.pieces()
         elif options.phase == "prepare":
-            if options.room_gib is None:
-                raise Refused("prepare is given no --room-gib")
             pieces = [measurement.piece(name) for name in given("MEASURE_PIECES").split()]
-            measurement.prepare(pieces, options.room_gib)
+            measurement.prepare(pieces)
             return 0
         else:
             if options.core is None:

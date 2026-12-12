@@ -1774,12 +1774,13 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
 }
 
 // The measure workflow's steps, run one after another as GitHub runs them, on a workspace of two commits, with the
-// harness this repository has. The step that makes the checkouts removes the scratch directory that an earlier job of
-// its own runner left, and no other directory; the prepare step asks the measurement for its pieces and runs it once in each checkout for the pieces the slice names; the
+// harness this repository has. The step that makes the checkouts makes the scratch directory in the runner's temporary
+// directory, which the runner empties as each job begins and ends, and tells the later steps where it is; the prepare
+// step asks the measurement for its pieces and runs it once in each checkout for the pieces the slice names; the
 // step that times takes no gate (the machine is the engine's, which sent no other run there) and times the slice's
 // rounds of those pieces in the three checkouts, by the work's own file of that name in each, so that a measurement the
 // work adds is timed in the checkout that lacks it; it writes `measurement.csv`, a row for each round, piece and side.
-// The last step takes the checkouts and the scratch directory away. What the harness does with the times is the
+// The last step takes the checkouts away. What the harness does with the times is the
 // harness's own tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two
 // rounds of one piece of a measurement that does nothing: about a second.
 #[test]
@@ -1787,24 +1788,15 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     let dir = tempfile::tempdir().expect("a directory");
     let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
     let candidate = workspace.join("candidate");
-    let (temp, home, shm) = (dir.path().join("temp"), dir.path().join("home"), dir.path().join("shm"));
-    // The directory this runner's earlier job left, and the directories of another runner of the same machine and of
-    // another project, which no job of this runner may remove.
-    let own = shm.join("wf-agents-measure-nuc");
-    let others = [shm.join("wf-agents-measure-nuc-2"), shm.join("whitefoot-measure-nuc")];
-    for made in [&temp, &home, &own, &others[0], &others[1]] {
+    let (temp, home) = (dir.path().join("temp"), dir.path().join("home"));
+    for made in [&temp, &home] {
         std::fs::create_dir_all(made).expect("a directory");
-    }
-    std::fs::write(own.join("left"), "").expect("a left-over");
-    for other in &others {
-        std::fs::write(other.join("kept"), "").expect("a file of another job");
     }
     let github_env = temp.join("github-env");
     let path = |p: &Path| p.to_str().expect("a path").to_string();
     let mut env: Vec<(&str, String)> = vec![
         ("RUNNER_TEMP", path(&temp)),
         ("HOME", path(&home)),
-        ("SCRATCH_ROOT", path(&shm)),
         ("GITHUB_ENV", path(&github_env)),
         ("RUNNER_NAME", "nuc".into()),
         ("FIRST", "7".into()),
@@ -1822,15 +1814,7 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
 
     let (ok, said) = run("git worktree add", &candidate, &env);
     assert!(ok, "{said}");
-    assert!(
-        others.iter().all(|other| other.join("kept").is_file()),
-        "another runner's or project's directory was removed: {said}"
-    );
-    assert!(
-        said.contains("which an earlier job of this runner left") && !own.join("left").exists(),
-        "{said}"
-    );
-    let scratch = own;
+    let scratch = temp.join("scratch");
     assert!(scratch.is_dir() && temp.join("base").is_dir() && temp.join("twin").is_dir());
     assert_eq!(read(&github_env), format!("SCRATCH={}\n", path(&scratch)));
     env.push(("SCRATCH", path(&scratch)));
@@ -1879,7 +1863,7 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
 
     let (ok, said) = run("git worktree remove", &candidate, &env);
     assert!(ok, "{said}");
-    assert!(!temp.join("base").exists() && !temp.join("twin").exists() && !scratch.exists());
+    assert!(!temp.join("base").exists() && !temp.join("twin").exists());
 }
 
 // What the measure workflow refuses before it runs a measurement: a base that is no commit, when it makes the
@@ -1890,16 +1874,13 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
     let dir = tempfile::tempdir().expect("a directory");
     let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
     let candidate = workspace.join("candidate");
-    let (temp, shm) = (dir.path().join("temp"), dir.path().join("shm"));
-    for made in [&temp, &shm] {
-        std::fs::create_dir_all(made).expect("a directory");
-    }
+    let temp = dir.path().join("temp");
+    std::fs::create_dir_all(&temp).expect("a directory");
     let path = |p: &Path| p.to_str().expect("a path").to_string();
     let env = |base: &str, measure: &str| -> Vec<(&'static str, String)> {
         vec![
             ("RUNNER_TEMP", path(&temp)),
-            ("SCRATCH_ROOT", path(&shm)),
-            ("SCRATCH", path(&shm.join("scratch"))),
+            ("SCRATCH", path(&temp.join("scratch"))),
             ("GITHUB_ENV", path(&temp.join("github-env"))),
             ("RUNNER_NAME", "nuc".into()),
             ("FIRST", "1".into()),

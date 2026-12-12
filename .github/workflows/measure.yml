@@ -21,9 +21,11 @@ name: measure
 # installation names engine-only: the engine sends no new run to the machine from the moment it is asked for this slice,
 # and dispatches this slice once the runs it sent there have ended, so no run of the engine's is beside the slice and no
 # gate is taken. The engine runs one slice at a time on the machine, so measurements do not wait for each other within a
-# slice, and one that waits takes its turn between two slices of another. A job the engine did not start can still take
-# the machine's label and run there, a workflow started by a push for instance, so the scratch directory is named by the
-# runner that runs the job, and the job removes only its own runner's directory.
+# slice, and one that waits takes its turn between two slices of another. The scratch directory, which holds each side's
+# build directories, is in the runner's temporary directory, on the machine's disk: a runner makes one for each job and
+# empties it as the job begins and ends, so the directories of two runners of a machine are apart and none is left behind.
+# In memory (`/dev/shm`, 15.6 GiB on that machine) a slice with a request of carry's tests ran out of room building the
+# third side (`research/rust-build-scratch-measured.md`).
 #
 # It uploads what it measured as `measurement.csv` in the artifact `measurement`, which the engine reads by the
 # measurement's declaration (crates/carry/src/host/github/metrics.rs): the columns `side,round,piece,took` and then each
@@ -82,12 +84,9 @@ jobs:
     # together, which no one slice passes.
     timeout-minutes: 60
     env:
-      # The processor a measurement holds what it times to: one of the first performance core's two threads, which the
-      # machine's interrupts do not favour as they do processor 0.
+      # The processor a measurement holds what it times to: processor 2, which the machine's interrupts do not favour as
+      # they do processor 0.
       MEASURE_CORE: '2'
-      # Where the scratch directories are made: in memory, so that what a measurement writes there, such as its builds,
-      # costs the disk nothing and is gone after the run.
-      SCRATCH_ROOT: /dev/shm
       COMMIT: ${{ inputs.commit }}
       BASE: ${{ inputs.base }}
       MEASURE: ${{ inputs.measure }}
@@ -111,11 +110,8 @@ jobs:
           sparse-checkout: ci/measure.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # The two checkouts of the base, and the scratch directory the measurement keeps its files under. The scratch
-      # directory is named by this job's runner, and a runner runs one job at a time: a directory under that name that is
-      # there when the job begins was left by an earlier job of this runner, when it was stopped before it could remove
-      # it, and is removed. The directories of the other runners of the machine, and of other projects, are never
-      # touched, since a job on another runner may be using one.
+      # The two checkouts of the base, and the scratch directory the measurement keeps its files under, in this runner's
+      # temporary directory, which the runner empties as each job begins and ends.
       - name: Make the checkouts of the base and the scratch directory
         working-directory: candidate
         run: |
@@ -123,9 +119,7 @@ jobs:
           git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null || { echo "::error::$BASE is no commit of this repository"; exit 1; }
           git worktree add --detach -q "$RUNNER_TEMP/base" "$BASE"
           git worktree add --detach -q "$RUNNER_TEMP/twin" "$BASE"
-          scratch="$SCRATCH_ROOT/wf-agents-measure-${RUNNER_NAME:?}"
-          if [ -e "$scratch" ]; then echo "Removing $scratch, which an earlier job of this runner left."; fi
-          rm -rf "$scratch"
+          scratch="$RUNNER_TEMP/scratch"
           mkdir -p "$scratch"
           echo "SCRATCH=$scratch" >> "$GITHUB_ENV"
           printf 'base %s\ncandidate %s\nrounds %s to %s\npieces %s\nrunner %s, %s, %s processors\n' "$BASE" "$COMMIT" "$FIRST" "$((FIRST + ROUNDS - 1))" "${PIECES:-all}" "$RUNNER_NAME" "$(uname -srm)" "$(nproc)"
@@ -142,14 +136,14 @@ jobs:
           python3 -I harness/ci/measure.py time "$MEASURE" --base "$RUNNER_TEMP/base" --twin "$RUNNER_TEMP/twin" \
             --candidate candidate --scratch "$SCRATCH" --arguments="$ARGUMENTS" --pieces="$PIECES" \
             --first "$FIRST" --rounds "$ROUNDS" --out "$RUNNER_TEMP/measurement/measurement.csv"
-      - name: Take the checkouts of the base and the scratch directory away
+      # The checkouts are registered in the candidate's checkout, which the runner keeps: taken away, so that it holds none.
+      - name: Take the checkouts of the base away
         if: ${{ always() }}
         working-directory: candidate
         run: |
           git worktree remove --force "$RUNNER_TEMP/base" || true
           git worktree remove --force "$RUNNER_TEMP/twin" || true
           git worktree prune
-          if [ -n "${SCRATCH:-}" ]; then rm -rf "$SCRATCH"; fi
       # What it measured, for the engine to read; nothing where the step that times failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
