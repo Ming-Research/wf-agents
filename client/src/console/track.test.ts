@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import type { BarLot } from '../works-api';
+import { LOT_WORDS } from '../works/words';
+
 import { BAR_KINDS, type BarKind, TRACK_KINDS, TRACK_WORDS, barSpans } from './track';
 
 /// The kinds drawn in the yellow of waiting its turn that say what they are only on pointing at them.
@@ -87,5 +90,33 @@ describe("a work's time track", () => {
     expect(spans[1]).toMatchObject({ left: (2 / 6) * 100, width: (3 / 6) * 100 });
     expect(TRACK_WORDS.turn).toBe('Waiting for its turn to check and merge');
     for (const kind of TRACK_KINDS) if (kind !== 'turn') expect(TRACK_WORDS[kind]).not.toBe(TRACK_WORDS.turn);
+  });
+});
+
+describe("the lots on a work's time track", () => {
+  const bar = 'mmttqqmm';
+  const lots: BarLot[] = [
+    { from: 2, to: 5, works: [5, 6], result: { kind: 'passed' }, steps: 0 },
+    { from: 6, to: 7, works: [5, 9], result: null, steps: null },
+  ];
+
+  it('holds on each block the lots whose cells reach it, and none on a block where the work was in no lot', () => {
+    const spans = barSpans(bar, lots);
+    expect(spans.map((s) => s.kind)).toEqual(['model', 'tool', 'turn', 'model']);
+    expect(spans.map((s) => s.lots?.map((l) => l.works))).toEqual([undefined, [[5, 6]], [[5, 6]], [[5, 9]]]);
+    // A block that lay in no lot has no `lots` at all, as when the engine gives none.
+    expect(spans[0]).not.toHaveProperty('lots');
+    expect(barSpans(bar)).toEqual(barSpans(bar, []));
+  });
+
+  it('says a lot as the verdict came out, and that a lot with none has none yet', () => {
+    expect(LOT_WORDS.onBar(lots[0])).toBe('In the lot W5, W6: passed');
+    expect(LOT_WORDS.onBar(lots[1])).toBe('In the lot W5, W9: no verdict yet');
+    expect(LOT_WORDS.onBar({ works: [5, 6, 7], result: { kind: 'held' }, steps: 0 })).toBe(
+      'In the lot W5, W6, W7: waits for main',
+    );
+    expect(LOT_WORDS.onBar({ works: [5, 6, 7], result: { kind: 'failed', red: 6 }, steps: 2 })).toBe(
+      'In the lot W5, W6, W7: W6 red, sent back, the others checked again; found in 2 steps',
+    );
   });
 });

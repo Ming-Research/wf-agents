@@ -67,13 +67,18 @@ pub fn read(declared: &flow::Block, content: &str) -> Option<Vec<WorkNumber>> {
         .collect()
 }
 
-/// The works the latest version of the work's block of [`LOT`] lists, in order: none where its flow has no such block,
-/// or no version of it was written, or what was written does not read as a list.
-pub fn list_of(flow: &Compiled, work: &Work) -> Option<Vec<WorkNumber>> {
+/// The works the latest version of the work's block of [`LOT`] lists, in order, with the place of that version: none
+/// where its flow has no such block, or no version of it was written, or what was written does not read as a list.
+pub fn listed(flow: &Compiled, work: &Work) -> Option<(Vec<WorkNumber>, Seq)> {
     let (block, declared) = block_of(flow)?;
     let latest = decide::latest_version(&work.records, block, None)?;
     let content = work.contents.get(&(block.clone(), latest))?;
-    read(declared, content)
+    Some((read(declared, content)?, latest))
+}
+
+/// The works the latest version of the work's block of [`LOT`] lists, in order ([`listed`]).
+pub fn list_of(flow: &Compiled, work: &Work) -> Option<Vec<WorkNumber>> {
+    listed(flow, work).map(|(list, _)| list)
 }
 
 /// The works the version of the work's block of [`LOT`] written at `at` lists; none where it does not read as a list.

@@ -10,17 +10,19 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { barSpans, TimeTrack, TRACK_KINDS } from './track';
+import type { BarLot } from '../works-api';
+import { LOT_WORDS } from '../works/words';
+import { barSpans, TimeTrack, TRACK_KINDS, TRACK_WORDS } from './track';
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
 /// The track of this bar, drawn on the page, saying `note` of it where one is given.
-function draw(bar: string, note?: string): HTMLElement {
+function draw(bar: string, note?: string, lots?: BarLot[]): HTMLElement {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root?.render(<TimeTrack spans={barSpans(bar)} note={note} />));
+  flushSync(() => root?.render(<TimeTrack spans={barSpans(bar, lots)} note={note} />));
   return host;
 }
 
@@ -76,5 +78,17 @@ describe("a work's time track, drawn", () => {
       expect(under.classList.contains('us-block'), `at ${x}`).toBe(true);
       expect(under.title.endsWith(`\n${note}`), `at ${x}: ${under.title}`).toBe(true);
     }
+  });
+
+  // The words of a lot are said on the block under the pointer, after what the block is: a block that lay in a lot says
+  // it, one outside every lot says only what it is. Fails where the lot's words are held by a block the pointer is not on.
+  it('says the lot a block lay in on pointing at it, after what the block is', () => {
+    const lot: BarLot = { from: 4, to: 7, works: [5, 6, 7], result: { kind: 'failed', red: 6 }, steps: 2 };
+    const track = draw('mmmmqqqqmmmm', undefined, [lot]).querySelector('.us-track') as HTMLElement;
+    const box = track.getBoundingClientRect();
+    const under = (x: number) =>
+      document.elementFromPoint(box.left + box.width * x, box.top + box.height / 2) as HTMLElement;
+    expect(under(0.1).title).toBe(TRACK_WORDS.model);
+    expect(under(0.5).title).toBe(`${TRACK_WORDS.turn}\n${LOT_WORDS.onBar(lot)}`);
   });
 });

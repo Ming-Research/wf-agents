@@ -317,6 +317,42 @@ fn the_works_that_have_wanted_the_turn_longest_take_it_as_one_lot() {
     assert_eq!(h.d().lot_of(d), [c], "the works of the lot that have not ended");
 }
 
+// With three works let be in a lot and four due to check at once, each work of the lot is in the lot that has the turn,
+// which is its own list; the fourth, which waits outside it and has no list, is in none, though the page names the lot it
+// waits for to it. Fails where the fourth is given the lot it waits for as its own, or a work of the lot is given none.
+#[test]
+fn a_work_is_in_the_lot_its_own_list_names_only_where_that_lot_has_the_turn() {
+    let (h, added, _) = due(4, 3);
+    let [a, b, c, d] = [added[0].1, added[1].1, added[2].1, added[3].1];
+    for work in [a, b, c] {
+        assert_eq!(
+            h.d().own_lot(work, &h.d().at_once()).map(|lot| lot.works),
+            Some(vec![a, b, c]),
+            "{work}"
+        );
+    }
+    assert_eq!(
+        h.d().own_lot(d, &h.d().at_once()),
+        None,
+        "the fourth waits outside the lot that has the turn"
+    );
+    assert_eq!(h.d().lot_of(d), [a, b, c], "the page names the lot it waits for to it");
+}
+
+// A work whose check left its lot is in no lot, though the list it holds still names it: the lot that has the turn is
+// made anew without it, and the works that stay are in that. Fails where the work that left is given the list it holds as
+// the lot it is in, which no longer has the turn.
+#[test]
+fn a_work_whose_check_left_its_lot_is_in_no_lot_and_the_works_that_stay_are_in_the_lot_made_anew() {
+    let (mut h, added, _) = due(3, 3);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    checked(&mut h, b, "held", Some(LOT));
+    let in_lot = |h: &H, work| h.d().own_lot(work, &h.d().at_once()).map(|lot| lot.works);
+    assert_eq!(in_lot(&h, b), None, "{:?}", lists(&h, b));
+    assert_eq!(in_lot(&h, a), Some(vec![a, c]));
+    assert_eq!(in_lot(&h, c), Some(vec![a, c]));
+}
+
 // A work that comes to want the turn while a lot of two holds it, as its own pause is lifted, begins nothing though the
 // lot has room for a third, until the lot has merged; it is then listed alone. Fails where the newcomer is put into the
 // lot, which would begin the lot's checks again, or begins while the lot holds the turn.

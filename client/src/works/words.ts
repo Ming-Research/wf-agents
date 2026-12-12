@@ -17,6 +17,7 @@ import type {
   Lately,
   Limit,
   Line,
+  LotResult,
   Maker,
   Now,
   Obstacle,
@@ -26,6 +27,7 @@ import type {
   Run,
   Scope,
   SessionWhy,
+  Share,
   Spent,
   Step,
   Summary,
@@ -533,9 +535,49 @@ export const workName = (number: number): string => `W${number}`;
 export const itemName = (number: number): string => `#${number}`;
 
 /// The works that hold the turn together, by their numbers, in the order their commits are made: `W5, W9, W7`.
-function worksNamed(works: number[]): string {
+export function worksNamed(works: number[]): string {
   return works.map((work) => workName(work)).join(', ');
 }
+
+/// What the check said of one work of its lot, in a word beside the work: the share the engine gives it.
+export const SHARE_NAMES: Record<Share, string> = {
+  passed: 'passed',
+  held: 'waits for main',
+  failed: 'red, sent back',
+  waits: 'stays',
+};
+
+/// What each share is, said of the work on pointing at it.
+export const SHARE_WORDS: Record<Share, string> = {
+  passed: "The lot's last commit passed the full check",
+  held: 'What failed fails on main as well, so the work waits for main',
+  failed: 'Its commit is the first of the lot that fails, so it is sent back to its agent',
+  waits: "Another work's commit is the first that fails, so it stays and is checked again in a list written anew",
+};
+
+/// What the part of the window that lists the lots a work was checked in says besides the lots themselves.
+export const LOT_WORDS = {
+  heads: ['When', 'Works', 'Steps'],
+  stepsTitle: "How many commits before the lot's last were judged to find the first that fails",
+  now: (works: number[], age: string): string =>
+    `Checked and merged together with ${worksNamed(works)}, since ${age} ago: no verdict yet`,
+  /// The words of a lot on the bar, said on pointing at a block that lies in it.
+  onBar: (lot: { works: number[]; result?: LotResult | null; steps?: number | null }): string => {
+    const works = `In the lot ${worksNamed(lot.works)}`;
+    // default: a lot the engine gave no result of has no verdict yet, as the lot a work is in now has none.
+    const result = lot.result ?? null;
+    if (result === null) return `${works}: no verdict yet`;
+    switch (result.kind) {
+      case 'passed':
+        return `${works}: passed`;
+      case 'held':
+        return `${works}: waits for main`;
+      case 'failed':
+        // default: the engine gives the steps of every verdict; made-up data that gives none judged none before the last.
+        return `${works}: ${workName(result.red)} red, sent back, the others checked again; found in ${lot.steps ?? 0} steps`;
+    }
+  },
+} as const;
 
 /// Items by their numbers, as a line names them: `#5`, `#5 and #7`, `#5, #6 and #7`.
 export function itemsWords(items: number[]): string {
@@ -709,6 +751,8 @@ export const WINDOW_SECTIONS = {
   agents: 'Agents',
   /// What the work did, where the card names the part `@did`.
   did: 'What it did',
+  /// The lots the work is checked and merged in, with what the check said of each.
+  lots: 'Lots',
   /// The item's record of changes, each with who made it and why.
   changes: 'Changes',
 } as const;

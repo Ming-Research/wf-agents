@@ -490,6 +490,11 @@ pub struct Summary {
     /// none where it lays out the work's whole time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_span: Option<BarSpan>,
+    /// The lots the work was in over the cells of the bar, those whose time reaches the bar, from the earliest: what a
+    /// block of the bar says of the lot it lay in, on pointing at it. A lot with no verdict yet, the one the work is in
+    /// now, stands last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bar_lots: Vec<BarLot>,
     /// How many of its rounds were given back what the round before handed in, sent back as it did not do.
     #[serde(default)]
     pub sent_back: usize,
@@ -1222,6 +1227,14 @@ pub struct WorkPage {
     /// What comes before the steps given, where they are a part and anything does.
     #[serde(default)]
     pub earlier: Option<Earlier>,
+    /// What the verdicts on the lots the work was checked in say, those whose places lie in the steps given, the latest
+    /// first; the verdicts before them are read with the part before ([`StepsPart::lots`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lots: Vec<LotVerdict>,
+    /// The lot the work is in now, which has no verdict yet; none where it is in none, as where it waits outside the lot
+    /// that has its project's turn ([`Driver::own_lot`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lot_now: Option<LotNow>,
     /// Each question put to the owner, as it stands, in the order of their names.
     #[serde(default)]
     pub questions: Vec<QuestionPage>,
@@ -1288,6 +1301,195 @@ pub struct StepsPart {
     /// whose page gives every version.
     pub blocks: Vec<Block>,
     pub earlier: Option<Earlier>,
+    /// What the verdicts on the lots the work was checked in, whose places lie in the part, say, the latest first: no
+    /// part reads a verdict another part holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lots: Vec<LotVerdict>,
+}
+
+/// How a verdict on a lot came out for the lot as a whole, as the engine keeps it (`work::LotOutcome`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LotResult {
+    /// Its last commit passed.
+    Passed,
+    /// What failed fails on main as well: every work of it waits for main.
+    Held,
+    /// The commit of the work of this number is the first of the lot that fails.
+    Failed { red: u64 },
+}
+
+/// What a verdict on a lot says of one of its works, as the check's round of the work took it (`carry`'s `Share`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Share {
+    /// The lot's last commit passed.
+    Passed,
+    /// What failed fails on main as well: the work waits for main.
+    Held,
+    /// The work's commit is the first of its lot that fails: the work is sent back to its agent.
+    Failed,
+    /// Another work's commit is the first that fails: the work stays and is checked again, in a list written anew.
+    Waits,
+}
+
+/// One work of a lot and what the verdict on the lot says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkShare {
+    pub work: u64,
+    pub share: Share,
+}
+
+/// A verdict on a lot the work was checked in: the works checked together, in the order their commits are made, what the
+/// verdict says of each, how the lot came out, and how many commits before the last were judged to find the first that
+/// fails. A work checked alone is a lot of one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LotVerdict {
+    /// The run of the check that took the verdict.
+    pub run: u64,
+    /// The place of the verdict in the order of what happened to the work.
+    pub at: u64,
+    pub time: u64,
+    pub works: Vec<WorkShare>,
+    pub result: LotResult,
+    pub steps: u32,
+}
+
+/// The lot a work is in now, before any verdict on it: its works in order, and since when the list that names them is
+/// the work's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LotNow {
+    pub works: Vec<u64>,
+    pub since: u64,
+}
+
+/// A lot the work was in, over the cells of its bar ([`Summary::bar`]), from the first to the last: what a block of the
+/// bar says on pointing at it. A lot with no verdict yet is the one the work is in now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarLot {
+    pub from: u64,
+    pub to: u64,
+    pub works: Vec<u64>,
+    pub result: Option<LotResult>,
+    pub steps: Option<u32>,
+}
+
+/// The lot the work is in now where no verdict has been taken on it yet: the list the work is in, unless the work's latest
+/// verdict was taken after the list was written, which gives the lot as a verdict.
+fn lot_now(work: &Work, own: &Option<driver::OwnLot>) -> Option<driver::OwnLot> {
+    let own = own.as_ref()?;
+    let judged = work.lot_checks.last().is_some_and(|checked| checked.at > own.at);
+    (!judged).then(|| own.clone())
+}
+
+impl LotResult {
+    fn of(outcome: work::LotOutcome) -> LotResult {
+        match outcome {
+            work::LotOutcome::Passed => LotResult::Passed,
+            work::LotOutcome::Held => LotResult::Held,
+            work::LotOutcome::Failed { red } => LotResult::Failed { red },
+        }
+    }
+
+    /// What a verdict of this result says of the work of this number: where one work's commit is the first that fails,
+    /// that work failed and every other work of the lot stays to be checked again.
+    fn share_of(self, work: u64) -> Share {
+        match self {
+            LotResult::Passed => Share::Passed,
+            LotResult::Held => Share::Held,
+            LotResult::Failed { red } if red == work => Share::Failed,
+            LotResult::Failed { .. } => Share::Waits,
+        }
+    }
+}
+
+impl BarLot {
+    /// The lots the work was in that reach the cells laid out over `over`, from the earliest, each over the cells its time
+    /// reaches: a verdict from the start of the run of the check that took it to the verdict, the lot the work is in now
+    /// from when its list was written to the end of the bar.
+    fn all(work: &Work, now: Option<&driver::OwnLot>, over: (u64, u64)) -> Result<Vec<BarLot>, Broken> {
+        let (from, until) = over;
+        let span = until.saturating_sub(from);
+        if span == 0 {
+            return Ok(Vec::new());
+        }
+        // The cell the time falls in, the time held to the span the cells are laid out over.
+        let cell = |time: u64| ((time.clamp(from, until) - from) * BAR_CELLS / span).min(BAR_CELLS - 1);
+        let mut lots = Vec::new();
+        for checked in (work.lot_checks.back()).take_while(|checked| {
+            // The verdicts back from the latest, as far as one whose time is before the cells.
+            work.time_of(checked.at).is_none_or(|time| time.0 >= from)
+        }) {
+            let verdict = LotVerdict::of(work, checked)?;
+            let began = began_of(work, checked.check.run)?;
+            lots.push(BarLot {
+                from: cell(began),
+                to: cell(verdict.time),
+                works: checked.check.works.clone(),
+                result: Some(verdict.result),
+                steps: Some(verdict.steps),
+            });
+        }
+        lots.reverse();
+        if let Some(lot) = now {
+            lots.push(BarLot {
+                from: cell(time_at(work, lot.at, "the list of the lot the work is in")?.0),
+                to: cell(until),
+                works: lot.works.iter().map(|work| work.0).collect(),
+                result: None,
+                steps: None,
+            });
+        }
+        Ok(lots)
+    }
+}
+
+/// When the entry at this place was added; a fault of the records, said, where it has no time, which every entry the
+/// store gives has ([`Work::time_of`]). `what` says which entry.
+fn time_at(work: &Work, at: Seq, what: &str) -> Result<Time, Broken> {
+    work.time_of(at)
+        .ok_or_else(|| Broken(format!("{what}, at {}, has no time", at.0)))
+}
+
+/// When the run began, by the place of the entry that started it.
+fn began_of(work: &Work, run: RunId) -> Result<u64, Broken> {
+    Ok(time_at(work, started_of(work, run)?.at, &format!("the start of run {}", run.0))?.0)
+}
+
+impl LotVerdict {
+    /// The verdict a work's entry keeps, with the time it was taken at.
+    fn of(work: &Work, checked: &work::LotChecked) -> Result<LotVerdict, Broken> {
+        let check = &checked.check;
+        let result = LotResult::of(check.outcome);
+        let time = time_at(work, checked.at, "the verdict on a lot")?;
+        Ok(LotVerdict {
+            run: check.run.0,
+            at: checked.at.0,
+            time: time.0,
+            works: (check.works.iter())
+                .map(|&number| WorkShare {
+                    work: number,
+                    share: result.share_of(number),
+                })
+                .collect(),
+            result,
+            steps: check.steps,
+        })
+    }
+
+    /// The verdicts of the work whose places are `from` or later and, where `before` is given, before it, the latest
+    /// first: read back from the end of the work's list, as far as the places reach.
+    fn within(work: &Work, from: u64, before: Option<u64>) -> Result<Vec<LotVerdict>, Broken> {
+        (work.lot_checks.back())
+            .take_while(|checked| checked.at.0 >= from)
+            .filter(|checked| before.is_none_or(|before| checked.at.0 < before))
+            .map(|checked| LotVerdict::of(work, checked))
+            .collect()
+    }
 }
 
 /// What the owner's words said to a line, or about a question, would reach now, as the engine chooses it: the cell,
@@ -3348,6 +3550,14 @@ impl Summary {
         let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
+        let bar_lots = match drawn.over {
+            Some(over) => BarLot::all(
+                work,
+                lot_now(work, &driver.own_lot(number, &every.at_once)).as_ref(),
+                over,
+            )?,
+            None => Vec::new(),
+        };
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -3380,6 +3590,7 @@ impl Summary {
             from: whole.from,
             bar: drawn.cells,
             bar_span: drawn.span,
+            bar_lots,
             sent_back: whole.sent_back,
             level,
             cell_level,
@@ -3428,6 +3639,7 @@ impl Summary {
             from: None,
             bar: String::new(),
             bar_span: None,
+            bar_lots: Vec::new(),
             sent_back: 0,
             waits,
             ahead: 0,
@@ -3784,6 +3996,8 @@ fn mark(went: Went) -> char {
 struct Bar {
     cells: String,
     span: Option<BarSpan>,
+    /// The times the cells are laid out over, from the first cell's start to the last cell's end; none where no cell is.
+    over: Option<(u64, u64)>,
 }
 
 /// The recent span of a work's time that ran from `from` to `ran_until`, as of `now`: the whole of it, or, of a work whose
@@ -3811,6 +4025,7 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
     let none = Bar {
         cells: String::new(),
         span: None,
+        over: None,
     };
     // Of a work whose flow never ends, what ran and what held it are read from the start of the latest days it can
     // show on: the span begins no earlier, as it ends now or later ([`recent_span`]).
@@ -3885,6 +4100,7 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
     Bar {
         cells: cells.into_iter().collect(),
         span: since.map(|since| BarSpan { since, until }),
+        over: Some((from, until)),
     }
 }
 
@@ -4429,6 +4645,7 @@ impl WorkPage {
         let view = viewed_at(driver, number, &every.at_once)?;
         let work = kept.work;
         let records = &work.records;
+        let lot_in = driver.own_lot(number, &every.at_once);
         let words = (driver.words(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
         let told = Told::of(&kept, words);
@@ -4470,6 +4687,7 @@ impl WorkPage {
             steps,
             blocks: part_blocks,
             earlier,
+            lots,
         } = history(kept, tally, &written, cut, &misses, &judged, versions)?;
         let mut blocks = match cut {
             Cut::Whole => (view.blocks.iter())
@@ -4507,6 +4725,15 @@ impl WorkPage {
             blocks,
             steps,
             earlier,
+            lots,
+            lot_now: lot_now(work, &lot_in)
+                .map(|lot| {
+                    Ok::<_, Broken>(LotNow {
+                        works: lot.works.iter().map(|work| work.0).collect(),
+                        since: time_at(work, lot.at, "the list of the lot the work is in")?.0,
+                    })
+                })
+                .transpose()?,
             questions: QuestionPage::all(&kept)?,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
         }))
@@ -5124,7 +5351,23 @@ fn history(
         }
         None => Vec::new(),
     };
-    Ok(StepsPart { steps, blocks, earlier })
+    // The verdicts the part holds are those whose places lie between where it begins and the place it was read before:
+    // each verdict is in one part of the history, as each step is.
+    let lots = LotVerdict::within(
+        work,
+        // default: a part nothing comes before begins at the first place of the work.
+        earlier.as_ref().map_or(0, |earlier| earlier.before),
+        match cut {
+            Cut::Before(place) => Some(place),
+            Cut::Whole | Cut::Latest => None,
+        },
+    )?;
+    Ok(StepsPart {
+        steps,
+        blocks,
+        earlier,
+        lots,
+    })
 }
 
 /// The places of versions of a work's blocks, by block, in the order of their places.
@@ -6060,15 +6303,19 @@ fn failed(work: &Work, tally: &Tally, run: RunId) -> bool {
     )
 }
 
-/// The cell the run is of, as its first start says. The engine starts the runs in the order of their names, so the
-/// start is found by halving, and only records that are not in that order are looked through.
-fn cell_of(work: &Work, run: RunId) -> Result<String, Broken> {
+/// The entry that started the run. The engine starts the runs in the order of their names, so the start is found by
+/// halving, and only records that are not in that order are looked through.
+fn started_of(work: &Work, run: RunId) -> Result<&decide::Started, Broken> {
     let started = &work.records.started;
     let first = started.partition_point(|started| started.run < run);
     let halved = started.get(first).filter(|started| started.run == run);
     (halved.or_else(|| started.iter().find(|started| started.run == run)))
-        .map(|started| started.cell.to_string())
         .ok_or_else(|| Broken(format!("run {} never started", run.0)))
+}
+
+/// The cell the run is of, as its first start says.
+fn cell_of(work: &Work, run: RunId) -> Result<String, Broken> {
+    Ok(started_of(work, run)?.cell.to_string())
 }
 
 /// What a work waits for from a source outside it, as the run that said so gives it: its cell, and what it wrote in the
@@ -11821,5 +12068,283 @@ pub(crate) mod tests {
         assert_eq!((owner.held, owner.writer), (2, None));
         let none = Block::of(&block, vec![version(1, run("plan"), true)]);
         assert_eq!((none.held, none.writer), (0, None));
+    }
+
+    /// A verdict on a lot of the works 5, 6 and 7 taken by the run `run`, at the place `at`.
+    fn verdict(run: u64, at: u64, outcome: work::LotOutcome, steps: u32) -> work::LotChecked {
+        work::LotChecked {
+            at: Seq(at),
+            check: work::LotCheck {
+                run: RunId(run),
+                works: vec![5, 6, 7],
+                commit: "a".repeat(40),
+                judged: "b".repeat(40),
+                outcome,
+                steps,
+            },
+        }
+    }
+
+    // A verdict says of each work of its lot what the check gave it: a lot that passed gives every work passed, one
+    // that failed on main as well gives every work held, and one with a work whose commit is the first that fails gives
+    // that work failed and every other work of the lot, the one before it as the one after, waits to be checked again.
+    // Fails where a work before the red one is given as passed, or the red work as anything but failed.
+    #[test]
+    fn a_verdict_says_of_each_work_of_its_lot_what_the_check_gave_it() {
+        let shares = |outcome| {
+            let mut work = Work::default();
+            work.moments.push(work::Moment {
+                from: Seq(0),
+                at: Time(1000),
+                launch: None,
+            });
+            work.lot_checks.push(verdict(1, 4, outcome, 2));
+            let read = LotVerdict::within(&work, 0, None).expect("the verdicts are read");
+            assert_eq!(read.len(), 1);
+            assert_eq!((read[0].run, read[0].at, read[0].time, read[0].steps), (1, 4, 1000, 2));
+            (
+                read[0].result,
+                read[0].works.iter().map(|w| (w.work, w.share)).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            shares(work::LotOutcome::Passed),
+            (
+                LotResult::Passed,
+                vec![(5, Share::Passed), (6, Share::Passed), (7, Share::Passed)]
+            )
+        );
+        assert_eq!(
+            shares(work::LotOutcome::Held),
+            (
+                LotResult::Held,
+                vec![(5, Share::Held), (6, Share::Held), (7, Share::Held)]
+            )
+        );
+        assert_eq!(
+            shares(work::LotOutcome::Failed { red: 6 }),
+            (
+                LotResult::Failed { red: 6 },
+                vec![(5, Share::Waits), (6, Share::Failed), (7, Share::Waits)]
+            )
+        );
+    }
+
+    // The verdicts of a work are given with the part of its history their places lie in, the latest first, each in one
+    // part: a work of 120 runs read in three parts gives the verdict at place 590 with the latest, the one at 300 with the
+    // part before and the one at 10 with the oldest. Fails where a part holds a verdict of another part, or any is left
+    // out.
+    #[test]
+    fn each_verdict_is_given_with_the_part_of_the_history_its_place_lies_in() {
+        let mut work = long_work(120);
+        work.lot_checks.push(verdict(1, 10, work::LotOutcome::Passed, 0));
+        work.lot_checks.push(verdict(40, 300, work::LotOutcome::Held, 0));
+        work.lot_checks
+            .push(verdict(100, 590, work::LotOutcome::Failed { red: 6 }, 3));
+        let mut cut = Cut::Latest;
+        let mut got: Vec<Vec<u64>> = Vec::new();
+        loop {
+            let part = part_in(&work, cut);
+            got.push(part.lots.iter().map(|lot| lot.at).collect());
+            match part.earlier {
+                Some(earlier) => cut = Cut::Before(earlier.before),
+                None => break,
+            }
+        }
+        assert_eq!(got, vec![vec![590], vec![300], vec![10]]);
+        let whole = part_in(&work, Cut::Whole);
+        assert_eq!(whole.lots.iter().map(|lot| lot.at).collect::<Vec<_>>(), [590, 300, 10]);
+    }
+
+    /// A work whose moments are at 1000, 2000, 3000 and 3500 from the places 0, 10, 20 and 30, whose run 1 began at place 5,
+    /// and which a verdict was taken on at place 25.
+    fn timed_work() -> Work {
+        let mut work = Work::default();
+        for (from, at) in [(0, 1000), (10, 2000), (20, 3000), (30, 3500)] {
+            work.moments.push(work::Moment {
+                from: Seq(from),
+                at: Time(at),
+                launch: None,
+            });
+        }
+        work.records.push_started(decide::Started {
+            run: RunId(1),
+            cell: "check".into(),
+            at: Seq(5),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        work.lot_checks
+            .push(verdict(1, 25, work::LotOutcome::Failed { red: 6 }, 2));
+        work
+    }
+
+    // The lots over the bar's cells: a verdict from the start of the check's run to its verdict, as the cells the times
+    // fall in; the lot the work is in now, which has no verdict yet, from when its list was written to the bar's end; a
+    // verdict taken before the cells begin is left out. Fails where a lot is placed from the verdict's time alone, the
+    // lot under way is missing or has a verdict, or an earlier verdict is kept.
+    #[test]
+    fn the_bars_lots_lie_over_the_cells_from_the_runs_start_to_the_verdict() {
+        let work = timed_work();
+        let now = driver::OwnLot {
+            works: vec![WorkNumber(5), WorkNumber(6), WorkNumber(8)],
+            at: Seq(31),
+        };
+        let lots = BarLot::all(&work, Some(&now), (1000, 4000)).expect("the lots are read");
+        assert_eq!(
+            lots,
+            vec![
+                BarLot {
+                    from: 0,
+                    to: 64,
+                    works: vec![5, 6, 7],
+                    result: Some(LotResult::Failed { red: 6 }),
+                    steps: Some(2),
+                },
+                BarLot {
+                    from: 80,
+                    to: 95,
+                    works: vec![5, 6, 8],
+                    result: None,
+                    steps: None,
+                },
+            ]
+        );
+        // The cells begin after the verdict's time: no lot of the work lay in them but the one it is in now.
+        let later = BarLot::all(&work, None, (4001, 5000)).expect("the lots are read");
+        assert_eq!(later, Vec::<BarLot>::new());
+        // Where the cells begin after the run did, the lot is placed from the first cell.
+        let end = BarLot::all(&work, None, (2000, 4000)).expect("the lots are read");
+        assert_eq!((end[0].from, end[0].to), (0, 48));
+    }
+
+    // What the bar reads of the verdicts does not grow with the verdicts before its cells: a work with 20 verdicts and one
+    // with 400, each with the same verdict inside the cells, read the same number of entries. Fails where every verdict
+    // of the work is read, which a summary read at each change of a work would pay for as the work's life grows.
+    #[test]
+    fn the_bars_lots_read_no_verdict_taken_before_its_cells() {
+        let read = |old: u64| {
+            let mut work = Work::default();
+            work.moments.push(work::Moment {
+                from: Seq(0),
+                at: Time(1000),
+                launch: None,
+            });
+            // Each old verdict has the run that took it, so that reading one is no fault but is counted.
+            for n in 1..=old {
+                work.records.push_started(decide::Started {
+                    run: RunId(n),
+                    cell: "check".into(),
+                    at: Seq(2 * n - 1),
+                    because: Vec::new(),
+                    basis: BTreeMap::new(),
+                });
+                work.lot_checks.push(verdict(n, 2 * n, work::LotOutcome::Passed, 0));
+            }
+            work.moments.push(work::Moment {
+                from: Seq(2000),
+                at: Time(5000),
+                launch: None,
+            });
+            work.records.push_started(decide::Started {
+                run: RunId(900),
+                cell: "check".into(),
+                at: Seq(2001),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            work.lot_checks.push(verdict(900, 2002, work::LotOutcome::Passed, 0));
+            let before = decide::entries_read();
+            let lots = BarLot::all(&work, None, (4000, 6000)).expect("the lots are read");
+            assert_eq!(lots.len(), 1, "only the verdict inside the cells");
+            decide::entries_read() - before
+        };
+        assert_eq!(read(20), read(400));
+    }
+
+    // A verdict or a start of a run that the records give no time, or a verdict whose run never started, is a fault of the
+    // records and is said, not taken as a work in no lot. Fails where it is left out of the lots as though it were none.
+    #[test]
+    fn a_verdict_the_records_give_no_time_or_whose_run_never_started_is_refused() {
+        let mut untimed = Work::default();
+        untimed.lot_checks.push(verdict(1, 4, work::LotOutcome::Passed, 0));
+        let Broken(said) = LotVerdict::within(&untimed, 0, None).expect_err("a verdict has a time");
+        assert!(said.contains("has no time"), "{said}");
+        let mut unstarted = Work::default();
+        unstarted.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        unstarted.lot_checks.push(verdict(7, 4, work::LotOutcome::Passed, 0));
+        let Broken(said) = BarLot::all(&unstarted, None, (0, 2000)).expect_err("a run has a start");
+        assert!(said.contains("run 7 never started"), "{said}");
+    }
+
+    // The lot the work is in now is none where its latest verdict was taken after the list was written, which gives the
+    // lot as a verdict; and the list while no verdict is later. Fails where the lot is given twice, as a verdict and as
+    // the lot under way, or is lost before any verdict is taken.
+    #[test]
+    fn a_lot_with_a_verdict_is_not_also_the_lot_the_work_is_in_now() {
+        let work = timed_work();
+        let own = |at: u64| {
+            Some(driver::OwnLot {
+                works: vec![WorkNumber(5), WorkNumber(6), WorkNumber(7)],
+                at: Seq(at),
+            })
+        };
+        assert_eq!(
+            lot_now(&work, &own(20)),
+            None,
+            "the verdict at 25 came after the list at 20"
+        );
+        assert_eq!(
+            lot_now(&work, &own(26)).map(|lot| lot.works),
+            Some(vec![WorkNumber(5), WorkNumber(6), WorkNumber(7)]),
+            "the list written at 26 has no verdict yet"
+        );
+        assert_eq!(lot_now(&work, &None), None);
+    }
+
+    // A verdict is given to the page in the form it reads: its keys in camel case, the result a kind with the red work where
+    // it has one, each work's share a word. Fails where the page and the engine name a key or a word differently, which
+    // no type check across them would find.
+    #[test]
+    fn a_verdict_is_given_to_the_page_in_the_form_it_reads() {
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.lot_checks
+            .push(verdict(3, 4, work::LotOutcome::Failed { red: 6 }, 2));
+        let read = LotVerdict::within(&work, 0, None).expect("the verdicts are read");
+        assert_eq!(
+            serde_json::to_value(&read).expect("a verdict is data"),
+            serde_json::json!([{
+                "run": 3,
+                "at": 4,
+                "time": 1000,
+                "works": [
+                    { "work": 5, "share": "waits" },
+                    { "work": 6, "share": "failed" },
+                    { "work": 7, "share": "waits" },
+                ],
+                "result": { "kind": "failed", "red": 6 },
+                "steps": 2,
+            }])
+        );
+        let bar = BarLot {
+            from: 1,
+            to: 2,
+            works: vec![5],
+            result: Some(LotResult::Held),
+            steps: Some(0),
+        };
+        assert_eq!(
+            serde_json::to_value(&bar).expect("a lot on the bar is data"),
+            serde_json::json!({ "from": 1, "to": 2, "works": [5], "result": { "kind": "held" }, "steps": 0 })
+        );
     }
 }

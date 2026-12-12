@@ -150,6 +150,7 @@ import { type CardDatum, type CardEntry, cardData, cardEntries, versionsShown } 
 import { DidPart, EarlierVersions, VersionLine } from './CardParts';
 import { DID_MOST, DID_PAGE, type DidHeld, firstHeld, heldBefore, heldSince, sinceOf } from './did';
 import { ChangesPart } from './Changes';
+import { LotsPart } from './Lots';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
@@ -2247,6 +2248,7 @@ function ItemView({
                   sent={sent}
                 />
               )}
+              <LotsPart page={read} {...folds(WINDOW_SECTIONS.lots, false)} />
               {/* The record of changes is read now and then, so it starts folded, a press away. */}
               <ChangesPart
                 work={work.number}
@@ -2333,7 +2335,7 @@ function Progress({ w }: { w: Summary }) {
       <span className="cw-track">
         <TimeTrack
           // default: made-up data that gives no bar draws an empty track, and the engine always gives one.
-          spans={barSpans(w.bar ?? '')}
+          spans={barSpans(w.bar ?? '', w.barLots)}
           note={w.barSpan === undefined ? undefined : spanWords(w.barSpan)}
         />
       </span>

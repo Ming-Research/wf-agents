@@ -1134,6 +1134,8 @@ struct Held {
     /// The works its latest list of a lot names, where one was written into it ([`lot::list_of`]). Worked out again
     /// each time the work grows.
     lot: Option<Vec<WorkNumber>>,
+    /// The place of the version of the lot's block that holds that list, set with it.
+    lot_at: Option<Seq>,
     /// Whether its check left the lot of that list and waits for a list of its own ([`decide::waits_anew`]). Worked out
     /// again each time the work grows.
     anew: bool,
@@ -1270,6 +1272,15 @@ enum Cause<'a> {
 pub struct Todo {
     pub work: WorkNumber,
     pub effect: Effect,
+}
+
+/// The lot a work is in now ([`Driver::own_lot`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnLot {
+    /// Its works, in the order their commits are made.
+    pub works: Vec<WorkNumber>,
+    /// The place of the version of the lot's block that holds the list.
+    pub at: Seq,
 }
 
 /// A work as the driver holds it, for whoever shows it.
@@ -6512,6 +6523,17 @@ impl Driver {
         lot::choose(&works, most)
     }
 
+    /// The lot the work is in now: the list the driver wrote into it, in the order its commits are made, where that list
+    /// is the lot that has the turn to check and merge in the work's project as `at_once` has it, with the place of the
+    /// list's version. None where the work has no list, or waits outside the lot that has the turn, whose list
+    /// [`Driver::lot_of`] names for it: so does a work whose check left its lot, for the lot made anew has not the work.
+    pub fn own_lot(&self, work: WorkNumber, at_once: &AtOnce) -> Option<OwnLot> {
+        let held = self.works.get(&work)?;
+        let (own, at) = held.lot.as_ref().zip(held.lot_at)?;
+        (at_once.lot_of(held.item.project.as_deref()) == Some(own.as_slice()))
+            .then(|| OwnLot { works: own.clone(), at })
+    }
+
     /// The works of the lot that has the turn to check and merge in the work's project and have not ended, in the order
     /// their commits are made: whom the page names as holding the turn. None where no lot has it.
     pub fn lot_of(&self, work: WorkNumber) -> Vec<WorkNumber> {
@@ -6899,6 +6921,7 @@ impl Held {
             card: news::Card::default(),
             turned: Turned::default(),
             lot: None,
+            lot_at: None,
             anew: false,
             checking: None,
             held_back: false,
@@ -7111,7 +7134,10 @@ impl Held {
         } else {
             self.turned.clear();
         }
-        self.lot = lot::list_of(&self.flow, &self.work);
+        (self.lot, self.lot_at) = match lot::listed(&self.flow, &self.work) {
+            Some((list, at)) => (Some(list), Some(at)),
+            None => (None, None),
+        };
         self.checking = (decision.as_ref())
             .filter(|_| self.standing == Standing::Going && self.on.installed())
             .and_then(|decision| lot::checking(&self.flow, &self.work, decision));
