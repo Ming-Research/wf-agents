@@ -181,24 +181,25 @@ describe("the bar's engine part", () => {
     expect(acts).toEqual([{ kind: 'pause' }, { kind: 'resume' }]);
   });
 
-  // The architects' answers are a switch of the bar's own, off until the owner turns it on, and the bar says while it is on
-  // that the architects are answering for the owner. Each press sends the state the switch is to stand at. Fails where
-  // the switch is not offered, says nothing while on, or sends the wrong state.
-  it("has the switch of the architects' answers, which says so while it is on and sends the state it is to stand at", async () => {
+  // The architects' answers are a switch of the bar's own, off until the owner turns it on. Its name stays the same in
+  // either state, so that turning it moves nothing in the bar, and its pressed state says which it stands at. Each press
+  // sends the state the switch is to stand at. Fails where the switch is not offered, its words change with its state, or
+  // it sends the wrong state.
+  it("has the switch of the architects' answers, whose words stay as they are and which sends the state it is to stand at", async () => {
     const acts: EngineAct[] = [];
     const off = await drawn(engineWith(), acts);
     const group = () => off.querySelector("[aria-label='Architects answer']") as HTMLElement;
     expect(group().querySelector("[aria-pressed='true']")?.textContent).toBe('Off');
-    expect(off.textContent).not.toContain('answering for you');
+    const offWords = group().parentElement?.textContent;
     act(() => [...group().querySelectorAll('button')].find((b) => b.textContent === 'On')?.click());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(acts).toEqual([{ kind: 'architectAnswers', on: true }]);
     const on = await drawn(engineWith({ architectAnswers: true }));
-    expect(on.textContent).toContain('The architects are answering for you');
     const onGroup = on.querySelector("[aria-label='Architects answer']") as HTMLElement;
     expect(onGroup.querySelector("[aria-pressed='true']")?.textContent).toBe('On');
+    expect(onGroup.parentElement?.textContent).toBe(offWords);
   });
 
   // What the calls of the rounds under way have come to changes with every call and holds nothing the engine's state

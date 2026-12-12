@@ -423,18 +423,18 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
 
 ### The switch of the architects' answers
 
-The owner turns one switch for every project, in the bar at the top of the page, which says "The architects are
-answering for you" while it is on; each turn is kept with who turned it and when, and it stands off until it is first
-turned on. The engine tells each project's architect how it stands in the datum `answering`, written into the work of
-the project's root as a new version at each change and for a root added later, and not before the switch is first
-turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner. The switch is not in
-the system prompt, which a session cannot change midway. What stays the owner's, whatever the switch says: the question
-whether to follow the policy, the hold before a merge, passwords and keys, and money questions. The three things the
-engine stops for the owner (a cell at its limit, a spent budget, a work held after a restart) are no questions: while
-the switch is on they are the architect's to let on too, as above. A question
-answered by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with
-another option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered
-after returning is not built.
+The owner turns one switch for every project, in the bar at the top of the page, named "Architects answer" whether it is
+on or off, so that nothing in the bar moves when it is turned; each turn is kept with who turned it and when, and it
+stands off until it is first turned on. The engine tells each project's architect how it stands in the datum
+`answering`, written into the work of the project's root as a new version at each change and for a root added later, and
+not before the switch is first turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner.
+The switch is not in the system prompt, which a session cannot change midway. What stays the owner's, whatever the
+switch says: the question whether to follow the policy, the hold before a merge, passwords and keys, and money
+questions. The three things the engine stops for the owner (a cell at its limit, a spent budget, a work held after a
+restart) are no questions: while the switch is on they are the architect's to let on too, as above. A question answered
+by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with another
+option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered after
+returning is not built.
 
 ### Slots
 
