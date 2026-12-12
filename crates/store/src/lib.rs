@@ -63,6 +63,7 @@ mod main_readings;
 mod mains;
 mod migrate;
 mod nightly;
+mod nightly_lists;
 mod observations;
 mod overseer_messages;
 mod samples;
@@ -100,6 +101,7 @@ pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration
 pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
+pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
 pub use observations::{
     FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
     Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
@@ -179,6 +181,20 @@ pub struct MachineHold {
     /// Whether the engine saw, while the measurement was under way on a machine the installation names engine-only, a
     /// runner busy with a job that is none of the measurement's run.
     pub disturbed: bool,
+}
+
+/// A turn on a machine that a slice of a measurement took, kept as it was taken so that the engine's stop does not lose
+/// it; the table `turns_taken` says what each field is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnTaken {
+    pub work: WorkNumber,
+    pub asking: String,
+    pub measure: String,
+    pub again: u32,
+    pub machine: String,
+    pub asked: Time,
+    pub began: Time,
+    pub cores: Option<u32>,
 }
 
 /// What came of a batch of the tool `act` the engine answered, kept under the call that asked for it (the tables
@@ -780,6 +796,15 @@ pub trait Storage {
     /// measurement, entry and time asked is kept as it was.
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault>;
 
+    /// Keeps a turn on a machine that a slice of a measurement took, as it took it; one kept before for the same work,
+    /// asking, measurement, entry and time asked is kept as it was, and one that began before it was asked is refused.
+    fn keep_turn_taken(&mut self, turn: &TurnTaken) -> Result<(), Fault>;
+
+    /// The turns that were taken for one asking of the work and have no turn kept as ended for them (no `machine_holds`
+    /// row of the same work, asking, measurement, entry and time asked): those under way, or lost at a stop; the earliest
+    /// asked first. Only that asking's rows are read, by the key of the table, however many turns the work has kept.
+    fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault>;
+
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
@@ -838,6 +863,10 @@ pub trait Storage {
     /// The readings of main of each project's newest `commits` commits, in the order they were kept, each with its
     /// project; none in a store that never kept one.
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault>;
+
+    /// Keeps the list of the tests a whole run of a nightly workflow ran, with its tests, in one transaction, unless the
+    /// run's list is kept already; gives whether it was kept now.
+    fn keep_nightly_list(&mut self, list: &NightlyList) -> Result<bool, Fault>;
 
     /// Keeps a batch of the tool `act` that asked to close pull requests, with its closes, in one transaction, which
     /// joins a scope that is open: kept with the batch, so that its closes are carried out once the batch is kept and
@@ -967,6 +996,14 @@ impl Store {
         &self,
     ) -> Result<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>>, Fault> {
         main_readings::kept_runs(&self.db)
+    }
+
+    /// The runs of each workflow of each project, by GitHub's number of the run, whose lists of tests are kept: which
+    /// runs of a project's nightly workflows that list its tests are read already, as the engine starts.
+    pub fn nightly_runs_listed(
+        &self,
+    ) -> Result<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>>, Fault> {
+        nightly_lists::kept_runs(&self.db)
     }
 
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
@@ -1589,6 +1626,55 @@ impl Storage for Store {
         })
     }
 
+    fn keep_turn_taken(&mut self, turn: &TurnTaken) -> Result<(), Fault> {
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO turns_taken (work, asking, measure, again, machine, asked, began, cores) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM turns_taken t \
+                 WHERE t.work = ?1 AND t.asking = ?2 AND t.measure = ?3 AND t.again = ?4 AND t.asked = ?6)",
+                rusqlite::params![
+                    turn.work.0,
+                    turn.asking,
+                    turn.measure,
+                    turn.again,
+                    turn.machine,
+                    turn.asked.0,
+                    turn.began.0,
+                    turn.cores
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT t.measure, t.again, t.machine, t.asked, t.began, t.cores FROM turns_taken t \
+             WHERE t.work = ?1 AND t.asking = ?2 AND NOT EXISTS (SELECT 1 FROM machine_holds h WHERE h.work = t.work \
+             AND h.asking = t.asking AND h.measure = t.measure AND h.again = t.again AND h.asked = t.asked) \
+             ORDER BY t.asked, t.measure, t.again",
+        )?;
+        let rows = query.query_map(rusqlite::params![work.0, asking], |row| {
+            Ok(TurnTaken {
+                work,
+                asking: asking.to_string(),
+                measure: row.get(0)?,
+                again: row.get(1)?,
+                machine: row.get(2)?,
+                asked: Time(row.get(3)?),
+                began: Time(row.get(4)?),
+                cores: row.get(5)?,
+            })
+        })?;
+        let mut turns = Vec::new();
+        for row in rows {
+            turns.push(row?);
+        }
+        Ok(turns)
+    }
+
     fn keep_pull_closing(&mut self, closing: &PullClosing) -> Result<(), Fault> {
         self.write(|db| {
             execute(
@@ -1774,6 +1860,10 @@ impl Storage for Store {
 
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault> {
         main_readings::newest(&self.db, commits)
+    }
+
+    fn keep_nightly_list(&mut self, list: &NightlyList) -> Result<bool, Fault> {
+        self.write(|db| nightly_lists::keep(db, list))
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {

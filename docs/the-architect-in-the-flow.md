@@ -249,7 +249,7 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on |
 | A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on, answers it with the option it judges right, but for a question that asks for a credential; a step outside the engine it answers needs becomes an outside item the work depends on; a question it leaves to the owner gets a remark whose first sentence says why |
 | An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
-| Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
+| Main went red; a nightly workflow failed, or did not run as usual | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
 | A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
 | A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then the order of the policy's classes, then within a class the one the most items wait for |
@@ -361,7 +361,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `observations [tag] [oldest [after n]]` or `observations On` | The observations no item has taken in, newest first, or oldest first with `oldest` and then only those above `after`: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
-| `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
+| `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs, or that it is turned off on GitHub or not yet due for its first run | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
 
 The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,

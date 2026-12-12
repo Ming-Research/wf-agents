@@ -47,6 +47,7 @@ fn declaring(workflows: &'static [&'static str]) -> impl FnOnce(&mut Config) {
             workflows: workflows.iter().map(|w| w.to_string()).collect(),
             results: "test-results".to_string(),
             step_seconds: vec![workflows[0].to_string()],
+            tests: Vec::new(),
         });
     }
 }

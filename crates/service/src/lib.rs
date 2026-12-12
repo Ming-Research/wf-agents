@@ -241,6 +241,8 @@ pub enum Message {
     Nightly { read: store::NightlyRead },
     /// The steps a run of a nightly workflow measured at commits of main.
     MainReadings { run: store::MainReadings },
+    /// The tests a whole run of a nightly workflow that lists the project's tests ran.
+    NightlyList { list: store::NightlyList },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
     /// in by, and of its commits not by the installation's identity; none where the host has no pull requests; or why it
     /// could not.
@@ -1005,6 +1007,9 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said > 0;
+            }
+            Message::NightlyList { list } => {
+                self.driver.keep_nightly_list(list).map_err(Fault::Driver)?;
             }
             Message::DeclarationRead { read } => {
                 let now = self.now()?;
@@ -1865,7 +1870,15 @@ impl Service {
                 true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
                 false => Vec::new(),
             };
-            let given = match self.give(now, &todo, machine_faults) {
+            // The turns measurements of this call took and no end was kept for, which the call, given again after a stop,
+            // takes the turn of a slice whose run it finds on a machine already from: only this call's are read.
+            let turns_without_end = match &todo.effect {
+                Effect::Halt { halt, .. } if asks_for_tests(&todo.effect) => {
+                    self.driver.turns_without_end(todo.work, *halt).map_err(Fault::Driver)?
+                }
+                _ => Vec::new(),
+            };
+            let given = match self.give(now, &todo, machine_faults, turns_without_end) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -2027,6 +2040,7 @@ impl Service {
         now: Time,
         todo: &Todo,
         machine_faults: Vec<driver::machine_fault::NotPlaced>,
+        turns_without_end: Vec<store::TurnTaken>,
     ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
@@ -2150,6 +2164,7 @@ impl Service {
                     },
                     built_on: self.driver.built_on_for_call(work, name),
                     machine_faults,
+                    turns_without_end,
                 };
                 self.carriers
                     .tools
@@ -2232,6 +2247,7 @@ impl Service {
                         red_checks_on_main: Vec::new(),
                         built_on: None,
                         machine_faults: Vec::new(),
+                        turns_without_end: Vec::new(),
                     };
                     self.carriers
                         .tools
@@ -2725,6 +2741,13 @@ impl Handle {
     pub fn main_readings(&self, run: store::MainReadings) {
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(Message::MainReadings { run });
+    }
+
+    /// Says the tests a whole run of a nightly workflow that lists the project's tests ran, for the loop to keep; nothing
+    /// where the loop has ended.
+    pub fn nightly_list(&self, list: store::NightlyList) {
+        // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
+        let _ = self.to.send(Message::NightlyList { list });
     }
 
     /// Says that the launch ends, as the loop is to end at once, and how: nothing where the loop has ended already.
@@ -3720,6 +3743,8 @@ mod tests {
             text: "It said this.".to_string(),
             took: cost,
             read: Some(9_000),
+            first_context: Some(10_000),
+            compacted_first: false,
             held: Some(10_000),
             expired: None,
             round: (RunId(7), 1),

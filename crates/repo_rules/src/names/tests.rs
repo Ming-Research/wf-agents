@@ -681,3 +681,222 @@ fn a_c_string_is_read_with_the_escapes_of_a_string() {
     assert_eq!(literals_of("fn f() { let a = c\"\\\"\"; \"seen\"; }\n"), ["\"", "seen"]);
     assert_eq!(literals_of("fn f() { let a = c\"\\\\\"; \"seen\"; }\n"), ["\\", "seen"]);
 }
+
+// The Rust Reference ("Tokens", character and byte literals): a character literal is one Unicode scalar value between
+// quotes, however many bytes it takes in UTF-8. The `'` after the `é` closes its literal, so the `"` in the next one is
+// a character and opens no string; read by bytes, an `é` closed too soon would pair `','` and open a string at that `"`.
+#[test]
+fn a_character_outside_ascii_is_one_character_between_its_quotes() {
+    let source = "fn f() { let p = ('é','\"'); \"plan_a\"; }\n";
+    assert_eq!(literals_of(source), ["plan_a"], "{source}");
+}
+
+// The Rust Reference ("Tokens", string literals): the characters of a string stand for themselves, and a quote escape,
+// an ASCII escape and a Unicode escape beside them stand for the characters they name.
+#[test]
+fn a_string_with_characters_outside_ascii_keeps_them_beside_its_escapes() {
+    let source = "fn f() { run(\"é\\x41\\u{e9}\\n\"); run(\"ünï\"); }\n";
+    assert_eq!(literals_of(source), ["éAé\n", "ünï"], "{source}");
+}
+
+// The ECMAScript specification ("String Literals", CharacterEscapeSequence): a `\` before a character that is no escape
+// stands for that character, whole, whatever its length in UTF-8.
+#[test]
+fn a_backslash_before_a_character_outside_ascii_in_the_pages_code_takes_the_whole_character() {
+    let scanned = Scanner::scan("const a = '\\é'; const b = \"after\";\n", false);
+    let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["é", "after"]);
+}
+
+// The ECMAScript specification ("Names and Keywords"): an IdentifierName may begin and go on with any character that
+// has the Unicode property ID_Start or ID_Continue, `é` among them, so `é_b` is one key.
+#[test]
+fn a_key_with_a_character_outside_ascii_in_the_pages_code_is_one_key() {
+    let scanned = Scanner::scan("const o = { é_b: 1 };\n", false);
+    let keys: Vec<(&str, usize)> = scanned.keys.iter().map(|k| (k.text.as_str(), k.line)).collect();
+    assert_eq!(keys, [("é_b", 1)]);
+}
+
+// The Rust lexer of `proc_macro2` and the literal values of `syn` are an established reading of what a Rust source's
+// string literals are and where they stand, apart from the scan of names. Each source below is a random run of lexemes
+// (strings with escapes and characters outside ASCII, raw and byte strings, characters and lifetimes, comments, words
+// that begin like a raw string, numbers, marks) inside brackets that close, so that the lexer reads it. Doc comments
+// are left out, since the lexer turns them into attributes that hold a string. `\r\n` and `\x80..\xff` escapes of byte
+// strings are left out too: the lexer reads a `\r\n` in a string as one `\n`, and a byte is no character.
+const LEXEMES: &[&str] = &[
+    r#""plain text""#,
+    r#""é日🙂 mixed""#,
+    r#""\x41\u{1F642}\u{e9}\n\t\\\"\'""#,
+    "\"continued \\\n      é\"",
+    "\"first é\nsecond 日\n\"",
+    r#"r"raw é \n""#,
+    r##"r#"a "q" é"#"##,
+    r###"r##"x"# y é"##"###,
+    r#"b"bytes""#,
+    r#"br"raw bytes""#,
+    r##"br#"b "q" "#"##,
+    r#"'"'"#,
+    r"'\''",
+    "'é'",
+    "'日'",
+    "'🙂'",
+    r"'\u{1F642}'",
+    r"'\\'",
+    r"'\n'",
+    r#"b'"'"#,
+    r"b'\''",
+    "'a",
+    "'static",
+    "'é",
+    "// \"not a string é\" 'x\n",
+    "//// \"four slashes é\n",
+    "/* \"no\" é /* nested \" */ \"still in\" */",
+    "/**/",
+    "é",
+    "日本語",
+    "r#type",
+    "r",
+    "b",
+    "br",
+    "c",
+    "rb",
+    "0x1F",
+    "1_000",
+    "1.5e3",
+    "7u8",
+    "+",
+    "=>",
+    "::",
+    ";",
+    ",",
+    ".",
+    "?",
+    "&",
+    "#",
+    "$",
+    "@",
+    "!",
+    "..=",
+    "<",
+    ">",
+];
+
+const SEPARATORS: &[&str] = &[" ", "\n", "\t", " \n  ", "\n\n"];
+
+/// A generator of numbers, so that a failing source comes again.
+struct Lcg(u64);
+
+impl Lcg {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        usize::try_from(self.0 >> 33).unwrap_or_else(|e| panic!("{e}")) % n
+    }
+}
+
+/// A run of lexemes, some of them inside brackets that close.
+fn lexemes(random: &mut Lcg, depth: usize, into: &mut String) {
+    for _ in 0..1 + random.below(7) {
+        if depth < 3 && random.below(4) == 0 {
+            let (open, close) = [('(', ')'), ('[', ']'), ('{', '}')][random.below(3)];
+            into.push(open);
+            into.push(' ');
+            lexemes(random, depth + 1, into);
+            into.push(close);
+        } else {
+            into.push_str(LEXEMES[random.below(LEXEMES.len())]);
+        }
+        into.push_str(SEPARATORS[random.below(SEPARATORS.len())]);
+    }
+}
+
+/// The string literals of a Rust source as the lexer reads them: each one's value and the line it begins on.
+fn strings_by_the_lexer(source: &str) -> Vec<(String, usize)> {
+    fn walk(stream: proc_macro2::TokenStream, into: &mut Vec<(String, usize)>) {
+        for token in stream {
+            match token {
+                proc_macro2::TokenTree::Group(group) => walk(group.stream(), into),
+                proc_macro2::TokenTree::Literal(literal) => {
+                    let line = literal.span().start().line;
+                    match syn::Lit::new(literal) {
+                        syn::Lit::Str(text) => into.push((text.value(), line)),
+                        syn::Lit::ByteStr(bytes) => {
+                            let text = String::from_utf8(bytes.value()).unwrap_or_else(|e| panic!("{e}"));
+                            into.push((text, line));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let stream: proc_macro2::TokenStream = source
+        .parse()
+        .unwrap_or_else(|e| panic!("{source:?} does not lex: {e}"));
+    let mut found = Vec::new();
+    walk(stream, &mut found);
+    found
+}
+
+#[test]
+fn the_string_literals_the_scan_reads_are_those_the_rust_lexer_reads_in_text_and_line() {
+    let mut random = Lcg(976);
+    let mut differ = Vec::new();
+    for _ in 0..300 {
+        let mut source = String::new();
+        lexemes(&mut random, 0, &mut source);
+        let scanned = Scanner::scan(&source, true);
+        let ours: Vec<(String, usize)> = scanned.literals.into_iter().map(|l| (l.text, l.line)).collect();
+        let theirs = strings_by_the_lexer(&source);
+        if ours != theirs && differ.len() < 5 {
+            differ.push(format!("{source:?}\n  scan: {ours:?}\n  lexer: {theirs:?}"));
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+// The ECMAScript specification ("Template Literals", "Regular Expression Literals", "Names and Keywords", "White
+// Space"): a template's `${` begins code that ends at its own `}`, whatever characters it holds; a `/` after `=` or
+// after white space that is `\u{a0}` begins a regular expression, which a quote inside it does not end; an
+// IdentifierName holds any ID_Continue character; and a key follows `{` or `,` past any white space.
+#[test]
+fn a_template_in_the_pages_code_with_characters_outside_ascii_reads_its_code_to_its_own_brace() {
+    let scanned = Scanner::scan("const t = `é${ 'é}' }日${`🙂${1}`}`;\n", false);
+    let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["é}", "🙂${}", "é${}日${}"]);
+}
+
+#[test]
+fn a_regular_expression_after_white_space_outside_ascii_opens_no_text_and_a_division_after_a_word_is_none() {
+    let cases: [(&str, &[&str]); 3] = [
+        ("const r = /[\"é'`]+/u; const s = 'after';\n", &["after"]),
+        ("x =\u{a0}/\"é\"/g; 'y';\n", &["y"]),
+        ("const q = é / 2; const w = 'z' / 3;\n", &["z"]),
+    ];
+    for (text, expected) in cases {
+        let scanned = Scanner::scan(text, false);
+        let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_key_of_an_object_in_the_pages_code_holds_the_characters_outside_ascii_of_its_name() {
+    let scanned = Scanner::scan("const o = { aé: 1, 日本: 2,\u{a0}c_d: 3 };\n", false);
+    let keys: Vec<(&str, usize)> = scanned.keys.iter().map(|k| (k.text.as_str(), k.line)).collect();
+    assert_eq!(keys, [("aé", 1), ("日本", 1), ("c_d", 1)]);
+}
+
+// The lines are counted by `\n` alone, in Rust and in the page's code, however many bytes the characters before a
+// literal take, and a block comment of the page's code does not nest.
+#[test]
+fn a_literal_after_lines_with_characters_outside_ascii_is_on_the_line_its_line_ends_count() {
+    let rust = Scanner::scan("// é\r\n/* 日\r\n🙂 */\r\nfn f() { \"x\"; }\r\n", true);
+    assert_eq!(rust.literals.iter().map(|l| l.line).collect::<Vec<_>>(), [4]);
+    let page = Scanner::scan("// é\n/* 日\n🙂 */\nconst a = 'x';\n/* é /* b */ 'c' */ 'd';\n", false);
+    let lines: Vec<(&str, usize)> = page.literals.iter().map(|l| (l.text.as_str(), l.line)).collect();
+    assert_eq!(lines, [("x", 4), ("c", 5), ("d", 5)]);
+}

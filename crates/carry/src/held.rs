@@ -92,6 +92,9 @@ pub(crate) struct Stop {
     /// The measurements that are refused a machine, by the step that failed there for several works: what a request
     /// naming a measurement is placed by.
     machine_faults: Vec<NotPlaced>,
+    /// The turns on a machine that measurements of the call took and no end was kept for, which a slice whose run is on
+    /// the machine already after a stop takes its turn from.
+    turns_without_end: Vec<store::TurnTaken>,
     /// How long what is carried out has run, and how long of it it waited for the other works of its lot.
     clock: Clock,
 }
@@ -185,6 +188,7 @@ impl Stop {
             began: None,
             built_on: None,
             machine_faults: Vec::new(),
+            turns_without_end: Vec::new(),
             clock: Clock::new(),
         }
     }
@@ -310,6 +314,26 @@ impl Stop {
     /// The measurements that are refused a machine, by the step that failed there for several works.
     pub(crate) fn refused_machines(&self) -> &[NotPlaced] {
         &self.machine_faults
+    }
+
+    /// The stop, which gives the host the turns that measurements of its call took and no end was kept for.
+    pub(crate) fn turns_without_end(mut self, turns: Vec<store::TurnTaken>) -> Stop {
+        self.turns_without_end = turns;
+        self
+    }
+
+    /// The turns the stop was given, as they were given, for the tests to read what reached the host.
+    #[cfg(test)]
+    pub(crate) fn turns_given(&self) -> &[store::TurnTaken] {
+        &self.turns_without_end
+    }
+
+    /// The latest turn taken for the slice, and no end kept for, of the measurement's entry under this asking: the one
+    /// a run of the slice found on the machine again takes as its own. None where the engine kept none.
+    pub(crate) fn turn_lost(&self, asking: &str, measure: &str, again: u32) -> Option<&store::TurnTaken> {
+        (self.turns_without_end.iter())
+            .filter(|turn| turn.asking == asking && turn.measure == measure && turn.again == again)
+            .max_by_key(|turn| turn.asked)
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.
@@ -600,6 +624,43 @@ mod tests {
         assert!(
             !Stop::never().is_known("carry", "tools::tests::a"),
             "a stop given none knows none"
+        );
+    }
+
+    // The turn a slice whose run is found on a machine again takes as its own is the latest asked of those kept for its
+    // measurement and entry under its asking, whatever the order they are given in: an earlier turn, which a stop of the
+    // engine left with no run, is not it, and a turn of another asking, measurement or entry is none of its turns. Fails
+    // where the earliest, the first or the last given is taken, or where a turn of another asking, measurement or entry is.
+    #[test]
+    fn a_slice_found_again_takes_the_latest_turn_kept_for_its_measurement_entry_and_asking() {
+        let turn = |asking: &str, measure: &str, again: u32, asked: u64| store::TurnTaken {
+            work: store::WorkNumber(1),
+            asking: asking.to_string(),
+            measure: measure.to_string(),
+            again,
+            machine: "14900k".to_string(),
+            asked: work::Time(asked),
+            began: work::Time(asked + 100),
+            cores: Some(1),
+        };
+        let earlier = turn("call/2", "rebuild", 0, 1_000);
+        let latest = turn("call/2", "rebuild", 0, 5_000);
+        let other_call = turn("call/3", "rebuild", 0, 9_000);
+        let other_measure = turn("call/2", "other", 0, 9_000);
+        let other_entry = turn("call/2", "rebuild", 1, 9_000);
+        let beside = [other_call, other_measure, other_entry.clone()];
+        for order in [[&earlier, &latest], [&latest, &earlier]] {
+            let given = (order.into_iter().cloned()).chain(beside.iter().cloned()).collect();
+            let stop = Stop::never().turns_without_end(given);
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 0), Some(&latest));
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 1), Some(&other_entry));
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 2), None);
+            assert_eq!(stop.turn_lost("call/4", "rebuild", 0), None);
+        }
+        assert_eq!(
+            Stop::never().turn_lost("call/2", "rebuild", 0),
+            None,
+            "a stop given none has none"
         );
     }
 

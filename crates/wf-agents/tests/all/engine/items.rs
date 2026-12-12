@@ -32,7 +32,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
         plain(&engine.says(&["list"])),
         format!(
             "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, \
-             W3 on trial: not started, paused at plan\n",
+             W3 on trial: not started, paused at plan by the session architect\n",
             root_waits(1),
             home_waits(3)
         )
@@ -57,7 +57,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     // The plan's run rests at the owner's call, which it made at its limit of returns.
     assert!(shown.contains("\n  plan: resting in run 1\n"), "{shown}");
     assert!(
-        shown.contains("\n  request: 1 version, the latest 23 characters, by the owner\n"),
+        shown.contains("\n  request: 1 version, the latest 23 characters, by the session architect\n"),
         "{shown}"
     );
     assert!(shown.contains("\n  run 1 of plan: 3 rounds, halts 2, open"), "{shown}");
@@ -120,7 +120,7 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
         plain(&engine.says(&["list"])),
         format!(
             "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 \
-             (project script) \"Home\" at level 1, W2 on deliver: not started, paused at V1: The home of an item a test \
+             (project script) \"Home\" at level 1, W2 on deliver: not started, paused at V1 by the session architect: The home of an item a test \
              adds.\n",
             root_waits(1)
         )
@@ -366,7 +366,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
         "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#3 (project script) \"Greet the user\" at level 1, \
-         W3 on trial, followed: not started, paused at plan\n"
+         W3 on trial, followed: not started, paused at plan by the session architect\n"
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
     let refused = engine.refuses(&["clear", "3", "--upto", "99999"]);

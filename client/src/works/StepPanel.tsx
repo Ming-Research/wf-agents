@@ -14,7 +14,19 @@ import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef, u
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { HaltRow, Following, Handed, Now, Round, Run, RunPage, Step, TryOf, Unmet, WorkPage } from '../works-api';
+import {
+  type HaltRow,
+  type Following,
+  type Handed,
+  type Now,
+  type Round,
+  type Run,
+  type RunPage,
+  type Step,
+  type TryOf,
+  type Unmet,
+  type WorkPage,
+} from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
@@ -24,6 +36,7 @@ import type { RunState } from './state-marks';
 import { RoundTold } from './Told';
 import {
   type Part,
+  actorSaid,
   callState,
   callWaitParts,
   haltWords,
@@ -43,6 +56,7 @@ import {
   sentence,
   sessionWords,
   spentWords,
+  writerSign,
   writerWords,
 } from './words';
 
@@ -518,10 +532,11 @@ function WriteStep({ step, row, page, reader }: {
 }) {
   const version = versionAt(page.blocks, step.block, step.at);
   const who = writerWords(step.by);
+  const sign = writerSign(step.by);
   return (
     <>
       <div className="status-line">
-        {step.by.kind !== 'run' && <Sign name={step.by.kind === 'owner' ? 'people' : 'outside'} words={who} />}
+        {sign !== null && <Sign name={sign} words={who} />}
         <span className="status-word">
           <Parts parts={capitalised(row.did)} />
         </span>
@@ -568,14 +583,19 @@ const ACT_WORDS = {
 /// An act on the work: a let-go, a pause, a let-on, a cancel, an end as merged outside the engine or a reopening of the
 /// owner's, or a pause of the engine's.
 function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
+  // Who did the act, as the step keeps it: a person's act names the person, and an act with no maker says so.
+  const maker = 'actor' in step ? step.actor : undefined;
   const what = {
-    letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of send-backs, and its count started anew` : '',
+    letGo:
+      step.kind === 'letGo'
+        ? `${actorSaid(maker, true)} let ${step.cell} go on past its limit of send-backs, and its count started anew`
+        : '',
     paused:
       step.kind === 'paused' && step.by === 'engine'
         // default: an engine that pauses with no reason says it gave none.
         ? `The engine paused the work. Only a note to a cell is answered until the owner lets it on. ${plain(sentence(step.why ?? 'It gave no reason'))}`
-        : 'The owner paused the work. Only a note to a cell is answered, and a round under way goes on.',
-    resumed: 'The work was let on: its rounds begin again',
+        : `${actorSaid(maker, true)} paused the work. Only a note to a cell is answered, and a round under way goes on.`,
+    resumed: `${actorSaid(maker, true)} let the work on: its rounds begin again`,
     cancelled: `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
       step.kind === 'cancelled' && step.why ? sentence(step.why) : ''
     }`,

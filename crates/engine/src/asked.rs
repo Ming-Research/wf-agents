@@ -103,28 +103,30 @@ pub fn number_of(flow: &Compiled, records: &Records, cell: &CellId, at: Seq) -> 
 /// The number of the version of these questions of a cell that the engine wrote with this entry of the records, as
 /// [`number_of`] says, the cell's questions being named.
 pub fn number_in(records: &Records, questions: &BlockId, at: Seq) -> Option<u64> {
-    records.number([questions], Seq(at.0 + 1))
+    records.number(questions, Seq(at.0 + 1))
 }
 
-/// Who wrote a version: a run, the owner, or nobody. A round is told the run's line, and the work's page the run.
+/// Who wrote a version: a run, a person, or nobody. A round is told the run's line, and the work's page the run. Which
+/// person it was, the owner, the architect or a session, is kept apart from the records ([`work::Work::acted_for`]),
+/// where whoever tells who wrote the version reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Author {
     Run(RunId),
-    Owner,
+    Person,
     Nobody,
 }
 
 /// Who wrote the version of a block written from outside the work at the place `at`, where `source` is the source that
-/// writes the block, as the version of the flow the work is on names it: the owner's words ([`flow::WORDS`]) by the
-/// owner; a version of a cell's questions ([`flow::ANSWER`]) by its own record, which the engine writes in the same act,
-/// just before it: an ask by the asking run, an answer by the owner, and the engine's own question by nobody; anything
+/// writes the block, as the version of the flow the work is on names it: the owner's words ([`flow::WORDS`]) by a
+/// person; a version of a cell's questions ([`flow::ANSWER`]) by its own record, which the engine writes in the same act,
+/// just before it: an ask by the asking run, an answer by a person, and the engine's own question by nobody; anything
 /// else by nobody. The latest question and answer before the version are found by halving where the records are in
 /// order ([`Records::asked_and_answered_before`]), so that who wrote one version reads no more of a long history than of
 /// a short one. The one rule of who wrote a version from outside, which the agents' context, the driver's tally and the
 /// pages read alike.
 pub fn outside_author(source: Option<&str>, records: &Records, at: Seq) -> Author {
     match source {
-        Some(flow::WORDS) => Author::Owner,
+        Some(flow::WORDS) => Author::Person,
         Some(flow::ANSWER) => {
             let (asked, answered) = records.asked_and_answered_before(at);
             match asked {
@@ -132,7 +134,7 @@ pub fn outside_author(source: Option<&str>, records: &Records, at: Seq) -> Autho
                     true => Author::Nobody,
                     false => Author::Run(q.run),
                 },
-                _ if answered.is_some() => Author::Owner,
+                _ if answered.is_some() => Author::Person,
                 _ => Author::Nobody,
             }
         }
@@ -175,7 +177,7 @@ fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: 
         at,
     });
     if let Some(block) = questions_of(flow, cell) {
-        let number = work.records.next_number([block]);
+        let number = work.records.next_number(block);
         let content = entry(&flow.blocks[block].writes, question, number, was);
         write(work, block, content, false);
     }

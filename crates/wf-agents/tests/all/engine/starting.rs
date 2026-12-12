@@ -242,7 +242,7 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at plan\n",
+            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at plan by the session architect\n",
             root_waits(1),
             home_waits(3)
         )

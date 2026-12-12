@@ -799,6 +799,11 @@ fn run_11() -> Value {
 
 /// As [`gh_with_runs`], answering each look with this body.
 fn gh_with_body(dir: &std::path::Path, body: &Value) -> Gh {
+    gh_with_answer(dir, "200 OK", body)
+}
+
+/// As [`gh_with_body`], answering each look with this status line, such as `404 Not Found`, and with this body.
+fn gh_with_answer(dir: &std::path::Path, status: &str, body: &Value) -> Gh {
     std::fs::write(dir.join("runs.json"), body.to_string()).unwrap();
     let text = r#"#!/bin/sh
 echo '--' >> '{dir}/asked'
@@ -808,11 +813,12 @@ case "$*" in
   printf 'HTTP/2.0 304 Not Modified\nEtag: "7"\r\nX-Ratelimit-Used: 7\r\n\r\n'
   echo 'gh: HTTP 304' >&2
   exit 1 ;;
-*) printf 'HTTP/2.0 200 OK\nContent-Type: application/json; charset=utf-8\r\nEtag: W/"7"\r\nX-Ratelimit-Used: 7\r\n\r\n'
+*) printf 'HTTP/2.0 {status}\nContent-Type: application/json; charset=utf-8\r\nEtag: W/"7"\r\nX-Ratelimit-Used: 7\r\n\r\n'
   cat '{dir}/runs.json' ;;
 esac
 "#
-    .replace("{dir}", &dir.display().to_string());
+    .replace("{dir}", &dir.display().to_string())
+    .replace("{status}", status);
     let script = dir.join("gh");
     std::fs::write(&script, text).unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -1043,6 +1049,37 @@ async fn a_look_at_the_latest_runs_asks_for_every_event_but_pull_requests_and_re
     };
     assert_eq!(sent(&asked[1]).as_deref(), Some("If-None-Match: W/\"7\""));
     assert_eq!(sent(&asked[2]).as_deref(), Some("If-None-Match: W/\"6\""));
+}
+
+// The state GitHub gives a workflow is read from its answer; an answer that holds no state is refused, since a workflow
+// whose state is not known cannot be told off from one that has not run.
+#[tokio::test]
+async fn a_workflow_gives_the_state_it_is_in_and_an_answer_with_none_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(
+        dir.path(),
+        &json!({ "id": 2, "path": ".github/workflows/whole-rebuild.yml", "state": "disabled_manually" }),
+    );
+    assert_eq!(gh.state("whole-rebuild.yml").await.unwrap(), "disabled_manually");
+    let gh = gh_with_body(
+        dir.path(),
+        &json!({ "id": 2, "path": ".github/workflows/whole-rebuild.yml" }),
+    );
+    let why = gh.state("whole-rebuild.yml").await.unwrap_err();
+    assert!(why.why.contains("has no `state`"), "{why}");
+}
+
+// Only an answer of 200 gives the state: another status is refused even when its body holds a state, so a refusal of
+// GitHub is never read as the state of a workflow.
+#[tokio::test]
+async fn a_state_answer_that_is_not_200_is_refused() {
+    for status in ["404 Not Found", "403 Forbidden"] {
+        let dir = tempfile::tempdir().unwrap();
+        let body = json!({ "id": 2, "path": ".github/workflows/whole-rebuild.yml", "state": "active" });
+        let gh = gh_with_answer(dir.path(), status, &body);
+        let why = gh.state("whole-rebuild.yml").await.unwrap_err();
+        assert!(why.why.contains(&format!("HTTP {}", &status[..3])), "{status}: {why}");
+    }
 }
 
 // A look at the latest runs that holds a run it cannot read, with no number, address, commit or time, or that holds no list
@@ -1978,7 +2015,7 @@ async fn the_latest_runs_of_a_workflow_are_one_page_and_say_whether_they_are_all
 fn listed_run(id: u64) -> Value {
     json!({ "id": id, "display_title": format!("fast {id}"), "status": "completed", "conclusion": "success",
         "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
-        "created_at": stamp(THEN + id) })
+        "created_at": engine_log::utc((THEN + id) * 1000) })
 }
 
 /// 2026-11-26T12:00:00Z, in seconds since 1970.
@@ -2120,10 +2157,10 @@ fn a_time_is_stamped_as_github_reads_it() {
         THEN,
         4_102_444_799,
     ] {
-        let said = stamp(seconds);
+        let said = engine_log::utc(seconds * 1000);
         assert_eq!(epoch(&said), Some(seconds as i64), "{said}");
     }
-    assert_eq!(stamp(THEN), "2026-11-26T12:00:00Z");
+    assert_eq!(engine_log::utc(THEN * 1000), "2026-11-26T12:00:00Z");
 }
 
 // A time is stamped as the instant it is in UTC, which a calendar fixes whatever the code's own reader says: the leap
@@ -2149,7 +2186,7 @@ fn a_time_is_stamped_as_the_calendar_dates_it() {
         (4_107_542_399, "2100-02-28T23:59:59Z"),
         (4_107_542_400, "2100-03-01T00:00:00Z"),
     ] {
-        assert_eq!(stamp(seconds), stamped, "{seconds}");
+        assert_eq!(engine_log::utc(seconds * 1000), stamped, "{seconds}");
     }
 }
 

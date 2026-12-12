@@ -309,10 +309,12 @@ fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 /// Who wrote a version of a block, by the rule a round is told it by: of a person's write, who where it was kept.
 fn writer(said: &Said<'_>, kept: Kept<'_>, by: &Writer, at: u64) -> String {
     match by {
-        Writer::Owner => match actor_of(kept.work, Seq(at)) {
-            Some(actor) => said.actor(Some(&actor)),
-            None => said.text("person", &[]),
-        },
+        Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown => {
+            match actor_of(kept.work, Seq(at)) {
+                Some(actor) => said.actor(Some(&actor)),
+                None => said.text("person", &[]),
+            }
+        }
         Writer::Outside => said.text("engine", &[]),
         Writer::Run { run, cell } => said.text("run_by", &[("cell", cell), ("run", &run.to_string())]),
     }

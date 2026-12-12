@@ -31,9 +31,9 @@
 //! reports: the word is no name a flow gives any more, or it stands nowhere in the item, or it is never found there to
 //! begin with, as a plain word that is a key.
 //!
-//! It reads every source of the repository once and compiles the two flows, 0.9 s on CI. It is worth that: a name
-//! written in the code holds for one flow alone, and nothing else finds it until a flow renames the thing and the code
-//! silently stops finding it.
+//! It reads every source of the repository once and compiles the five flows, 0.18 s on CI (the fast run of 11 December
+//! 2026). It is worth that: a name written in the code holds for one flow alone, and nothing else finds it until a flow
+//! renames the thing and the code silently stops finding it.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -80,17 +80,54 @@ struct Marked {
     item: bool,
 }
 
+/// How the scan treats a byte of code, by the table `CLASS`: one it steps over (`PLAIN`), a character of a word that is
+/// ASCII (`WORD`), the first byte of a character outside ASCII (`WIDE`), or one the scan may act on (`MARK`).
+const PLAIN: u8 = 0;
+const WORD: u8 = 1;
+const WIDE: u8 = 2;
+const MARK: u8 = 3;
+
+static CLASS: [u8; 256] = classes();
+
+const fn classes() -> [u8; 256] {
+    let mut table = [PLAIN; 256];
+    let mut at = 0;
+    while at < 256 {
+        let byte = at as u8;
+        table[at] = if byte.is_ascii_alphanumeric() || byte == b'_' {
+            WORD
+        } else if byte >= 0x80 {
+            WIDE
+        } else if matches!(
+            byte,
+            b'/' | b'#' | b'"' | b'\'' | b'`' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b';' | b','
+        ) {
+            MARK
+        } else {
+            PLAIN
+        };
+        at += 1;
+    }
+    table
+}
+
 /// Reads a source, Rust or the page's TypeScript. In Rust a literal stands between `"` (a raw string between its own
 /// marks), and `'` begins a character or a lifetime; in the page's code it stands between `'`, `"` or `` ` ``, and a
 /// `'` or `"` not closed on its line begins none, being an apostrophe of a text or a mark of a regular expression.
-pub(crate) struct Scanner {
-    chars: Vec<char>,
+///
+/// It reads the bytes of the text, since the profile CI builds this crate with is unoptimised and every step costs: it
+/// acts only at the bytes that begin a comment, a literal or a bracket, passes a word whole, and finds the end of a
+/// comment or a literal by the standard library's search. Every byte it acts on is ASCII and it passes a character
+/// outside ASCII whole, so each index it keeps lies on a character boundary.
+pub(crate) struct Scanner<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
     at: usize,
     rust: bool,
-    /// Where each line begins, by the index of its first character.
+    /// Where each line begins, by the index of its first byte.
     lines: Vec<usize>,
     /// The brackets open now, innermost last: `(`, `[` or `{`.
-    open: Vec<char>,
+    open: Vec<u8>,
     /// Of what `#[cfg(test)]` marks, while it is read: how many brackets were open where it began, and whether it is an
     /// item. What is marked is no code of the sources that are read.
     test: Option<Marked>,
@@ -103,20 +140,14 @@ fn ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-impl Scanner {
-    pub(crate) fn scan(text: &str, rust: bool) -> Scanned {
-        let chars: Vec<char> = text.chars().collect();
+impl<'a> Scanner<'a> {
+    pub(crate) fn scan(text: &'a str, rust: bool) -> Scanned {
         let lines = std::iter::once(0)
-            .chain(
-                chars
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| **c == '\n')
-                    .map(|(i, _)| i + 1),
-            )
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         let mut scanner = Scanner {
-            chars,
+            text,
+            bytes: text.as_bytes(),
             at: 0,
             rust,
             lines,
@@ -129,16 +160,71 @@ impl Scanner {
         scanner.scanned
     }
 
-    fn get(&self, i: usize) -> Option<char> {
-        self.chars.get(i).copied()
+    fn byte(&self, i: usize) -> Option<u8> {
+        self.bytes.get(i).copied()
+    }
+
+    /// The character that begins at the byte `i`, which is none at or past the end.
+    fn char_at(&self, i: usize) -> Option<char> {
+        if i < self.bytes.len() {
+            self.text[i..].chars().next()
+        } else {
+            None
+        }
+    }
+
+    /// The character that ends at the byte `i`, which is none at the beginning.
+    fn char_before(&self, i: usize) -> Option<char> {
+        self.text[..i].chars().next_back()
     }
 
     fn starts_at(&self, i: usize, s: &str) -> bool {
-        s.chars().enumerate().all(|(k, x)| self.get(i + k) == Some(x))
+        self.bytes.get(i..).is_some_and(|rest| rest.starts_with(s.as_bytes()))
     }
 
     fn starts(&self, s: &str) -> bool {
         self.starts_at(self.at, s)
+    }
+
+    /// The index past the white space that begins at `i`.
+    fn skip_white(&self, mut i: usize) -> usize {
+        while let Some(c) = self.char_at(i)
+            && c.is_whitespace()
+        {
+            i += c.len_utf8();
+        }
+        i
+    }
+
+    /// The index past the word of identifier characters that begins at `i`: `i` itself where none does.
+    fn word_end(&self, mut i: usize) -> usize {
+        while i < self.bytes.len() {
+            match CLASS[usize::from(self.bytes[i])] {
+                WORD => i += 1,
+                WIDE => match self.char_at(i) {
+                    Some(c) if ident(c) => i += c.len_utf8(),
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        i
+    }
+
+    /// The index of the first line end at or after `from`, which is the end of the text where there is none.
+    fn line_end(&self, from: usize) -> usize {
+        match self.text[from..].find('\n') {
+            Some(n) => from + n,
+            None => self.bytes.len(),
+        }
+    }
+
+    /// The index past the first `*/` at or after `from`, which is the end of the text where there is none.
+    fn comment_end(&self, from: usize) -> usize {
+        match self.text[from..].find("*/") {
+            Some(n) => from + n + 2,
+            None => self.bytes.len(),
+        }
     }
 
     fn line(&self, i: usize) -> usize {
@@ -159,7 +245,7 @@ impl Scanner {
                 if depth == 0 {
                     return i;
                 }
-            } else if self.get(i).is_some() {
+            } else if i < self.bytes.len() {
                 i += 1;
             } else {
                 return i;
@@ -187,7 +273,8 @@ impl Scanner {
         if self.test.is_some() || self.external.is_some() {
             return;
         }
-        let text: String = self.chars[begins..self.at].iter().collect();
+        let whole = self.text;
+        let text = &whole[begins..self.at];
         let Some(rest) = text.trim_start_matches(' ').strip_prefix("external-format(") else {
             return;
         };
@@ -212,58 +299,48 @@ impl Scanner {
     /// own samples, so the two readings agree on the repository.
     fn code(&mut self, in_template: bool) {
         let mut open = 0usize;
-        while let Some(c) = self.get(self.at) {
-            if self.starts("//") {
-                let begins = self.at + 2;
-                while self.get(self.at).is_some_and(|c| c != '\n') {
+        let len = self.bytes.len();
+        while self.at < len {
+            let b = self.bytes[self.at];
+            match CLASS[usize::from(b)] {
+                PLAIN => {
                     self.at += 1;
-                }
-                self.marker(begins);
-            } else if self.starts("/*") {
-                if self.rust {
-                    self.at = self.block_comment_end(self.at);
-                } else {
-                    // A page's TypeScript block comment does not nest.
-                    self.at += 2;
-                    while self.get(self.at).is_some() && !self.starts("*/") {
+                    while self.at < len && CLASS[usize::from(self.bytes[self.at])] == PLAIN {
                         self.at += 1;
                     }
-                    self.at += 2;
                 }
-            } else if self.rust && self.starts("#[cfg(test)]") {
-                self.at += "#[cfg(test)]".len();
-                if self.test.is_none() {
-                    self.test = Some(Marked {
-                        base: self.open.len(),
-                        item: self.item_begins(),
-                    });
-                }
-            } else if c == '"' {
-                self.string('"');
-            } else if c == '\'' && self.rust {
-                self.character();
-            } else if c == '\'' {
-                self.string('\'');
-            } else if c == '`' && !self.rust {
-                self.template();
-            } else if c == '/' && !self.rust && self.regex_begins() {
-                self.regex();
-            } else if self.rust && c == 'r' && self.raw_begins() {
-                self.raw();
-            } else if !self.rust && ident(c) && self.key_begins() {
-                self.key();
-            } else {
-                match c {
-                    '(' | '[' => self.open.push(c),
-                    ')' | ']' => {
+                WORD => self.word(),
+                WIDE => self.wide(),
+                MARK => match b {
+                    b'/' => self.slash(),
+                    b'#' if self.rust && self.starts("#[cfg(test)]") => {
+                        self.at += "#[cfg(test)]".len();
+                        if self.test.is_none() {
+                            self.test = Some(Marked {
+                                base: self.open.len(),
+                                item: self.item_begins(),
+                            });
+                        }
+                    }
+                    b'"' => self.string(b'"'),
+                    b'\'' if self.rust => self.character(),
+                    b'\'' => self.string(b'\''),
+                    b'`' if !self.rust => self.template(),
+                    b'(' | b'[' => {
+                        self.open.push(b);
+                        self.at += 1;
+                    }
+                    b')' | b']' => {
                         self.open.pop();
                         self.ends_at_closer(false);
+                        self.at += 1;
                     }
-                    '{' => {
-                        self.open.push(c);
+                    b'{' => {
+                        self.open.push(b);
                         open += 1;
+                        self.at += 1;
                     }
-                    '}' => {
+                    b'}' => {
                         if in_template && open == 0 {
                             self.at += 1;
                             return;
@@ -271,14 +348,70 @@ impl Scanner {
                         self.open.pop();
                         open = open.saturating_sub(1);
                         self.ends_at_closer(true);
+                        self.at += 1;
                     }
-                    ';' => self.ends_at_semicolon(),
-                    ',' => self.ends_at_comma(),
-                    _ => {}
-                }
-                self.at += 1;
+                    b';' => {
+                        self.ends_at_semicolon();
+                        self.at += 1;
+                    }
+                    b',' => {
+                        self.ends_at_comma();
+                        self.at += 1;
+                    }
+                    _ => self.at += 1,
+                },
+                _ => unreachable!("every byte has one of the four classes"),
             }
         }
+    }
+
+    /// A `/`: a comment, a regular expression of the page's code, or none of them.
+    fn slash(&mut self) {
+        if self.starts("//") {
+            let begins = self.at + 2;
+            self.at = self.line_end(begins);
+            self.marker(begins);
+        } else if self.starts("/*") {
+            if self.rust {
+                self.at = self.block_comment_end(self.at);
+            } else {
+                // A page's TypeScript block comment does not nest.
+                self.at = self.comment_end(self.at + 2);
+            }
+        } else if !self.rust && self.regex_begins() {
+            self.regex();
+        } else {
+            self.at += 1;
+        }
+    }
+
+    /// The first byte of a character outside ASCII: it begins a word where the character is an identifier character,
+    /// and is passed whole where it is not.
+    fn wide(&mut self) {
+        match self.char_at(self.at) {
+            Some(c) if ident(c) => self.word(),
+            Some(c) => self.at += c.len_utf8(),
+            None => unreachable!("the scan stands inside the text"),
+        }
+    }
+
+    /// A word of identifier characters, at its first character. In Rust it may begin a raw string, in the page's code a
+    /// key, and nothing else in it is read, so it is passed whole. The scan stands at a word's first character and
+    /// never inside one: each step before it ends past a character that is no identifier character (a mark, a quote,
+    /// the end of a comment or of a word), so a raw string and a key, which begin only at a word's first character, are
+    /// looked for here alone.
+    fn word(&mut self) {
+        if self.rust {
+            if let Some(r) = self.raw_begins() {
+                self.at = r;
+                self.raw();
+                return;
+            }
+        } else if self.key_begins() {
+            self.key();
+            return;
+        }
+        self.at = self.word_end(self.at);
     }
 
     /// A `,` outside every bracket opened since what is marked began ends it, if it is no item.
@@ -322,66 +455,54 @@ impl Scanner {
     /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it.
     fn type_goes_on(&self) -> bool {
         let mut i = self.at + 1;
-        while self.get(i).is_some_and(|c| c == ' ' || c == '\t') {
+        while matches!(self.byte(i), Some(b' ' | b'\t')) {
             i += 1;
         }
-        matches!(self.get(i), Some('{' | '[' | '=' | '|' | '&' | '>'))
+        matches!(self.byte(i), Some(b'{' | b'[' | b'=' | b'|' | b'&' | b'>'))
     }
 
     /// Whether the `}` at the scan's place, in the page's code, is followed, past blanks and line ends, by the branch
     /// that goes on its statement: `else`, `catch` or `finally`, as in `if (..) { .. } else { .. }`.
     fn branch_follows(&self) -> bool {
-        let mut i = self.at + 1;
-        while self.get(i).is_some_and(char::is_whitespace) {
-            i += 1;
-        }
+        let i = self.skip_white(self.at + 1);
         ["else", "catch", "finally"]
             .iter()
-            .any(|word| self.starts_at(i, word) && !self.get(i + word.len()).is_some_and(ident))
+            .any(|word| self.starts_at(i, word) && !self.char_at(i + word.len()).is_some_and(ident))
     }
 
     /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
     /// test does: with an `else`, a method call or a `?`.
     fn expression_goes_on(&self) -> bool {
-        let mut i = self.at + 1;
-        while self.get(i).is_some_and(char::is_whitespace) {
-            i += 1;
-        }
-        let word_ends = !self.get(i + 4).is_some_and(ident);
-        (self.starts_at(i, "else") && word_ends) || matches!(self.get(i), Some('.' | '?'))
+        let i = self.skip_white(self.at + 1);
+        let else_follows = self.starts_at(i, "else") && !self.char_at(i + 4).is_some_and(ident);
+        else_follows || matches!(self.byte(i), Some(b'.' | b'?'))
     }
 
     /// Whether what stands here, after comments, attributes and `pub`, begins an item: one of the words that begin
     /// them. A `///` or `//` line and a `/* */` comment before the item are passed over.
     fn item_begins(&self) -> bool {
+        let len = self.bytes.len();
         let mut i = self.at;
         loop {
-            while self.get(i).is_some_and(char::is_whitespace) {
-                i += 1;
-            }
+            i = self.skip_white(i);
             if self.starts_at(i, "//") {
-                while self.get(i).is_some_and(|c| c != '\n') {
-                    i += 1;
-                }
+                i = self.line_end(i);
                 continue;
             }
             if self.starts_at(i, "/*") {
-                i += 2;
-                while self.get(i).is_some() && !self.starts_at(i, "*/") {
-                    i += 1;
-                }
-                i += 2;
+                i = self.comment_end(i + 2);
                 continue;
             }
             if !self.starts_at(i, "#[") {
                 break;
             }
             let mut depth = 0usize;
-            while let Some(c) = self.get(i) {
+            while i < len {
+                let b = self.bytes[i];
                 i += 1;
-                match c {
-                    '[' => depth += 1,
-                    ']' => {
+                match b {
+                    b'[' => depth += 1,
+                    b']' => {
                         depth = depth.saturating_sub(1);
                         if depth == 0 {
                             break;
@@ -391,27 +512,18 @@ impl Scanner {
                 }
             }
         }
-        let word_at = |mut i: usize| {
-            let begins = i;
-            while self.get(i).is_some_and(ident) {
-                i += 1;
-            }
-            (self.chars[begins..i].iter().collect::<String>(), i)
+        let word_at = |i: usize| {
+            let end = self.word_end(i);
+            (&self.text[i..end], end)
         };
         let (mut word, end) = word_at(i);
         if word == "pub" {
-            i = end;
-            while self.get(i).is_some_and(char::is_whitespace) {
-                i += 1;
-            }
-            if self.get(i) == Some('(') {
-                while self.get(i).is_some_and(|c| c != ')') {
+            i = self.skip_white(end);
+            if self.byte(i) == Some(b'(') {
+                while i < len && self.bytes[i] != b')' {
                     i += 1;
                 }
-                i += 1;
-                while self.get(i).is_some_and(char::is_whitespace) {
-                    i += 1;
-                }
+                i = self.skip_white((i + 1).min(len));
             }
             word = word_at(i).0;
         }
@@ -419,40 +531,37 @@ impl Scanner {
             "fn", "struct", "enum", "mod", "impl", "trait", "use", "static", "const", "type", "extern", "unsafe",
             "async",
         ]
-        .contains(&word.as_str())
+        .contains(&word)
     }
 
     /// Whether a name here begins a key of an object written without quotes, in the page's code: the innermost bracket
     /// open is a brace, the name comes first in it or after a comma, and a `:` follows it, or `?:`.
     fn key_begins(&self) -> bool {
-        if self.open.last() != Some(&'{') || (self.at > 0 && self.get(self.at - 1).is_some_and(ident)) {
+        if self.open.last() != Some(&b'{') || self.char_before(self.at).is_some_and(ident) {
             return false;
         }
         let mut i = self.at;
-        while i > 0 && self.get(i - 1).is_some_and(char::is_whitespace) {
-            i -= 1;
+        while let Some(c) = self.char_before(i)
+            && c.is_whitespace()
+        {
+            i -= c.len_utf8();
         }
-        if !matches!(i.checked_sub(1).and_then(|i| self.get(i)), Some('{' | ',')) {
+        if !matches!(i.checked_sub(1).and_then(|i| self.byte(i)), Some(b'{' | b',')) {
             return false;
         }
-        let mut j = self.at;
-        while self.get(j).is_some_and(ident) {
+        let mut j = self.word_end(self.at);
+        if self.byte(j) == Some(b'?') {
             j += 1;
         }
-        if self.get(j) == Some('?') {
-            j += 1;
-        }
-        self.get(j) == Some(':') && self.get(j + 1) != Some(':')
+        self.byte(j) == Some(b':') && self.byte(j + 1) != Some(b':')
     }
 
     /// A key of an object written without quotes, kept with the line it stands on.
     fn key(&mut self) {
         let start = self.at;
-        while self.get(self.at).is_some_and(ident) {
-            self.at += 1;
-        }
+        self.at = self.word_end(start);
         if self.test.is_none() {
-            let text: String = self.chars[start..self.at].iter().collect();
+            let text = self.text[start..self.at].to_string();
             let (line, region) = (self.line(start), self.region());
             self.scanned.keys.push(Literal { text, line, region });
         }
@@ -461,34 +570,45 @@ impl Scanner {
     /// In a Rust file, the string whose opening quote stands at `start`: its text, which is none when it is never
     /// closed, and the index past its closing quote (the end of the file when it is never closed).
     fn rust_string(&self, start: usize) -> (Option<String>, usize) {
+        let len = self.bytes.len();
         let mut text = String::new();
         let mut i = start + 1;
-        while let Some(c) = self.get(i) {
-            if c == '\\' {
-                i = self.escape(i, &mut text);
-            } else if c == '"' {
-                return (Some(text), i + 1);
-            } else {
-                text.push(c);
-                i += 1;
+        let mut run = i;
+        while i < len {
+            match self.bytes[i] {
+                b'\\' => {
+                    text.push_str(&self.text[run..i]);
+                    i = self.escape(i, &mut text);
+                    run = i;
+                }
+                b'"' => {
+                    text.push_str(&self.text[run..i]);
+                    return (Some(text), i + 1);
+                }
+                _ => i += 1,
             }
         }
-        (None, self.chars.len())
+        (None, len)
     }
 
     /// The index past the character literal or lifetime mark whose `'` stands at `quote`: a character is passed whole,
     /// and a lifetime is only its mark.
     fn character_end(&self, quote: usize) -> usize {
-        if self.get(quote + 1) == Some('\\') {
-            let mut i = quote + 3;
-            while self.get(i).is_some_and(|c| c != '\'') {
-                i += 1;
+        match self.char_at(quote + 1) {
+            Some('\\') => {
+                // The escaped character is passed, then everything up to the closing quote.
+                let escaped = match self.char_at(quote + 2) {
+                    Some(c) => c.len_utf8(),
+                    None => 1,
+                };
+                let mut i = quote + 2 + escaped;
+                while i < self.bytes.len() && self.bytes[i] != b'\'' {
+                    i += 1;
+                }
+                i + 1
             }
-            i + 1
-        } else if self.get(quote + 2) == Some('\'') {
-            quote + 3
-        } else {
-            quote + 1
+            Some(c) if self.byte(quote + 1 + c.len_utf8()) == Some(b'\'') => quote + 2 + c.len_utf8(),
+            _ => quote + 1,
         }
     }
 
@@ -498,27 +618,27 @@ impl Scanner {
     /// with.
     fn raw_string(&self, r: usize) -> Option<(Option<String>, usize)> {
         let mut hashes = 0;
-        while self.get(r + 1 + hashes) == Some('#') {
+        while self.byte(r + 1 + hashes) == Some(b'#') {
             hashes += 1;
         }
-        if self.get(r + 1 + hashes) != Some('"') {
+        if self.byte(r + 1 + hashes) != Some(b'"') {
             return None;
         }
         let begins = r + 2 + hashes;
-        let mut i = begins;
-        while let Some(c) = self.get(i) {
-            if c == '"' && (1..=hashes).all(|k| self.get(i + k) == Some('#')) {
-                let text = self.chars[begins..i].iter().collect();
-                return Some((Some(text), i + 1 + hashes));
+        let mut from = begins;
+        while let Some(n) = self.text[from..].find('"') {
+            let i = from + n;
+            if (1..=hashes).all(|k| self.byte(i + k) == Some(b'#')) {
+                return Some((Some(self.text[begins..i].to_string()), i + 1 + hashes));
             }
-            i += 1;
+            from = i + 1;
         }
-        Some((None, self.chars.len()))
+        Some((None, self.bytes.len()))
     }
 
     /// A string between two `quote`s. In a Rust file it is read by `rust_string`. In the page's code a `\` takes the
     /// character after it, and a string not closed on its line is none, and reading goes on after its quote.
-    fn string(&mut self, quote: char) {
+    fn string(&mut self, quote: u8) {
         let start = self.at;
         if self.rust {
             let (text, past) = self.rust_string(start);
@@ -528,25 +648,35 @@ impl Scanner {
             }
             return;
         }
+        let len = self.bytes.len();
         let mut text = String::new();
-        let mut i = self.at + 1;
-        while let Some(c) = self.get(i) {
-            if c == '\\' {
-                text.extend(self.get(i + 1));
-                i += 2;
-            } else if c == quote {
-                self.at = i + 1;
-                self.found(text, start);
-                return;
-            } else if c == '\n' {
-                self.at = start + 1;
-                return;
-            } else {
-                text.push(c);
-                i += 1;
+        let mut i = start + 1;
+        let mut run = i;
+        while i < len {
+            match self.bytes[i] {
+                b'\\' => {
+                    text.push_str(&self.text[run..i]);
+                    i += 1;
+                    if let Some(c) = self.char_at(i) {
+                        text.push(c);
+                        i += c.len_utf8();
+                    }
+                    run = i;
+                }
+                b if b == quote => {
+                    text.push_str(&self.text[run..i]);
+                    self.at = i + 1;
+                    self.found(text, start);
+                    return;
+                }
+                b'\n' => {
+                    self.at = start + 1;
+                    return;
+                }
+                _ => i += 1,
             }
         }
-        self.at = self.chars.len();
+        self.at = len;
     }
 
     /// In a Rust string, the escape that begins at the `\` at `i`: the characters it stands for are added to the text,
@@ -554,7 +684,7 @@ impl Scanner {
     /// character no escape names is left as it is, and a malformed `\x` or `\u{..}` is read as its characters, which
     /// the compiler refuses before the text means anything.
     fn escape(&self, i: usize, text: &mut String) -> usize {
-        let Some(next) = self.get(i + 1) else {
+        let Some(next) = self.char_at(i + 1) else {
             return i + 1;
         };
         match next {
@@ -562,15 +692,9 @@ impl Scanner {
             'r' => text.push('\r'),
             't' => text.push('\t'),
             '0' => text.push('\0'),
-            '\n' | '\r' => {
-                let mut j = i + 1;
-                while self.get(j).is_some_and(char::is_whitespace) {
-                    j += 1;
-                }
-                return j;
-            }
+            '\n' | '\r' => return self.skip_white(i + 1),
             'x' => {
-                let digits: String = (i + 2..i + 4).filter_map(|k| self.get(k)).collect();
+                let digits: String = self.text[i + 2..].chars().take(2).collect();
                 // default: an escape that is no character is kept as the letter after the backslash; rustc rejects
                 // such a source, and the literal is still read.
                 if let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32) {
@@ -579,15 +703,15 @@ impl Scanner {
                 }
                 text.push('x');
             }
-            'u' if self.get(i + 2) == Some('{') => {
+            'u' if self.byte(i + 2) == Some(b'{') => {
                 let mut j = i + 3;
                 let mut digits = String::new();
-                while let Some(c) = self.get(j).filter(|c| c.is_ascii_hexdigit() || *c == '_') {
-                    digits.push(c);
+                while let Some(b) = self.byte(j).filter(|b| b.is_ascii_hexdigit() || *b == b'_') {
+                    digits.push(char::from(b));
                     j += 1;
                 }
                 digits.retain(|c| c != '_');
-                if self.get(j) == Some('}')
+                if self.byte(j) == Some(b'}')
                     // default: an escape that is no character is kept as the letter after the backslash; rustc
                     // rejects such a source, and the literal is still read.
                     && let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
@@ -599,7 +723,7 @@ impl Scanner {
             }
             other => text.push(other),
         }
-        i + 2
+        i + 1 + next.len_utf8()
     }
 
     /// In Rust, `'`: a character, whose quotes are passed over whole, or a lifetime, whose mark alone is.
@@ -607,12 +731,15 @@ impl Scanner {
         self.at = self.character_end(self.at);
     }
 
-    /// Whether an `r` here begins a raw string: it stands alone or after a `b` (a byte string) or a `c` (a C string)
-    /// that does, and a `"` or a `#` follows.
-    fn raw_begins(&self) -> bool {
-        let alone = |i: usize| i == 0 || !self.get(i - 1).is_some_and(ident);
-        let after_prefix = self.at >= 1 && matches!(self.get(self.at - 1), Some('b' | 'c')) && alone(self.at - 1);
-        (alone(self.at) || after_prefix) && matches!(self.get(self.at + 1), Some('"' | '#'))
+    /// Where the `r` of a raw string stands, if the word the scan stands at begins one: `r`, or a `b` (a byte string) or
+    /// a `c` (a C string) before it, and a `"` or a `#` after it.
+    fn raw_begins(&self) -> Option<usize> {
+        let r = match (self.bytes[self.at], self.byte(self.at + 1)) {
+            (b'r', _) => self.at,
+            (b'b' | b'c', Some(b'r')) => self.at + 1,
+            _ => return None,
+        };
+        matches!(self.byte(r + 1), Some(b'"' | b'#')).then_some(r)
     }
 
     /// A raw string, from its `r` to its closing `"` and as many `#` as opened it, read by `raw_string`. An `r#` with
@@ -634,23 +761,35 @@ impl Scanner {
     /// `${}`.
     fn template(&mut self) {
         let start = self.at;
+        let len = self.bytes.len();
         let mut text = String::new();
         self.at += 1;
-        while let Some(c) = self.get(self.at) {
-            if c == '\\' {
-                text.extend(self.get(self.at + 1));
-                self.at += 2;
-            } else if c == '`' {
-                self.at += 1;
-                self.found(text, start);
-                return;
-            } else if self.starts("${") {
-                text.push_str("${}");
-                self.at += 2;
-                self.code(true);
-            } else {
-                text.push(c);
-                self.at += 1;
+        let mut run = self.at;
+        while self.at < len {
+            match self.bytes[self.at] {
+                b'\\' => {
+                    text.push_str(&self.text[run..self.at]);
+                    self.at += 1;
+                    if let Some(c) = self.char_at(self.at) {
+                        text.push(c);
+                        self.at += c.len_utf8();
+                    }
+                    run = self.at;
+                }
+                b'`' => {
+                    text.push_str(&self.text[run..self.at]);
+                    self.at += 1;
+                    self.found(text, start);
+                    return;
+                }
+                b'$' if self.starts("${") => {
+                    text.push_str(&self.text[run..self.at]);
+                    text.push_str("${}");
+                    self.at += 2;
+                    self.code(true);
+                    run = self.at;
+                }
+                _ => self.at += 1,
             }
         }
     }
@@ -659,44 +798,45 @@ impl Scanner {
     /// blanks, is nothing, a mark after which a value begins, an arrow, or a word after which one does.
     fn regex_begins(&self) -> bool {
         let mut i = self.at;
-        while i > 0 && self.get(i - 1).is_some_and(char::is_whitespace) {
-            i -= 1;
+        while let Some(c) = self.char_before(i)
+            && c.is_whitespace()
+        {
+            i -= c.len_utf8();
         }
-        let Some(before) = i.checked_sub(1).and_then(|i| self.get(i)) else {
+        let Some(before) = self.char_before(i) else {
             return true;
         };
         if ident(before) {
             let mut begins = i;
-            while begins > 0 && self.get(begins - 1).is_some_and(ident) {
-                begins -= 1;
+            while let Some(c) = self.char_before(begins)
+                && ident(c)
+            {
+                begins -= c.len_utf8();
             }
-            let word: String = self.chars[begins..i].iter().collect();
+            let word = &self.text[begins..i];
             return [
                 "return", "typeof", "case", "in", "of", "void", "delete", "throw", "yield", "await",
             ]
-            .contains(&word.as_str());
+            .contains(&word);
         }
-        let arrow = before == '>' && i >= 2 && self.get(i - 2) == Some('=');
+        let arrow = before == '>' && i >= 2 && self.bytes[i - 2] == b'=';
         arrow || "(,=:[!&|?{;".contains(before)
     }
 
     /// A regular expression, from its `/` to the `/` that closes it outside a class, and its flags: no text of the
     /// page's, so that its quotes and backticks open none. One not closed on its line is a division after all.
     fn regex(&mut self) {
+        let len = self.bytes.len();
         let mut i = self.at + 1;
         let mut class = false;
-        while let Some(c) = self.get(i) {
-            match c {
-                '\\' => i += 1,
-                '\n' => break,
-                '[' => class = true,
-                ']' => class = false,
-                '/' if !class => {
-                    i += 1;
-                    while self.get(i).is_some_and(ident) {
-                        i += 1;
-                    }
-                    self.at = i;
+        while i < len {
+            match self.bytes[i] {
+                b'\\' => i += 1,
+                b'\n' => break,
+                b'[' => class = true,
+                b']' => class = false,
+                b'/' if !class => {
+                    self.at = self.word_end(i + 1);
                     return;
                 }
                 _ => {}
@@ -892,16 +1032,29 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
     names
 }
 
+/// A source and what the guard reads of it: its text, read from its file once, and its `Scanned`.
+pub(crate) struct Source {
+    text: String,
+    scanned: Scanned,
+}
+
+impl Source {
+    fn read(text: String, rust: bool) -> Source {
+        let scanned = Scanner::scan(&text, rust);
+        Source { text, scanned }
+    }
+}
+
 /// The Rust files of the crates that are no tests, each read: each file under a crate's `src` that the guard of
 /// defaults reads, which are the tracked sources of the crates less the files the project's declaration names as
 /// tests, a test module's file being one of them. The check of test modules holds that each file a `#[cfg(test)] mod`
 /// names is such a test, so this guard takes no module declaration from the sources itself.
-pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
+pub(crate) fn rust_sources() -> Vec<(PathBuf, Source)> {
     rust_sources_of(&root())
 }
 
 /// `rust_sources` for the repository at `root`.
-fn rust_sources_of(root: &Path) -> Vec<(PathBuf, Scanned)> {
+fn rust_sources_of(root: &Path) -> Vec<(PathBuf, Source)> {
     let crates = root.join("crates");
     (silent::sources(root).into_iter())
         .filter(|path| {
@@ -911,15 +1064,15 @@ fn rust_sources_of(root: &Path) -> Vec<(PathBuf, Scanned)> {
                 .is_ok_and(|rest| rest.components().nth(1).is_some_and(|c| c.as_os_str() == "src"))
         })
         .map(|path| {
-            let scanned = Scanner::scan(&text_of(&path), true);
-            (path, scanned)
+            let source = Source::read(text_of(&path), true);
+            (path, source)
         })
         .collect()
 }
 
 /// The page's code that is no test, each read: each TypeScript file under `client/src` whose name says no test,
 /// fixture, mock or made-up data, and each such file but a test that one of them imports, as the page then runs it.
-fn page_sources() -> Vec<(PathBuf, Scanned)> {
+fn page_sources() -> Vec<(PathBuf, Source)> {
     let mut all = Vec::new();
     files(&root().join("client").join("src"), &["ts", "tsx"], &mut all);
     let name = |p: &Path| {
@@ -931,12 +1084,13 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
     let test = |p: &Path| name(p).contains("test");
     let made_up = |p: &Path| ["fixture", "mock", "fake"].iter().any(|w| name(p).contains(w));
     let mut sources: Vec<PathBuf> = all.iter().filter(|p| !test(p) && !made_up(p)).cloned().collect();
+    let mut texts: Vec<String> = Vec::new();
     let mut i = 0;
     while i < sources.len() {
-        let text = text_of(&sources[i]);
+        texts.push(text_of(&sources[i]));
         // default: a source with no parent directory is read as from the empty path, the directory of nothing.
         let dir = sources[i].parent().map(Path::to_path_buf).unwrap_or_default();
-        for imported in imports(&text) {
+        for imported in imports(&texts[i]) {
             let path = dir.join(&imported);
             let file = ["ts", "tsx"]
                 .iter()
@@ -948,12 +1102,8 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
         }
         i += 1;
     }
-    (sources.into_iter())
-        .map(|p| {
-            let text = text_of(&p);
-            let scanned = Scanner::scan(&text, false);
-            (p, scanned)
-        })
+    (sources.into_iter().zip(texts))
+        .map(|(path, text)| (path, Source::read(text, false)))
         .collect()
 }
 
@@ -992,23 +1142,25 @@ fn named<'a>(text: &str, names: &'a BTreeSet<String>) -> Vec<&'a str> {
     if drawn {
         return Vec::new();
     }
-    let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
-        if !(ident(chars[i]) || chars[i] == '.') {
-            i += 1;
+    while let Some(c) = text[i..].chars().next() {
+        if !(ident(c) || c == '.') {
+            i += c.len_utf8();
             continue;
         }
         let begins = i;
-        while i < chars.len() && (ident(chars[i]) || chars[i] == '.') {
-            i += 1;
+        while let Some(c) = text[i..].chars().next()
+            && (ident(c) || c == '.')
+        {
+            i += c.len_utf8();
         }
-        let token: String = chars[begins..i].iter().collect();
-        let token = token.trim_end_matches('.');
-        let Some(name) = names.get(token) else { continue };
-        let quoted = begins > 0 && chars[begins - 1] == '`' && chars.get(begins + token.chars().count()) == Some(&'`');
-        if quoted || no_word(token) {
+        let token = text[begins..i].trim_end_matches('.');
+        let quoted = text[..begins].ends_with('`') && text[begins + token.len()..].starts_with('`');
+        // The flows' names are looked up only for a token that can be reported: one between backticks, or no word.
+        if (quoted || no_word(token))
+            && let Some(name) = names.get(token)
+        {
             out.push(name.as_str());
         }
     }
@@ -1096,10 +1248,10 @@ pub fn findings(has: &dyn Fn(&Path, &flow::Source) -> Has) -> Vec<String> {
     assert!(names.len() > 20, "the flows' names are collected: {names:?}");
     let root = root();
     let mut found = Vec::new();
-    for (path, scanned) in rust_sources().into_iter().chain(page_sources()) {
+    for (path, source) in rust_sources().into_iter().chain(page_sources()) {
         // default: a path outside the root is shown whole.
         let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-        found.extend(faults(&at, &text_of(&path), &scanned, &names));
+        found.extend(faults(&at, &source.text, &source.scanned, &names));
     }
     found
 }
@@ -1111,13 +1263,14 @@ pub fn numbers() -> Vec<String> {
     let root = root();
     let mut found = Vec::new();
     let mut read = 0;
-    for (path, scanned) in rust_sources() {
+    for (path, source) in rust_sources() {
         // default: a path outside the root is shown whole.
         let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-        read += scanned.literals.len();
+        let literals = &source.scanned.literals;
+        read += literals.len();
         let by_hand = at != WRITER;
         let bad = |text: &str| written_bare(text) || (by_hand && written_by_hand(text));
-        for literal in scanned.literals.iter().filter(|l| bad(&l.text)) {
+        for literal in literals.iter().filter(|l| bad(&l.text)) {
             found.push(format!("{at}:{}: \"{}\"", literal.line, literal.text));
         }
     }

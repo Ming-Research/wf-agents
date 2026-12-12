@@ -2,7 +2,9 @@
 //! full run of the checks that are not worth running before every merge. The engine only reads them. Every
 //! [`NIGHTLY_EVERY`], and once as it starts, it asks GitHub for the latest runs of each workflow on main (one request
 //! each, which GitHub answers as unchanged, at no cost against its limit, where no run began or ended since), and says
-//! what they come to ([`NightlyRead`]): never anything of main's other CI, and never a run of its own.
+//! what they come to ([`NightlyRead`]): never anything of main's other CI, and never a run of its own. Of a workflow that
+//! has not run as usual it also asks GitHub for the state, and reads when its schedule first makes a run due, from the
+//! schedule main had since it last added the file, each version of it counted from the time main took it.
 //!
 //! What the runs come to ([`classify`]) is judged by the runs' own history, with no threshold of the engine's:
 //!
@@ -12,13 +14,20 @@
 //!   having run as it usually does.
 //! - A workflow that passed is passed only while its latest run began no longer ago than the longest gap between its
 //!   recent runs; later than that it has not run as it usually does. With one run there is no gap to compare, and its
-//!   pace is not known. A workflow that never ran, or whose runs have none ended yet, has not run as it usually does.
+//!   pace is not known. A workflow that has not run as usual by these rules is asked its state on GitHub: one turned off
+//!   by hand is off; an active one with no run whose first scheduled run is not yet due is not due; any other has not
+//!   run as it usually does, with its state named where it is not active (`settle`).
 //! - A request GitHub did not answer says why, and whether the cause passes by itself.
 //!
 //! Of a run that failed the engine reads once what failed: the jobs that failed, the end of what the step that failed a
 //! job with no failed test of its own printed, and the tests that failed, from the JUnit files the run uploaded in the
 //! artifact the declaration names, which the workflow reports as the fast and the full workflows do. Where the run
 //! uploaded none the engine reads, that is said, never taken for a run with no failed test.
+//!
+//! Of a workflow the declaration says lists the project's tests (`tests`), the engine also reads, once for each run that
+//! ended, the tests the run ran, from the same artifact, and keeps them as the run's list ([`NightlyList`]) where the
+//! list is whole: no unit left unbuilt and no job that failed with no test to say why. A run that is not whole is red,
+//! and its failure says what is missing; a run whose artifact cannot be read is said as a run whose steps cannot be.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -29,14 +38,16 @@ use std::time::Duration;
 use flow::agents::CiNightly;
 use service::Clock;
 use store::{
-    MainReadings, NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests,
-    NightlyUnbuilt,
+    Listed, ListedOutcome, MainReadings, NightlyFound, NightlyJob, NightlyList, NightlyRead, NightlyRun, NightlyState,
+    NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 use work::Time;
 use work::timed::{Base, Reading, Source, Step};
 
 use super::api::{Api, Check, Latest, Outcome, Past};
 use super::fast::{StepEnd, machine_of, unexplained, work_line};
+use super::schedule::{first_at_or_after, utc_minute};
+use super::workflow::schedules;
 use super::{GitHub, results};
 use crate::acts::failing::{told, told_by_its_words};
 use crate::git;
@@ -74,7 +85,7 @@ fn judgment(run: &Past) -> Judgment {
 }
 
 /// What the latest runs of a workflow come to.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Verdict {
     pub(super) state: NightlyState,
     /// The run it rests on: the run that failed, the run that passed, or for a workflow that has not run as it usually
@@ -183,6 +194,172 @@ fn gap(millis: u64) -> String {
     }
 }
 
+/// When a workflow with no run yet is due to run first, as its file on main and its schedule say.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Due {
+    /// Not asked: the workflow has a run, or GitHub says it is not active.
+    Unneeded,
+    /// The file on main names no schedule.
+    NoSchedule,
+    /// A run is due at this time, in milliseconds since 1970: the first run, or, when it is not after now, a run of an
+    /// earlier schedule that did not happen.
+    At(u64),
+    /// It cannot be told when the workflow is due, and why.
+    Unreadable(String),
+}
+
+/// What a reading of a workflow that has not run as usual comes to: `state` is what GitHub says the workflow is, and
+/// `due` tells when a workflow with no run yet is first due. Turned off by hand is [`NightlyState::Off`]; active, with no
+/// run yet and not yet due, is [`NightlyState::NotDue`]; active with no run yet whose due time cannot be told is
+/// unreadable; any other state is not run, with the state said.
+pub(super) fn settle(verdict: Verdict, state: &str, due: Due, now: u64) -> Verdict {
+    let no_run = verdict.run.is_none();
+    match (state, due) {
+        ("disabled_manually", _) => Verdict {
+            state: NightlyState::Off,
+            run: verdict.run,
+            why: None,
+        },
+        ("active", Due::At(at)) if no_run && at > now => Verdict {
+            state: NightlyState::NotDue,
+            run: None,
+            why: Some(format!("its first scheduled run is due at {}", utc_minute(at))),
+        },
+        ("active", Due::Unreadable(why)) if no_run => Verdict {
+            state: NightlyState::Unreadable,
+            run: None,
+            why: Some(why),
+        },
+        ("active", _) => verdict,
+        (other, _) => {
+            let said = format!("GitHub says the workflow is {other}");
+            let why = match verdict.why {
+                Some(why) => format!("{why}; {said}"),
+                None => said,
+            };
+            Verdict {
+                why: Some(why),
+                ..verdict
+            }
+        }
+    }
+}
+
+/// One version of a workflow file's schedule on main: the time main took the file to it, and the cron lines it holds,
+/// or why they cannot be read.
+struct ScheduleVersion {
+    since: u64,
+    crons: Result<Vec<String>, String>,
+}
+
+/// When a workflow with no run yet is first due, from the versions of its schedule since main last added its file,
+/// oldest first. Each version is in force from its time until the next one's. A run one of them made due in that time,
+/// and that has passed, did not happen: the workflow is not run as usual, and that run is returned, not later than
+/// `now`. Otherwise the first run is due at the first time the current version makes due after its time.
+fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
+    for (index, version) in versions.iter().enumerate() {
+        let Some(next) = versions.get(index + 1) else {
+            break;
+        };
+        let crons = match &version.crons {
+            Ok(crons) => crons,
+            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+        };
+        if crons.is_empty() {
+            continue;
+        }
+        match first_at_or_after(crons, version.since) {
+            Ok(Some(at)) if at < next.since && at <= now => return Due::At(at),
+            Ok(_) => {}
+            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+        }
+    }
+    let Some(current) = versions.last() else {
+        return Due::NoSchedule;
+    };
+    let crons = match &current.crons {
+        Ok(crons) => crons,
+        Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+    };
+    if crons.is_empty() {
+        return Due::NoSchedule;
+    }
+    match first_at_or_after(crons, current.since) {
+        Ok(Some(at)) => Due::At(at),
+        Ok(None) => Due::Unreadable(format!(
+            "its schedule names no time in the five years after {}",
+            utc_minute(current.since)
+        )),
+        Err(why) => Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+    }
+}
+
+/// The commits and their committer times, in seconds since 1970, that `git log --format=%H %ct` wrote, one to a line,
+/// in the order git wrote them. Why, where a line is not one, with what git said of the file `path`.
+fn commits_and_times(out: &str, path: &str) -> Result<Vec<(String, u64)>, String> {
+    out.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let line = line.trim();
+            let Some((commit, time)) = line.split_once(' ') else {
+                return Err(format!("git said {line:?} for the commits of {path}"));
+            };
+            let seconds = time
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("git said {:?} as the time of {commit}", time.trim()))?;
+            Ok((commit.to_string(), seconds))
+        })
+        .collect()
+}
+
+/// A reading that could not be made, with why, and whether the cause passes by itself, which the engine waits out.
+fn unreadable_read(project: &str, workflow: &str, now: Time, why: String, held: bool) -> NightlyRead {
+    NightlyRead {
+        project: project.to_string(),
+        workflow: workflow.to_string(),
+        read_at: now,
+        state: NightlyState::Unreadable,
+        run: None,
+        why: Some(why),
+        held,
+        found: None,
+    }
+}
+
+/// Why the history of a workflow's file on main cannot be read, as the reading says it. What git or the clone said of it
+/// goes to the engine's log; the why names only what the engine cannot read, on the project's main branch.
+fn unread_history(main: &str, path: &str, detail: &str) -> String {
+    engine_log::say!("the history of {path} on {main} cannot be read: {detail}");
+    format!("the engine cannot read the history of {path} on {main}")
+}
+
+/// The failure of a fetch of main that the schedule of a workflow needs, as the reading gives it. Whether the cause passes
+/// by itself is told from what the fetch said, which goes to the engine's log; the why says what the engine could not do.
+fn main_unfetched(main: &str, path: &str, words: String) -> Failed {
+    engine_log::say!("main could not be fetched to read {path}: {words}");
+    let failed = told_by_its_words(words);
+    Failed {
+        why: format!("the engine cannot get {main} from GitHub to read {path}"),
+        ..failed
+    }
+}
+
+/// Whether a failure passes by itself: GitHub's limit, its own fault, the network, or an answer cut short.
+fn passes_by_itself(failed: &Failed) -> bool {
+    failed.hindrance.is_some() || matches!(failed.kind, Some(decide::run::Failure::Passing))
+}
+
+/// The machine the job `job` ran on, for a test or a step it reported: where it ran on a self-hosted runner, the runner of
+/// the declaration among the labels it asked for; where it ran on a machine of GitHub's, what its results file says of it
+/// (`said`). None where it ran on neither.
+fn machine_in(job: Option<&Check>, said: Option<&String>, runners: &[String]) -> Option<String> {
+    (runners.iter())
+        .find_map(|runner| machine_of(job, runner, said))
+        // default: a job on a machine of GitHub's says its machine in its results, where there are any.
+        .or_else(|| machine_of(job, "", said))
+}
+
 /// The machine each job that reported a row ran on: where it ran on a self-hosted runner, the runner of the declaration
 /// among the labels it asked for; where it ran on a machine of GitHub's, what its results file says of it. Why not, for
 /// the first job that ran on neither, or that the jobs of the run do not hold.
@@ -203,11 +380,7 @@ fn machines_of(
         let said = (run.as_ref())
             .and_then(|run| run.cases.iter().find(|case| case.job == row.job))
             .and_then(|case| case.machine.as_ref());
-        let machine = (runners.iter())
-            .find_map(|runner| machine_of(job, runner, said))
-            // default: a job on a machine of GitHub's says its machine in its results, where there are any.
-            .or_else(|| machine_of(job, "", said));
-        match machine {
+        match machine_in(job, said, runners) {
             Some(machine) => {
                 machines.insert(row.job.clone(), machine);
             }
@@ -223,17 +396,18 @@ fn machines_of(
     Ok(machines)
 }
 
-/// What the readings of a run's steps change in the reading of its workflow: where the reading says the workflow passed
-/// and the run it rests on is one whose seconds cannot be read, it says the workflow could not be read, for the cause the
-/// run has, and where the run's seconds could not be read now, that the cause passes by itself.
-fn mend(read: &mut NightlyRead, steps: &StepsSeen, hindered: Option<(u64, String)>) {
+/// What the readings of a run's steps or tests change in the reading of its workflow: where the reading says the workflow
+/// passed and the run it rests on is one whose seconds or tests cannot be read (`faults`, by the run's number), it says
+/// the workflow could not be read, for the cause the run has, and where they could not be read now, that the cause passes
+/// by itself.
+fn mend(read: &mut NightlyRead, faults: &BTreeMap<u64, String>, hindered: Option<(u64, String)>) {
     if !matches!(read.state, NightlyState::Passed | NightlyState::CadenceUnknown) {
         return;
     }
     let Some(run) = read.run.as_ref().map(|run| run.id) else {
         return;
     };
-    let (why, held) = match (steps.faults.get(&run), hindered) {
+    let (why, held) = match (faults.get(&run), hindered) {
         (Some(why), _) => (why.clone(), false),
         (None, Some((id, why))) if id == run => (why, true),
         _ => return,
@@ -274,6 +448,8 @@ pub(super) struct Seen {
     detail: Option<(u64, NightlyFound, bool)>,
     /// What was read of the steps the runs measured, where the workflow reports them.
     steps: StepsSeen,
+    /// What was read of the tests the runs ran, where the workflow lists the project's tests.
+    lists: ListsSeen,
 }
 
 /// What the engine keeps of reading the steps a nightly workflow's runs measured at commits of main.
@@ -288,11 +464,45 @@ struct StepsSeen {
     faults: BTreeMap<u64, String>,
 }
 
-/// What the watch is given to read the steps the runs of the workflows that report them measured: the runs of each whose
-/// readings the store holds, and where to say what it read.
-struct Steps {
+/// What the engine keeps of reading the tests a nightly workflow's runs ran.
+#[derive(Default)]
+struct ListsSeen {
+    /// The runs whose lists the store held as the engine started, by number: they are not read.
+    kept: BTreeSet<u64>,
+    /// The runs read in this process, by number: each is read once.
+    read: BTreeSet<u64>,
+    /// The runs whose tests cannot be read, by number, and why: what no wait mends, kept so that the reading of the
+    /// workflow says it while such a run is the one its verdict rests on.
+    faults: BTreeMap<u64, String>,
+}
+
+/// What the watch is given to read what the runs of the workflows that need it left: the runs of each whose readings the
+/// store holds, and where to say what it read. Of the steps the runs measured, `T` is [`MainReadings`]; of the tests they
+/// ran, [`NightlyList`].
+pub struct Keeping<T> {
     kept: BTreeMap<String, BTreeSet<u64>>,
-    say: Box<dyn Fn(MainReadings) + Send + Sync>,
+    say: Box<dyn Fn(T) + Send + Sync>,
+}
+
+impl<T> Keeping<T> {
+    pub fn new(kept: BTreeMap<String, BTreeSet<u64>>, say: impl Fn(T) + Send + Sync + 'static) -> Self {
+        Keeping {
+            kept,
+            say: Box::new(say),
+        }
+    }
+}
+
+/// What reading the tests one run ran came to.
+enum Listing {
+    /// The tests of a whole run.
+    Whole(NightlyList),
+    /// A run that is not whole, which its red says already: nothing to keep.
+    Nothing,
+    /// A run whose tests cannot be read, for a cause no wait mends.
+    Fault(String),
+    /// A run whose tests could not be read now: GitHub's limit, its own fault or the network.
+    Hindered(String),
 }
 
 /// What reading the steps one run measured came to.
@@ -314,8 +524,11 @@ pub struct Nightly {
     pub workflows: Vec<String>,
     /// The workflows among them whose runs report the steps they measured at commits of main.
     pub step_seconds: Vec<String>,
-    run: Box<dyn FnOnce(Say, Option<Steps>) -> Watching + Send>,
+    run: Start,
 }
+
+/// What starts the watch, given where to say what it read and what it is to keep of the steps and of the tests of the runs.
+type Start = Box<dyn FnOnce(Say, Option<Keeping<MainReadings>>, Option<Keeping<NightlyList>>) -> Watching + Send>;
 
 /// What the watch says what it read to.
 type Say = Box<dyn Fn(NightlyRead) + Send + Sync>;
@@ -324,9 +537,10 @@ type Say = Box<dyn Fn(NightlyRead) + Send + Sync>;
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Nightly {
-    /// Reads until the process ends, saying each reading to `say`. The steps the runs measured are not read.
+    /// Reads until the process ends, saying each reading to `say`. Neither the steps the runs measured nor the tests
+    /// they ran are read.
     pub async fn run(self, say: impl Fn(NightlyRead) + Send + Sync + 'static) {
-        (self.run)(Box::new(say), None).await;
+        (self.run)(Box::new(say), None, None).await;
     }
 
     /// Reads until the process ends, saying each reading to `say`, and the steps the runs of the workflows that report
@@ -338,11 +552,19 @@ impl Nightly {
         say: impl Fn(NightlyRead) + Send + Sync + 'static,
         steps: impl Fn(MainReadings) + Send + Sync + 'static,
     ) {
-        let steps = Steps {
-            kept,
-            say: Box::new(steps),
-        };
-        (self.run)(Box::new(say), Some(steps)).await;
+        (self.run)(Box::new(say), Some(Keeping::new(kept, steps)), None).await;
+    }
+
+    /// Reads until the process ends, saying each reading to `say`, the steps the runs of the workflows that report them
+    /// measured to `steps`, and the tests the runs of the workflows that list the project's tests ran to `lists`, each
+    /// run once: those the `kept` of each does not give for the workflow, the runs the store holds readings of.
+    pub async fn run_reading(
+        self,
+        say: impl Fn(NightlyRead) + Send + Sync + 'static,
+        steps: Keeping<MainReadings>,
+        lists: Keeping<NightlyList>,
+    ) {
+        (self.run)(Box::new(say), Some(steps), Some(lists)).await;
     }
 }
 
@@ -364,8 +586,8 @@ impl<A: Api> GitHub<A> {
         Nightly {
             workflows,
             step_seconds,
-            run: Box::new(move |say, steps| {
-                Box::pin(async move { host.watch_nightly(&project, clock, every, say, steps).await })
+            run: Box::new(move |say, steps, lists| {
+                Box::pin(async move { host.watch_nightly(&project, clock, every, say, steps, lists).await })
             }),
         }
     }
@@ -376,7 +598,8 @@ impl<A: Api> GitHub<A> {
         clock: Arc<dyn Clock>,
         every: Duration,
         say: Say,
-        steps: Option<Steps>,
+        steps: Option<Keeping<MainReadings>>,
+        lists: Option<Keeping<NightlyList>>,
     ) {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
         let mut failing: Option<String> = None;
@@ -396,6 +619,13 @@ impl<A: Api> GitHub<A> {
                                 // it is held back.
                                 first.steps.kept = steps.kept.get(workflow).cloned().unwrap_or_default();
                             }
+                            if let Some(lists) = &lists
+                                && nightly.tests.contains(workflow)
+                            {
+                                // default: the store holds no lists of a workflow it has kept none of, so no run of it
+                                // is held back.
+                                first.lists.kept = lists.kept.get(workflow).cloned().unwrap_or_default();
+                            }
                             first
                         });
                         let mut read = self.read_nightly(project, workflow, &nightly, seen, now).await;
@@ -406,7 +636,16 @@ impl<A: Api> GitHub<A> {
                             let hindered = self
                                 .read_steps(project, workflow, &nightly, seen, steps.say.as_ref())
                                 .await;
-                            mend(&mut read, &seen.steps, hindered);
+                            mend(&mut read, &seen.steps.faults, hindered);
+                        }
+                        if let Some(lists) = &lists
+                            && nightly.tests.contains(workflow)
+                            && read.state != NightlyState::Unreadable
+                        {
+                            let hindered = self
+                                .read_list(project, workflow, &nightly, seen, lists.say.as_ref())
+                                .await;
+                            mend(&mut read, &seen.lists.faults, hindered);
                         }
                         say(read);
                     }
@@ -441,21 +680,19 @@ impl<A: Api> GitHub<A> {
             Ok(Latest::Unchanged) => {}
             Err(failed) => {
                 let failed = told(failed);
-                // What passes by itself: GitHub's limit, its own fault, the network. A refusal does not.
-                let held = failed.hindrance.is_some() || matches!(failed.kind, Some(decide::run::Failure::Passing));
-                return NightlyRead {
-                    project: project.to_string(),
-                    workflow: workflow.to_string(),
-                    read_at: now,
-                    state: NightlyState::Unreadable,
-                    run: None,
-                    why: Some(one_line(&failed.why)),
-                    held,
-                    found: None,
-                };
+                return unreadable_read(project, workflow, now, one_line(&failed.why), passes_by_itself(&failed));
             }
         }
         let verdict = classify(&seen.runs, now.0, branch);
+        // A workflow that has not run as usual is asked what GitHub says it is, and when it is first due.
+        let verdict = if verdict.state == NightlyState::NotRun {
+            match self.settled(workflow, verdict, now.0).await {
+                Ok(verdict) => verdict,
+                Err((why, held)) => return unreadable_read(project, workflow, now, why, held),
+            }
+        } else {
+            verdict
+        };
         let found = match (verdict.state, &verdict.run) {
             (NightlyState::Failed, Some(run)) => match &seen.detail {
                 Some((id, found, true)) if *id == run.id => Some(found.clone()),
@@ -482,6 +719,148 @@ impl<A: Api> GitHub<A> {
             held: false,
             found,
         }
+    }
+
+    /// What the workflow comes to once GitHub has said its state, for a workflow that has not run as usual: an error
+    /// where GitHub or the clone cannot say, as why and whether it passes by itself.
+    async fn settled(&self, workflow: &str, verdict: Verdict, now: u64) -> Result<Verdict, (String, bool)> {
+        let state = match self.api.state(workflow).await {
+            Ok(state) => state,
+            Err(failed) => {
+                let failed = told(failed);
+                return Err((one_line(&failed.why), passes_by_itself(&failed)));
+            }
+        };
+        let due = if state == "active" && verdict.run.is_none() {
+            match self.first_due(workflow, now).await {
+                Ok(due) => due,
+                Err(failed) => {
+                    let failed = told(failed);
+                    return Err((one_line(&failed.why), passes_by_itself(&failed)));
+                }
+            }
+        } else {
+            Due::Unneeded
+        };
+        Ok(settle(verdict, &state, due, now))
+    }
+
+    /// When the workflow is due to run first, from its file on main: the cron lines of its schedule, and the time the
+    /// file was last added to main. The clone is read first, and main is fetched only where the clone cannot answer.
+    /// After a fetch, a file or a schedule that main does not give is not held: a fetch would not change it.
+    async fn first_due(&self, workflow: &str, now: u64) -> Result<Due, Failed> {
+        let reference = super::kept_main(&self.config.remote, &self.project.main);
+        let path = format!(".github/workflows/{workflow}");
+        let versions = match self.file_history(&reference, &path).await {
+            Ok(versions) => versions,
+            // default: a history read that fails is no answer, so main is fetched and the read is made again; the first
+            // failure's why is not kept, since the fetch is the next step, and a second failure is said as it is.
+            Err(_) => {
+                Host::main(self)
+                    .await
+                    .map_err(|words| main_unfetched(&self.project.main, &path, words))?;
+                match self.file_history(&reference, &path).await {
+                    Ok(versions) => versions,
+                    Err(why) => return Ok(Due::Unreadable(why)),
+                }
+            }
+        };
+        Ok(due_from(&versions, now))
+    }
+
+    /// The versions of the schedule of the file at `path` in the history `reference` names, oldest first, since main
+    /// last added the file: the add, then each commit after it that changed the file. Each version is in force from its
+    /// commit's time until the next one's. Git is started three times, whatever the number of changes: for the latest
+    /// commit on main's first-parent line that adds the file, for the commits after it that change the file, and for the
+    /// texts of the file at `reference` and at each of those commits. A file main deletes and adds again counts from its
+    /// later add. `Err` says why the history does not give the versions, and is a fault that a fetch of main may mend; a
+    /// git that cannot be started is a read that failed, as one that exits with an error is.
+    async fn file_history(&self, reference: &str, path: &str) -> Result<Vec<ScheduleVersion>, String> {
+        let dir = &self.project.repo;
+        let adds = git::said(
+            Git::Read,
+            dir,
+            &[
+                "log",
+                "--first-parent",
+                "--diff-filter=A",
+                "-1",
+                "--format=%H %ct",
+                reference,
+                "--",
+                path,
+            ],
+        )
+        .await;
+        let main = &self.project.main;
+        let adds = match adds {
+            Ok(adds) => adds,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if !adds.ok {
+            return Err(unread_history(main, path, &adds.err));
+        }
+        let added = match commits_and_times(&adds.out, path) {
+            Ok(added) => added,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        let Some((add, added)) = added.into_iter().next() else {
+            return Err(format!("no commit of {main} has {path}"));
+        };
+        let edits = git::said(
+            Git::Read,
+            dir,
+            &[
+                "log",
+                "--first-parent",
+                "--format=%H %ct",
+                &format!("{add}..{reference}"),
+                "--",
+                path,
+            ],
+        )
+        .await;
+        let edits = match edits {
+            Ok(edits) => edits,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if !edits.ok {
+            return Err(unread_history(main, path, &edits.err));
+        }
+        let mut changes = match commits_and_times(&edits.out, path) {
+            Ok(changes) => changes,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        // Git lists the commits newest first.
+        changes.reverse();
+        let made: Vec<(String, u64)> = std::iter::once((add, added)).chain(changes).collect();
+        let mut names = vec![format!("{reference}:{path}")];
+        names.extend(made.iter().map(|(commit, _)| format!("{commit}:{path}")));
+        let texts = match git::contents(dir, &names).await {
+            Ok(texts) => texts,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if texts[0].is_none() {
+            return Err(format!("{path} cannot be read from {main}"));
+        }
+        let mut versions = Vec::with_capacity(made.len());
+        for ((commit, seconds), text) in made.iter().zip(&texts[1..]) {
+            let Some(text) = text else {
+                return Err(unread_history(main, path, &format!("{commit} has no text of it")));
+            };
+            let crons = match std::str::from_utf8(text) {
+                Ok(text) => schedules(text),
+                Err(_) => {
+                    engine_log::say!("{path} at {commit} is not UTF-8");
+                    Err(format!("{path} on {main} is not UTF-8"))
+                }
+            };
+            versions.push(ScheduleVersion {
+                since: seconds * 1000,
+                crons,
+            });
+        }
+        Ok(versions)
     }
 
     /// Reads, for each run of the workflow that ended in success or failure, that the store holds no readings of and
@@ -653,6 +1032,136 @@ impl<A: Api> GitHub<A> {
             })
             .collect();
         Measured::Readings(readings)
+    }
+
+    /// Reads the tests the newest run of the workflow that ended in success or failure ran, where the store holds no list
+    /// of that run and it was not read before in this process, and says the list where the run's is whole. Older runs are
+    /// not read: the list that tells which tests main has is the newest's. A run read is read once; one that could not
+    /// be read now is read again at the next reading, and one whose tests cannot be read is kept as a fault
+    /// ([`ListsSeen::faults`]). Gives the run that was kept from being read now, with why, where one was.
+    async fn read_list(
+        &self,
+        project: &str,
+        workflow: &str,
+        nightly: &CiNightly,
+        seen: &mut Seen,
+        say: &(dyn Fn(NightlyList) + Send + Sync),
+    ) -> Option<(u64, String)> {
+        let newest = (seen.runs.iter())
+            .filter(|run| run.completed && matches!(run.conclusion.as_deref(), Some("success" | "failure")))
+            .max_by_key(|run| run.id)
+            .cloned()?;
+        if seen.lists.kept.contains(&newest.id) || seen.lists.read.contains(&newest.id) {
+            return None;
+        }
+        match self.listed_in(project, workflow, nightly, &newest).await {
+            Listing::Whole(list) => {
+                seen.lists.read.insert(newest.id);
+                say(list);
+                None
+            }
+            Listing::Nothing => {
+                seen.lists.read.insert(newest.id);
+                None
+            }
+            Listing::Fault(why) => {
+                seen.lists.read.insert(newest.id);
+                seen.lists.faults.insert(newest.id, why);
+                None
+            }
+            Listing::Hindered(why) => Some((newest.id, why)),
+        }
+    }
+
+    /// The tests one run of a workflow that lists the project's tests ran, as the JUnit files in its artifact say, each
+    /// with what it came to, how long it took and the machine it ran on, as the fast and the full workflows' are read.
+    /// The list is whole where no unit was left unbuilt and no job failed with no test of its own to say why: a run that
+    /// failed otherwise is red already, and says what it lacks.
+    async fn listed_in(&self, project: &str, workflow: &str, nightly: &CiNightly, run: &Past) -> Listing {
+        let ended_well = run.conclusion.as_deref() == Some("success");
+        let files = match self.api.artifact(run.id, &nightly.results).await {
+            Ok(Some(files)) => files,
+            Ok(None) if !ended_well => return Listing::Nothing,
+            Ok(None) => return Listing::Fault(format!("it uploaded no artifact {}", nightly.results)),
+            Err(failed) => {
+                let failed = told(failed);
+                let why = format!(
+                    "the artifact {} could not be fetched: {}",
+                    nightly.results,
+                    one_line(&failed.why)
+                );
+                return match (failed.hindrance.is_some(), ended_well) {
+                    (true, _) => Listing::Hindered(why),
+                    (false, true) => Listing::Fault(why),
+                    (false, false) => Listing::Nothing,
+                };
+            }
+        };
+        let read = results::read(&files);
+        if let Err(why) = &read {
+            // A run that failed has said so already; results of it that cannot be read are passed over as a failed run
+            // with no artifact is.
+            return match ended_well {
+                true => Listing::Fault(one_line(why)),
+                false => Listing::Nothing,
+            };
+        }
+        if read.as_ref().is_ok_and(|read| !read.unbuilt.is_empty()) {
+            return match ended_well {
+                true => Listing::Fault("its results name a unit it did not build".to_string()),
+                false => Listing::Nothing,
+            };
+        }
+        let jobs = self.looks.jobs(&self.api, run.id, Duration::ZERO).await;
+        self.looks.forget(run.id);
+        let jobs = match jobs {
+            Ok(jobs) => jobs,
+            Err(failed) => {
+                let failed = told(failed);
+                let why = format!("its jobs could not be read: {}", one_line(&failed.why));
+                return match (failed.hindrance.is_some(), ended_well) {
+                    (true, _) => Listing::Hindered(why),
+                    (false, true) => Listing::Fault(why),
+                    (false, false) => Listing::Nothing,
+                };
+            }
+        };
+        if unexplained(&jobs, &read).next().is_some() {
+            return match ended_well {
+                true => Listing::Fault("a job of it failed with no test of its own to say why".to_string()),
+                false => Listing::Nothing,
+            };
+        }
+        let read = match read {
+            Ok(read) => read,
+            Err(why) => return Listing::Fault(one_line(&why)),
+        };
+        let runners = self.declared_machines();
+        let tests = (read.cases.iter())
+            .map(|case| Listed {
+                unit: case.test.unit.clone(),
+                name: case.test.name.clone(),
+                outcome: match case.outcome {
+                    results::Outcome::Passed => ListedOutcome::Passed,
+                    results::Outcome::Failed | results::Outcome::Stopped => ListedOutcome::Failed,
+                    results::Outcome::Skipped | results::Outcome::NotStarted => ListedOutcome::Skipped,
+                },
+                millis: case.millis,
+                machine: machine_in(
+                    jobs.iter().find(|job| job.name == case.job),
+                    case.machine.as_ref(),
+                    &runners,
+                ),
+            })
+            .collect();
+        Listing::Whole(NightlyList {
+            project: project.to_string(),
+            workflow: workflow.to_string(),
+            run: run.id,
+            head: run.commit.clone(),
+            run_at: Some(run.started),
+            tests,
+        })
     }
 
     /// When each of these commits was made, in milliseconds since 1970, and the work whose merge made it, from the work

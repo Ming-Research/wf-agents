@@ -24,8 +24,10 @@ A measurement's slices run 6, 6, 12, 24, ... rounds, and each piece ends by the 
 - rejected: an agent proposed one level for all of a run's comparisons; the owner rejected it, because a first interval then needs 12 rounds and comparisons with no change take 2.04 times the rounds (data: `research/measurement-rounds-by-data.md`).
 
 ### decision a-measurement-is-kept-as-a-run-and-the-turns-it-asked-for
-Each slice of a measurement is kept as a run with its jobs, and each turn it asked for on a machine with its times, cores and ending; the result says how long they held it and why it stopped.
+Each slice of a measurement is kept as a run with its jobs and base commit, and each turn it took on a machine as it was taken; the result says how long they held it and why it stopped.
 - replaced: Keeping no run of a measurement, and the stretches a machine was held with no work and no ending, was on main; the owner changed it, because the records held no measurement, so no one knew how long one really held a machine and no review could challenge whether it was worth it.
+- replaced: Keeping a turn only when it ended, so that one under way as the engine stopped was lost, was on main; the owner changed it, because a measurement whose run the engine found again after a stop had no time its turn began, and no one knew how long it held the machine.
+- rejected: an agent proposed keeping no turn as it is taken, a turn found again taking the time its run was made at GitHub as its beginning; the owner rejected it, because that time is only a late bound that leaves out the wait before the run, such as 132 s in one turn.
 
 ### decision a-tools-result-is-no-datum
 A tool's result is not a datum for the cell that asked for it: the run that asked goes on with it, and it runs no cell.
@@ -34,7 +36,8 @@ A tool's result is not a datum for the cell that asked for it: the run that aske
 - replaced: A tool's result being no datum for any cell was on main; the owner changed it, because the test review must judge the evidence against what each call of `run_tests` gave, which no other record gives it whole, so the engine also writes it as a datum of its own.
 
 ### decision a-cell-asks-a-fork-by-a-tool
-A cell of the engineer flow asks a fork of a past round of a work by the tool `fork`, and the engine keeps each call and its result as the datum `fork_runs` for the test review.
+A cell of the engineer or the study flow asks a fork of a past round by the tool `fork`; the engine keeps each call and its result as the datum `fork_runs` where its flow has one.
+- rejected: an agent proposed leaving the study flow without the tool, its forks run in the research of the work that changes what it studied; the owner rejected it, because the results would be buried there, not a conclusion of their own, and one review would judge the measuring and the change.
 - replaced: Asking a fork only of a work that has ended was on main; the owner changed it, because the architect's work never ends, so a change to its rules or cells could not be tried on a fork in the flow before the merge.
 - rejected: an agent proposed no tool, the architect running outside the flow the forks the engineers ask for; the owner rejected it, because the verification stays inside the work, drawn on the flow, and does not wait for a person.
 - rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.

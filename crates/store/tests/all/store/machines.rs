@@ -532,3 +532,32 @@ fn a_file_before_the_lists_of_runners_not_read_is_migrated_and_then_keeps_them()
     layer("organisation").expect("a list of the organisation's runners is kept");
     assert!(layer("other").is_err(), "a kind of list that is none is refused");
 }
+
+// Reference: the migration's own words (db/migrations/202612111600-keep-each-turn-a-measurement-took-when-it-took-it.sql):
+// a file made before it keeps no turn as it is taken; opened, the work it holds reads as it was, no turn is without an end,
+// and the file has the table a new file has, so that a turn taken is kept and read back. Fails where the migration loses
+// the work, leaves the file otherwise than a new one, or the table does not keep a turn.
+#[test]
+fn a_file_before_the_turns_taken_were_kept_is_migrated_and_then_keeps_a_turn_taken() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612111600", &d.work);
+    assert_eq!(done(&old.path), done_before("202612111600"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    assert_eq!(store.turns_without_end(WorkNumber(1), "call/1"), Ok(Vec::new()));
+    let turn = store::TurnTaken {
+        work: WorkNumber(1),
+        asking: "call/1".to_string(),
+        measure: "rust-build".to_string(),
+        again: 0,
+        machine: "14900k".to_string(),
+        asked: Time(1_000),
+        began: Time(1_200),
+        cores: Some(32),
+    };
+    store.keep_turn_taken(&turn).expect("the turn is kept");
+    assert_eq!(old.open().turns_without_end(WorkNumber(1), "call/1"), Ok(vec![turn]));
+}

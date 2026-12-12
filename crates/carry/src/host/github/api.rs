@@ -329,6 +329,10 @@ pub trait Api: Send + Sync + 'static {
         tag: Option<&str>,
     ) -> impl Future<Output = Result<Latest, Failed>> + Send;
 
+    /// The state GitHub gives the workflow named by its file name: `active`, `disabled_manually`, `disabled_inactivity`,
+    /// `disabled_fork` or `deleted`, as its answer words it.
+    fn state(&self, workflow: &str) -> impl Future<Output = Result<String, Failed>> + Send;
+
     /// Runs the workflow by hand on the branch, with these inputs.
     fn dispatch(
         &self,

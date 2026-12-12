@@ -773,6 +773,45 @@ fn the_view_of_main_gives_its_head_its_red_and_each_nightly_workflows_latest_run
     );
 }
 
+// The view of main says a nightly workflow the owner turned off on GitHub is turned off, and one whose first scheduled run
+// is not due yet is not run yet, with the time it is due: each has a line of its own, in the order the project declares
+// them, and neither is said as not known. Fails where either line is left out, or is said as the engine cannot say.
+#[test]
+fn the_view_of_main_says_a_workflow_turned_off_is_turned_off_and_one_not_yet_due_is_due_at_its_first_run() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let declared = ["nightly.yml", "whole-rebuild.yml"].map(str::to_string);
+    driver.declare_nightly("trial", &declared);
+    let mut due = nightly("nightly.yml", store::NightlyState::NotDue, (0, 'a', 0), START + 20 * S);
+    due.run = None;
+    due.why = Some("its first scheduled run is due at 2026-12-04 16:41 UTC".to_string());
+    driver.keep_nightly(due).unwrap();
+    let mut off = nightly(
+        "whole-rebuild.yml",
+        store::NightlyState::Off,
+        (0, 'a', 0),
+        START + 20 * S,
+    );
+    off.run = None;
+    driver.keep_nightly(off).unwrap();
+    let looking = looking(|_| {});
+    let result = look(&driver, &looking, START + 60 * S, "trial", r#"[{"main": 0}]"#);
+    let lines: Vec<&str> = first_view(&result).lines().collect();
+    let first = lines
+        .iter()
+        .position(|line| *line == "Nightly workflows:")
+        .unwrap_or_else(|| panic!("{lines:#?}"))
+        + 1;
+    assert_eq!(
+        lines[first..],
+        [
+            "- nightly.yml: not run yet, its first scheduled run is due at 2026-12-04 16:41 UTC",
+            "- whole-rebuild.yml: turned off on GitHub",
+        ],
+        "{lines:#?}"
+    );
+}
+
 // The view of main past its bound gives the lines that fit and says how many it left out, within the bound; cut by
 // the room the other views of the request left it, it says to ask it alone. Fails where the view passes its bound, or
 // drops lines without saying so.

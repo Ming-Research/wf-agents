@@ -56,3 +56,7 @@ The page clears what an item's window showed as new after the owner has looked a
 ### decision what-is-new-is-told-by-a-word-and-lit-where-it-differs
 A section new to the owner is told by the word New in its head, a text in a frame by the word in its version line; the ground of what is new lies only under what differs from the text beside it.
 - replaced: A ground under the whole of a new section, and of a draft sharing no line with the policy in force, was on main; the owner changed it, because it spent the strongest mark on a whole text and stood out of line with its frame (principle scarce-emphasis).
+
+### decision the-item-window-has-no-section-of-lots
+The item window has no section of a work's lots: the line of what the work does now names the works it waits with, and its time bar says the lot a block lay in.
+- replaced: A section Lots in the item window, with the lot the work is in now and a table of each verdict and each work's share, was on main; the owner changed it, because the owner does nothing with it, and the line of what the work does now, its history and the time bar already say it.

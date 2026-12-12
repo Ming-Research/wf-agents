@@ -608,20 +608,23 @@ CREATE TABLE launch_ends (
 -- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
 -- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
 -- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
--- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, or its recent runs were
--- cancelled or skipped and judged nothing; `why` says which), `CadenceUnknown` (it ran once and passed, so there is no
--- gap to tell by) or `Unreadable` (GitHub could not be read for it: `why` says why, `held` whether the cause passes by
--- itself). `run`, `url` and `head` are the run the reading rests on, its number, its address and the commit of main it
--- ran on, and `at` when it ended where it failed and else when it began; all four are null where the workflow never ran
--- or could not be read. `found` is JSON: for a failed run each job that failed with its address and, for a job with no
--- failed test of its own, the end of its failed step, and the tests that failed or why they could not be read. It is the
--- installation's, not a work's, so that a failed nightly run is known on a night when no work is going on.
+-- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, its recent runs were
+-- cancelled or skipped and judged nothing, or GitHub shows it in a state other than active; `why` says which and names
+-- that state), `CadenceUnknown` (it ran once and passed, so there is no gap to tell by), `Unreadable` (GitHub could not
+-- be read for it: `why` says why, `held` whether the cause passes by itself), `Off` (the owner turned the workflow off
+-- by hand on GitHub, so it is not expected to run) or `NotDue` (it has no run yet and its first scheduled run is not
+-- due: `why` says when). `run`, `url` and `head` are the run the reading rests on, its number, its address and the
+-- commit of main it ran on, and `at` when it ended where it failed and else when it began; all four are null where the
+-- workflow never ran or could not be read, and `run` may be set for `Off`. `found` is JSON: for a failed run each job
+-- that failed with its address and, for a job with no failed test of its own, the end of its failed step, and the tests
+-- that failed or why they could not be read. It is the installation's, not a work's, so that a failed nightly run is
+-- known on a night when no work is going on.
 CREATE TABLE nightly_reads (
     n INTEGER PRIMARY KEY,
     project TEXT NOT NULL,
     workflow TEXT NOT NULL,
     read_at INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable')),
+    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable', 'Off', 'NotDue')),
     run INTEGER,
     url TEXT,
     head TEXT,
@@ -968,8 +971,14 @@ CREATE TABLE pulls (
     PRIMARY KEY (work, at)
 );
 
--- A test of a project, named by the unit it is in (a test binary, a test file) and its own name, kept once for every
--- run that reported it. Its number is given by the store, counting from one.
+-- A test of a project, named by the unit it is in and its own name, kept once for every run that reported it. Its
+-- number is given by the store, counting from one. A name is never taken out, so a test that is gone keeps its name and
+-- the times it ran in, and a test whose name changed is two rows. A Rust test's unit is its test program as nextest
+-- names it (`carry::all`) and its name the test's path in the program; a page test's unit is its file
+-- (`src/console/X.dom.test.tsx`) and its name its describes and its title joined by ` > `, so that `name LIKE '%a word
+-- of the title%'` finds it. A test whose program was moved or renamed is under two units (`driver::driver` and
+-- `driver::all`), each with the times it ran in under that unit. Which names main has now is the query written under
+-- `nightly_lists`. The times of a test are looked for by `timed_tests.test`, which is indexed.
 CREATE TABLE test_names (
     test INTEGER PRIMARY KEY,
     unit TEXT NOT NULL,
@@ -1008,14 +1017,16 @@ CREATE TABLE machines (
 -- call that names the same measurement more than once has `again` count its entries, so that each is a run of its own.
 -- A measurement runs in slices, each a run of its own: `slice` says which slice of the measurement's runs a run is, from
 -- 0, and is 0 for every other run. So the same asking, source, commit, workflow, measurement, `again` and `slice` is kept
--- once. A run of the fast workflow says the commit of main its commit stood on: the newest commit of main its commit
--- contains, `base_commit`, when that commit was made, `base_time`, and the work whose merge made it, `base_work`, from
--- the work line of the commit's message;
--- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
--- no work. A run is a work's (`work` and `at`, its place among the work's records, are set and `project` is null) or a
--- reading of main that no work asked for (`source` is `nightly`, `project` is the project whose nightly workflow made
--- it, and `work` and `at` are null): the steps a nightly run measured at a commit of main, one reading for each commit,
--- whose `asking` is `nightly/<the run's number on GitHub>`, whose `commit_id` is the commit measured and the commit of
+-- once. A run of the fast workflow, of the checks the project runs first or of a measurement says the commit of main its
+-- commit stood on: the newest commit of main its commit contains, `base_commit`, when that commit was made, `base_time`,
+-- and the work whose merge made it, `base_work`, from the work line of the commit's message; a measurement's is the
+-- commit it was measured against, and its `base_commit` is the one its workflow was given. All three are null for a run
+-- that stood on no known commit of main, for a run of the full workflows, and for a measurement kept before it said, and
+-- `base_work` for a commit whose message names no work. A run is a work's (`work` and `at`, its place among the work's
+-- records, are set and `project` is null) or a reading of main that no work asked for (`source` is `nightly`,
+-- `project` is the project whose nightly workflow made it, and `work` and `at` are null): the steps a nightly run
+-- measured at a commit of main, one reading for each commit, whose `asking` is `nightly/<the run's number on GitHub>`,
+-- whose `commit_id` is the commit measured and the commit of
 -- its `base_commit`, with that commit's time and work. A reading of main is kept once for each project, workflow,
 -- asking and commit. `reading` is the store's number for the row, which the steps of the run name it by. A run of the fast
 -- or the full workflows or of a measurement says the machine the engine placed it on among those its workflow may run on
@@ -1103,6 +1114,7 @@ CREATE TABLE timed_tests (
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
+CREATE INDEX timed_tests_by_test ON timed_tests (test, work, at);
 
 -- Each step of a run kept in `timed` that its commands reported the seconds of: the run (`reading`), the command (`rust`,
 -- `page`, `lint` or, for a nightly run, `whole-rebuild`), the step, the unit the step worked on (empty for a step that
@@ -1118,6 +1130,47 @@ CREATE TABLE timed_steps (
     millis INTEGER NOT NULL,
     PRIMARY KEY (reading, command, step, unit, machine)
 );
+
+-- The list of the tests one whole run of a nightly workflow ran, for the workflows a project declares as listing its
+-- tests (`ci.nightly.tests`), which leave out no group of the tests: every test of main at the run's commit. It is the
+-- installation's, no work's. `run` is the number GitHub gives the run, `head` the commit it ran on and `run_at` when it
+-- began, in milliseconds since 1970 (null where the host gave none). A run that left a unit unbuilt, or whose job
+-- failed with no test to say why, is no whole list and has no row. Its tests are in `nightly_tests`. The names main has
+-- now are those of the latest list of the project's workflow, and those of the full workflows of the project's works
+-- merged since, which the query below gives (put the project's and the workflow's name where PROJECT and WORKFLOW
+-- stand); a test a merge removed since the latest list is still given until the next list:
+--   WITH latest AS (SELECT listing, run FROM nightly_lists
+--                   WHERE project = 'PROJECT' AND workflow = 'WORKFLOW' ORDER BY run DESC LIMIT 1)
+--   SELECT n.unit, n.name FROM test_names n
+--   WHERE n.test IN (SELECT test FROM nightly_tests WHERE listing = (SELECT listing FROM latest))
+--      OR n.test IN (SELECT tt.test FROM timed r JOIN timed_tests tt ON tt.work = r.work AND tt.at = r.at
+--                    WHERE r.source = 'full' AND r.run_id > (SELECT run FROM latest)
+--                      AND r.work IN (SELECT work FROM merges)
+--                      AND r.work IN (SELECT w.number FROM works w JOIN items i ON i.number = w.item
+--                                     WHERE i.project = 'PROJECT'))
+CREATE TABLE nightly_lists (
+    listing INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    run INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    run_at INTEGER,
+    UNIQUE (project, workflow, run)
+);
+
+-- Each test of a list kept in `nightly_lists`: whether the run's results say it passed, failed or did not run
+-- (`skipped`, as a test that is ignored does not; it is a test of main all the same), how long it took in milliseconds
+-- (null where they give no time) and the machine it ran on (null where they say none). A test of a nightly group that
+-- no merge touched has its seconds here and nowhere else.
+CREATE TABLE nightly_tests (
+    listing INTEGER NOT NULL REFERENCES nightly_lists (listing),
+    test INTEGER NOT NULL REFERENCES test_names (test),
+    outcome TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'skipped')),
+    millis INTEGER,
+    machine INTEGER REFERENCES machines (machine),
+    PRIMARY KEY (listing, test)
+);
+CREATE INDEX nightly_tests_by_test ON nightly_tests (test, listing);
 
 -- A step that became slower on a machine from a commit of main, which the engine said in an observation: the commit
 -- (`base`), the command, the step, the unit and the machine's name, and the observation that said it. Kept once for each,
@@ -1136,17 +1189,22 @@ CREATE TABLE reported_slow_steps (
 -- came of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
 -- (as in `timed`, which tell the entries of one call apart), the machine (the runner label the projects declare), when it
 -- asked (`asked`) and when it took the turn (`began`, NULL where it never did: it was told to stop or failed while it
--- waited, or its run was on the machine already when it was asked), when it ended (`ended`), the cores its workflow times
+-- waited, or its run was on the machine already when it was asked and `turns_taken` kept no turn for it; a turn the
+-- engine took and lost at a stop, whose run was found again, has the `asked` and `began` that `turns_taken` kept),
+-- when it ended (`ended`), the cores its workflow times
 -- on as the project declares them (`cores`, NULL where it declares none) and how it ended (`how`): `finished`, `job_failed`
 -- (a job of its run did not pass), `cancelled` (its run was cancelled by someone else), `over_limit` (the engine cancelled
 -- it for taking longer than its declaration lets), `unended` (the engine cancelled it and GitHub had not ended it a
 -- time the run may take after), `stopped` (the engine was told to stop while it waited or ran) or `failed` (the host or
 -- its clock failed, or the request was dropped before it said how it ended). Times are milliseconds since 1970. `unseen` is 1 where the engine did not see all that was on the
 -- machine in this wait: it found a run of a measurement its turns do not know, or its run was on the machine already when
--- it was asked, so that the time before `asked` is not known. A stretch in which the machine was held or waited for, with
+-- it was asked, so that what was on the machine while the engine was stopped, and where `turns_taken` kept no turn the
+-- time before `asked` too, is not known. A stretch in which the machine was held or waited for, with
 -- no moment in it in which none was, is the union of the rows' times from `asked` to `ended`, and is not counted
 -- where one of its rows is unseen; the line a stretch under way is judged by is drawn from these. A hold under way as
--- the engine stopped is not here, since its end is not known. A run on a machine of the host's own, where each run has
+-- the engine stopped is not here until a run of the same slice, asked for again, ends it: its row is then made with the
+-- `asked` and `began` of the turn `turns_taken` kept, and where none was kept it is a row with no `began`, since the time
+-- the turn was taken is not known. A run on a machine of the host's own, where each run has
 -- one of its own, takes no turn and has no row. `disturbed` is 1 where the engine saw, while the measurement was under
 -- way on a machine the installation names engine-only, a runner of the machine busy with a job that is none of the
 -- measurement's run: its readings may be disturbed. It is 0 for every other turn, for a machine not named engine-only
@@ -1166,6 +1224,28 @@ CREATE TABLE machine_holds (
     ),
     unseen INTEGER NOT NULL CHECK (unseen IN (0, 1)),
     disturbed INTEGER NOT NULL DEFAULT 0 CHECK (disturbed IN (0, 1)),
+    PRIMARY KEY (work, asking, measure, again, asked)
+);
+
+-- Each turn on a machine that a slice of a measurement of a work took, kept as it is taken, so that a turn under way
+-- as the engine stops is not lost with the engine's memory: the work, what asked for it (`asking`), the measurement's
+-- name and `again` (as in `machine_holds`), the machine, when the slice asked for the turn (`asked`), when it took it
+-- (`began`, which is no earlier than `asked`) and the cores its workflow times on as the project declares them (`cores`,
+-- NULL where it declares none). A turn that ended has a row of `machine_holds` with the same work, asking, measurement,
+-- `again` and `asked`, which tells the whole of it; one with no such row is under way or was lost at a stop. The engine
+-- started again, finding the run of a slice on the machine, takes the latest such turn of the same work, asking,
+-- measurement and `again` as that slice's turn, so that its `machine_holds` row has the time it really asked and took
+-- it. The engine says nothing of the machine while it is stopped, so that row is still `unseen`. A run on a machine of
+-- the host's own, which takes no turn, has no row.
+CREATE TABLE turns_taken (
+    work INTEGER NOT NULL REFERENCES works (number),
+    asking TEXT NOT NULL,
+    measure TEXT NOT NULL,
+    again INTEGER NOT NULL,
+    machine TEXT NOT NULL,
+    asked INTEGER NOT NULL,
+    began INTEGER NOT NULL CHECK (began >= asked),
+    cores INTEGER,
     PRIMARY KEY (work, asking, measure, again, asked)
 );
 

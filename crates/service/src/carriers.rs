@@ -332,12 +332,13 @@ impl std::fmt::Display for ForkFailed {
 
 /// What a fork answered: its return, as JSON, where it wrote one, and what its program said at its end; what the fork
 /// took, its cost and tokens, which are all of a round's spend that a fork keeps; what its first call read from the
-/// cache, and what the session held as the fork began, the context the round it begins at ended with, in tokens, where
-/// each is known; how many minutes before the cache had let go what the fork begins with, where it had: the last call
-/// that read it was more than the cache's life before; the round asked of, by run and number; the later rounds of the
-/// session, which the fork leaves out, beginning at that round's end; the file the answer is kept in; the account the
-/// fork ran under, and why that is the account in use and not the session's, where it is; and what the service said of
-/// the usage of that account, none where it named none.
+/// cache and its whole prompt, whether the program compacted the session before that call, and what the session held
+/// as the fork began, the context the round it begins at ended with, in tokens, where each is known; how many minutes
+/// before the cache had let go what the fork begins with, where it had: the last call that read it was more than the
+/// cache's life before; the round asked of, by run and number; the later rounds of the session, which the fork leaves
+/// out, beginning at that round's end; the file the answer is kept in; the account the fork ran under, and why that is
+/// the account in use and not the session's, where it is; and what the service said of the usage of that account, none
+/// where it named none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Forked {
     /// The block of its return the fork was told to write its answer in.
@@ -345,7 +346,11 @@ pub struct Forked {
     pub answer: Option<String>,
     pub text: String,
     pub took: Took,
+    /// What the fork's first call read from the cache, and its whole prompt, in tokens, where the stream tells a call.
     pub read: Option<u64>,
+    pub first_context: Option<u64>,
+    /// Whether the program compacted the session before that call, so that the fork went on in a summary.
+    pub compacted_first: bool,
     pub held: Option<u64>,
     pub expired: Option<u64>,
     pub round: (RunId, usize),
@@ -1262,6 +1267,10 @@ pub struct ToolCall {
     /// step that failed there for several works and the observation that said it (crate `driver`, module
     /// `machine_fault`); empty for any other call.
     pub machine_faults: Vec<driver::machine_fault::NotPlaced>,
+    /// For a call of the tool that runs the project's tests: the turns on a machine that measurements of this call took
+    /// and no end was kept for, which a slice whose run is on the machine already after a stop takes its turn from;
+    /// empty for any other call.
+    pub turns_without_end: Vec<store::TurnTaken>,
 }
 
 /// The way to say once that a round ended, or that it failed.

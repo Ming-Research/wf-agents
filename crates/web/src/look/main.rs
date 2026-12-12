@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use driver::Driver;
 use driver::main_line::{Line, MainCommit};
-use driver::nightly::{Failure, Reason};
+use driver::nightly::{Failure, NO_REASON, Reason};
 use driver::red_main::{Came, Failing, Known, Red};
 use store::{NightlyRun, NightlyState, NightlyTests, WorkNumber};
 
@@ -254,7 +254,8 @@ fn waiting_work(driver: &Driver, said: &Said<'_>, work: WorkNumber) -> String {
 }
 
 /// The lines of the nightly workflows the project declares: for each, the run that makes main red where one does, and
-/// its latest reading where that is another: passed, not known with why, or not read yet.
+/// its latest reading where that is another: passed, not known with why, not read yet, turned off on GitHub, or not yet
+/// due for its first scheduled run.
 fn nightly_lines(driver: &Driver, said: &Said<'_>, project: &str, lines: &mut Vec<String>) {
     let declared = driver.nightly_of(project);
     if declared.is_empty() {
@@ -284,6 +285,16 @@ fn nightly_lines(driver: &Driver, said: &Said<'_>, project: &str, lines: &mut Ve
                 lines.push(said.text("nightly_failed_read", &[("workflow", workflow), ("run", &run)]))
             }
             NightlyState::Passed => lines.push(said.text("nightly_passed", &[("workflow", workflow), ("run", &run)])),
+            NightlyState::Off => lines.push(said.text("nightly_off", &[("workflow", workflow), ("run", &run)])),
+            NightlyState::NotDue => {
+                // default: a reading of this state is kept with the time it is due; one kept with none says that none
+                // was kept, in the words the architect's look uses for the same gap.
+                let why = read.why.clone().unwrap_or_else(|| NO_REASON.to_string());
+                lines.push(said.text(
+                    "nightly_not_due",
+                    &[("workflow", workflow), ("why", &why), ("run", &run)],
+                ))
+            }
             NightlyState::NotRun | NightlyState::CadenceUnknown | NightlyState::Unreadable => {
                 let found = (unknown.iter()).find(|unknown| unknown.project == project && unknown.workflow == workflow);
                 let (since, why) = match found {

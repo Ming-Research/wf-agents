@@ -29,7 +29,8 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
         "request=Greet the user, please.",
     ]);
     assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
-    let paused = "1 paused together by you; each is let on by `wf-agents resume --all` or by itself; ";
+    let paused = "1 paused together by the owner, a session or an architect of a project; each is let on by \
+                  `wf-agents resume --all` or by itself; ";
     let said = engine.says(&["pause", "--all"]);
     assert!(
         said.starts_with(&format!("Paused 1 work together.\n{paused}")),

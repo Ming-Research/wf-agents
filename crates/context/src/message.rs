@@ -136,9 +136,10 @@ pub struct Run {
     pub named: Settings,
     /// Each datum of the cell's context that has a version, by its name.
     pub data: BTreeMap<BlockId, Datum>,
-    /// Of each datum or group the cell watches that is new to it, by its name, the version the cell last worked from
-    /// and the versions that changed its meaning (design document `data-and-context`, 10 and 11).
-    pub new: BTreeMap<String, NewVersions>,
+    /// Of each datum or group the cell watches that is new to it, by its name, each block of it that ran the round,
+    /// in the order the flow names them, with the version the cell last worked from and the versions that changed its
+    /// meaning (design document `data-and-context`, 10 and 11). A datum has its own block alone.
+    pub new: BTreeMap<String, Vec<(BlockId, NewVersions)>>,
     /// The calls whose results the round is given, in the order they were made.
     pub results: Vec<Result>,
     /// Why what the rounds of the run returned was sent back, each with the number of an earlier round, or none for
@@ -172,8 +173,8 @@ pub struct Datum {
     pub later: usize,
 }
 
-/// The versions a round is told of a datum or group new to it, by their numbers: of a group, among the versions of the
-/// group, each place that wrote any of its blocks being one.
+/// The versions a round is told of a block new to it, by their numbers among the block's versions, the numbers its
+/// headings and the tool `version` use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewVersions {
     /// The version the cell last worked from: the latest it consumed, wrote itself or the owner ruled on; none where
@@ -223,12 +224,16 @@ pub enum Standing {
 }
 
 /// Who wrote a version, as a round is told it (design document `data-and-context`, 29): the line of the cell whose run
-/// wrote it, or the owner; nobody where an act of the engine wrote it, or the outside with no round. A round is never
-/// told the cell.
+/// wrote it; of a person, the owner, the architect a project's engine runs, a session by its name, or no one the work
+/// kept; nobody where an act of the engine wrote it, or the outside with no round. A round is never told the cell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum By {
     Line(String),
     Owner,
+    Architect,
+    Session(String),
+    /// A person wrote it, and the work kept no one for it: a thing done before who did it was kept.
+    Unknown,
     #[default]
     Nobody,
 }
@@ -610,6 +615,9 @@ fn by_words(given: &flow::agents::Given, by: &By) -> String {
     match by {
         By::Line(line) => given.by_line.replace("{line}", line),
         By::Owner => given.by_owner.clone(),
+        By::Architect => given.by_architect.clone(),
+        By::Session(name) => given.by_session.replace("{name}", name),
+        By::Unknown => given.by_unknown.clone(),
         By::Nobody => String::new(),
     }
 }
@@ -1139,41 +1147,60 @@ impl Build<'_> {
 
     /// The line of a datum or group the cell watches, new to it: its `each`, with its versions, the one the cell last
     /// worked from, where it worked from one, and each that changed its meaning, where one did (design document
-    /// `data-and-context`, 10 and 11), and what the cell does where it says. The page is shown the versions as one
-    /// place left open, which a run fills with the words of either.
+    /// `data-and-context`, 10 and 11), and what the cell does where it says. Of a group, the versions are those of each
+    /// of its blocks that ran the round, by the block's own numbers. The page is shown the versions as one place left
+    /// open, which a run fills with the words of either.
     fn watched(&self, part: &MessagePart, watched: &flow::Watched) -> Vec<Piece> {
         // default: a `new` part with no `each` words is refused when the files beside the flows are read.
         let each = with_slots(part.each.as_deref().unwrap_or_default());
         // default: words a part does not give are empty, and the part tells nothing of them.
         let words = |text: &Option<String>| text.as_deref().unwrap_or_default().to_string();
+        // What is told of one block's versions: the one the cell last worked from, and those that changed its meaning.
+        let told = |new: &NewVersions| {
+            let mut pieces = match new.last {
+                Some(last) => fill(&words(&part.since), &[("last", &last.to_string())]),
+                None => Vec::new(),
+            };
+            match new.changed {
+                Some(span) if span.count == 1 => {
+                    pieces.extend(fill(&words(&part.changed_one), &[("changed", &span.first.to_string())]));
+                }
+                Some(span) => {
+                    let (count, first, to) = (span.count.to_string(), span.first.to_string(), span.to.to_string());
+                    let places = [
+                        ("count", count.as_str()),
+                        ("first", first.as_str()),
+                        ("to", to.as_str()),
+                    ];
+                    pieces.extend(fill(&words(&part.changed_many), &places));
+                }
+                None => {}
+            }
+            join(pieces)
+        };
         let versions = match self.run() {
             None => vec![Piece::Slot {
                 name: "versions".to_string(),
             }],
             Some(run) => match run.new.get(&watched.name) {
-                Some(new) => {
-                    let mut pieces = match new.last {
-                        Some(last) => fill(&words(&part.since), &[("last", &last.to_string())]),
-                        None => Vec::new(),
+                Some(members) if watched.is_group() => {
+                    // Each block that ran the round is named, and told by its own numbers.
+                    let told_of = |(block, new): &(BlockId, NewVersions)| {
+                        let member = put(with_slots(&words(&part.member)), "versions", &told(new));
+                        filled(member, &[("block", block.as_str())])
                     };
-                    match new.changed {
-                        Some(span) if span.count == 1 => {
-                            pieces.extend(fill(&words(&part.changed_one), &[("changed", &span.first.to_string())]));
+                    let between = with_slots(&words(&part.members_between));
+                    let mut all = Vec::new();
+                    for (i, member) in members.iter().enumerate() {
+                        if i > 0 {
+                            all.extend(between.iter().cloned());
                         }
-                        Some(span) => {
-                            let (count, first, to) =
-                                (span.count.to_string(), span.first.to_string(), span.to.to_string());
-                            let places = [
-                                ("count", count.as_str()),
-                                ("first", first.as_str()),
-                                ("to", to.as_str()),
-                            ];
-                            pieces.extend(fill(&words(&part.changed_many), &places));
-                        }
-                        None => {}
+                        all.extend(told_of(member));
                     }
-                    join(pieces)
+                    put(with_slots(&words(&part.group)), "members", &join(all))
                 }
+                // A datum has its own block alone, told as it always was, with no block named.
+                Some(members) => members.iter().flat_map(|(_, new)| told(new)).collect(),
                 None => Vec::new(),
             },
         };

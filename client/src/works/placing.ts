@@ -20,11 +20,21 @@
 // basis names the version it started from, whose meaning names the version that last changed it.
 
 import type { Watch } from '../api';
-import type { HaltRow, Item, Outline, Run, Step, Summary, WorkPage, Writer } from '../works-api';
+import {
+  type HaltRow,
+  type Item,
+  type Outline,
+  type Run,
+  type Step,
+  type Summary,
+  type WorkPage,
+  byAPerson,
+} from '../works-api';
 import { type RunState } from './state-marks';
 import {
   LISTED_STATES,
   type Part,
+  actorSaid,
   haltWords,
   causeWords,
   listedState,
@@ -32,6 +42,7 @@ import {
   sentence,
   stoppedAt,
   waitsItsTurn,
+  writerSign,
   writerWords,
 } from './words';
 
@@ -80,19 +91,15 @@ export function rowName(
   return flow.groups.find((g) => g.blocks.includes(block) && watched(g.name))?.name ?? block;
 }
 
-/// The mark of who wrote a version, after its name: the owner's sign, the outside's, or none of a run.
-const signOf = (by: Writer): Named['mark'] =>
-  by.kind === 'owner' ? 'people' : by.kind === 'outside' ? 'outside' : null;
-
 /// A write, or the results of calls, that woke a run: when it came, what the row names it by and how its tip says it;
-/// the cell whose run wrote it, with the run and the version; and whether the owner wrote it.
+/// the cell whose run wrote it, with the run and the version; and whether a person wrote it.
 interface Waking {
   time: number;
   at: number;
   names: Named[];
   words: Part[];
   by: { cell: string; run: number; version: string } | null;
-  owner: boolean;
+  person: boolean;
 }
 
 /// What woke a run, the latest first: of each block among its causes, the write that gave the version it started from
@@ -123,7 +130,7 @@ function wakings(
       // A change whose write the work does not show is named still, as the oldest, with no one who wrote it.
       if (changed.has(block)) {
         const names: Named[] = [{ name, mark: null }];
-        out.push({ time: -Infinity, at: -1, names, words: [{ name: block }], by: null, owner: false });
+        out.push({ time: -Infinity, at: -1, names, words: [{ name: block }], by: null, person: false });
       }
       continue;
     }
@@ -132,10 +139,10 @@ function wakings(
       time: wrote.time,
       at: wrote.at,
       // default: a write that answers no question is named by its block.
-      names: [{ name: answered.get(wrote.at)?.question ?? name, mark: signOf(wrote.by) }],
+      names: [{ name: answered.get(wrote.at)?.question ?? name, mark: writerSign(wrote.by) }],
       words: [{ name: version }, ` from ${writerWords(wrote.by)}`],
       by: wrote.by.kind === 'run' ? { cell: wrote.by.cell, run: wrote.by.run, version } : null,
-      owner: wrote.by.kind === 'owner',
+      person: byAPerson(wrote.by),
     });
   }
   for (const cause of run.because) {
@@ -154,7 +161,7 @@ function wakings(
       names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark) === i),
       words: ['the results of ', made.map((c) => haltWords(c.what)).join(' and ') || `halts ${cause.halts.join(', ')}`],
       by: null,
-      owner: false,
+      person: false,
     });
   }
   return out.sort((a, b) => b.time - a.time || b.at - a.at);
@@ -174,7 +181,7 @@ function runRow(
 ): Pick<HistoryRow, 'names' | 'divider' | 'run' | 'from' | 'did'> {
   const woke = wakings(run, page, halts, answered);
   const [latest, ...rest] = woke;
-  const said = rest.filter((w) => w.owner && (before === null || w.time > before));
+  const said = rest.filter((w) => w.person && (before === null || w.time > before));
   // default: a run with no waking has no names.
   const all = [...(latest?.names ?? []), ...said.flatMap((w) => w.names)];
   const names = all.filter((n, i) => all.findIndex((m) => m.name === n.name && m.mark === n.mark) === i);
@@ -279,12 +286,12 @@ export function placeSteps(
         return divide(
           'paused',
           step.by === 'owner'
-            ? ['paused by the owner']
+            ? [`paused by ${actorSaid(step.actor)}`]
             // default: an engine that pauses with no reason says it gave none.
             : [`the engine paused: ${plain(sentence(step.why ?? 'it gave no reason'))}`],
         );
       case 'resumed':
-        return divide('resumed', ['let on again']);
+        return divide('resumed', [`let on again by ${actorSaid(step.actor)}`]);
       case 'cancelled':
         return divide('cancelled', [step.why ? `cancelled: ${step.why}` : 'cancelled']);
       case 'mergedOutside':

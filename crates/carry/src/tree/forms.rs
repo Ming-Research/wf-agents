@@ -432,24 +432,29 @@ fn check_decision(entry: &mut Entry) {
     }
 }
 
-/// Whether a line is `- rejected: <who> proposed <approach>; the owner rejected it, because <reason>.`, where who is the
-/// owner, an agent or a reviewer agent.
+/// Whether a line is `- rejected: <who> proposed <approach>; <turned down>, because <reason>.`, where who is the owner,
+/// an agent or a reviewer agent, and turned down is `the owner rejected it` or, of a choice the architect made for the
+/// owner, `the architect rejected it for the owner`.
 fn rejected(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("- rejected: ") else {
         return false;
     };
     ["the owner", "an agent", "a reviewer agent"].iter().any(|who| {
-        (rest.strip_prefix(who).and_then(|r| r.strip_prefix(" proposed ")))
-            .is_some_and(|r| joined(r, "; the owner rejected it, because "))
+        (rest.strip_prefix(who).and_then(|r| r.strip_prefix(" proposed "))).is_some_and(|r| {
+            joined(r, "; the owner rejected it, because ")
+                || joined(r, "; the architect rejected it for the owner, because ")
+        })
     })
 }
 
-/// Whether a line is `- replaced: <approach> was on main; the owner changed it, because <reason>.`
+/// Whether a line is `- replaced: <approach> was on main; <changed>, because <reason>.`, where changed is `the owner
+/// changed it` or, of a choice the architect made for the owner, `the architect changed it for the owner`.
 fn replaced(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("- replaced: ") else {
         return false;
     };
     joined(rest, " was on main; the owner changed it, because ")
+        || joined(rest, " was on main; the architect changed it for the owner, because ")
 }
 
 /// Whether the text is something, then `between`, then something that ends with a full stop and holds a character

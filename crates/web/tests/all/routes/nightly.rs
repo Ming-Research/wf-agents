@@ -197,6 +197,29 @@ async fn a_workflow_that_has_not_run_is_a_line_for_a_held_wait_and_one_that_ran_
     assert_eq!(get_json(&router, "/api/v1/system").await["nightlyUnknown"], json!([]));
 }
 
+// A nightly workflow the owner turned off on GitHub, and one whose first scheduled run is not due yet, are in neither the
+// attention view nor the System view: each has its line in the look of main, where a workflow the engine cannot say of is
+// not. Fails where either is listed in either view.
+#[tokio::test(start_paused = true)]
+async fn a_workflow_turned_off_or_not_yet_due_is_in_neither_the_attention_view_nor_the_system_view() {
+    let (running, handle) = running_with_the_handle();
+    let router = running.router.clone();
+    handle.nightly_declared(
+        "trial",
+        vec!["nightly.yml".to_string(), "whole-rebuild.yml".to_string()],
+    );
+    let mut off = read(NightlyState::Off, START + 1000);
+    off.workflow = "whole-rebuild.yml".to_string();
+    handle.nightly(off);
+    let mut due = read(NightlyState::NotDue, START + 2000);
+    due.why = Some("its first scheduled run is due at 2026-12-04 16:41 UTC".to_string());
+    handle.nightly(due);
+    let attention = get_json(&router, "/api/v1/attention").await;
+    assert_eq!(attention["lines"], json!([]), "{attention}");
+    let system = get_json(&router, "/api/v1/system").await;
+    assert_eq!(system["nightlyUnknown"], json!([]), "{system}");
+}
+
 // A request held open for `wf-agents wait` is answered as soon as the engine reads that a nightly run failed, as it is
 // for any other thing that comes to need the planner, though the run that failed ended some time before the engine read it
 // (the nightly runs at night, the engine reads it within the hour): what the planner learns is that main is red, when the

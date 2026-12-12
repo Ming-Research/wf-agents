@@ -74,10 +74,10 @@ impl Words {
             let names: Vec<String> = given.iter().map(|b| format!("`{}`", b.as_str())).collect();
             return said("not_given", &[("block", &request.block), ("given", &names.join(", "))]);
         }
-        match records.place([&block], request.version) {
+        match records.place(&block, request.version) {
             Some(at) => Gave::Version { block, at },
             None => {
-                let count = (records.next_number([&block]) - 1).to_string();
+                let count = (records.next_number(&block) - 1).to_string();
                 let number = request.version.to_string();
                 said(
                     "no_version",

@@ -702,6 +702,7 @@ impl Said<'_> {
                 why,
                 waits_for,
                 open,
+                ..
             } => {
                 let by = match by {
                     Pauser::Engine => self.text("engine", &[]),

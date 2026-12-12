@@ -64,6 +64,9 @@ describe('where a work stands', () => {
     // A work the engine paused together with the others as it started stands in that tile too, so its words do not say
     // that the owner paused it.
     expect(STANDING_WORDS.paused.title).not.toContain('Paused by you');
+    // A batch a person pressed is said in the words the command line uses, whichever person pressed it.
+    expect(STANDING_WORDS.paused.title).not.toContain('by you');
+    expect(STANDING_WORDS.paused.title).toContain('by the owner, a session or an architect of a project');
     expect(standingOf(work({ kind: 'next', cell: 'plan' }))).toBe('due');
     const tool = { kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'build', on: [tool] }))).toBe('others');

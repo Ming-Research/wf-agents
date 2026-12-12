@@ -18,8 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::{NightlyFound, NightlyRead, NightlyRun, NightlyState};
 use work::Time;
 
-/// What a reading says of why where it was kept with none, which a reading of its state is not.
-const NO_REASON: &str = "the engine kept no reason";
+/// What a reading says of why where it was kept with none, which a reading of its state is not. The architect's look and
+/// the look of main both say it for a reading that is not due, so that the same gap has the same words.
+pub const NO_REASON: &str = "the engine kept no reason";
 
 /// A nightly workflow whose latest run that judged anything failed on main.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,7 +198,8 @@ impl Nightly {
                 continue;
             };
             let reason = match read.state {
-                NightlyState::Passed | NightlyState::Failed => continue,
+                // Turned off by hand, and not yet due, are said by the look of main, not as a reading the engine cannot say.
+                NightlyState::Passed | NightlyState::Failed | NightlyState::Off | NightlyState::NotDue => continue,
                 NightlyState::NotRun => Reason::NotRun {
                     // default: a reading of this state is kept with its reason; one kept with none says that, and is
                     // not taken for an empty reason.
@@ -402,5 +404,29 @@ mod tests {
                 last: None
             }
         );
+    }
+
+    // A workflow the owner turned off, or one not yet due for its first run, is said by the look of main, and is neither
+    // unknown nor red: no reading of either is one the engine cannot say, nor a failure.
+    #[test]
+    fn a_workflow_turned_off_or_not_yet_due_is_neither_unknown_nor_red() {
+        let off = declared(vec![read("p", "nightly.yml", 100, NightlyState::Off)]);
+        assert!(off.unknown().is_empty());
+        assert!(off.failed().is_empty());
+        let due = declared(vec![read("p", "nightly.yml", 100, NightlyState::NotDue)]);
+        assert!(due.unknown().is_empty());
+        assert!(due.failed().is_empty());
+    }
+
+    // A red a run left stays red when the workflow is turned off by hand after it. Nothing runs the workflow again to
+    // make it green, so the red stays. The decision is
+    // a-switched-off-nightly-workflow-keeps-the-red-and-has-a-line-in-the-main-state.
+    #[test]
+    fn a_red_left_before_a_workflow_is_turned_off_stays_red() {
+        let failed = with_run(read("p", "nightly.yml", 100, NightlyState::Failed), 7, 90);
+        let off = read("p", "nightly.yml", 200, NightlyState::Off);
+        let nightly = declared(vec![failed, off]);
+        assert_eq!(nightly.failed().len(), 1);
+        assert!(nightly.unknown().is_empty());
     }
 }

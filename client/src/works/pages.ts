@@ -4,6 +4,7 @@
 
 import {
   type Block,
+  byAPerson,
   type Earlier,
   type HaltRow,
   type RunPage,
@@ -30,9 +31,9 @@ export function versionsPartOf(versions: Version[], before?: number, count = VER
   return { versions: holding.slice(from), earlier: from };
 }
 
-/// Whether a version of a cell's words is a message of the item's conversation: the owner's words that say something,
+/// Whether a version of a cell's words is a message of the item's conversation: a person's words that say something,
 /// or the cell's reply, as the engine's one definition of a reply says.
-export const isMessage = (v: Version): boolean => v.reply === true || (!v.empty && v.by.kind === 'owner');
+export const isMessage = (v: Version): boolean => v.reply === true || (!v.empty && byAPerson(v.by));
 
 /// The page of a cell's words, out of the block's versions in the order written and what each holds: its latest
 /// messages among the versions numbered below `before`, at most `count` of them, how many messages the words hold, and

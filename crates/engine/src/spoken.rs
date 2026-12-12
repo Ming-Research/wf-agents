@@ -154,7 +154,7 @@ pub(crate) fn said(
         .expect("the receiver has words of its own")
         .clone();
     let entry = fill(flow.blocks[&block].writes.must(OWNER), &[("words", words.as_str())]);
-    let number = work.records.next_number([&block]);
+    let number = work.records.next_number(&block);
     let at = write(work, &block, entry.clone());
     follow_by_words(work, FollowCause::Said);
     // A round of the cell under way is told of them as it runs; they are put into it once it was.
@@ -194,7 +194,7 @@ pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, e
     let entry = (work.contents.get(&(block.clone(), version)))
         .map(|c| c.to_string())
         .expect("the content of a version written is kept");
-    let number = (work.records.number([&block], version)).expect("a version written has a number among its block's");
+    let number = (work.records.number(&block, version)).expect("a version written has a number among its block's");
     let telling = Telling {
         entry,
         block: block.clone(),

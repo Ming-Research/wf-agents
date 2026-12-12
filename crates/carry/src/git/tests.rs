@@ -62,6 +62,54 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Adds one commit to `main` of the repository for each of `commits`, in order, in one start of `git fast-import`, so
+/// that a history of many commits costs one start of git where [`commit`] costs several for each. Each commit is at
+/// its time in seconds since 1970, and writes its path with its text, or removes the path where its text is none. The
+/// first is made on the tip of `main`, which must hold a commit. Gives the ids of the commits it made, oldest first.
+pub(crate) fn history(dir: &Path, commits: &[(u64, &str, Option<&str>)]) -> Vec<String> {
+    use std::io::Write;
+    let mut stream = String::new();
+    for (index, (seconds, path, text)) in commits.iter().enumerate() {
+        let who = format!("Tester <tester@example.com> {seconds} +0000");
+        let message = format!("Write {path}");
+        stream += &format!(
+            "commit refs/heads/main\nauthor {who}\ncommitter {who}\ndata {}\n{message}\n",
+            message.len()
+        );
+        if index == 0 {
+            stream += "from refs/heads/main^0\n";
+        }
+        match text {
+            Some(text) => stream += &format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len()),
+            None => stream += &format!("D {path}\n"),
+        }
+    }
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("git runs");
+    child
+        .stdin
+        .take()
+        .expect("git fast-import takes input")
+        .write_all(stream.as_bytes())
+        .expect("the history is written");
+    let output = child.wait_with_output().expect("git fast-import ends");
+    assert!(
+        output.status.success(),
+        "git fast-import: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let made = run(dir, &["rev-list", "--reverse", "--first-parent", "refs/heads/main"]);
+    let made: Vec<String> = made.lines().map(str::to_string).collect();
+    made[made.len() - commits.len()..].to_vec()
+}
+
 /// Waits until the file is there, as a command a test runs says it has begun by making it, looking every millisecond;
 /// for ten seconds at most.
 pub(crate) async fn appears(file: &Path) {
@@ -1413,6 +1461,35 @@ async fn a_name_git_would_read_as_another_is_refused() {
         assert!(holds(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
         assert!(blobs(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
     }
+}
+
+// `contents` gives each name its content, in the order of the names, and none for a name that names no object, in one
+// start of git whatever the number of names: a file with 120 versions, each named at its commit, and a name of a path no
+// commit holds between two of them. The texts are written out here, and the names are the commits git made, so the
+// expected values do not come from the code under test. A mapping that drops, repeats or shifts a name fails it.
+#[tokio::test]
+async fn contents_gives_each_name_its_content_in_order_and_none_for_a_name_that_names_no_object() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let texts: Vec<String> = (0..120).map(|version| format!("version {version}\n")).collect();
+    let commits: Vec<(u64, &str, Option<&str>)> = texts
+        .iter()
+        .enumerate()
+        .map(|(version, text)| {
+            (
+                1_796_365_092 + 60 * version as u64,
+                "t/versions.yml",
+                Some(text.as_str()),
+            )
+        })
+        .collect();
+    let ids = history(dir, &commits);
+    assert_eq!(ids.len(), 120);
+    let mut names: Vec<String> = ids.iter().map(|id| format!("{id}:t/versions.yml")).collect();
+    names.insert(60, format!("{}:t/nope.yml", ids[59]));
+    let mut expected: Vec<Option<Vec<u8>>> = texts.iter().map(|text| Some(text.as_bytes().to_vec())).collect();
+    expected.insert(60, None);
+    assert_eq!(contents(dir, &names).await, Ok(expected));
 }
 
 // A worktree whose `.git` an agent made a repository of its own has a configuration the owner's checkout does not show:

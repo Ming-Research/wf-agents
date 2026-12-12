@@ -106,7 +106,7 @@ pub fn home_waits(item: u64) -> String {
 pub fn home_left(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1: \
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1 by the session architect: \
          {HOME_WHY}"
     )
 }

@@ -5266,10 +5266,13 @@ impl Driver {
         seen: load::Seen,
     ) -> Result<usize, Fault> {
         // A turn that ended is kept with the work and the machine it was asked for, before it is a part of the history the
-        // machine's load is judged by.
-        if let load::Seen::Held(hold) = &seen
-            && let Err(fault) = self.store.keep_machine_hold(hold)
-        {
+        // machine's load is judged by; a turn taken is kept as it is taken, so that a stop does not lose it.
+        let kept = match &seen {
+            load::Seen::Held(hold) => self.store.keep_machine_hold(hold),
+            load::Seen::Taken(turn) => self.store.keep_turn_taken(turn),
+            _ => Ok(()),
+        };
+        if let Err(fault) = kept {
             let fault = Fault::Store(fault);
             self.stop(fault.clone(), true);
             return Err(fault);
@@ -5755,6 +5758,27 @@ impl Driver {
         Ok(machine_fault::not_placed(&faults, &unhandled))
     }
 
+    /// The turns that measurements of a call of `run_tests` of the work took and no end was kept for: what the call,
+    /// given again after the engine stopped, takes the turn of a slice whose run it finds on a machine already from. Only
+    /// the call's own turns are read, so what is read does not grow with the work. Where the store fails, the driver
+    /// stops.
+    pub fn turns_without_end(&mut self, work: WorkNumber, call: HaltId) -> Result<Vec<store::TurnTaken>, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        match self
+            .store
+            .turns_without_end(work, &work::timed::Asked::Call(call).asking())
+        {
+            Ok(turns) => Ok(turns),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
     /// The works of a project, each with its number: those whose item belongs to it, or to none where none is given.
     fn works_of<'a>(&'a self, project: Option<&'a str>) -> impl Iterator<Item = (WorkNumber, &'a Work)> {
         (self.works.iter())
@@ -5794,6 +5818,22 @@ impl Driver {
             .extend(kept.into_iter().map(|reading| (run.project.clone(), reading)));
         let slower = timed::steps_slower(self.step_readings(), Some((Some(run.project.as_str()), &only)));
         self.say_slower(now, engine_project, slower)
+    }
+
+    /// Keeps the list of the tests a whole run of a nightly workflow ran, unless it is kept already. Where the store
+    /// fails, the driver stops.
+    pub fn keep_nightly_list(&mut self, list: store::NightlyList) -> Result<(), Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        match self.store.keep_nightly_list(&list) {
+            Ok(_) => Ok(()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), false);
+                Err(fault)
+            }
+        }
     }
 
     /// Keeps a reading of a project's declaration, which the engine made as it started or after main moved, for the

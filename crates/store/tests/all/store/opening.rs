@@ -189,18 +189,19 @@ pub(crate) fn shape(path: &Path) -> BTreeMap<String, Shape> {
     out
 }
 
-/// The name of the migration written at this minute, which no other was.
-pub(crate) fn migration(minute: &str) -> &'static str {
+/// The name of the migration whose name starts with `prefix`, which no other does. A prefix of the minute alone is enough
+/// unless two migrations were written in that minute, when the words after it tell them apart.
+pub(crate) fn migration(prefix: &str) -> &'static str {
     let found: Vec<&'static str> = (store::migration_names().into_iter())
-        .filter(|name| name.starts_with(minute))
+        .filter(|name| name.starts_with(prefix))
         .collect();
-    assert_eq!(found.len(), 1, "the migrations written at {minute}: {found:?}");
+    assert_eq!(found.len(), 1, "the migrations named {prefix}: {found:?}");
     found[0]
 }
 
-/// Brings a file that holds the first schema and its version to what it was before the migration written at this minute.
-pub(crate) fn migrate_before(file: &Connection, minute: &str) {
-    store::bring(file, &store::known(), Some(migration(minute))).expect("the migrations run");
+/// Brings a file that holds the first schema and its version to what it was before the migration `prefix` names.
+pub(crate) fn migrate_before(file: &Connection, prefix: &str) {
+    store::bring(file, &store::known(), Some(migration(prefix))).expect("the migrations run");
 }
 
 /// The names of the migrations a database says were done to it.

@@ -326,34 +326,114 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
     }
 }
 
-// Reads: the file's words say how a result is worded where its fork read little of the session: `missed` "where that is
-// under half", `read` otherwise, `unknown_cache` "where what it read or what the session held is not known", and `unpriced`
-// after the cost "where what some of its calls cost is not known"; what the fork wrote is data, so a place written in it
-// is not filled. Each result is the words of the file filled as it says. Fails where a share is worded as the other,
-// an unknown as a share, an unknown cost as a known one, or a place in the fork's own text is filled.
+// Reads: the file's words say how a result is worded: `read` for the share of the session the fork's first request read
+// from the cache, `expired` in its place "where that is under half and the session's cache had expired", `compacted`
+// and `shorter` before it where the program compacted the session before the fork's first call and where the first
+// request held under half of what the round ended with, `unknown_cache` "where what it held or read, or what the
+// session held, is not known", and `unpriced` after the cost "where what some of its calls cost is not known"; what the
+// fork wrote is data, so a place written in it is not filled. Each result is the words of the file filled as it says.
+// Fails where a share is worded as the other, a low share is said to be a fork that began otherwise, an unknown as a
+// share, an unknown cost as a known one, or a place in the fork's own text is filled.
 #[tokio::test(start_paused = true)]
 async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_place_in_what_the_fork_wrote() {
     use flow::agents::fill;
     let tool = fork_tool();
     let said = |name: &str, slots: &[(&str, &str)]| fill(&tool.texts[name], slots);
+    let compacted = format!("{} ", said("compacted", &[]));
+    let shorter = format!("{} ", said("shorter", &[("first", "40"), ("held", "100")]));
+    // (read, first prompt, held, compacted, expired, unpriced, the words the result ends with after its cost)
     let cases = [
-        // (read, held, unpriced, the words of the cache the result ends with)
-        (Some(49), Some(100), false, said("missed", &[("share", "49")])),
-        (Some(50), Some(100), false, said("read", &[("share", "50")])),
-        (Some(300), Some(100), false, said("read", &[("share", "100")])),
+        (
+            Some(49),
+            Some(100),
+            Some(100),
+            false,
+            None,
+            false,
+            said("read", &[("share", "49")]),
+        ),
+        (
+            Some(50),
+            Some(100),
+            Some(100),
+            false,
+            None,
+            false,
+            said("read", &[("share", "50")]),
+        ),
+        (
+            Some(300),
+            Some(300),
+            Some(100),
+            false,
+            None,
+            false,
+            said("read", &[("share", "100")]),
+        ),
+        // A low share of a session whose cache had expired says so, and no more.
+        (
+            Some(0),
+            Some(100),
+            Some(100),
+            false,
+            Some(240),
+            false,
+            said("expired", &[("share", "0"), ("minutes", "240")]),
+        ),
+        // A share that is not low says nothing of the cache's expiry.
+        (
+            Some(80),
+            Some(100),
+            Some(100),
+            false,
+            Some(5),
+            false,
+            said("read", &[("share", "80")]),
+        ),
+        // What was measured of how the fork began comes before the cache, each where it holds.
+        (
+            Some(40),
+            Some(40),
+            Some(100),
+            false,
+            None,
+            false,
+            format!("{shorter}{}", said("read", &[("share", "40")])),
+        ),
+        (
+            Some(40),
+            Some(40),
+            Some(100),
+            true,
+            None,
+            false,
+            format!("{compacted}{shorter}{}", said("read", &[("share", "40")])),
+        ),
+        (
+            Some(100),
+            Some(100),
+            Some(100),
+            true,
+            None,
+            false,
+            format!("{compacted}{}", said("read", &[("share", "100")])),
+        ),
         // A held of none, with a cost some of whose calls are not priced.
-        (Some(5), Some(0), true, said("unknown_cache", &[])),
+        (Some(5), Some(5), Some(0), false, None, true, said("unknown_cache", &[])),
+        // A first prompt the stream did not tell.
+        (Some(5), None, Some(100), false, None, false, said("unknown_cache", &[])),
     ];
-    let own = "{cost} {cache} {into} {text}";
+    let own = "{cost} {start} {cache} {into} {text}";
     let mut trial = Trial::asking_forks(REQUEST);
     answer_the_first_works_own_call(&trial);
     let (_, first) = trial.add("Greet the user", &[]);
     trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
-    for (read, held, unpriced, cache) in cases {
+    for (read, first_context, held, compacted_first, expired, unpriced, after) in cases {
         let mut forked = wrote(own);
-        (forked.read, forked.held) = (read, held);
+        (forked.read, forked.first_context, forked.held) = (read, first_context, held);
+        (forked.compacted_first, forked.expired) = (compacted_first, expired);
         forked.took.unpriced = unpriced;
         trial.will_answer(Ok(forked));
         let (_, work) = trial.add("Greet the user again", &[]);
@@ -362,13 +442,20 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
         let (_, result) = fork_call(&trial.work(work));
         let result = result.expect("the call has its result");
         let cost = format!("0.0810{}", if unpriced { said("unpriced", &[]) } else { String::new() });
+        // The measured words stand after the cost, `{start}` and `{cache}` of the file's text one after the other.
+        let want = fill(
+            &tool.texts["answered"],
+            &[
+                ("into", "found"),
+                ("text", own),
+                ("cost", &cost),
+                ("start", ""),
+                ("cache", &after),
+            ],
+        );
         assert_eq!(
-            result,
-            fill(
-                &tool.texts["answered"],
-                &[("into", "found"), ("text", own), ("cost", &cost), ("cache", &cache)]
-            ),
-            "read {read:?} of {held:?}, unpriced {unpriced}"
+            result, want,
+            "read {read:?} first {first_context:?} of {held:?}, compacted {compacted_first}, expired {expired:?}, unpriced {unpriced}"
         );
     }
 }

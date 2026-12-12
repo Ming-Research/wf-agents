@@ -2844,6 +2844,123 @@ fn the_work_a_merge_names_is_read_from_the_last_line_of_its_message() {
     assert_eq!(work_line(""), None);
 }
 
+// A request that asks for the fast workflow and a measurement keeps, with the fast run and with the slice of the
+// measurement, the commit of main its commit stood on, when it was made and the work its message names, and gives the
+// measurement's workflow that commit as its base: one commit for all three. Fails where the slice is kept with no base,
+// with another commit or time or work than the fast run's, or where the workflow was given another commit as its base.
+#[tokio::test]
+async fn a_request_keeps_the_commit_of_main_it_stood_on_with_the_fast_run_and_with_each_slice_of_a_measurement() {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let one = main_merges(&hub, "one.txt", "One (#1)\n\nItem: 4\nWork: W11").await;
+    let dir = hub.place().dir;
+    run(&dir, &["merge", "-q", "--no-edit", &one]);
+    let next = commit(&dir, "more.txt", "More.\n");
+    hub.github()
+        .fast(&next, vec![passed("test")], Some(("test-results", junit_green())));
+    hub.github().of_workflow(
+        "measure.yml",
+        &next,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let asked = Named {
+        commit: Some(next.clone()),
+        measure: measured(&["compare"]).measure,
+        ..named(&["tools::tests::a"], &[])
+    };
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let place = hub.place();
+    (hub.host
+        .run_tests(&branch(&place), &asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    let at: u64 = run(&hub.repo.project.repo, &["show", "-s", "--format=%ct", &one])
+        .parse()
+        .expect("a number");
+    let base = work::timed::Base {
+        commit: one.clone(),
+        time: at * 1000,
+        work: Some(11),
+    };
+    let events = super::ends::heard(&mut heard);
+    let bases = |source: work::Source| -> Vec<Option<work::timed::Base>> {
+        (timed_of(&events).into_iter())
+            .filter(|reading| reading.source == source)
+            .map(|reading| reading.base.clone())
+            .collect()
+    };
+    assert_eq!(bases(work::Source::Fast), [Some(base.clone())]);
+    assert_eq!(bases(work::Source::Measure), [Some(base)]);
+    let given: Vec<String> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. } if workflow == "measure.yml" => {
+                inputs.into_iter().find(|(name, _)| name == "base")
+            }
+            _ => None,
+        })
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(given, [one], "the workflow is given the commit the slice is kept with");
+}
+
+// A commit that stands on no commit of main (one with no history in common with it) has its measurement refused before
+// anything is run, with what git said, and nothing is dispatched or kept for it; asked for the fast workflow alone, the
+// same commit runs and is kept with no base. Fails where the measurement is asked for, where a run is kept for it, where
+// the refusal does not say what git said, or where the fast run is refused or kept with a base.
+#[tokio::test]
+async fn a_commit_standing_on_no_commit_of_main_is_refused_its_measurements_before_anything_runs_and_is_run_with_no_base()
+ {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let dir = hub.place().dir;
+    let tree = run(&dir, &["rev-parse", "HEAD^{tree}"]);
+    let orphan = run(&dir, &["commit-tree", &tree, "-m", "A commit with no history"]);
+    hub.github()
+        .fast(&orphan, vec![passed("test")], Some(("test-results", junit_green())));
+    let both = Named {
+        commit: Some(orphan.clone()),
+        measure: measured(&["compare"]).measure,
+        ..named(&["tools::tests::a"], &[])
+    };
+    let place = hub.place();
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let refused = (hub
+        .host
+        .run_tests(&branch(&place), &both, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
+        .expect_err("it is refused")
+        .why;
+    assert!(refused.contains("git merge-base"), "{refused}");
+    assert!(hub.dispatched().is_empty(), "nothing was run: {:?}", hub.dispatched());
+    assert!(timed_of(&super::ends::heard(&mut heard)).is_empty(), "nothing was kept");
+    let fast_only = Named {
+        commit: Some(orphan),
+        ..named(&["tools::tests::a"], &[])
+    };
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    (hub.host
+        .run_tests(
+            &branch(&place),
+            &fast_only,
+            call,
+            &tokio::sync::Mutex::new(()),
+            &mut stop,
+        )
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    let events = super::ends::heard(&mut heard);
+    let kept: Vec<Option<work::timed::Base>> = (timed_of(&events).into_iter())
+        .map(|reading| reading.base.clone())
+        .collect();
+    assert_eq!(kept, [None], "the fast run is kept with no base");
+}
+
 // What is done once a reading of the declaration has replaced what the host goes on with: the machines the new
 // declaration names are told that the project measures there, once however often it is read. Fails where it does
 // nothing, or lists the project again each time. Milliseconds alone; the one test of that closure, which the engine gives

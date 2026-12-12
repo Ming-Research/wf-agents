@@ -69,8 +69,9 @@ Two approaches make a choice only when each would work and each was properly res
 - rejected: an agent proposed counting an approach that breaks an article of the constitution as an option with a cost; the owner rejected it, because an approach against the constitution is no option at all.
 
 ### decision a-decision-is-what-holds-and-the-ways-not-taken
-A decision is a first line saying what is true now and one or more lines under it, each an approach considered and not taken: rejected if it was proposed, replaced if it was on main.
+A decision is a first line saying what is true now and lines under it, each an approach not taken: rejected if proposed, replaced if on main, turned down by the owner or the architect for the owner.
 - replaced: A decision as what is true and a Why line holding its reason and any approach turned down and why it lost, was on main; the owner changed it, because a line must state a fact, who proposed an approach and who turned it down, since an approach can be invented and a fact cannot.
+- replaced: Writing every choice in a line as the owner's, whoever answered, was on main; the owner changed it, because the tree should keep the choice and its reason and also show who made it, so that a later reader does not take the architect's choice for the owner's.
 - rejected: an agent proposed a first line opening with Because, putting the need or the given before what is true; the owner rejected it, because the form must state what happened, which agents cannot invent as they can a need or an approach.
 - rejected: an agent proposed a third kind of line, tried, for an approach tried and dropped; the owner rejected it, because rejected and replaced alone are clearer, and what was researched without being done does not count as tried.
 

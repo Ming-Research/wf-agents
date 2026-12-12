@@ -636,11 +636,10 @@ fn records_read_through_a_reading_that_renames_a_cell_decide_as_records_read_ane
     assert_eq!(view(&renamed.flow, &w.records), view(&renamed.flow, &anew));
 }
 
-/// The places the versions of the datum were written at, read entry by entry from the lists of the records: each
-/// write of one of its blocks by a person or from outside, and each finish of a run that wrote one, each place once,
-/// in order.
-fn places_read(records: &Records, datum: &[&BlockId]) -> Vec<Seq> {
-    let of = |block: &BlockId| datum.contains(&block);
+/// The places the versions of the block were written at, read entry by entry from the lists of the records: each
+/// write of it by a person or from outside, and each finish of a run that wrote it, each place once, in order.
+fn places_read(records: &Records, datum: &BlockId) -> Vec<Seq> {
+    let of = |block: &BlockId| block == datum;
     let people = (records.written.iter()).filter(|w| of(&w.block)).map(|w| w.at);
     let runs = (records.finished.iter())
         .filter(|f| f.writes.iter().any(|w| of(&w.block)))
@@ -672,11 +671,10 @@ fn lettings_on_read(records: &Records) -> Vec<&Pause> {
 }
 
 // Records with an entry of every kind, built up entry by entry and read through their index after each: each block's
-// versions, and those of all of them as one datum, numbered, placed and counted as the lists give them read entry by
-// entry; the questions as they stood before the latest entry, as a copy of the records gives them (built with debug
-// assertions, as the tests are, the reading holds itself to the copy); and the work's own lettings on, and the latest
-// of them, as the pauses give them sorted. Fails where a reading through the index gives another answer than the records
-// read entry by entry.
+// versions, numbered, placed and counted as the lists give them read entry by entry; the questions as they stood before
+// the latest entry, as a copy of the records gives them (built with debug assertions, as the tests are, the reading
+// holds itself to the copy); and the work's own lettings on, and the latest of them, as the pauses give them sorted.
+// Fails where a reading through the index gives another answer than the records read entry by entry.
 #[test]
 fn versions_questions_and_lettings_on_read_through_the_index_read_as_the_records_entry_by_entry() {
     let full = super::before::every_kind();
@@ -685,19 +683,16 @@ fn versions_questions_and_lettings_on_read_through_the_index_read_as_the_records
         add(&mut grown, &full, list, i);
         let what = format!("with the entry at {at:?}");
         let blocks: Vec<BlockId> = versions(&grown).into_keys().collect();
-        let mut datums: Vec<Vec<&BlockId>> = blocks.iter().map(|block| vec![block]).collect();
-        datums.push(blocks.iter().collect());
-        for datum in &datums {
+        for datum in &blocks {
             let places = places_read(&grown, datum);
-            let of = || datum.iter().copied();
-            assert_eq!(grown.next_number(of()), places.len() as u64 + 1, "{datum:?} {what}");
+            assert_eq!(grown.next_number(datum), places.len() as u64 + 1, "{datum:?} {what}");
             for (k, place) in [(0, places.first()), (places.len().saturating_sub(1), places.last())] {
                 let Some(place) = place else { continue };
-                assert_eq!(grown.number(of(), *place), Some(k as u64 + 1), "{datum:?} {what}");
-                assert_eq!(grown.place(of(), k as u64 + 1), Some(*place), "{datum:?} {what}");
+                assert_eq!(grown.number(datum, *place), Some(k as u64 + 1), "{datum:?} {what}");
+                assert_eq!(grown.place(datum, k as u64 + 1), Some(*place), "{datum:?} {what}");
             }
-            assert_eq!(grown.number(of(), Seq(0)), None, "{datum:?} {what}");
-            assert_eq!(grown.place(of(), places.len() as u64 + 1), None, "{datum:?} {what}");
+            assert_eq!(grown.number(datum, Seq(0)), None, "{datum:?} {what}");
+            assert_eq!(grown.place(datum, places.len() as u64 + 1), None, "{datum:?} {what}");
         }
         decide::questions::questions_before(&grown, at);
         assert_eq!(lettings_on(&grown), lettings_on_read(&grown), "the lettings on {what}");
@@ -742,7 +737,7 @@ fn written_and_paused(versions: u64) -> Records {
 /// letting on.
 fn read_for_one_more(mut records: Records) -> [u64; 3] {
     let block = BlockId::from("p");
-    records.next_number([&block]);
+    records.next_number(&block);
     let at = records.next_place();
     records.push_written(Written {
         block: block.clone(),
@@ -754,11 +749,11 @@ fn read_for_one_more(mut records: Records) -> [u64; 3] {
         at,
     });
     let before = decide::entries_read();
-    let count = records.next_number([&block]) - 1;
+    let count = records.next_number(&block) - 1;
     let caught = decide::entries_read() - before;
     let before = decide::entries_read();
-    assert_eq!(records.number([&block], at), Some(count));
-    assert_eq!(records.place([&block], count), Some(at));
+    assert_eq!(records.number(&block, at), Some(count));
+    assert_eq!(records.place(&block, count), Some(at));
     let numbered = decide::entries_read() - before;
     let before = decide::entries_read();
     assert!(latest_letting_on(&records).is_some(), "a letting on of the work's own");
@@ -952,11 +947,11 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
         .into(),
         ..Lists::default()
     });
-    assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
-    assert_eq!(records.next_number([&block]), 3);
-    assert_eq!(records.number([&block], Seq(3)), Some(2));
-    assert_eq!(records.place([&block], 2), Some(Seq(3)));
-    assert_eq!(records.place([&block], 3), None);
+    assert_eq!(places_read(&records, &block), [Seq(1), Seq(3)]);
+    assert_eq!(records.next_number(&block), 3);
+    assert_eq!(records.number(&block, Seq(3)), Some(2));
+    assert_eq!(records.place(&block, 2), Some(Seq(3)));
+    assert_eq!(records.place(&block, 3), None);
 }
 
 // A question asked, answered, asked again, answered in its earlier version, withdrawn, and asked and answered once

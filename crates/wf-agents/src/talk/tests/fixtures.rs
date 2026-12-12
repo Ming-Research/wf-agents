@@ -104,6 +104,7 @@ pub(super) fn paused_for(why: Option<&str>) -> Now {
         why: why.map(str::to_string),
         waits_for: vec![12],
         open: Vec::new(),
+        actor: Some(service::Actor::Owner),
     }
 }
 
@@ -194,8 +195,6 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         blocks: Vec::new(),
         steps,
         earlier: None,
-        lots: Vec::new(),
-        lot_now: None,
         questions,
         speaking: Vec::new(),
     }
@@ -246,6 +245,7 @@ pub(super) fn texted() -> Vec<Texted> {
             why: Some(text.to_string()),
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: None,
         }),
         ("the owner's pause reason", |text| Now::Paused {
             at: "plan".to_string(),
@@ -254,6 +254,7 @@ pub(super) fn texted() -> Vec<Texted> {
             why: Some(text.to_string()),
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: Some(service::Actor::Owner),
         }),
         ("a wait on the outside", |text| Now::Waits {
             at: "merge".to_string(),

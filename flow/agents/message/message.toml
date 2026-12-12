@@ -104,7 +104,10 @@ part = "hands_in"
 # the cell last worked from (`since`, none where it worked from none), the versions new to it that changed the datum's
 # meaning (`changed_one` of one, or `changed_many` of more, by how many and the first and the last, so that the line
 # stays short however many came; none where none did), and what the cell does for it (`do`, from the cell's
-# definition), the first time too; then `after`.
+# definition), the first time too; then `after`. Of a group, the versions are those of each of its blocks that ran
+# the round, by the block's own numbers, which its headings and the tool `version` use: `group` says them, `{members}`
+# the blocks as `member` says each, `{block}` its name without backquotes, so that the name between backquotes stays
+# the group's, which `dealt_with` takes.
 [[parts]]
 part = "new"
 text = "## Why you are run\n"
@@ -112,5 +115,8 @@ each = "\n- `{datum}`{versions}{do}"
 since = ", new since version {last}"
 changed_one = ", version {changed} changed its meaning"
 changed_many = ", {count} versions changed their meaning, from version {first} to version {to}"
+group = " ({members})"
+member = "{block}{versions}"
+members_between = "; "
 do = ": {do}"
 after = "\n\nOnly these ran this cell. In `dealt_with`, name each one you have dealt with, by the name between its backquotes, without the backquotes. Any you leave out runs this cell again."

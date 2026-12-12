@@ -510,3 +510,36 @@ fn a_step_a_nightly_run_measured_slower_from_a_commit_no_work_merged_is_listed_b
     assert_eq!(kept[0].engine_work, None);
     assert_eq!(observed_works(&h), [None]);
 }
+
+// Reference: the schema's words (db/schema.sql, `nightly_lists`): the list of the tests a whole nightly run ran, said to the
+// driver, is kept in the store once however often it is said, and the run is known as kept to an engine that starts
+// again. Fails where the driver does not hand the list to the store, or where the run is kept twice or under another
+// project or workflow.
+#[test]
+fn the_list_of_the_tests_a_nightly_run_ran_is_kept_once_however_often_it_is_said() {
+    let mut h = H::with(vec![timed()]);
+    let list = store::NightlyList {
+        project: PROJECT.to_string(),
+        workflow: "nightly.yml".to_string(),
+        run: 7,
+        head: "a".repeat(40),
+        run_at: Some(1_000),
+        tests: vec![store::Listed {
+            unit: "carry::all".to_string(),
+            name: "a_test".to_string(),
+            outcome: store::ListedOutcome::Passed,
+            millis: Some(5),
+            machine: None,
+        }],
+    };
+    assert_eq!(h.dm().keep_nightly_list(list.clone()), Ok(()));
+    assert_eq!(h.dm().keep_nightly_list(list), Ok(()));
+    let kept = h.reader.nightly_runs_listed().expect("the runs are read");
+    assert_eq!(
+        kept,
+        std::collections::BTreeMap::from([(
+            (PROJECT.to_string(), "nightly.yml".to_string()),
+            std::collections::BTreeSet::from([7u64])
+        )])
+    );
+}

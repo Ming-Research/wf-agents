@@ -108,6 +108,10 @@ struct Kept {
     scheduled: Vec<Scheduled>,
     /// Why the latest runs of a workflow are refused, where they are.
     refuses_latest: Option<String>,
+    /// The state GitHub gives each workflow named here, by its file name; a workflow named by none is `active`.
+    states: BTreeMap<String, String>,
+    /// Why reading the state of a workflow is refused, where it is.
+    refuses_state: Option<String>,
     /// The commit each branch is at on GitHub, where a test gave one.
     heads: BTreeMap<String, String>,
     /// The looks at the latest runs of a workflow, in order.
@@ -234,6 +238,10 @@ pub(crate) enum Asked {
         workflow: String,
         branch: String,
         tagged: bool,
+    },
+    /// The state of the workflow, asked for by its file name.
+    State {
+        workflow: String,
     },
     /// The runs of the workflow made since the time, in milliseconds since 1970.
     Since {
@@ -756,6 +764,16 @@ impl Fake {
         self.kept().refuses_latest = why.map(str::to_string);
     }
 
+    /// Sets the state GitHub gives the workflow named by its file name.
+    pub(crate) fn set_state(&self, workflow: &str, state: &str) {
+        self.kept().states.insert(workflow.to_string(), state.to_string());
+    }
+
+    /// Why reading the state of a workflow is refused, where it is.
+    pub(crate) fn refuse_state(&self, why: Option<&str>) {
+        self.kept().refuses_state = why.map(str::to_string);
+    }
+
     /// The looks at the latest runs of a workflow, in order.
     pub(crate) fn latest_looked(&self) -> Vec<Looked> {
         self.kept().latest_looked.clone()
@@ -1063,6 +1081,22 @@ impl Api for Fake {
     async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
         self.kept().calls.push("branch_head");
         (self.kept().heads.get(branch).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
+    }
+
+    async fn state(&self, workflow: &str) -> Result<String, Failed> {
+        self.kept().calls.push("state");
+        self.kept().asked.push(Asked::State {
+            workflow: workflow.to_string(),
+        });
+        if let Some(why) = &self.kept().refuses_state {
+            return Err(answered(why));
+        }
+        Ok(self
+            .kept()
+            .states
+            .get(workflow)
+            .cloned()
+            .unwrap_or_else(|| "active".to_string()))
     }
 
     async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {

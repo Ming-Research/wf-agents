@@ -5,7 +5,9 @@
 // once, and every part of the page that shows one takes its words from here; the names of the marks are the table's
 // (`marks.tsx`).
 
+import { byAPerson } from '../works-api';
 import type {
+  Actor,
   Ends,
   HaltRow,
   Cause,
@@ -27,7 +29,6 @@ import type {
   Run,
   Scope,
   SessionWhy,
-  Share,
   Spent,
   Step,
   Summary,
@@ -537,32 +538,12 @@ export const workName = (number: number): string => `W${number}`;
 export const itemName = (number: number): string => `#${number}`;
 
 /// The works that hold the turn together, by their numbers, in the order their commits are made: `W5, W9, W7`.
-export function worksNamed(works: number[]): string {
+function worksNamed(works: number[]): string {
   return works.map((work) => workName(work)).join(', ');
 }
 
-/// What the check said of one work of its lot, in a word beside the work: the share the engine gives it.
-export const SHARE_NAMES: Record<Share, string> = {
-  passed: 'passed',
-  held: 'waits for main',
-  failed: 'red, sent back',
-  waits: 'stays',
-};
-
-/// What each share is, said of the work on pointing at it.
-export const SHARE_WORDS: Record<Share, string> = {
-  passed: "The lot's last commit passed the full check",
-  held: 'What failed fails on main as well, so the work waits for main',
-  failed: 'Its commit is the first of the lot that fails, so it is sent back to its agent',
-  waits: "Another work's commit is the first that fails, so it stays and is checked again in a list written anew",
-};
-
-/// What the part of the window that lists the lots a work was checked in says besides the lots themselves.
+/// What the page says of a lot a work was checked and merged in.
 export const LOT_WORDS = {
-  heads: ['When', 'Works', 'Steps'],
-  stepsTitle: "How many commits before the lot's last were judged to find the first that fails",
-  now: (works: number[], age: string): string =>
-    `Checked and merged together with ${worksNamed(works)}, since ${age} ago: no verdict yet`,
   /// The words of a lot on the bar, said on pointing at a block that lies in it.
   onBar: (lot: { works: number[]; result?: LotResult | null; steps?: number | null }): string => {
     const works = `In the lot ${worksNamed(lot.works)}`;
@@ -753,8 +734,6 @@ export const WINDOW_SECTIONS = {
   agents: 'Agents',
   /// What the work did, where the card names the part `@did`.
   did: 'What it did',
-  /// The lots the work is checked and merged in, with what the check said of each.
-  lots: 'Lots',
   /// The item's record of changes, each with who made it and why.
   changes: 'Changes',
 } as const;
@@ -903,6 +882,21 @@ export const ACTOR_WORDS = {
   unknown: 'Who did it was not kept',
 } as const;
 
+/// Who did a thing, as a sentence names them: the owner, the session by its name, the architect of a project by the
+/// project's name, or someone who was not kept, where who did it was not kept. The words the command line gives too,
+/// and `start` capitals the first letter for a sentence that begins with them.
+export function actorSaid(actor: Actor | null | undefined, start = false): string {
+  const words =
+    actor === undefined || actor === null
+      ? 'someone who was not kept'
+      : actor === 'Owner'
+        ? 'the owner'
+        : 'Session' in actor
+          ? `the session ${actor.Session}`
+          : `the architect of ${actor.Architect.project}`;
+  return start ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : words;
+}
+
 /// A piece of a line of the item's record of changes: words, a name or a value in the monospace, or an item by its
 /// number, which the window draws as a link to it.
 export type ChangePiece = string | { name: string } | { item: number };
@@ -956,7 +950,7 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
     case 'reopened':
       return ['Reopened it'];
     case 'wrote':
-      return step.by.kind === 'owner' ? ['Wrote ', { name: step.block }] : null;
+      return byAPerson(step.by) ? ['Wrote ', { name: step.block }] : null;
     case 'letGo':
       return ['Let ', { name: step.cell }, ' go on past its limit'];
     default:
@@ -1451,11 +1445,23 @@ export function isWayRound(run: Pick<Run, 'because'>): boolean {
   return run.because.length > 0 && run.because.every((c) => c.kind === 'changed' && c.behind);
 }
 
+/// The mark of who wrote a version: the people's sign for any person, the outside's for the outside, none for a cell.
+export function writerSign(writer: Writer): 'people' | 'outside' | null {
+  if (byAPerson(writer)) return 'people';
+  return writer.kind === 'outside' ? 'outside' : null;
+}
+
 /// Who wrote a version.
 export function writerWords(writer: Writer): string {
   switch (writer.kind) {
     case 'owner':
       return 'the owner';
+    case 'architect':
+      return 'the architect, for the owner';
+    case 'session':
+      return `the session ${writer.name}`;
+    case 'unknown':
+      return 'someone not recorded';
     case 'outside':
       return 'the outside';
     case 'run':
@@ -1934,6 +1940,9 @@ export const OUTSIDE_WORDS = {
   pulls: (pulls: number[]): string => (pulls.length === 0 ? 'none' : pulls.map((pull) => `pull request ${pull}`).join(', ')),
 };
 
+/// The kind of person who can pause or let on a work or press a batch, as the page and the command line say it.
+export const PERSON_KINDS = 'the owner, a session or an architect of a project';
+
 /// The words of a standing: the tile's name and what it counts, for each standing the view draws a tile of. The running
 /// standing has none: the view draws no tile for the rounds under way, which are in their own list.
 export const STANDING_WORDS: Record<
@@ -1951,7 +1960,7 @@ export const STANDING_WORDS: Record<
   idle: { name: STATE.idle, title: 'Nothing new to do: the work stands at its last cell until something new comes' },
   paused: {
     name: STATE.paused,
-    title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on',
+    title: `Paused by ${PERSON_KINDS}, or together with the others: only a note to a cell is answered until it is let on`,
   },
   notStarted: {
     name: STATE.notStarted,

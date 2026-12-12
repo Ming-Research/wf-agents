@@ -24,13 +24,13 @@ pub(super) fn view(
     let records = &work.records;
     let id = BlockId::from(block);
     let named = said.named(item, &kept.item.title, kept.item.project.as_deref());
-    let count = records.next_number([&id]) - 1;
+    let count = records.next_number(&id) - 1;
     if count == 0 {
         return said.text("no_versions", &[("named", &named), ("block", block)]);
     }
     // default: with no version named, the latest is given, as the tool's words say.
     let number = version.unwrap_or(count);
-    let place = records.place([&id], number);
+    let place = records.place(&id, number);
     let Some((at, content)) = place.and_then(|at| Some((at, work.contents.get(&(id.clone(), at))?))) else {
         let (number, count) = (number.to_string(), count.to_string());
         return said.text(

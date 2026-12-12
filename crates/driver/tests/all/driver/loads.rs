@@ -9,7 +9,7 @@
 
 use driver::load::{JUDGED_EVERY, RunnersSeen, Seen, Unread};
 use driver::{Along, Queued, Under};
-use store::{HoldEnd, LayerKind, MachineHold, ObservationChange, Observations, RunnerLayer, Storage};
+use store::{HoldEnd, LayerKind, MachineHold, ObservationChange, Observations, RunnerLayer, Storage, TurnTaken};
 use work::timed::{Job, Picked, Reading, Source};
 
 use super::test_times::{ENGINE, observed_works, reading, timed};
@@ -468,6 +468,66 @@ fn says_the_turn_ended(h: &mut H, work: WorkNumber, hold: MachineHold) -> usize 
     h.dm()
         .machine_seen(at, ENGINE, work, MACHINE, Seen::Held(hold))
         .expect("the driver answers")
+}
+
+// A turn the work's measurement says it took is kept as it is taken, and is its call's turn without an end, which the
+// driver gives to that call, until the turn that ended with the same time asked is kept; it is read from the store again
+// where the engine starts again, belongs to its work and its call alone, and adds nothing to the machine's stretches,
+// which are judged by the turns that ended. Fails where a turn said as taken is not kept or not given back, is given to
+// another work or another call, is lost by a restart, is given once its end is kept, or says anything of the machine.
+#[test]
+fn a_turn_said_as_taken_is_kept_and_given_back_until_the_turn_that_ended_is_kept_and_says_nothing_of_the_machine() {
+    let (mut h, a, b) = two_works();
+    let asked = h.now().0;
+    let taken = TurnTaken {
+        work: a,
+        asking: "call/7".to_string(),
+        measure: "measure".to_string(),
+        again: 0,
+        machine: MACHINE.to_string(),
+        asked: Time(asked),
+        began: Time(asked + 200),
+        cores: Some(1),
+    };
+    assert_eq!(
+        h.dm()
+            .machine_seen(Time(asked + 200), ENGINE, a, MACHINE, Seen::Taken(taken.clone())),
+        Ok(0),
+        "the turn taken says nothing of the machine's load"
+    );
+    assert_eq!(h.dm().turns_without_end(a, HaltId(7)), Ok(vec![taken.clone()]));
+    assert_eq!(
+        h.dm().turns_without_end(b, HaltId(7)),
+        Ok(Vec::new()),
+        "the turn is its work's"
+    );
+    assert_eq!(
+        h.dm().turns_without_end(a, HaltId(8)),
+        Ok(Vec::new()),
+        "the turn is its call's"
+    );
+    h.restart();
+    assert_eq!(
+        h.dm().turns_without_end(a, HaltId(7)),
+        Ok(vec![taken]),
+        "the store still has it"
+    );
+    assert_eq!(
+        says_the_turn_ended(
+            &mut h,
+            a,
+            MachineHold {
+                asking: "call/7".to_string(),
+                ..turn_of(a, asked, asked + MINUTE, true)
+            }
+        ),
+        0
+    );
+    assert_eq!(
+        h.dm().turns_without_end(a, HaltId(7)),
+        Ok(Vec::new()),
+        "a turn whose end is kept is not without one"
+    );
 }
 
 /// Gives the machine 19 stretches of measurements, the `n`th `n` minutes long, `apart` milliseconds apart from the time

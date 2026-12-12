@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow::agents::{ObservedWords, fill};
-use store::{MachineHold, RunnerLayer, WorkNumber};
+use store::{MachineHold, RunnerLayer, TurnTaken, WorkNumber};
 use work::Time;
 use work::timed::Reading;
 
@@ -75,6 +75,10 @@ pub enum Seen {
     /// A measurement of the work asked for the turn on the machine, and what came of it, which the engine keeps
     /// ([`MachineHold`]): said once, when its wait or its hold ended however it ended.
     Held(MachineHold),
+    /// A measurement of the work took its turn on the machine, which the engine keeps as it is taken ([`TurnTaken`]) so
+    /// that a stop does not lose it: said once, as the turn is taken. What the machine's load is judged by is the turns
+    /// that ended, so this changes none of it.
+    Taken(TurnTaken),
 }
 
 /// A stretch of measurements holding a machine that is under way.
@@ -139,6 +143,7 @@ impl Loads {
             }
             Seen::Beside(runners) => self.beside.push((machine.to_string(), work, runners)),
             Seen::Held(hold) => self.holds.push(hold),
+            Seen::Taken(_) => {}
         }
     }
 

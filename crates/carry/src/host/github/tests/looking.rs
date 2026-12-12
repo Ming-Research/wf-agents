@@ -18,13 +18,16 @@ const WRITES: [&str; 9] = [
 
 /// The requests the check may make, by the name the fake keeps of each: the reads of the engine and the count of the
 /// App's requests.
-const READS: [&str; 11] = [
+const READS: [&str; 12] = [
     "pulls",
     "open_pulls",
     "runs",
     "runs_since",
     "one_run",
     "latest_runs",
+    // The state of a nightly workflow that has not run as usual, which the nightly reading asks for; a read of GitHub that
+    // changes nothing.
+    "state",
     "jobs",
     "runners",
     "artifact",
@@ -41,6 +44,7 @@ fn hub() -> Hub {
             workflows: vec!["nightly.yml".to_string()],
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
+            tests: Vec::new(),
         });
     })
 }
@@ -196,6 +200,8 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
             "one_run",
             "jobs",
             "latest_runs",
+            // The nightly workflow the project declares has no run, so the reading asks its state.
+            "state",
             "open_pulls",
             "pulls",
             "runners"

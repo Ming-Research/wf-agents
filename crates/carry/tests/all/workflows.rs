@@ -2304,6 +2304,11 @@ fn the_whole_rebuild_workflow_takes_the_gate_once_in_the_step_it_names_measure_a
             .collect()
     };
     assert_eq!(names("step_seconds"), ["whole-rebuild.yml"]);
+    assert_eq!(
+        names("tests"),
+        ["nightly.yml"],
+        "the full workflow with every group lists the tests; the whole rebuild's cases are measurements"
+    );
     assert!(names("workflows").contains(&"whole-rebuild.yml".to_string()));
     assert!(root().join(".github/workflows/whole-rebuild.yml").is_file());
 

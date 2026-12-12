@@ -1,7 +1,7 @@
 //! A round that missed its session's prompt cache, as the work's records tell it. A round that goes on in its session
 //! within the cache's lifetime since the session's last call reads from the cache, at its first call, what the session
 //! held; one whose first call read less than half of it paid for writing the rest again, which the cache should have
-//! held ([`missed`], by which a fork of the session is judged too). What a round wrote to the cache is no measure of a
+//! held ([`missed`]). What a round wrote to the cache is no measure of a
 //! miss: it is also what the session gained since, the answer of the round before and the round's own message, which
 //! after a round of tools is large.
 //!
@@ -99,6 +99,13 @@ impl Miss {
 /// fork.
 pub fn missed(read: u64, held: u64) -> bool {
     held > 0 && read.saturating_mul(2) < held
+}
+
+/// Whether a fork's first prompt, of `first` tokens, held under half of the `held` tokens its round ended with: the fork
+/// did not hold what its round held, whatever the cause. The bound is the one [`missed`] takes, applied to what was
+/// sent, not to what was read from the cache, which an expired cache also leaves low.
+pub fn began_short(first: u64, held: u64) -> bool {
+    missed(first, held)
 }
 
 /// Whether the program compacted the session before the round's first call: its stream said so (`compacted_first`),

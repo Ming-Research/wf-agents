@@ -183,6 +183,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .red_checks_on_main(call.red_checks_on_main.clone())
             .built_on_machine(call.built_on.clone())
             .machine_faults(call.machine_faults.clone())
+            .turns_without_end(call.turns_without_end.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1402,6 +1403,7 @@ pub(crate) mod tests {
             red_checks_on_main: Vec::new(),
             built_on: None,
             machine_faults: Vec::new(),
+            turns_without_end: Vec::new(),
         }
     }
 
@@ -1432,13 +1434,14 @@ pub(crate) mod tests {
         assert_eq!(tools.inner.host.askings(), [Asking::Call(HaltId(2))]);
     }
 
-    // The tests and the named checks the call says are red on main, and the machine of the work's build it says, reach
-    // the host's request to run tests, as the host reads them to say a failure of the agent's request also fails on main
-    // and to place the run by the build: the route from the call the service built to the host's stop. Fails where the
-    // stop is built without any of them, or with one in another's place. Well under a second alone: a repository on
-    // disk and the fake host; no other test holds the call to the stop.
+    // The tests and the named checks the call says are red on main, the machine of the work's build it says, and the turns
+    // that measurements of the call took and no end was kept for, reach the host's request to run tests, as the host
+    // reads them to say a failure of the agent's request also fails on main, to place the run by the build and to take the
+    // turn of a slice whose run it finds on a machine already: the route from the call the service built to the host's
+    // stop. Fails where the stop is built without any of them, or with one in another's place. Well under a second
+    // alone: a repository on disk and the fake host; no other test holds the call to the stop.
     #[tokio::test]
-    async fn the_tests_and_checks_red_on_main_and_the_works_build_machine_that_a_call_says_reach_the_host_that_runs_the_tests()
+    async fn the_tests_and_checks_red_on_main_the_works_build_machine_and_the_turns_taken_that_a_call_says_reach_the_host_that_runs_the_tests()
      {
         use crate::host::fake::Told;
         use driver::red_main::{RedCheck, RedTest};
@@ -1468,6 +1471,17 @@ pub(crate) mod tests {
         call.red_on_main = vec![test.clone()];
         call.red_checks_on_main = vec![check.clone()];
         call.built_on = Some("nuc".to_string());
+        let turn = store::TurnTaken {
+            work: WORK,
+            asking: "call/2".to_string(),
+            measure: "rebuild".to_string(),
+            again: 0,
+            machine: "14900k".to_string(),
+            asked: work::Time(1_000),
+            began: work::Time(1_500),
+            cores: Some(1),
+        };
+        call.turns_without_end = vec![turn.clone()];
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         tools.call(call, CallReply::new(WORK, HaltId(2), to));
         said.recv().await.expect("the call is answered");
@@ -1478,6 +1492,7 @@ pub(crate) mod tests {
                 red_tests: vec![test],
                 red_checks: vec![check],
                 built_on: Some("nuc".to_string()),
+                turns_without_end: vec![turn],
             }]
         );
     }

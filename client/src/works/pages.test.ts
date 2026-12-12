@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Back, Round, RoundSession, Step } from '../works-api';
-import { sessionsBegun } from './pages';
+import type { Back, Round, RoundSession, Step, Version, Writer } from '../works-api';
+import { isMessage, sessionsBegun } from './pages';
 
 /// What a round handed in: nothing.
 const handedIn: Back = { kind: 'handedIn', blocks: [] };
@@ -68,5 +68,29 @@ describe('the new sessions each run began, as made-up data gives them', () => {
     const begun = sessionsBegun(steps);
     expect([...begun.keys()]).toEqual([2]);
     expect(begun.get(2)?.map((s) => s.why.kind)).toEqual(['owner', 'compacted']);
+  });
+});
+
+describe("a cell's words, as made-up data gives them", () => {
+  it('counts a version a person wrote as a message whoever the person was, and one a cell or the outside wrote only as the cell replied', () => {
+    const version = (by: Writer, over: Partial<Version> = {}): Version => ({
+      at: 1,
+      number: 1,
+      time: 1000,
+      by,
+      meaning: 1,
+      value: null,
+      saidTo: null,
+      chars: 5,
+      empty: false,
+      ...over,
+    });
+    for (const by of [{ kind: 'owner' }, { kind: 'architect' }, { kind: 'session', name: 'architect' }, { kind: 'unknown' }] as const) {
+      expect(isMessage(version(by))).toBe(true);
+      expect(isMessage(version(by, { empty: true }))).toBe(false);
+    }
+    expect(isMessage(version({ kind: 'outside' }))).toBe(false);
+    expect(isMessage(version({ kind: 'run', run: 2, cell: 'write' }))).toBe(false);
+    expect(isMessage(version({ kind: 'run', run: 2, cell: 'write' }, { reply: true }))).toBe(true);
   });
 });

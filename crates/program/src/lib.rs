@@ -148,7 +148,9 @@ pub struct RoundStart<'a> {
     /// A directory of this start's own, which no other start uses, for the files it names ([`Start::files`]): the
     /// carrier makes it as it writes them.
     pub dir: &'a Path,
-    /// The context, in tokens, at which the program compacts the session: the number of the level the round runs at.
+    /// The context, in tokens, at which the program compacts the session, as the engine sets it: the number of the
+    /// level the call runs at for a round and a ping, the most the program takes for a fork and for a line that is not
+    /// compacted (`Inner::compact_at` and `Inner::fork_compact_at` in the carry crate).
     pub compact_at: u64,
     /// The session's id, where it has one: the one the engine works out for it where the engine names sessions, else
     /// the one its tries recorded; none of a session the program is to begin and name.
@@ -448,7 +450,9 @@ pub trait Program: Send + Sync {
 
     /// Who gives a session its id.
     fn naming(&self) -> Naming;
-    /// Whether a fork may begin at an earlier round's last message of its session, and not only at its end.
+    /// Whether a fork may begin at an earlier round's last message of its session, and not only at its end: it is
+    /// given the session as it stood at that message, even where the program compacted the session after the round
+    /// (`research/fork-before-compaction.md`).
     fn forks_at_earlier_round(&self) -> bool;
 
     /// A round's start, in the session as `round` says.

@@ -153,8 +153,10 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "answered",
             "nothing",
             "unpriced",
+            "compacted",
+            "shorter",
             "read",
-            "missed",
+            "expired",
             "unknown_cache",
         ],
     ),
@@ -434,6 +436,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "nightly_not_known",
             "nightly_once",
             "nightly_unread",
+            "nightly_off",
+            "nightly_not_due",
         ],
     ),
 ];
@@ -1673,6 +1677,12 @@ pub struct CiNightly {
     /// fast run. None where no workflow does.
     #[serde(default)]
     pub step_seconds: Vec<String>,
+    /// The workflows among `workflows` whose JUnit files in the artifact `results` list the project's tests, so that
+    /// each is every test of main at the commit the run was made on: the engine keeps the list of each run that is
+    /// whole, to tell the tests main has now from names its records still hold. A workflow whose cases are not the
+    /// project's tests, as the measurements of one that times a build, is not named. None where no workflow does.
+    #[serde(default)]
+    pub tests: Vec<String>,
 }
 
 impl CiNightly {
@@ -1709,6 +1719,15 @@ impl CiNightly {
                 ));
             } else if self.step_seconds[..n].contains(name) {
                 faults.push(format!("ci.nightly.step_seconds: names {name} twice"));
+            }
+        }
+        for (n, name) in self.tests.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!(
+                    "ci.nightly.tests: {name:?} is none of ci.nightly.workflows, whose runs it says list the project's tests"
+                ));
+            } else if self.tests[..n].contains(name) {
+                faults.push(format!("ci.nightly.tests: names {name} twice"));
             }
         }
         faults
@@ -3304,6 +3323,14 @@ pub struct MessagePart {
     /// And of several, `{count}` how many, `{first}` the first and `{to}` the last, so that the line stays short however
     /// many changed.
     pub changed_many: Option<String>,
+    /// Of what is new to the cell: where a group's line tells the versions of its blocks, what it says of them,
+    /// `{members}` their words, each as `member` says it.
+    pub group: Option<String>,
+    /// One block of a group that ran the round, `{block}` its name and `{versions}` what `since` and `changed_one` or
+    /// `changed_many` say of it, by the block's own numbers.
+    pub member: Option<String>,
+    /// What comes between two blocks of a group's line.
+    pub members_between: Option<String>,
     /// Of what is new to the cell: what a datum's line says the cell does, `{do}` its words.
     #[serde(rename = "do")]
     pub does: Option<String>,
@@ -3394,9 +3421,13 @@ pub struct Given {
     /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
     pub since: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
-    /// run wrote it, `{line}`; or the owner. Nothing where neither did (design document `data-and-context`, 29).
+    /// run wrote it, `{line}`; of a person, the owner, the architect, a session by its name `{name}`, or no one the
+    /// work kept (`by_unknown`). Nothing where none of them did (design document `data-and-context`, 29).
     pub by_line: String,
     pub by_owner: String,
+    pub by_architect: String,
+    pub by_session: String,
+    pub by_unknown: String,
     /// How a block whose lines name entries of the design tree (`names_tree_entries`) is given in place of its names.
     pub entries: Entries,
     /// How much of a version's content a round is given.
@@ -4183,6 +4214,23 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
             (lists && part.each.as_deref().is_none_or(|each| each.trim().is_empty())).then(|| {
                 format!(
                     "the part {} has no `each`, the words of each item it tells",
+                    part.part.name()
+                )
+            })
+        });
+        // The part that tells each datum new says how it tells a group's blocks in `group`, `member` and
+        // `members_between`: without them a group would be told with no block, or with its blocks run together.
+        let wrong = wrong.or_else(|| {
+            let says = |words: &Option<String>| words.as_deref().is_some_and(|words| !words.trim().is_empty());
+            let missing = [
+                ("group", says(&part.group)),
+                ("member", says(&part.member)),
+                ("members_between", says(&part.members_between)),
+            ];
+            let missing = (missing.iter()).find(|(_, there)| !there).map(|(key, _)| *key);
+            (part.part == Part::New).then_some(missing).flatten().map(|key| {
+                format!(
+                    "the part {} has no `{key}`, the words that tell the blocks of a group",
                     part.part.name()
                 )
             })

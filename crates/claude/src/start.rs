@@ -455,7 +455,7 @@ mod tests {
             session,
             Begin::Resume,
         );
-        // A fork reads the session from the cache, so it is given the same compaction point as the round.
+        // `forked` leaves the compaction point as the round's; the engine gives a fork its own in the `RoundStart`.
         let at = round
             .iter()
             .position(|a| a == "--autocompact")

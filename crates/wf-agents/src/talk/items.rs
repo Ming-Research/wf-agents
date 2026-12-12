@@ -1281,9 +1281,10 @@ mod tests {
             why: Some("After the base.".to_string()),
             waits_for: vec![5],
             open: vec![5],
+            actor: Some(service::Actor::Owner),
         });
         assert!(
-            said.contains("paused at plan until #5 merges or is cancelled: After the base."),
+            said.contains("paused at plan by the owner until #5 merges or is cancelled: After the base."),
             "{said}"
         );
     }

@@ -319,6 +319,15 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // The runs of each nightly workflow that lists the project's tests whose lists the store holds.
+        let store_listed = store.nightly_runs_listed();
+        let listed_runs = match store_listed {
+            Ok(listed) => listed,
+            Err(fault) => {
+                engine_log::say!("The engine cannot start: {fault}.");
+                return ExitCode::FAILURE;
+            }
+        };
         let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
         {
             Ok(opened) => opened,
@@ -348,16 +357,20 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             // they are, so that what it kept of a workflow the declaration no longer names is not shown.
             if let Some(nightly) = nightly {
                 handle.nightly_declared(&project, nightly.workflows.clone());
-                let (says, steps) = (handle.clone(), handle.clone());
+                let (says, steps, lists) = (handle.clone(), handle.clone(), handle.clone());
                 // The steps the runs of the workflows that report them measured are kept and judged where there are such.
                 let kept: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> = (kept_runs.iter())
                     .filter(|((of, _), _)| *of == project)
                     .map(|((_, workflow), runs)| (workflow.clone(), runs.clone()))
                     .collect();
-                tokio::spawn(nightly.run_reading_steps(
-                    kept,
+                let listed: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> = (listed_runs.iter())
+                    .filter(|((of, _), _)| *of == project)
+                    .map(|((_, workflow), runs)| (workflow.clone(), runs.clone()))
+                    .collect();
+                tokio::spawn(nightly.run_reading(
                     move |read| says.nightly(read),
-                    move |run| steps.main_readings(run),
+                    carry::Keeping::new(kept, move |run| steps.main_readings(run)),
+                    carry::Keeping::new(listed, move |list| lists.nightly_list(list)),
                 ));
             }
             // The first-parent commits of main, with the pull requests each came in by, and the commits of main not by the

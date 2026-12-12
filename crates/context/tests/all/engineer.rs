@@ -6,7 +6,7 @@ use crate::support;
 
 use context::Stands;
 use context::message::Span;
-use decide::{BlockId, CellId, Outsider, Pauser, Seq};
+use decide::{BlockId, CellId, HaltId, Outsider, Pauser, Seq};
 use engine::spoken::{self, NoOne, To};
 use engine::{Came, Effect, Event, Fill, Handed};
 use flow::Compiled;
@@ -736,6 +736,104 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
     );
 }
 
+/// Who may have written what a person does: each, with how a round is told the heading of a version it wrote, as the
+/// repository's words say it; the last none, where the work kept no one.
+fn writers() -> Vec<(Option<work::Actor>, String)> {
+    let given = &support::beside().given;
+    let architect = work::Actor::Architect {
+        project: "wf-agents".to_string(),
+        work: 1,
+        run: decide::RunId(1),
+        call: HaltId(1),
+    };
+    let session = |name: &str| work::Actor::Session(name.to_string());
+    vec![
+        (Some(work::Actor::Owner), given.by_owner.clone()),
+        (Some(architect), given.by_architect.clone()),
+        (
+            Some(session("architect")),
+            given.by_session.replace("{name}", "architect"),
+        ),
+        (
+            Some(session("assistant")),
+            given.by_session.replace("{name}", "assistant"),
+        ),
+        (None, given.by_unknown.clone()),
+    ]
+}
+
+/// The version of the block written at this place, as the tool `version` gives it.
+fn version_given(sim: &Sim, block: &str, at: Seq) -> String {
+    context::given_version(&sim.flow, &sim.words, &sim.work, &BlockId::from(block), at).expect("the version is given")
+}
+
+// A version of an answer is told as written by whom the work kept for the answer: the owner, the architect, a session
+// by its name, or, where the work kept none, no one it knows. Fails where an answer is always told as the owner's, or
+// a session named `architect` is told as the architect.
+#[test]
+fn an_answer_is_told_as_written_by_who_the_work_kept_for_it() {
+    for (actor, by) in writers() {
+        let (mut sim, round) = until("R1");
+        tried(&mut sim, &round);
+        let came = Came {
+            said: Box::new(Said {
+                questions: vec![naming()],
+                ..Said::default()
+            }),
+            ..Came::default()
+        };
+        sim.returns(&round, came, 0);
+        if let Some(actor) = &actor {
+            sim.acting(actor.clone());
+        }
+        sim.take(Event::Answer {
+            question: "naming".to_string(),
+            version: 1,
+            option: 2,
+            why: None,
+        });
+        if actor.is_none() {
+            sim.work.acted = Default::default();
+        }
+        let at = *sim.versions("r1_questions").last().expect("the answer is a version");
+        let shown = version_given(&sim, "r1_questions", at);
+        let heading = format!("## `r1_questions`, version 2{by}\n");
+        assert!(shown.starts_with(&heading), "{actor:?}: {shown}");
+    }
+}
+
+// A version of the owner's words is told as written by whom the work kept for the words, as an answer is. Fails where
+// words said by another are told as the owner's.
+#[test]
+fn words_said_to_a_cell_are_told_as_written_by_who_the_work_kept_for_them() {
+    for (actor, by) in writers() {
+        let (mut sim, round) = until("R1");
+        tried(&mut sim, &round);
+        let came = Came {
+            said: Box::new(Said {
+                questions: vec![naming()],
+                ..Said::default()
+            }),
+            ..Came::default()
+        };
+        sim.returns(&round, came, 0);
+        if let Some(actor) = &actor {
+            sim.acting(actor.clone());
+        }
+        sim.take(Event::Said {
+            to: To::Cell("R1".into()),
+            words: "Why not the name the item gives?".to_string(),
+        });
+        if actor.is_none() {
+            sim.work.acted = Default::default();
+        }
+        let at = *sim.versions("r1_words").last().expect("the words are a version");
+        let shown = version_given(&sim, "r1_words", at);
+        let heading = format!("## `r1_words`, version 1{by}\n");
+        assert!(shown.starts_with(&heading), "{actor:?}: {shown}");
+    }
+}
+
 // An answer to the owner is a version of the cell's own words, which replaces none before it: a cell that answers while
 // the owner speaks to a cell after it has its answer taken and not sent back.
 #[test]
@@ -1442,7 +1540,11 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
         let entered = sim.enter(&round, sim.begins(&round));
         // Told by their numbers among the dialogue's versions: the version the research last worked from, and the one
         // point that changed the meaning, none of the points the owner ruled on, nor the research's own answer.
-        let told_new = entered.run.new.get("plan_review").map(|n| (n.last, n.changed));
+        let told_new = entered
+            .run
+            .new
+            .get("plan_review")
+            .map(|n| (n[0].1.last, n[0].1.changed));
         let point = sim.number_at("plan_review", new);
         let expected = (
             Some(sim.number_at("plan_review", since)),
@@ -1599,7 +1701,7 @@ fn of_several_answers_in_at_once_the_line_names_the_one_that_changed_the_meaning
         to: 4,
         count: 1,
     };
-    assert_eq!(entered.run.new["r1_questions"].changed, Some(one));
+    assert_eq!(entered.run.new["r1_questions"][0].1.changed, Some(one));
 }
 
 // The answers that changed the meaning are named by the first, the last and how many, the one between them that did
@@ -1618,20 +1720,25 @@ fn the_answers_that_changed_the_meaning_are_named_by_the_first_the_last_and_how_
         to: 6,
         count: 2,
     };
-    assert_eq!(entered.run.new["r1_questions"].changed, Some(two));
+    assert_eq!(entered.run.new["r1_questions"][0].1.changed, Some(two));
 }
 
-// A group the cell watches is told by its versions among the group's, each place that wrote any of its blocks being
-// one (design document `data-and-context`, 11, 12): the review never consumed the plan, whose three blocks the research
-// wrote in one return, and is told version 1 changed its meaning; the review fails the plan, the research answers and
-// changes the plan's `plan_agent` alone, and the review is told that it is new since version 1 and that version 2
-// changed its meaning, whatever the dialogue and the other blocks of the plan say.
+// A group the cell watches is told by each of its blocks that ran the round, by the block's own numbers, the ones its
+// headings give and the tool `version` takes (design document `data-and-context`, 11, 12): the review never consumed
+// the plan, whose three blocks the research wrote in one return, and is told of each that version 1 changed its
+// meaning; the review fails the plan, the research answers and changes the plan's `plan_agent` alone, and the review is
+// told that `plan_agent` is new since version 1 and that its version 2 changed its meaning, `plan_owner` and
+// `acceptance` not being named; the research then changes `acceptance` alone, and the review is told of it as
+// new since its version 1, with its version 2 changed, where its number among the plan's three blocks' versions is 3.
 #[test]
-fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_the_meaning() {
+fn a_group_is_told_by_the_versions_of_each_block_that_ran_the_round_by_its_own_numbers() {
     let (mut sim, review) = until("P1");
     let entered = sim.enter(&review, sim.begins(&review));
     assert!(
-        entered.text.contains("\n- `plan`, version 1 changed its meaning: "),
+        entered.text.contains(
+            "\n- `plan` (plan_owner, version 1 changed its meaning; plan_agent, version 1 changed its meaning; \
+             acceptance, version 1 changed its meaning): "
+        ),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1655,7 +1762,7 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
     assert!(
         entered
             .text
-            .contains("\n- `plan`, new since version 1, version 2 changed its meaning: "),
+            .contains("\n- `plan` (plan_agent, new since version 1, version 2 changed its meaning): "),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1665,7 +1772,54 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
         to: 2,
         count: 1,
     };
-    assert_eq!((new.last, new.changed), (Some(1), Some(one)));
+    let [(block, told)] = new.as_slice() else {
+        panic!("one block of the plan is told: {new:?}");
+    };
+    assert_eq!(block.as_str(), "plan_agent");
+    assert_eq!((told.last, told.changed), (Some(1), Some(one)));
+    tried(&mut sim, &again);
+    sim.hands_in(
+        &again,
+        &[("plan_ok", "", Some("no")), ("plan_review", "B: the count.", None)],
+    );
+    next(
+        &mut sim,
+        "R1",
+        &[
+            ("deep_needed", "", Some("no")),
+            ("plan_review", "B: done.", None),
+            ("acceptance", "1. The greeting has the first name.", None),
+        ],
+    );
+    let third = sim.round().expect("the review is entered a third time");
+    assert_eq!(third.cell.as_str(), "P1");
+    let entered = sim.enter(&third, sim.begins(&third));
+    // The plan's versions written so far: all three at one place, `plan_agent` alone, then `acceptance` alone, so that
+    // the group's third version is `acceptance`'s second.
+    assert!(
+        entered
+            .text
+            .contains("\n- `plan` (acceptance, new since version 1, version 2 changed its meaning): "),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    let new = &entered.run.new["plan"];
+    let [(block, told)] = new.as_slice() else {
+        panic!("one block of the plan is told: {new:?}");
+    };
+    assert_eq!(block.as_str(), "acceptance");
+    assert_eq!((told.last, told.changed), (Some(1), Some(one)));
+    let heading = format!("## `acceptance`, version {}", sim.number("acceptance"));
+    assert!(
+        entered.text.contains(&heading),
+        "{heading}: {}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert_eq!(
+        told.changed.map(|c| c.to),
+        Some(sim.number("acceptance")),
+        "the number its heading gives it"
+    );
 }
 
 // The research hands the work to the deep research with what it found and nothing else: a return of it that writes

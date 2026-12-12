@@ -449,6 +449,119 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
     }
 }
 
+fn taken(work: WorkNumber, measure: &str, asked: u64) -> store::TurnTaken {
+    store::TurnTaken {
+        work,
+        asking: "call/1".to_string(),
+        measure: measure.to_string(),
+        again: 0,
+        machine: "14900k".to_string(),
+        asked: Time(asked),
+        began: Time(asked + 200),
+        cores: Some(32),
+    }
+}
+
+// Reference: the schema's own words (db/schema.sql, `turns_taken`): a turn is kept as it is taken, once for each work,
+// asking, measurement, entry and time asked, as it was first kept; a turn that ended has a row of `machine_holds` with the
+// same work, asking, measurement, entry and time asked, and one with none is under way or was lost at a stop; only the
+// turns of the work and the asking asked about are read, the earliest asked first. Fails where a turn kept twice is kept
+// as the second time says, where a turn with an end is read as without one, where a turn of another work, asking,
+// measurement or time asked is mistaken for it, where a turn is not read, or where the file takes a turn that began
+// before it was asked.
+#[test]
+fn a_turn_taken_is_kept_once_and_is_read_as_without_an_end_until_a_turn_that_ended_is_kept_for_it() {
+    let (db, mut store, work) = with_an_item();
+    assert_eq!(store.turns_without_end(work, "call/1"), Ok(Vec::new()));
+    let earlier = taken(work, "rust-build", 5_000);
+    let later = taken(work, "rust-build", 9_000);
+    let other = taken(work, "cold-build", 1_000);
+    for turn in [&later, &earlier, &other] {
+        store.keep_turn_taken(turn).expect("the turn is kept");
+    }
+    // Kept again with other times, it is kept as it was first kept.
+    store
+        .keep_turn_taken(&store::TurnTaken {
+            began: Time(5_900),
+            cores: None,
+            ..earlier.clone()
+        })
+        .expect("a turn kept twice is accepted");
+    assert_eq!(
+        store.turns_without_end(work, "call/1"),
+        Ok(vec![other.clone(), earlier.clone(), later.clone()]),
+        "every turn taken, the earliest asked first, as first kept"
+    );
+    // The turn that ended is the one of the same time asked: a turn of the same measurement asked at another time, and
+    // one of another measurement asked at the same time, stay without an end.
+    let ended = |turn: &store::TurnTaken, asked: u64| store::MachineHold {
+        work: turn.work,
+        asking: turn.asking.clone(),
+        measure: turn.measure.clone(),
+        again: turn.again,
+        machine: turn.machine.clone(),
+        asked: Time(asked),
+        began: Some(turn.began),
+        ended: Time(20_000),
+        cores: turn.cores,
+        how: store::HoldEnd::Finished,
+        unseen: false,
+        disturbed: false,
+    };
+    store
+        .keep_machine_hold(&ended(&earlier, 5_000))
+        .expect("the turn that ended is kept");
+    store
+        .keep_machine_hold(&ended(&other, 1_001))
+        .expect("a turn asked at another time is kept");
+    assert_eq!(
+        store.turns_without_end(work, "call/1"),
+        Ok(vec![other, later]),
+        "the turn with a turn that ended of its own time asked is left out, and no other"
+    );
+    // Another work's turns are not this work's.
+    let (_second, number) = store
+        .add(
+            &first("another item", "2", &[]),
+            "judged",
+            Time(START + 1),
+            &Work::default(),
+            Dependents::default(),
+        )
+        .expect("another item is added");
+    store
+        .keep_turn_taken(&taken(number, "rust-build", 5_000))
+        .expect("another work's turn is kept");
+    assert_eq!(store.turns_without_end(work, "call/1").map(|turns| turns.len()), Ok(2));
+    assert_eq!(
+        store.turns_without_end(number, "call/1").map(|turns| turns.len()),
+        Ok(1)
+    );
+    // Another asking's turns of the same work are not this asking's: each is read for its own and no other.
+    let elsewhere = store::TurnTaken {
+        asking: "call/2".to_string(),
+        ..taken(work, "rust-build", 5_000)
+    };
+    store
+        .keep_turn_taken(&elsewhere)
+        .expect("another asking's turn is kept");
+    assert_eq!(store.turns_without_end(work, "call/2"), Ok(vec![elsewhere]));
+    assert_eq!(store.turns_without_end(work, "call/1").map(|turns| turns.len()), Ok(2));
+    assert_eq!(store.turns_without_end(work, "call/3"), Ok(Vec::new()));
+    // A turn that began before it was asked is no turn.
+    let backwards = store::TurnTaken {
+        began: Time(100),
+        ..taken(work, "rust-build", 40_000)
+    };
+    assert!(store.keep_turn_taken(&backwards).is_err());
+    drop(store);
+    assert_eq!(
+        db.open().turns_without_end(work, "call/1").map(|turns| turns.len()),
+        Ok(2),
+        "read back from the file"
+    );
+}
+
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an
 // architect's observation beside them changes nothing of them, and an item that took one in handles it until its work is
 // cancelled, as the page's read says. Fails where the narrower read leaves out a tag or a change of the engine's own, or

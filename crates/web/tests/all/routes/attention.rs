@@ -1244,6 +1244,48 @@ async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
     assert_eq!(kinds(&answer), Vec::<String>::new(), "{answer}");
 }
 
+// A session pauses a work with no reason while its merge's round is under way: the attention line of the pause names the
+// session as the one who paused it, and what the work does now follows it, a round under way. Paused time; the script's
+// merge takes forty minutes. Fails where the line names no one, or names the owner for the session's pause.
+#[tokio::test(start_paused = true)]
+async fn a_session_pause_with_a_round_under_way_names_the_session_on_its_line() {
+    let text = std::fs::read_to_string(trial_dir().join("script.toml")).unwrap();
+    let long = text.replacen("took = { ms = 500 }", "took = { ms = 2400000 }", 1);
+    assert_ne!(long, text, "the script's merge takes half a second");
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let running = running_scripted(Box::new(store), dir, service::Script::read(&long).unwrap());
+    let router = running.router.clone();
+    assert_eq!(
+        add_item(&router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(6000).await;
+    let go_on = json!({ "kind": "goOn", "halt": 2 });
+    assert_eq!(
+        post(&router, "/api/v1/works/2/acts", &go_on).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(60_000).await;
+    let pause = json!({ "kind": "pause" });
+    assert_eq!(
+        post_as(&router, "/api/v1/works/2/acts", &pause, Some("session:architect")).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    let answer = get_json(&router, "/api/v1/attention").await;
+    let lines = standing(&answer);
+    let unexplained: Vec<&Value> = lines.iter().filter(|line| line["kind"] == "unexplained").collect();
+    assert_eq!(unexplained.len(), 1, "{answer}");
+    assert_eq!(unexplained[0]["actor"], json!({ "Session": "architect" }), "{answer}");
+    assert_eq!(unexplained[0]["now"]["kind"], json!("round"), "{answer}");
+}
+
 /// The kind, the account it left and the account it took of each line of an answer that tells a move of the agents to
 /// another account, in the order they are given.
 fn moves_of(answer: &Value) -> Vec<(String, Option<String>, String)> {

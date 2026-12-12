@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use driver::load::Seen;
 use service::{Along, Clock};
-use store::{HoldEnd, MachineHold, WorkNumber};
+use store::{HoldEnd, MachineHold, TurnTaken, WorkNumber};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use work::Time;
 
@@ -345,6 +345,34 @@ impl HoldRecord<'_> {
         self.hold.unseen = true;
     }
 
+    /// Takes, as this turn's own, a turn the engine took before it stopped and kept ([`TurnTaken`]), for the run of the
+    /// slice that is on the machine already: it asked and took the turn at the times kept, and the cores kept are those it
+    /// timed on. The engine did not see the machine while it was stopped, so the turn stays one not seen whole.
+    pub(crate) fn restore(&mut self, turn: &TurnTaken) {
+        self.hold.asked = turn.asked;
+        self.hold.cores = turn.cores;
+        self.taken.began = Some(turn.began);
+        self.hold.unseen = true;
+    }
+
+    /// Says to the engine that the turn was taken, as it was asked for and taken, so that a stop of the engine does not
+    /// lose it. Nothing where the turn was not taken.
+    fn say_taken(&self) {
+        if let Some(began) = self.taken.began {
+            let turn = TurnTaken {
+                work: self.hold.work,
+                asking: self.hold.asking.clone(),
+                measure: self.hold.measure.clone(),
+                again: self.hold.again,
+                machine: self.hold.machine.clone(),
+                asked: self.hold.asked,
+                began,
+                cores: self.hold.cores,
+            };
+            self.stop.machine(&self.hold.machine, Seen::Taken(turn));
+        }
+    }
+
     /// Ends the turn as this way, says it to the engine, and gives it as it was said: ended at the time the clock reads
     /// now. Said once; an `Err` is that the clock could not be read, and nothing is said then.
     pub(crate) fn end(&mut self, how: HoldEnd) -> Result<MachineHold, String> {
@@ -614,8 +642,13 @@ impl Machines {
     /// asked, and what the wait saw is kept with it.
     pub(crate) async fn turn_held(&self, hold: &mut HoldRecord<'_>, poll: Duration) -> Result<Option<Turn>, Failed> {
         let (label, work, since) = (hold.hold.machine.clone(), hold.hold.work, hold.asked());
-        self.turn_asked(&label, work, since, poll, hold.stop, &mut hold.taken)
-            .await
+        let turn = self
+            .turn_asked(&label, work, since, poll, hold.stop, &mut hold.taken)
+            .await?;
+        if turn.is_some() {
+            hold.say_taken();
+        }
+        Ok(turn)
     }
 
     /// The wait of [`Machines::turn`], which begins at `since`: when the permit is taken and whether a run the turns do

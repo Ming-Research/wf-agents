@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type {
+  Actor,
   Back,
   Block,
   HaltRow,
@@ -171,16 +172,68 @@ describe('the rows of a history', () => {
     expect(partsText(rows[2].did)).toBe('woken by solution v1 from deep_research; plan v1 from plan');
   });
 
+  // A pause between runs says who paused the work: the owner, a session by its name, the architect of a project by the
+  // project's name, or someone who was not kept, which is never the owner. Fails where a maker is said as another, or
+  // where a pause with no maker is said as the owner's.
+  it('says in a line between runs who paused the work, in each form a maker takes', () => {
+    const pausedBy = (actor: Actor | undefined): string | undefined => {
+      const steps: Step[] = [
+        wrote('request', 1, OWNER),
+        run(1, 'plan', 2, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
+        { kind: 'paused', at: 6, time: 6000, by: 'owner', why: null, actor },
+      ];
+      const rows = placeSteps({
+        steps,
+        outline: OUTLINE,
+        blocks: blocksOf({ request: [[1, OWNER]] }),
+        summary: summary({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }),
+      });
+      return rows.map(drawn).find((r) => r.divider === 'paused')?.did;
+    };
+    expect(pausedBy('Owner')).toBe('paused by the owner');
+    expect(pausedBy({ Session: 'architect' })).toBe('paused by the session architect');
+    expect(pausedBy({ Architect: { project: 'wf-agents', work: 1, run: 1, call: 1 } })).toBe(
+      'paused by the architect of wf-agents',
+    );
+    expect(pausedBy(undefined)).toBe('paused by someone who was not kept');
+  });
+
+  // A let-on is named in its line between the runs as a pause is. Fails where a let-on by a session, the architect or the
+  // owner is named as no one, or where a let-on with no maker is said as the owner's.
+  it('says in a line between runs who let the work on, in each form a maker takes', () => {
+    const letOnBy = (actor: Actor | undefined): string | undefined => {
+      const steps: Step[] = [
+        wrote('request', 1, OWNER),
+        run(1, 'plan', 2, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
+        { kind: 'paused', at: 6, time: 6000, by: 'owner', why: null, actor: 'Owner' },
+        { kind: 'resumed', at: 7, time: 7000, actor },
+      ];
+      const rows = placeSteps({
+        steps,
+        outline: OUTLINE,
+        blocks: blocksOf({ request: [[1, OWNER]] }),
+        summary: summary({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }),
+      });
+      return rows.map(drawn).find((r) => r.divider === 'resumed')?.did;
+    };
+    expect(letOnBy('Owner')).toBe('let on again by the owner');
+    expect(letOnBy({ Session: 'architect' })).toBe('let on again by the session architect');
+    expect(letOnBy({ Architect: { project: 'wf-agents', work: 1, run: 1, call: 1 } })).toBe(
+      'let on again by the architect of wf-agents',
+    );
+    expect(letOnBy(undefined)).toBe('let on again by someone who was not kept');
+  });
+
   it("draws the work's pauses, resumes, cancels and reopenings as lines between the runs, none before the first run", () => {
     const steps: Step[] = [
       wrote('request', 1, OWNER),
       // A work is added paused and let on to begin: nothing lies before its first run.
-      { kind: 'paused', at: 2, time: 2000, by: 'owner', why: null },
+      { kind: 'paused', at: 2, time: 2000, by: 'owner', why: null, actor: 'Owner' },
       { kind: 'resumed', at: 3, time: 3000 },
       run(1, 'plan', 4, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
       { kind: 'paused', at: 6, time: 6000, by: 'engine', why: 'The agent could not start' },
       { kind: 'resumed', at: 7, time: 7000 },
-      { kind: 'paused', at: 8, time: 8000, by: 'owner', why: null },
+      { kind: 'paused', at: 8, time: 8000, by: 'owner', why: null, actor: 'Owner' },
       { kind: 'cancelled', at: 9, time: 9000, why: 'Joined into #3' },
       { kind: 'reopened', at: 10, time: 10000, why: 'It is wanted after all' },
       // A new session is no row: the run's Step says it.
@@ -195,7 +248,7 @@ describe('the rows of a history', () => {
     expect(rows.map(drawn)).toEqual([
       { names: ['request (people)'], divider: null, run: '0 handedIn', from: null, did: 'woken by request v1 from the owner' },
       { names: [], divider: 'paused', run: null, from: null, did: 'the engine paused: The agent could not start.' },
-      { names: [], divider: 'resumed', run: null, from: null, did: 'let on again' },
+      { names: [], divider: 'resumed', run: null, from: null, did: 'let on again by someone who was not kept' },
       { names: [], divider: 'paused', run: null, from: null, did: 'paused by the owner' },
       { names: [], divider: 'cancelled', run: null, from: null, did: 'cancelled: Joined into #3' },
       { names: [], divider: 'reopened', run: null, from: null, did: 'reopened: It is wanted after all' },
@@ -208,6 +261,30 @@ describe('the rows of a history', () => {
       summary: summary({ kind: 'merged', time: 5000 }),
     });
     expect(partsText(silent[1].did)).toBe('the engine paused: it gave no reason.');
+  });
+
+  it("names a request by who wrote it where a run it woke began from it: the architect's, a session's and one nobody kept are not the owner's", () => {
+    const by: [Writer, string][] = [
+      [OWNER, 'woken by request v1 from the owner'],
+      [{ kind: 'architect' }, 'woken by request v1 from the architect, for the owner'],
+      [{ kind: 'session', name: 'architect' }, 'woken by request v1 from the session architect'],
+      [{ kind: 'unknown' }, 'woken by request v1 from someone not recorded'],
+    ];
+    for (const [writer, did] of by) {
+      const rows = placeSteps({
+        steps: [
+          wrote('request', 1, writer),
+          run(1, 'plan', 2, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
+        ],
+        outline: OUTLINE,
+        blocks: blocksOf({ request: [[1, writer]] }),
+        summary: summary({ kind: 'merged', time: 6000 }),
+      });
+      // Any person's write is named with the people's sign, and what it says it was written by is who wrote it.
+      expect(rows.map(drawn)).toEqual([
+        { names: ['request (people)'], divider: null, run: '0 handedIn', from: null, did },
+      ]);
+    }
   });
 
   it('draws the end of an item as merged outside the engine as a line between the runs, as a cancel is, with its reason and no pull request', () => {

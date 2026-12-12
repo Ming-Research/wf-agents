@@ -44,8 +44,9 @@ pub fn said(tool: &Tool, name: &str, places: &[(&str, &str)]) -> String {
     fill(tool.texts.get(name).map(String::as_str).unwrap_or_default(), places)
 }
 
-/// The result of a call that asked a fork, in the tool's words: what the fork wrote in the block asked, what it cost and
-/// what its first request read from the cache, or why no answer was given.
+/// The result of a call that asked a fork, in the tool's words: what the fork wrote in the block asked, what it cost,
+/// what was measured of how it began (a compaction before its first call, a first request that held under half of what
+/// its round ended with) and what its first request read from the cache, or why no answer was given.
 pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>, String>) -> String {
     let forked = match asked {
         Ok(Ok(forked)) => forked,
@@ -58,15 +59,33 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         String::new()
     };
     let cost = format!("{:.4}{more}", forked.took.usd_micros as f64 / 1e6);
-    let cache = match (forked.read, forked.held) {
-        (Some(read), Some(held)) if held > 0 => {
+    // What was measured of how the fork began, each said where it holds and with no cause beside it: the program
+    // compacted the session before the fork's first call, and the first request held under half of what the round ended
+    // with.
+    let mut start = String::new();
+    if forked.compacted_first {
+        start.push_str(&said(tool, "compacted", &[]));
+        start.push(' ');
+    }
+    if let (Some(first), Some(held)) = (forked.first_context, forked.held)
+        && driver::cache::began_short(first, held)
+    {
+        start.push_str(&said(
+            tool,
+            "shorter",
+            &[("first", &first.to_string()), ("held", &held.to_string())],
+        ));
+        start.push(' ');
+    }
+    let cache = match (forked.read, forked.first_context, forked.held) {
+        (Some(read), Some(_), Some(held)) if held > 0 => {
             let share = (read.min(held) * 100 / held).to_string();
-            let name = if driver::cache::missed(read, held) {
-                "missed"
-            } else {
-                "read"
-            };
-            said(tool, name, &[("share", &share)])
+            match forked.expired {
+                Some(minutes) if driver::cache::missed(read, held) => {
+                    said(tool, "expired", &[("share", &share), ("minutes", &minutes.to_string())])
+                }
+                _ => said(tool, "read", &[("share", &share)]),
+            }
         }
         _ => said(tool, "unknown_cache", &[]),
     };
@@ -74,9 +93,19 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         Some(text) => said(
             tool,
             "answered",
-            &[("into", into), ("text", &text), ("cost", &cost), ("cache", &cache)],
+            &[
+                ("into", into),
+                ("text", &text),
+                ("cost", &cost),
+                ("start", &start),
+                ("cache", &cache),
+            ],
         ),
-        None => said(tool, "nothing", &[("into", into), ("cost", &cost), ("cache", &cache)]),
+        None => said(
+            tool,
+            "nothing",
+            &[("into", into), ("cost", &cost), ("start", &start), ("cache", &cache)],
+        ),
     }
 }
 
@@ -121,7 +150,7 @@ mod tests {
     }
 
     // A result says the block, what the fork cost and the share of the session read from the cache, in the file's words,
-    // and says plainly where the block holds nothing.
+    // and says plainly where the block holds nothing. Fails where a low share is said to be more than a low share.
     #[test]
     fn a_result_gives_the_answer_the_cost_and_the_cache_and_says_where_the_block_holds_nothing() {
         let forked = |answer: &str, read: u64| Forked {
@@ -133,6 +162,8 @@ mod tests {
                 ..work::Took::NOTHING
             },
             read: Some(read),
+            first_context: Some(1_000),
+            compacted_first: false,
             held: Some(1_000),
             expired: None,
             round: (decide::RunId(3), 2),
@@ -157,8 +188,88 @@ mod tests {
         assert!(answered.contains("read 90% of the session"), "{answered}");
         let empty = result(&tool, "found", &Ok(Ok(forked(r#"{"outcome": {"outputs": {}}}"#, 300))));
         assert!(empty.starts_with("The fork wrote nothing in `found`."), "{empty}");
-        assert!(empty.contains("read only 30% of the session"), "{empty}");
+        // A low share, with no expired cache, claims no cause.
+        assert!(empty.contains("read 30% of the session"), "{empty}");
+        assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
         let failed = result(&tool, "found", &Err("The fork's task failed: gone".to_string()));
         assert_eq!(failed, "No answer was given: The fork's task failed: gone");
+    }
+
+    // A result says what was measured of how the fork began, each where it holds and neither as the cause of the other
+    // or of the cache's share: that the program compacted the session before the fork's first call, and that the first
+    // request held under half of what the round ended with. A low share says how long the cache had expired where it
+    // had, and claims no cause where it had not. Fails where a cache that expired is told as a fork that began
+    // otherwise (the 4 results of work 710, 792, 845 and 907 that were told so), where a fork that held under half of
+    // its round (work 376 run 86, which compacted the session itself) is not told, or where either is told that holds
+    // no such thing.
+    #[test]
+    fn a_result_says_what_was_measured_of_the_forks_start_and_the_cache_share_with_no_cause() {
+        let forked = |read: u64, first: u64, compacted_first: bool, expired: Option<u64>| Forked {
+            into: "found".to_string(),
+            answer: Some(r#"{"outcome": {"outputs": {"found": "Two."}}}"#.to_string()),
+            text: String::new(),
+            took: work::Took::NOTHING,
+            read: Some(read),
+            first_context: Some(first),
+            compacted_first,
+            held: Some(1_000),
+            expired,
+            round: (decide::RunId(3), 2),
+            later: Vec::new(),
+            kept: String::new(),
+            account: String::new(),
+            instead: None,
+            usage: None,
+            left: 0,
+        };
+        let tool = tool();
+        let said = |forked: Forked| result(&tool, "found", &Ok(Ok(forked)));
+        let compacted = "compacted the session before the fork's first call";
+
+        // A first prompt that held what the round held, its cache expired 240 minutes before: the share, and how long.
+        let expired = said(forked(0, 1_010, false, Some(240)));
+        assert!(
+            expired.contains(
+                "read only 0% of the session from the cache: the session's cache had expired 240 minutes before."
+            ),
+            "{expired}"
+        );
+        assert!(
+            !expired.contains(compacted) && !expired.contains("under half:"),
+            "{expired}"
+        );
+        // The same share with no expiry: the share alone.
+        let alone = said(forked(0, 1_010, false, None));
+        assert!(alone.ends_with("read 0% of the session from the cache."), "{alone}");
+        assert!(
+            !alone.contains("expired") && !alone.contains(compacted) && !alone.contains("under half"),
+            "{alone}"
+        );
+        // A share that is not low says nothing of an expiry.
+        let high = said(forked(900, 1_010, false, Some(5)));
+        assert!(high.ends_with("read 90% of the session from the cache."), "{high}");
+        // A first prompt under half of what the round ended with, the program not compacting before it.
+        let short = said(forked(400, 450, false, None));
+        assert!(
+            short.contains("held 450 of the 1000 tokens the round ended with, under half"),
+            "{short}"
+        );
+        assert!(!short.contains(compacted), "{short}");
+        let not_half = said(forked(700, 700, false, None));
+        assert!(!not_half.contains("under half"), "{not_half}");
+        // The program compacting before the first call with the first prompt as long as before: only that.
+        let summary = said(forked(1_000, 1_010, true, None));
+        assert!(summary.contains(compacted), "{summary}");
+        assert!(!summary.contains("under half"), "{summary}");
+        // Both, the compaction first.
+        let both = said(forked(30, 40, true, None));
+        let (a, b) = (both.find(compacted), both.find("held 40 of the 1000 tokens"));
+        assert!(a.is_some() && b.is_some() && a < b, "{both}");
+        // What its first request held is not told: the cache is said not to be known.
+        let unknown = said(Forked {
+            first_context: None,
+            ..forked(900, 0, false, None)
+        });
+        assert!(unknown.contains("is not known"), "{unknown}");
     }
 }

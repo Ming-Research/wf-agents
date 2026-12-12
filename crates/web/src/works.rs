@@ -856,11 +856,12 @@ pub enum Now {
         #[serde(default)]
         queued_for: Option<String>,
     },
-    /// It is paused at this cell, by the owner, or by the engine itself for this reason, as when a round failed: what
+    /// It is paused at this cell, by a person or by the engine itself for this reason, as when a round failed: what
     /// it would do next is begin a round there, or, where it is stalled and its own pause holds it, it stands there. An
-    /// engine of a build before the cell was said gives none, read as empty. The owner's pause may say why, and the
+    /// engine of a build before the cell was said gives none, read as empty. A person's pause may say why, and the
     /// items it waits for to merge or be cancelled, `waits_for`, of which `open` are those that have not yet: with
-    /// `waits_for` and no `open`, what it waited for is over, and only the owner lets the work on. `ran` is whether a
+    /// `waits_for` and no `open`, what it waited for is over, and only a person lets the work on. `actor` is the person
+    /// who paused it, where a person did and it was kept: the same as the summary's `paused_by`. `ran` is whether a
     /// round of it has begun, which is when the work has begun; a record of a build before it was said reads as run.
     Paused {
         #[serde(default)]
@@ -873,6 +874,8 @@ pub enum Now {
         waits_for: Vec<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         open: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<work::Actor>,
     },
     /// It waits at this cell, for each of these.
     Waits { at: String, on: Vec<Waited> },
@@ -1065,7 +1068,7 @@ pub enum Maker {
 }
 
 /// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
-/// owner, a session or the architect of a project; which one is `Summary::paused_by` and the step's `actor`. The name
+/// owner, a session or the architect of a project; which one is `Summary::paused_by`, the state's `actor` and the step's `actor`. The name
 /// stays until the page shows who made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1231,14 +1234,6 @@ pub struct WorkPage {
     /// What comes before the steps given, where they are a part and anything does.
     #[serde(default)]
     pub earlier: Option<Earlier>,
-    /// What the verdicts on the lots the work was checked in say, those whose places lie in the steps given, the latest
-    /// first; the verdicts before them are read with the part before ([`StepsPart::lots`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lots: Vec<LotVerdict>,
-    /// The lot the work is in now, which has no verdict yet; none where it is in none, as where it waits outside the lot
-    /// that has its project's turn ([`Driver::own_lot`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lot_now: Option<LotNow>,
     /// Each question put to the owner, as it stands, in the order of their names.
     #[serde(default)]
     pub questions: Vec<QuestionPage>,
@@ -1305,10 +1300,6 @@ pub struct StepsPart {
     /// whose page gives every version.
     pub blocks: Vec<Block>,
     pub earlier: Option<Earlier>,
-    /// What the verdicts on the lots the work was checked in, whose places lie in the part, say, the latest first: no
-    /// part reads a verdict another part holds.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lots: Vec<LotVerdict>,
 }
 
 /// How a verdict on a lot came out for the lot as a whole, as the engine keeps it (`work::LotOutcome`).
@@ -1321,53 +1312,6 @@ pub enum LotResult {
     Held,
     /// The commit of the work of this number is the first of the lot that fails.
     Failed { red: u64 },
-}
-
-/// What a verdict on a lot says of one of its works, as the check's round of the work took it (`carry`'s `Share`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Share {
-    /// The lot's last commit passed.
-    Passed,
-    /// What failed fails on main as well: the work waits for main.
-    Held,
-    /// The work's commit is the first of its lot that fails: the work is sent back to its agent.
-    Failed,
-    /// Another work's commit is the first that fails: the work stays and is checked again, in a list written anew.
-    Waits,
-}
-
-/// One work of a lot and what the verdict on the lot says of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkShare {
-    pub work: u64,
-    pub share: Share,
-}
-
-/// A verdict on a lot the work was checked in: the works checked together, in the order their commits are made, what the
-/// verdict says of each, how the lot came out, and how many commits before the last were judged to find the first that
-/// fails. A work checked alone is a lot of one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LotVerdict {
-    /// The run of the check that took the verdict.
-    pub run: u64,
-    /// The place of the verdict in the order of what happened to the work.
-    pub at: u64,
-    pub time: u64,
-    pub works: Vec<WorkShare>,
-    pub result: LotResult,
-    pub steps: u32,
-}
-
-/// The lot a work is in now, before any verdict on it: its works in order, and since when the list that names them is
-/// the work's.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LotNow {
-    pub works: Vec<u64>,
-    pub since: u64,
 }
 
 /// A lot the work was in, over the cells of its bar ([`Summary::bar`]), from the first to the last: what a block of the
@@ -1398,17 +1342,6 @@ impl LotResult {
             work::LotOutcome::Failed { red } => LotResult::Failed { red },
         }
     }
-
-    /// What a verdict of this result says of the work of this number: where one work's commit is the first that fails,
-    /// that work failed and every other work of the lot stays to be checked again.
-    fn share_of(self, work: u64) -> Share {
-        match self {
-            LotResult::Passed => Share::Passed,
-            LotResult::Held => Share::Held,
-            LotResult::Failed { red } if red == work => Share::Failed,
-            LotResult::Failed { .. } => Share::Waits,
-        }
-    }
 }
 
 impl BarLot {
@@ -1428,14 +1361,14 @@ impl BarLot {
             // The verdicts back from the latest, as far as one whose time is before the cells.
             work.time_of(checked.at).is_none_or(|time| time.0 >= from)
         }) {
-            let verdict = LotVerdict::of(work, checked)?;
+            let judged = time_at(work, checked.at, "the verdict on a lot")?;
             let began = began_of(work, checked.check.run)?;
             lots.push(BarLot {
                 from: cell(began),
-                to: cell(verdict.time),
+                to: cell(judged.0),
                 works: checked.check.works.clone(),
-                result: Some(verdict.result),
-                steps: Some(verdict.steps),
+                result: Some(LotResult::of(checked.check.outcome)),
+                steps: Some(checked.check.steps),
             });
         }
         lots.reverse();
@@ -1462,38 +1395,6 @@ fn time_at(work: &Work, at: Seq, what: &str) -> Result<Time, Broken> {
 /// When the run began, by the place of the entry that started it.
 fn began_of(work: &Work, run: RunId) -> Result<u64, Broken> {
     Ok(time_at(work, started_of(work, run)?.at, &format!("the start of run {}", run.0))?.0)
-}
-
-impl LotVerdict {
-    /// The verdict a work's entry keeps, with the time it was taken at.
-    fn of(work: &Work, checked: &work::LotChecked) -> Result<LotVerdict, Broken> {
-        let check = &checked.check;
-        let result = LotResult::of(check.outcome);
-        let time = time_at(work, checked.at, "the verdict on a lot")?;
-        Ok(LotVerdict {
-            run: check.run.0,
-            at: checked.at.0,
-            time: time.0,
-            works: (check.works.iter())
-                .map(|&number| WorkShare {
-                    work: number,
-                    share: result.share_of(number),
-                })
-                .collect(),
-            result,
-            steps: check.steps,
-        })
-    }
-
-    /// The verdicts of the work whose places are `from` or later and, where `before` is given, before it, the latest
-    /// first: read back from the end of the work's list, as far as the places reach.
-    fn within(work: &Work, from: u64, before: Option<u64>) -> Result<Vec<LotVerdict>, Broken> {
-        (work.lot_checks.back())
-            .take_while(|checked| checked.at.0 >= from)
-            .filter(|checked| before.is_none_or(|before| checked.at.0 < before))
-            .map(|checked| LotVerdict::of(work, checked))
-            .collect()
-    }
 }
 
 /// What the owner's words said to a line, or about a question, would reach now, as the engine chooses it: the cell,
@@ -1941,7 +1842,7 @@ impl Block {
         let holding: Vec<&Version> = versions.iter().filter(|version| !version.empty).collect();
         let cell = |version: &&Version| match &version.by {
             Writer::Run { cell, .. } => Some(cell.clone()),
-            Writer::Owner | Writer::Outside => None,
+            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown | Writer::Outside => None,
         };
         let writers: BTreeSet<Option<String>> = holding.iter().map(cell).collect();
         let writer = match writers.len() {
@@ -1959,18 +1860,36 @@ impl Block {
     }
 }
 
-/// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
-/// answer; the outside, or an act of the engine; or a cell.
+/// Who wrote a version of a block, as a round is told it: of a person's write, by words to a cell or by an answer, the
+/// owner, the architect (who writes for the owner), a session by its name, or no one, where the work kept none; the
+/// outside, or an act of the engine; or a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
     Owner,
+    /// The architect of a project, in the engine; no session's name makes it the architect.
+    Architect,
+    Session {
+        name: String,
+    },
+    /// A person wrote it, and the work kept no one for it: a thing done before who did it was kept.
+    Unknown,
     Outside,
     /// A cell, by this run of it.
     Run {
         run: u64,
         cell: String,
     },
+}
+
+impl Writer {
+    /// Whether a person wrote it: the owner, the architect, a session, or one the work kept no one for.
+    pub fn by_a_person(&self) -> bool {
+        matches!(
+            self,
+            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown
+        )
+    }
 }
 
 /// One thing that happened to a work.
@@ -2922,9 +2841,14 @@ pub struct ForkPage {
     pub text: String,
     /// What it cost, in millionths of a dollar.
     pub usd_micros: u64,
-    /// What its first call read from the cache, and what the session held as the fork began, in tokens, where each is
-    /// known.
+    /// What its first call read from the cache and its whole prompt, and what the session held as the fork began, in
+    /// tokens, where each is known.
     pub read: Option<u64>,
+    #[serde(default)]
+    pub first_context: Option<u64>,
+    /// Whether the program compacted the session before that call, so that the fork went on in a summary.
+    #[serde(default)]
+    pub compacted_first: bool,
     pub held: Option<u64>,
     /// How many minutes before the cache had let go what the fork begins with, where it had: since the last call that
     /// read it, more than the cache's life had passed.
@@ -2964,6 +2888,8 @@ impl ForkPage {
             text: forked.text,
             usd_micros: forked.took.usd_micros,
             read: forked.read,
+            first_context: forked.first_context,
+            compacted_first: forked.compacted_first,
             held: forked.held,
             expired: forked.expired,
             round: (forked.round.0.0, forked.round.1),
@@ -3573,9 +3499,7 @@ impl Summary {
             root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
-            paused_by: decide::pause(&work.records)
-                .filter(|pause| pause.by == decide::Pauser::Person)
-                .and_then(|pause| actor_of(work, pause.at)),
+            paused_by: pause_actor(work),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
@@ -3631,9 +3555,7 @@ impl Summary {
             root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
-            paused_by: decide::pause(&work.records)
-                .filter(|pause| pause.by == decide::Pauser::Person)
-                .and_then(|pause| actor_of(work, pause.at)),
+            paused_by: pause_actor(work),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             state,
@@ -4396,6 +4318,7 @@ impl Now {
             why: pause.why.clone(),
             waits_for: pause.waits_for.clone(),
             open: open.iter().map(|item| item.0).collect(),
+            actor: person_actor(work, pause.by, pause.at),
         })
     }
 }
@@ -4479,7 +4402,7 @@ fn key_of(kept: &Kept<'_>, key: &Applies) -> Result<CellKey, Broken> {
 impl Pauser {
     pub(crate) fn of(by: PauserOf) -> Pauser {
         match by {
-            // The wire's `Owner` means a person; who it was is said beside it, in `paused_by`.
+            // The wire's `Owner` means a person; who it was is said beside it, as `actor` or `paused_by`.
             PauserOf::Person => Pauser::Owner,
             PauserOf::Engine => Pauser::Engine,
         }
@@ -4656,7 +4579,6 @@ impl WorkPage {
         let view = viewed_at(driver, number, &every.at_once)?;
         let work = kept.work;
         let records = &work.records;
-        let lot_in = driver.own_lot(number, &every.at_once);
         let words = (driver.words(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
         let told = Told::of(&kept, words);
@@ -4698,7 +4620,6 @@ impl WorkPage {
             steps,
             blocks: part_blocks,
             earlier,
-            lots,
         } = history(kept, tally, &written, cut, &misses, &judged, versions)?;
         let mut blocks = match cut {
             Cut::Whole => (view.blocks.iter())
@@ -4736,15 +4657,6 @@ impl WorkPage {
             blocks,
             steps,
             earlier,
-            lots,
-            lot_now: lot_now(work, &lot_in)
-                .map(|lot| {
-                    Ok::<_, Broken>(LotNow {
-                        works: lot.works.iter().map(|work| work.0).collect(),
-                        since: time_at(work, lot.at, "the list of the lot the work is in")?.0,
-                    })
-                })
-                .transpose()?,
             questions: QuestionPage::all(&kept)?,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
         }))
@@ -5377,23 +5289,7 @@ fn history(
         }
         None => Vec::new(),
     };
-    // The verdicts the part holds are those whose places lie between where it begins and the place it was read before:
-    // each verdict is in one part of the history, as each step is.
-    let lots = LotVerdict::within(
-        work,
-        // default: a part nothing comes before begins at the first place of the work.
-        earlier.as_ref().map_or(0, |earlier| earlier.before),
-        match cut {
-            Cut::Before(place) => Some(place),
-            Cut::Whole | Cut::Latest => None,
-        },
-    )?;
-    Ok(StepsPart {
-        steps,
-        blocks,
-        earlier,
-        lots,
-    })
+    Ok(StepsPart { steps, blocks, earlier })
 }
 
 /// The places of versions of a work's blocks, by block, in the order of their places.
@@ -5961,7 +5857,7 @@ impl VersionPage {
     pub fn of(driver: &Driver, work: WorkNumber, block: &str, number: u64) -> Option<VersionPage> {
         let work = driver.work(work)?.work;
         let block = BlockId::from(block);
-        let at = work.records.place([&block], number)?;
+        let at = work.records.place(&block, number)?;
         let content = work.contents.get(&(block.clone(), at))?;
         Some(VersionPage {
             block: block.to_string(),
@@ -6266,6 +6162,24 @@ pub(crate) fn actor_of(work: &Work, at: Seq) -> Option<work::Actor> {
     work.acted_for(at).map(|acted| acted.by.clone())
 }
 
+/// The person who paused the work, where a person did and it was kept: the owner, a session or the architect of a
+/// project. None where the engine paused it, and where the person who paused it was not kept. The summary's `paused_by`
+/// reads it from here; the state's `actor` and the attention line read the same pause with `person_actor`, so all of
+/// them name the same person.
+pub(crate) fn pause_actor(work: &Work) -> Option<work::Actor> {
+    decide::pause(&work.records).and_then(|pause| person_actor(work, pause.by, pause.at))
+}
+
+/// The person who made a pause, where the pause was a person's and was kept. Given the pause, so that a caller that has it
+/// already reads the records once for it.
+pub(crate) fn person_actor(work: &Work, by: decide::Pauser, at: Seq) -> Option<work::Actor> {
+    if by == decide::Pauser::Person {
+        actor_of(work, at)
+    } else {
+        None
+    }
+}
+
 /// How long the content of the version of the block written at this place is, in characters.
 fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<usize, Broken> {
     (work.contents.get(&(block.clone(), at)))
@@ -6278,7 +6192,12 @@ fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<usize, Broken> {
 fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<Writer, Broken> {
     let from = |block: &BlockId| kept.from(block).map(str::to_string);
     Ok(match context::author_from(&from, &kept.work.records, block, version) {
-        Author::Owner => Writer::Owner,
+        Author::Person => match actor_of(kept.work, version.at) {
+            Some(work::Actor::Owner) => Writer::Owner,
+            Some(work::Actor::Architect { .. }) => Writer::Architect,
+            Some(work::Actor::Session(name)) => Writer::Session { name },
+            None => Writer::Unknown,
+        },
         Author::Nobody => Writer::Outside,
         Author::Run(run) => Writer::Run {
             run: run.0,
@@ -7360,6 +7279,7 @@ pub(crate) mod tests {
             why: None,
             waits_for: Vec::new(),
             open: Vec::new(),
+            actor: None,
         };
         let nothing: Vec<Wait> = Vec::new();
         let at = |now: &Now, cells: &[CellNow]| State::of(now, &nothing, cells);
@@ -8174,6 +8094,13 @@ pub(crate) mod tests {
 
         let flow = asking();
         let mut work = Work::default();
+        // The owner did all that a person did in it, as the driver keeps it.
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let r = &mut work.records;
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
@@ -8272,6 +8199,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -8362,6 +8291,7 @@ pub(crate) mod tests {
                 at,
             });
             self.work.contents.insert((block.into(), at), "Words.".into());
+            self.work.acted.insert(at, work::Acted::by(work::Actor::Owner));
         }
 
         /// The run of `write` runs a round with a try, what was filled into its session, a call of a tool that has its
@@ -9120,6 +9050,66 @@ pub(crate) mod tests {
         .expect("the history is read")
     }
 
+    // A version a person wrote is named by who the work kept for it: the owner, the architect, a session by its name
+    // (the name `architect` included), and no one where the work kept none, as a round is told it. Fails where the page
+    // names the architect's or a session's version the owner's, or one with no one kept the owner's.
+    #[test]
+    fn a_version_a_person_wrote_is_named_by_who_the_work_kept_for_it() {
+        let flow = asking();
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let architect = work::Actor::Architect {
+            project: "one".to_string(),
+            work: 7,
+            run: RunId(3),
+            call: HaltId(5),
+        };
+        let session = |name: &str| work::Actor::Session(name.to_string());
+        let kept_for = [
+            (Some(work::Actor::Owner), Writer::Owner),
+            (Some(architect), Writer::Architect),
+            (
+                Some(session("architect")),
+                Writer::Session {
+                    name: "architect".to_string(),
+                },
+            ),
+            (
+                Some(session("assistant")),
+                Writer::Session {
+                    name: "assistant".to_string(),
+                },
+            ),
+            (None, Writer::Unknown),
+        ];
+        for (actor, expected) in kept_for {
+            let mut work = Work::default();
+            work.moments.push(work::Moment {
+                from: Seq(0),
+                at: Time(1000),
+                launch: None,
+            });
+            work.records.push_written(Written {
+                block: "request".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at: Seq(1),
+            });
+            work.contents.insert(("request".into(), Seq(1)), "Write.".into());
+            if let Some(actor) = &actor {
+                work.acted.insert(Seq(0), work::Acted::by(actor.clone()));
+            }
+            let kept = stored.kept(&flow, &on, &work);
+            let request = BlockId::from("request");
+            let versions = decide::ruled_versions_of_blocks(&flow.flow, &work.records, std::slice::from_ref(&request));
+            let by = writer_of(kept, &request, &versions[&request][0]).expect("the writer is read");
+            assert_eq!(by, expected, "kept for it: {actor:?}");
+        }
+    }
+
     // A cell let go on at its limit is a step of the history with who let it go on and the reason kept with it: one an
     // architect let go on for the batch's reason says both, and one the work kept no reason for says none. Fails where
     // the step leaves out the reason or the maker, or gives one thing's reason to another.
@@ -9257,6 +9247,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let started = |run: u64, at: u64| Started {
             run: RunId(run),
             cell: "write".into(),
@@ -9527,6 +9519,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -10217,6 +10211,8 @@ pub(crate) mod tests {
             at: Time(0),
             launch: None,
         });
+        // The owner said the words, as the driver keeps it.
+        work.acted.insert(Seq(1), work::Acted::by(work::Actor::Owner));
         (flow(), earlier(outline), work)
     }
 
@@ -11193,8 +11189,13 @@ pub(crate) mod tests {
     }
 
     /// A driver over a store in memory holding a home and, under it, a work of the plain writer that turns its project
-    /// ([`flow_with`]), added and not let on; with the work's number and the levels its rounds run at.
+    /// ([`flow_with`]), added by the owner and not let on; with the work's number and the levels its rounds run at.
     fn held_work() -> (Driver, WorkNumber, Levels) {
+        held_work_by(&work::Actor::Owner)
+    }
+
+    /// [`held_work`], with the work added paused by this actor, so that the pause the add makes is this actor's.
+    fn held_work_by(by: &work::Actor) -> (Driver, WorkNumber, Levels) {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
@@ -11240,9 +11241,7 @@ pub(crate) mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, number, _, _) = driver
-            .add(Time(1000), new, &work::Actor::Owner)
-            .expect("the item is added");
+        let (_, number, _, _) = driver.add(Time(1000), new, by).expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),
@@ -11254,6 +11253,86 @@ pub(crate) mod tests {
         )
         .expect("the levels are made");
         (driver, number, levels)
+    }
+
+    // The state of a paused work names the person who paused it as its summary does: both are read from the same
+    // pause, so the page and the command line cannot give two makers. Read for a work the owner, a session and the
+    // architect of a project each added paused, and with no maker the state leaves its `actor` out of the wire; a copy of
+    // the work whose pause has no acted entry names no one. Fails where the state names another person, or none where the
+    // summary names one, or where a maker is left in the wire of a state with none, or where a pause with no acted entry
+    // names someone.
+    #[test]
+    fn a_paused_work_states_the_person_who_paused_it_as_its_summary_does() {
+        let architect: work::Actor = serde_json::from_value(serde_json::json!({
+            "Architect": { "project": "small", "work": 1, "run": 1, "call": 1 }
+        }))
+        .expect("the architect is an actor");
+        for by in [
+            work::Actor::Owner,
+            work::Actor::Session("architect".to_string()),
+            architect,
+        ] {
+            let (driver, number, levels) = held_work_by(&by);
+            let at_once = driver.at_once();
+            let kept = driver.work(number).expect("the work is held");
+            let view = driver.view_at(number, &at_once).expect("the work has a view");
+            let every = EveryWork::with(&driver, at_once);
+            let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
+            assert_eq!(
+                read.paused_by,
+                Some(by.clone()),
+                "the summary names the maker that added the work paused"
+            );
+            assert!(
+                matches!(&read.now, Now::Paused { actor, .. } if *actor == read.paused_by),
+                "{:?} against {:?}",
+                read.now,
+                read.paused_by
+            );
+        }
+        // A person's pause whose acted entry is gone names no one, in the summary and in the state alike. The copy
+        // drops the entry that acted_for reads for the pause: the one kept under the key of the moment covering it.
+        let (driver, number, levels) = held_work_by(&work::Actor::Owner);
+        let mut changed = driver.work(number).expect("the work is held").work.clone();
+        let paused_at = decide::pause(&changed.records).expect("the work is paused").at;
+        assert!(
+            changed.acted_for(paused_at).is_some(),
+            "the pause has its acted entry before the copy drops it"
+        );
+        let after = changed.moments.partition_point(|moment| moment.from <= paused_at);
+        let covering = changed.moments.get(after - 1).expect("a moment covers the pause").from;
+        assert!(
+            changed.acted.remove(&covering).is_some(),
+            "the copy drops the pause's entry"
+        );
+        assert!(pause_actor(&changed).is_none(), "the copy's pause names no one");
+        let at_once = driver.at_once();
+        let kept = driver.work(number).expect("the work is held");
+        let copy = Kept { work: &changed, ..kept };
+        let view = driver.view_at(number, &at_once).expect("the work has a view");
+        let every = EveryWork::with(&driver, at_once);
+        let read = Summary::of(copy, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
+        assert_eq!(read.paused_by, None, "the summary names no one");
+        assert!(
+            matches!(&read.now, Now::Paused { actor: None, .. }),
+            "{:?} names no one",
+            read.now
+        );
+        let bare = Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: true,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+            actor: None,
+        };
+        assert!(
+            !serde_json::to_string(&bare)
+                .expect("the state is given as JSON")
+                .contains("actor"),
+            "a state with no maker leaves its actor out"
+        );
     }
 
     // A work's summary, read at each change of it, passes over neither the records of every run nor every call beside
@@ -11751,6 +11830,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let wrote = |block: &str, by: Outsider, at: u64| Written {
             block: block.into(),
             by,
@@ -11993,7 +12074,7 @@ pub(crate) mod tests {
         (all.iter())
             .filter(|version| {
                 replies.contains(&(block.clone(), version.at))
-                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Owner)
+                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Person)
             })
             .map(|version| WordsVersion {
                 version: version_of(kept, &told, block, all, version).expect("the version is read"),
@@ -12119,6 +12200,8 @@ pub(crate) mod tests {
             at: Time(1000),
             launch: None,
         });
+        // A person did what a person wrote in it, as the driver keeps it.
+        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         work.records.push_follows(decide::Follow {
             at: Seq(1),
             followed: true,
@@ -12288,77 +12371,6 @@ pub(crate) mod tests {
         }
     }
 
-    // A verdict says of each work of its lot what the check gave it: a lot that passed gives every work passed, one
-    // that failed on main as well gives every work held, and one with a work whose commit is the first that fails gives
-    // that work failed and every other work of the lot, the one before it as the one after, waits to be checked again.
-    // Fails where a work before the red one is given as passed, or the red work as anything but failed.
-    #[test]
-    fn a_verdict_says_of_each_work_of_its_lot_what_the_check_gave_it() {
-        let shares = |outcome| {
-            let mut work = Work::default();
-            work.moments.push(work::Moment {
-                from: Seq(0),
-                at: Time(1000),
-                launch: None,
-            });
-            work.lot_checks.push(verdict(1, 4, outcome, 2));
-            let read = LotVerdict::within(&work, 0, None).expect("the verdicts are read");
-            assert_eq!(read.len(), 1);
-            assert_eq!((read[0].run, read[0].at, read[0].time, read[0].steps), (1, 4, 1000, 2));
-            (
-                read[0].result,
-                read[0].works.iter().map(|w| (w.work, w.share)).collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            shares(work::LotOutcome::Passed),
-            (
-                LotResult::Passed,
-                vec![(5, Share::Passed), (6, Share::Passed), (7, Share::Passed)]
-            )
-        );
-        assert_eq!(
-            shares(work::LotOutcome::Held),
-            (
-                LotResult::Held,
-                vec![(5, Share::Held), (6, Share::Held), (7, Share::Held)]
-            )
-        );
-        assert_eq!(
-            shares(work::LotOutcome::Failed { red: 6 }),
-            (
-                LotResult::Failed { red: 6 },
-                vec![(5, Share::Waits), (6, Share::Failed), (7, Share::Waits)]
-            )
-        );
-    }
-
-    // The verdicts of a work are given with the part of its history their places lie in, the latest first, each in one
-    // part: a work of 120 runs read in three parts gives the verdict at place 590 with the latest, the one at 300 with the
-    // part before and the one at 10 with the oldest. Fails where a part holds a verdict of another part, or any is left
-    // out.
-    #[test]
-    fn each_verdict_is_given_with_the_part_of_the_history_its_place_lies_in() {
-        let mut work = long_work(120);
-        work.lot_checks.push(verdict(1, 10, work::LotOutcome::Passed, 0));
-        work.lot_checks.push(verdict(40, 300, work::LotOutcome::Held, 0));
-        work.lot_checks
-            .push(verdict(100, 590, work::LotOutcome::Failed { red: 6 }, 3));
-        let mut cut = Cut::Latest;
-        let mut got: Vec<Vec<u64>> = Vec::new();
-        loop {
-            let part = part_in(&work, cut);
-            got.push(part.lots.iter().map(|lot| lot.at).collect());
-            match part.earlier {
-                Some(earlier) => cut = Cut::Before(earlier.before),
-                None => break,
-            }
-        }
-        assert_eq!(got, vec![vec![590], vec![300], vec![10]]);
-        let whole = part_in(&work, Cut::Whole);
-        assert_eq!(whole.lots.iter().map(|lot| lot.at).collect::<Vec<_>>(), [590, 300, 10]);
-    }
-
     /// A work whose moments are at 1000, 2000, 3000 and 3500 from the places 0, 10, 20 and 30, whose run 1 began at place 5,
     /// and which a verdict was taken on at place 25.
     fn timed_work() -> Work {
@@ -12471,7 +12483,7 @@ pub(crate) mod tests {
     fn a_verdict_the_records_give_no_time_or_whose_run_never_started_is_refused() {
         let mut untimed = Work::default();
         untimed.lot_checks.push(verdict(1, 4, work::LotOutcome::Passed, 0));
-        let Broken(said) = LotVerdict::within(&untimed, 0, None).expect_err("a verdict has a time");
+        let Broken(said) = BarLot::all(&untimed, None, (0, 2000)).expect_err("a verdict has a time");
         assert!(said.contains("has no time"), "{said}");
         let mut unstarted = Work::default();
         unstarted.moments.push(work::Moment {
@@ -12509,45 +12521,76 @@ pub(crate) mod tests {
         assert_eq!(lot_now(&work, &None), None);
     }
 
-    // A verdict is given to the page in the form it reads: its keys in camel case, the result a kind with the red work where
-    // it has one, each work's share a word. Fails where the page and the engine name a key or a word differently, which
-    // no type check across them would find.
+    // A lot on the bar is given to the page in the form it reads: its keys in camel case, the result a kind with the red
+    // work where it has one, and no result or steps for the lot the work is in now. Fails where the page and the engine
+    // name a key differently, which no type check across them would find.
     #[test]
-    fn a_verdict_is_given_to_the_page_in_the_form_it_reads() {
-        let mut work = Work::default();
-        work.moments.push(work::Moment {
-            from: Seq(0),
-            at: Time(1000),
-            launch: None,
-        });
-        work.lot_checks
-            .push(verdict(3, 4, work::LotOutcome::Failed { red: 6 }, 2));
-        let read = LotVerdict::within(&work, 0, None).expect("the verdicts are read");
-        assert_eq!(
-            serde_json::to_value(&read).expect("a verdict is data"),
-            serde_json::json!([{
-                "run": 3,
-                "at": 4,
-                "time": 1000,
-                "works": [
-                    { "work": 5, "share": "waits" },
-                    { "work": 6, "share": "failed" },
-                    { "work": 7, "share": "waits" },
-                ],
-                "result": { "kind": "failed", "red": 6 },
-                "steps": 2,
-            }])
-        );
-        let bar = BarLot {
+    fn a_lot_on_the_bar_is_given_to_the_page_in_the_form_it_reads() {
+        let judged = BarLot {
             from: 1,
             to: 2,
-            works: vec![5],
-            result: Some(LotResult::Held),
-            steps: Some(0),
+            works: vec![5, 6, 7],
+            result: Some(LotResult::Failed { red: 6 }),
+            steps: Some(2),
         };
         assert_eq!(
-            serde_json::to_value(&bar).expect("a lot on the bar is data"),
-            serde_json::json!({ "from": 1, "to": 2, "works": [5], "result": { "kind": "held" }, "steps": 0 })
+            serde_json::to_value(&judged).expect("a lot on the bar is data"),
+            serde_json::json!({
+                "from": 1, "to": 2, "works": [5, 6, 7], "result": { "kind": "failed", "red": 6 }, "steps": 2,
+            })
         );
+        let now = BarLot {
+            result: None,
+            steps: None,
+            ..judged
+        };
+        assert_eq!(
+            serde_json::to_value(&now).expect("a lot on the bar is data"),
+            serde_json::json!({ "from": 1, "to": 2, "works": [5, 6, 7], "result": null, "steps": null })
+        );
+    }
+
+    // A page of a fork's answer is read from what an engine sends that does not yet tell how the fork began, as a
+    // command line of a newer version meets it, and holds what the engine tells of it as told, each field its own: the
+    // first prompt is not what the cache gave. Fails where `compactedFirst` is not read as false when the engine does
+    // not send it, where `first_context` is filled from another field, or where either is left out of the page.
+    #[test]
+    fn a_fork_page_is_read_from_an_older_engines_page_and_carries_how_the_fork_began_as_told() {
+        let older = serde_json::json!({
+            "into": "found", "answer": null, "text": "", "usdMicros": 1, "read": 90, "held": 100, "expired": null,
+            "round": [7, 1], "later": [], "kept": "/k/7-1.fork.1.answer", "account": "work", "instead": null,
+        });
+        let page: ForkPage = serde_json::from_value(older).expect("an older engine's page is read");
+        assert_eq!(
+            (page.read, page.first_context, page.compacted_first),
+            (Some(90), None, false)
+        );
+
+        let forked = service::Forked {
+            into: "found".to_string(),
+            answer: None,
+            text: String::new(),
+            took: work::Took::NOTHING,
+            read: Some(9_000),
+            first_context: Some(9_100),
+            compacted_first: true,
+            held: Some(10_000),
+            expired: None,
+            round: (decide::RunId(7), 1),
+            later: Vec::new(),
+            kept: "/k/7-1.fork.1.answer".to_string(),
+            account: "work".to_string(),
+            instead: None,
+            usage: None,
+            left: 0,
+        };
+        let page = ForkPage::of(forked);
+        assert_eq!(
+            (page.read, page.first_context, page.compacted_first),
+            (Some(9_000), Some(9_100), true)
+        );
+        let sent = serde_json::to_value(&page).expect("a page is data");
+        assert_eq!(sent["firstContext"], 9_100);
+        assert_eq!(sent["compactedFirst"], true);
     }
 }

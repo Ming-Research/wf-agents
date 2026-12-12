@@ -24,6 +24,7 @@ mod launches;
 mod looking;
 mod main_line;
 mod main_unreadable;
+mod measured_turns;
 mod moving_on;
 mod naming;
 mod pausing;
@@ -292,6 +293,18 @@ struct Forks {
     not_kept: BTreeSet<String>,
     /// The tool `act`, whose batches the loop makes itself, where a cell may ask it.
     acting: Option<Arc<service::Acting>>,
+    /// The calls of tools the loop gave the tools' carrier, in the order given, as they were given.
+    called: Arc<Mutex<Vec<Called>>>,
+}
+
+/// A call of a tool the loop gave the tools' carrier, with what it was given besides the tool's name and its input.
+#[derive(Clone, Debug)]
+pub struct Called {
+    pub work: WorkNumber,
+    pub call: HaltId,
+    pub tool: String,
+    /// The turns on a machine that measurements of the call took and no end was kept for.
+    pub turns_without_end: Vec<store::TurnTaken>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -856,6 +869,7 @@ fn open(
         handed: handed.clone(),
         reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
         not_kept: forks.not_kept.clone(),
+        called: forks.called.clone(),
     });
     let agents: Arc<dyn Rounds> = match pings {
         Some(pings) => Arc::new(Warm {
@@ -1051,6 +1065,8 @@ struct Recording {
     reader: Mutex<Store>,
     /// The tools whose results the loop's store does not keep the text of, as the trial's store is told.
     not_kept: BTreeSet<String>,
+    /// The calls of tools it was given, as the trial's forks keep them.
+    called: Arc<Mutex<Vec<Called>>>,
 }
 
 impl Recording {
@@ -1124,6 +1140,12 @@ impl Tools for Recording {
             }),
         };
         self.hand(call.work, effect, Unit::Call(call.work, call.call), &call.kept);
+        (self.called.lock().expect("the calls given")).push(Called {
+            work: call.work,
+            call: call.call,
+            tool: call.name.clone(),
+            turns_without_end: call.turns_without_end.clone(),
+        });
         self.scripted.call(call, reply);
     }
 
