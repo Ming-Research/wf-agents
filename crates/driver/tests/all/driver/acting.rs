@@ -1792,7 +1792,7 @@ fn at_the_limit_of_calls(h: &mut H, root: ItemNumber) -> (ItemNumber, WorkNumber
     (own, work)
 }
 
-/// A writer with questions and a review that can send it back. When its dependencies finish, an earlier cell runs.
+/// A writer with questions and a review that can send it back. When it gains open dependencies, an earlier cell runs.
 fn limited_flow() -> Compiled {
     let flow = r#"
         name = "limited"
@@ -1811,7 +1811,6 @@ fn limited_flow() -> Compiled {
         ("blocks/write_words.toml", WORDS),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
-        READY_TEST,
     ];
     let prepare = r#"
         title = "Prepare"
@@ -1819,7 +1818,7 @@ fn limited_flow() -> Compiled {
         effort = "high"
         line = "main"
         task = "Prepare the greeting."
-        when = { test = "ready" }
+        when = { deps = "waiting" }
         watches = ["start"]
         outputs = ["preparation"]
 
@@ -1862,17 +1861,12 @@ fn limited_flow() -> Compiled {
     )
 }
 
-/// Lets on a writer whose dependencies are open, then sends it back twice to its limit.
-fn sent_back_to_limit(
-    h: &mut H,
-    root: ItemNumber,
-    questions: Vec<Question>,
-) -> (ItemNumber, WorkNumber, [ItemNumber; 2]) {
+/// Lets on a writer, then sends it back twice to its limit.
+fn sent_back_to_limit(h: &mut H, root: ItemNumber, questions: Vec<Question>) -> (ItemNumber, WorkNumber) {
     let (item, work) = h.add(NewItem {
         under: vec![root],
         ..new_item("Greet the user", &[], "limited")
     });
-    let dependencies = [under(h, "Choose a name", item).0, under(h, "Choose a greeting", item).0];
     h.let_on(work);
     let mut first = hands_in(&[("text", None)]);
     first.said.questions = questions;
@@ -1890,7 +1884,7 @@ fn sent_back_to_limit(
             }],
         }
     );
-    (item, work, dependencies)
+    (item, work)
 }
 
 // Only an answer that changes meaning takes the writer past its send-back limit. An answer that confirms the
@@ -1909,7 +1903,7 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
             question
         })
         .collect();
-    let (item, work, _) = sent_back_to_limit(&mut h, root, questions);
+    let (item, work) = sent_back_to_limit(&mut h, root, questions);
     let kept = h.d().work(work).expect("the writer");
     let version = |name| {
         let asked = kept.work.records.latest_asked(name).expect("the question");
@@ -1934,24 +1928,26 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
     );
 }
 
-// Removing both dependencies makes the earlier cell apply. The follow writes the updated dependencies, and the
-// added dependency is removed again before that write. A refused batch keeps neither changes nor the follow.
+// Adding open dependencies makes the earlier cell apply. The follow writes the updated dependencies. One dependency
+// is added and removed again before that write. A refused batch keeps neither the changes nor the follow.
 #[test]
 fn the_dependency_edits_that_removed_the_limit_are_named_in_the_go_on_refusal() {
     let mut h = H::with(vec![plain(), keeper(), limited_flow()]);
     let (root, keeper) = root(&mut h);
-    let (target, work, [first, second]) = sent_back_to_limit(&mut h, root, Vec::new());
+    let (target, work) = sent_back_to_limit(&mut h, root, Vec::new());
+    let (first, _) = under(&mut h, "Choose a name", root);
+    let (second, _) = under(&mut h, "Choose a greeting", root);
     let (extra, _) = under(&mut h, "Choose an ending", root);
     let change = |change| BatchAct::Change {
         item: Named::Item(target),
         change,
     };
-    let remove = |on| change(Changing::NoLongerDependsOn(Named::Item(on)));
+    let depend = |on| change(Changing::DependsOn(Named::Item(on)));
     let acts = vec![
-        change(Changing::DependsOn(Named::Item(extra))),
-        remove(first),
-        remove(extra),
-        remove(second),
+        depend(extra),
+        depend(first),
+        change(Changing::NoLongerDependsOn(Named::Item(extra))),
+        depend(second),
         BatchAct::Follow {
             item: Named::Item(target),
         },
@@ -1963,7 +1959,7 @@ fn the_dependency_edits_that_removed_the_limit_are_named_in_the_go_on_refusal() 
     let call = asks(&mut h, keeper);
     let batch = h.act_batch(keeper, call, "The greeting can go on.", acts);
     assert_eq!(batch.refused.len(), 1, "{batch:?}");
-    assert_eq!(item(&h, target).depends_on, [first, second]);
+    assert!(item(&h, target).depends_on.is_empty());
     assert!(h.d().work(work).expect("the writer").work.records.follows.is_empty());
     assert!(at_a_cell_limit(&h, work));
     assert!(
