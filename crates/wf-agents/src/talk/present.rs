@@ -167,10 +167,17 @@ fn waited(waited: &Waited, fit: Fit) -> String {
         ),
         Waited::Slot {} => "a free slot".to_string(),
         Waited::Answer { question } => format!("the owner to answer the question {question}"),
-        Waited::Turn { holder, .. } => {
-            let holder = work_number(*holder);
-            format!("the project's turn to check and merge, which work {holder} has")
-        }
+        Waited::Turn { holder, lot, .. } => match lot.as_slice() {
+            [] | [_] => {
+                let holder = work_number(*holder);
+                format!("the project's turn to check and merge, which work {holder} has")
+            }
+            lot => {
+                let works: Vec<String> = lot.iter().map(|work| work_number(*work)).collect();
+                let works = works.join(", ");
+                format!("the project's turn to check and merge, which works {works} have together")
+            }
+        },
         Waited::Agents { outage: o } => match o.first {
             Some(first) => {
                 let what = if o.service == web::works::Service::Host {
@@ -459,6 +466,25 @@ mod tests {
         assert_eq!(
             paused(owner, Some("After the base.\nThen the page."), &[], &[]),
             "paused at plan: After the base. (cut; more in `wf-agents show 7`)"
+        );
+    }
+
+    // The wait for the project's turn names the works of the lot that holds it, in their order, and the holder alone
+    // where it holds the turn alone. Fails where a work of the lot is left out, or the order is lost.
+    #[test]
+    fn the_wait_for_the_turn_names_every_work_of_the_lot_that_holds_it() {
+        let turn = |lot: &[u64]| {
+            let waited_for = Waited::Turn {
+                holder: 7,
+                lot: lot.to_vec(),
+                since: 0,
+            };
+            waited(&waited_for, Fit::Excerpt(7))
+        };
+        assert_eq!(turn(&[7]), "the project's turn to check and merge, which work W7 has");
+        assert_eq!(
+            turn(&[7, 3, 12]),
+            "the project's turn to check and merge, which works W7, W3, W12 have together"
         );
     }
 

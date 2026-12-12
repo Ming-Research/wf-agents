@@ -49,6 +49,7 @@ mod interleaved;
 mod loads;
 mod looking;
 mod looks;
+mod lots;
 mod measured;
 mod merging;
 mod nightly;
@@ -170,6 +171,7 @@ fn merging() -> flow::agents::Merging {
     flow::agents::Merging {
         merge_method: "merge".to_string(),
         delete_branch: true,
+        lot_most: 1,
     }
 }
 

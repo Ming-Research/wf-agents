@@ -490,7 +490,7 @@ fn a_work_that_let_go_of_the_turn_waits_for_it_once_its_walk_comes_back_to_the_c
             since: came_back.0
         }))
     );
-    assert_eq!(h.d().at_once().turn_of(Some(PROJECT)), Some(b));
+    assert_eq!(h.d().at_once().lot_of(Some(PROJECT)), Some(&[b][..]));
     // The other keeps the turn through its merge, and the first checks once the other has merged.
     assert_eq!(finishes(&mut h, b, "verdict"), [(b, "land".to_string(), 1)]);
     let after: Vec<(WorkNumber, String)> = (finishes(&mut h, b, "merged").into_iter())
@@ -903,8 +903,8 @@ fn turn_spans_of(h: &H, number: WorkNumber) -> Vec<work::TurnSpan> {
 // says the same holder and the same time before the pause and after it and after the driver is opened again, the bar
 // draws the wait for the turn, the pause, and the wait for the turn again, and the work, the first to want it of those
 // waiting, begins once the holder has merged. Reference: the document of `turn.rs` of the driver and decision
-// `one-work-checks-and-merges-at-a-time`, which say a pause passes a work over and does not take its place. Fails where
-// the pause breaks the stretch and the work waits since it was let on again, or the bar draws either end of the pause
+// `a-project-checks-and-merges-a-lot-at-a-time`, which say a pause passes a work over and does not take its place.
+// Fails where the pause breaks the stretch and the work waits since it was let on again, or the bar draws either end of the pause
 // as anything but the wait for the turn.
 #[test]
 fn a_work_whose_own_pause_is_set_and_lifted_while_it_waits_for_the_turn_keeps_since_when_it_wanted_it() {
@@ -975,9 +975,9 @@ fn a_work_that_let_go_of_the_turn_as_its_pause_held_it_waits_for_it_since_it_let
 
 // A work cancelled while it waits for the turn, or while it holds it, stands at it no more: none of its stretches is left
 // open, which the bars of the project's other works read as a work that wants or holds it for ever, and the next to want
-// it begins. Reference: decision `one-work-checks-and-merges-at-a-time` (a work holds the turn while its walk stays at
-// the cells that take it, and the next is the one that came to want it first). Fails where a stretch of an ended work is
-// left open.
+// it begins. Reference: decision `a-project-checks-and-merges-a-lot-at-a-time` (a work holds the turn while its walk
+// stays at the cells that take it, and the next is the one that came to want it first). Fails where a stretch of an
+// ended work is left open.
 #[test]
 fn a_work_cancelled_while_it_wants_or_holds_the_turn_leaves_no_stretch_of_it_open() {
     let (mut h, works, _) = due(3);

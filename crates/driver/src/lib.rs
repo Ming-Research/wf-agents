@@ -58,10 +58,11 @@
 //! stopped, and none of the project's begins until fewer are under way than it has slots. A work is added paused, and
 //! goes on once the owner lets it on, so that whoever plans orders what runs.
 //!
-//! The works of a project take turns to check and merge, one at a time ([`turn`]). Whose turn it is in a project is
-//! worked out from the records of its works: the work that holds the turn, which it does from a round of a cell that
-//! takes it while its walk stays at such cells or at the engine's own acts; else the work that has wanted it longest,
-//! the lower number first where two began to want it at one time. A work whose turn it is not waits for it in its walk,
+//! The works of a project take turns to check and merge, a lot at a time ([`turn`], [`lot`]). Whose turn it is in a
+//! project is worked out from the records of its works: the works that hold the turn, which each does from a round of a
+//! cell that takes it while its walk stays at such cells or at the engine's own acts, with the works the list of their
+//! lot names; else the works that have wanted it longest, the lower number first where two began to want it at one
+//! time, as many as the project's declaration lets be in a lot. A work whose turn it is not waits for it in its walk,
 //! as for a slot; the work whose turn it is, where it has no round under way, is looked at each time something was
 //! kept, as the free slots are given, so that it begins its round the moment the work before it lets go.
 //!
@@ -133,6 +134,8 @@ pub mod judged;
 
 pub mod load;
 
+pub mod lot;
+
 pub mod machine_fault;
 
 pub mod main_line;
@@ -178,7 +181,8 @@ pub use accounts::{Accounts, Instead, Live, Moved};
 pub use along::{Along, Figure, Going, Queued, Under};
 use decide::run::Failure;
 use decide::{
-    BlockId, CellId, Decision, End, HaltId, Holder, Outsider, Pauser, Room, Seq, View, begun, decide, taking_slot,
+    BlockId, CellId, Decision, End, HaltId, Holder, Outsider, Pauser, Room, Seq, TurnWait, View, begun, decide,
+    taking_slot,
 };
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
@@ -241,20 +245,21 @@ pub const ANSWERING_WORDS: [&str; 2] = ["on", "off"];
 
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
-/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
-/// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
-/// and of `fork`, and those of the datum of the changed files of the project's expected values; the `text` of an entry
-/// of the owner's words in the talks of a project's items and of what other projects' architects said
-/// ([`entries::TALKS`], [`entries::ARCHITECTS`]); and the words of an entry of what happened in a project
-/// ([`entries::HAPPENED`], [`watched::HAPPENED_WORDS`]).
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `text` and `between` of [`lot::LOT`], the `on`
+/// and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and `between` of [`engine::asked::ASKED`], the
+/// words of the datum of the tests' times and of the calls of `run_tests` and of `fork`, and those of the datum of the
+/// changed files of the project's expected values; the `text` of an entry of the owner's words in the talks of a
+/// project's items and of what other projects' architects said ([`entries::TALKS`], [`entries::ARCHITECTS`]); and the
+/// words of an entry of what happened in a project ([`entries::HAPPENED`], [`watched::HAPPENED_WORDS`]).
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 14] = [
+    let sources: [(&str, Vec<String>); 15] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
+        (lot::LOT, keys(&[TEXT, BETWEEN])),
         (ANSWERING, keys(&ANSWERING_WORDS)),
         (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
@@ -690,6 +695,11 @@ pub struct Driver {
     /// an item as merged outside the engine, which it refuses for a pull request not seen merged; lost in a stop, it
     /// is said again at the next look.
     main_lines: BTreeMap<String, main_line::Line>,
+    /// The most works checked and merged together in one lot that each project's declaration last read usable says, by
+    /// the project's name ([`flow::agents::Declaration::lot_most`]): one in a project with none read yet. What the
+    /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
+    /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
+    lot_most: BTreeMap<String, usize>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -971,15 +981,17 @@ pub struct AtOnce {
     pub in_use: Option<String>,
     /// The works whose round under way takes a slot.
     taking: BTreeSet<WorkNumber>,
-    /// Whose turn it is to check and merge in each project that has a work that holds or wants it, by the project's name:
-    /// none where the items of no project, as items kept before projects.
-    turn: BTreeMap<Option<String>, WorkNumber>,
+    /// The lot that has the turn to check and merge in each project that has a work that holds or wants it, in the
+    /// order its commits are made, by the project's name: none where the items of no project, as items kept before
+    /// projects.
+    turn: BTreeMap<Option<String>, Vec<WorkNumber>>,
 }
 
 impl AtOnce {
-    /// Whose turn it is to check and merge in the project, where a work of it holds or wants the turn.
-    pub fn turn_of(&self, project: Option<&str>) -> Option<WorkNumber> {
-        self.turn.get(&project.map(str::to_string)).copied()
+    /// The lot that has the turn to check and merge in the project, in the order its commits are made, where a work of
+    /// it holds or wants the turn.
+    pub fn lot_of(&self, project: Option<&str>) -> Option<&[WorkNumber]> {
+        self.turn.get(&project.map(str::to_string)).map(Vec::as_slice)
     }
 
     /// The agents' wait where it holds the rounds now and their command line cannot run: since when, and what it said.
@@ -1116,6 +1128,19 @@ struct Held {
     card: news::Card,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
+    /// The works its latest list of a lot names, where one was written into it ([`lot::list_of`]). Worked out again
+    /// each time the work grows.
+    lot: Option<Vec<WorkNumber>>,
+    /// Whether its check left the lot of that list and waits for a list of its own ([`decide::waits_anew`]). Worked out
+    /// again each time the work grows.
+    anew: bool,
+    /// How it stands as to its lot's check, where a list was written into it ([`lot::checking`]). Worked out again each
+    /// time the work grows.
+    checking: Option<lot::Checking>,
+    /// Whether it holds the turn and a pause holds back its next round, as Pause all does, which leaves the turn the
+    /// work's: what keeps another work of its lot from beginning a round of a cell that takes the turn
+    /// ([`Driver::held_back_in_lot`]). Worked out again each time the work grows.
+    held_back: bool,
     /// The stretches the work held or wanted the turn, as it kept them as it ended, in order, with the place of the time
     /// it kept: where it kept its time since it was last reopened ([`Held::turn_spans`]).
     turn_kept: Option<(Seq, Vec<TurnSpan>)>,
@@ -1377,6 +1402,11 @@ pub enum Fault {
     NotDependencies { flow: String, block: BlockId },
     /// More than one block of the flow names [`DEPENDENCIES`] as its source: the driver writes one.
     DependenciesTwice { flow: String },
+    /// The block of the flow that names [`lot::LOT`] as its source is not what the driver writes and reads back: no
+    /// choice, written by no cell, whose `text` holds the place of the list once and whose `between` is not empty.
+    NotLot { flow: String, block: BlockId },
+    /// More than one block of the flow names [`lot::LOT`] as its source: the driver writes one.
+    LotTwice { flow: String },
     /// A work of the store runs on a flow the driver was not given.
     NoSuchFlow { work: WorkNumber, flow: String },
     /// The account in use was added for an agents' program the engine cannot run, as the settings give it no table: no
@@ -1549,6 +1579,20 @@ impl Driver {
                     });
                 }
             }
+            let mut lots = (flow.blocks.iter()).filter(|(_, b)| b.writers.outside.as_deref() == Some(lot::LOT));
+            if let Some((block, declared)) = lots.next() {
+                if lots.next().is_some() {
+                    return Err(Fault::LotTwice {
+                        flow: flow.name.clone(),
+                    });
+                }
+                if !lot::readable(declared) {
+                    return Err(Fault::NotLot {
+                        flow: flow.name.clone(),
+                        block: block.clone(),
+                    });
+                }
+            }
             let name = flow.name.clone();
             if given.insert(name.clone(), flow).is_some() {
                 return Err(Fault::FlowTwice(name));
@@ -1666,6 +1710,7 @@ impl Driver {
             looked_at_host: None,
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
+            lot_most: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
@@ -1842,8 +1887,21 @@ impl Driver {
             } else if !works_go_on {
                 driver.pause_going(now, now, Pauser::Engine, None, &mut paused)?;
             }
-            // What was to be done is worked out before the works are looked at: looking adds to it.
+            // A round of a lot's check given again while another work of the lot is past its check would wait for what
+            // no round under way gives again: the list is written anew into each work of such a lot first, which stops
+            // the lot's rounds under way instead of giving them again (decision a-lot-is-a-datum-the-engine-writes).
+            let apart: Vec<Vec<WorkNumber>> = (driver.turns().into_values())
+                .filter(|lot| driver.checked_apart(lot))
+                .collect();
+            let mut stopped = Vec::new();
+            for lot in apart {
+                stopped.extend(driver.check_again(now, &lot, false)?);
+            }
+            // What was to be done is worked out before the works are looked at: looking adds to it. The stops of the
+            // lots checked again are among it.
             let mut todos = driver.pending();
+            stopped.retain(|todo| !todos.contains(todo));
+            todos.extend(stopped);
             todos.extend(paused);
             // What each work's block is to say is worked out of the works as the store gave them, before any is written
             // to; then each work that has not ended has its block written where it says otherwise, and is looked at, given
@@ -2054,7 +2112,7 @@ impl Driver {
         let mut effects = Vec::new();
         let taking = Room {
             slot: false,
-            turn: None,
+            ..Room::FREE
         };
         // The item is new and pinned to none: the rounds the waits every work shares hold.
         let gate = self.holding().shared;
@@ -2072,6 +2130,7 @@ impl Driver {
         let room = Room {
             slot: self.slot_free(&self.taking(), Some(new.project.as_str()), None),
             turn: None,
+            check: None,
         };
         effects.extend(
             handle_held(&flow, &mut work, self.taken_at(now), Event::Look, room, gate)
@@ -4805,8 +4864,9 @@ impl Driver {
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
     /// and gives what is to be done. A work of another project's item, or of an item of none, is written nothing, nor
-    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`], [`SESSION`] and [`ANSWERING`], the
-    /// driver's own sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
+    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`], [`lot::LOT`], [`SESSION`] and
+    /// [`ANSWERING`], the driver's own sources, are written by the driver alone. Fails only where the driver is
+    /// stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
         let done = self.outside_in_scope(now, project, source, content);
@@ -4818,7 +4878,7 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if source == DEPENDENCIES || source == START || source == SESSION || source == ANSWERING {
+        if source == DEPENDENCIES || source == START || source == lot::LOT || source == SESSION || source == ANSWERING {
             return Ok(Vec::new());
         }
         // A head said is a head read: what it could not be is over.
@@ -5641,7 +5701,8 @@ impl Driver {
     }
 
     /// Keeps a reading of a project's declaration, which the engine made as it started or after main moved, for the
-    /// launch this driver runs on, and, where the reading is the first of an unusable declaration after the start, says
+    /// launch this driver runs on, and takes from a usable one the most works of a lot of the project; where the reading
+    /// is the first of an unusable declaration after the start, says
     /// it in an observation of the engine's own project, in the words beside the flows: those of the flow of a work of
     /// the project, or else of any work, or else of an installed flow. Gives whether an observation was added. Where the
     /// store fails, the driver stops.
@@ -5653,6 +5714,10 @@ impl Driver {
     ) -> Result<bool, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
+        }
+        // A reading that can be used says how many works the project's lot may hold.
+        if let (None, Some(text)) = (&read.unusable, &read.text) {
+            (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
         }
         // What a reading that cannot be used is said in; a reading that can be used says nothing.
         let new = match read.unusable.as_deref() {
@@ -6226,33 +6291,231 @@ impl Driver {
     /// the thing being taken at `now`: a work that stands neither holding nor wanting the turn is then one that this
     /// thing brings to a cell that takes it, and wants it from `now`.
     fn room(&self, work: Option<WorkNumber>, slot: bool, now: Time) -> Room {
+        self.room_listing(work, slot, now, None)
+    }
+
+    /// The room the engine leaves a work ([`Driver::room`]), where `listing` is the list of a lot about to be written
+    /// into it, which it is read as holding.
+    fn room_listing(&self, work: Option<WorkNumber>, slot: bool, now: Time, listing: Option<&[WorkNumber]>) -> Room {
         let held = work.and_then(|work| self.works.get(&work));
         let project = held.and_then(|held| held.item.project.as_deref());
+        let lot = self.lot_in(project);
         Room {
             slot: slot && self.slot_free(&self.taking(), project, work),
-            turn: held.and_then(|held| {
-                let whose = self.turn_in(held.item.project.as_deref());
-                turn::standing_of(whose, held.head.number, held.turned.now(), Some(now))
-            }),
+            turn: held.and_then(|held| self.kept_from_turn(held, lot.as_deref(), Some(now), listing)),
+            check: held.and_then(|held| self.kept_from_check(held, lot.as_deref(), Some(now), listing)),
         }
     }
 
-    /// Whose turn it is to check and merge in the project: the work that holds it, else the one that has wanted it
-    /// longest, among the works of the project ([`turn::whose`]); none where no work holds or wants it.
-    fn turn_in(&self, project: Option<&str>) -> Option<WorkNumber> {
-        turn::whose(
-            (self.works.values())
-                .filter(|held| held.item.project.as_deref() == project)
-                .map(|held| (held.head.number, held.turned.now())),
-        )
+    /// What keeps the work from the turn where `lot` has it in the work's project ([`turn::standing_of`]), the works of
+    /// the lot that have ended left out, so that the work named holds or wants the turn still. A work whose flow has a
+    /// block of the lot takes the turn only in the lot, holding its list (`listing`, where one is being written), so
+    /// that its check begins on the list it is checked in: else it waits for the turn too, the lot's first work that
+    /// has not ended named, or itself where it is the first or no lot has the turn, until the driver writes it the
+    /// list. A work that holds its list waits for the turn still while another work of the lot holds it and a pause
+    /// holds back that work's next round ([`Driver::held_back_in_lot`]), the first of them named. `coming` is as for
+    /// [`turn::standing_of`].
+    fn kept_from_turn(
+        &self,
+        held: &Held,
+        lot: Option<&[WorkNumber]>,
+        coming: Option<Time>,
+        listing: Option<&[WorkNumber]>,
+    ) -> Option<TurnWait> {
+        let going: Option<Vec<WorkNumber>> = lot.map(|lot| {
+            (lot.iter().copied())
+                .filter(|number| (self.works.get(number)).is_some_and(|held| held.standing == Standing::Going))
+                .collect()
+        });
+        let (number, stood) = (held.head.number, held.turned.now());
+        if let Some(wait) = turn::standing_of(going.as_deref(), number, stood, coming) {
+            return Some(wait);
+        }
+        let listed = listing.or(held.lot.as_deref());
+        let holds_its_list = lot.is_some_and(|lot| lot.contains(&number) && listed == Some(lot));
+        let held_back = match lot {
+            Some(lot) if holds_its_list => self.held_back_in_lot(held, lot),
+            _ => Vec::new(),
+        };
+        if lot::block_of(&held.flow).is_none() || (holds_its_list && held_back.is_empty()) {
+            return None;
+        }
+        let since = match stood {
+            Some(turn::Stood::Wants { since, .. }) => since,
+            Some(turn::Stood::Holds { from }) => from,
+            None => coming?,
+        };
+        let first = (going.as_deref()).and_then(<[WorkNumber]>::first).copied();
+        // default: a work that no lot of others is before waits for the list it is first in.
+        let holder = held_back.first().copied().or(first).unwrap_or(number);
+        Some(TurnWait {
+            holder: holder.0,
+            since: since.0,
+        })
     }
 
-    /// Each project that has a work, with whose turn it is to check and merge in it where a work of it holds or wants
-    /// the turn.
-    fn turns(&self) -> BTreeMap<Option<String>, WorkNumber> {
+    /// What keeps the work, which holds the list of `lot`, the lot that has the turn in its project (`listing`, where
+    /// it is being written), from beginning a round of its lot's check ([`Driver::keeping_check`]): the first of the
+    /// works that keep it, which the walk names as whose the turn is, since the work has held or wanted it. None where
+    /// nothing does, or the work does not hold the lot's list. `coming` is as for [`turn::standing_of`].
+    fn kept_from_check(
+        &self,
+        held: &Held,
+        lot: Option<&[WorkNumber]>,
+        coming: Option<Time>,
+        listing: Option<&[WorkNumber]>,
+    ) -> Option<TurnWait> {
+        let lot = lot.filter(|lot| lot.contains(&held.head.number))?;
+        if listing.or(held.lot.as_deref()) != Some(lot) {
+            return None;
+        }
+        let keeper = *self.keeping_check(held, lot).first()?;
+        let since = match held.turned.now() {
+            Some(turn::Stood::Holds { from }) => from,
+            Some(turn::Stood::Wants { since, .. }) => since,
+            None => coming?,
+        };
+        Some(TurnWait {
+            holder: keeper.0,
+            since: since.0,
+        })
+    }
+
+    /// The other works of the lot of this list, which hold it as their latest list and have not ended, that hold the
+    /// turn while a pause holds back their next round, in the list's order: Pause all leaves the turn theirs, and the
+    /// work waits for them at every cell that takes the turn (decision a-lot-is-a-datum-the-engine-writes). A check or a
+    /// merge of a lot shares what its rounds come to and waits for every round of it, so a round the work began alone
+    /// could only wait for theirs, which the owner lets on. The wait ends as they are let on, when the rounds of both
+    /// begin, or as they leave the lot, by a pause of their own or a cancel.
+    fn held_back_in_lot(&self, held: &Held, list: &[WorkNumber]) -> Vec<WorkNumber> {
+        (list.iter().copied())
+            .filter(|number| *number != held.head.number)
+            .filter(|number| {
+                (self.works.get(number)).is_some_and(|other| {
+                    other.standing == Standing::Going && other.lot.as_deref() == Some(list) && other.held_back
+                })
+            })
+            .collect()
+    }
+
+    /// The other works of the lot of this list, which hold it as their latest list and have not ended, in the list's
+    /// order.
+    fn others_in_lot<'a>(&'a self, held: &'a Held, list: &'a [WorkNumber]) -> impl Iterator<Item = &'a Held> + 'a {
+        (list.iter())
+            .filter(move |number| **number != held.head.number)
+            .filter_map(move |number| self.works.get(number))
+            .filter(move |other| other.standing == Standing::Going && other.lot.as_deref() == Some(list))
+    }
+
+    /// The other works of the lot of this list, which hold it as their latest list and have not ended, that keep the
+    /// work from beginning a round of the lot's check, in the list's order (decision a-lot-is-a-datum-the-engine-writes):
+    /// the rounds of a lot's check share what they come to, so they are under way together, and the check runs once on
+    /// each version of the list. A work whose round of the check before is being stopped keeps it until that round has
+    /// ended; one past its check until the driver writes the list anew ([`Driver::give_turns`]), which checks every work
+    /// of the lot again ([`lot::Checking::keeps`]). Where none does so and the work's run would begin on a version of
+    /// the list that a run of its check ended on ([`lot::Checking::again`]), every other work keeps it, until the list is
+    /// written anew: whatever they stand at, that version's check is over for the work. A work a pause holds back keeps
+    /// it from the turn instead ([`Driver::held_back_in_lot`]).
+    fn keeping_check(&self, held: &Held, list: &[WorkNumber]) -> Vec<WorkNumber> {
+        let keeping: Vec<WorkNumber> = (self.others_in_lot(held, list))
+            .filter(|other| other.checking.is_some_and(|checking| checking.keeps()))
+            .map(|other| other.head.number)
+            .collect();
+        if !keeping.is_empty() || !held.checking.is_some_and(|checking| checking.again) {
+            return keeping;
+        }
+        (self.others_in_lot(held, list))
+            .map(|other| other.head.number)
+            .collect()
+    }
+
+    /// Whether the driver is to write the list of this lot anew into each of its works, before it gives a round of the
+    /// lot's check to one of them, as a work's check would begin now were the turn its, and either its run would begin on
+    /// a version of the list that a run of its check ended on, or a work that keeps it is past its check
+    /// ([`Driver::keeping_check`]). A work that keeps it only as its round of the check before is being stopped is waited
+    /// for.
+    fn checks_again(&self, lot: &[WorkNumber]) -> bool {
+        (lot.iter()).filter_map(|number| self.works.get(number)).any(|held| {
+            let Some(checking) = held.checking else {
+                return false;
+            };
+            let begins = matches!(checking.check, lot::Check::ToRun { begins: true });
+            if !begins || held.standing != Standing::Going || held.lot.as_deref() != Some(lot) {
+                return false;
+            }
+            let keeping = self.keeping_check(held, lot);
+            (checking.again && !keeping.is_empty())
+                || (keeping.iter()).any(|number| {
+                    (self.works.get(number).and_then(|other| other.checking))
+                        .is_some_and(|other| other.check == lot::Check::Past)
+                })
+        })
+    }
+
+    /// Whether a work of this lot, holding its list, has a round of the lot's check under way while another, holding it
+    /// too, is past its check: as the driver opens, the round under way is to be given again, and no round of the other
+    /// is, which the rounds of the lot's check would wait for ([`Driver::check_again`]).
+    fn checked_apart(&self, lot: &[WorkNumber]) -> bool {
+        let stands = |is: fn(lot::Check) -> bool| {
+            (lot.iter()).filter_map(|number| self.works.get(number)).any(|held| {
+                held.standing == Standing::Going
+                    && held.lot.as_deref() == Some(lot)
+                    && held.checking.is_some_and(|checking| is(checking.check))
+            })
+        };
+        stands(|check| check == lot::Check::UnderWay) && stands(|check| check == lot::Check::Past)
+    }
+
+    /// The lot that has the turn to check and merge in the project, in the order its commits are made ([`lot::choose`]),
+    /// as the works of the project stand and as many as its declaration lets be in one lot: none where no work of it
+    /// holds or wants the turn.
+    fn lot_in(&self, project: Option<&str>) -> Option<Vec<WorkNumber>> {
+        let most = project
+            .and_then(|project| self.lot_most.get(project))
+            .copied()
+            // default: a project whose declaration was not read usable yet, or items of no project, check one work at
+            // a time, as where none is declared.
+            .unwrap_or(1);
+        let works: Vec<lot::Stands> = (self.works.values())
+            .filter(|held| held.item.project.as_deref() == project)
+            .map(Held::stands)
+            .collect();
+        lot::choose(&works, most)
+    }
+
+    /// The works of the lot that has the turn to check and merge in the work's project and have not ended, in the order
+    /// their commits are made: whom the page names as holding the turn. None where no lot has it.
+    pub fn lot_of(&self, work: WorkNumber) -> Vec<WorkNumber> {
+        let Some(held) = self.works.get(&work) else {
+            return Vec::new();
+        };
+        let Some(lot) = self.lot_in(held.item.project.as_deref()) else {
+            return Vec::new();
+        };
+        // A work of the lot that other works of it keep from beginning a round waits for those. One whose round of the
+        // check is under way waits for none: what keeps it keeps only the run that would begin as that round hands in.
+        if held.lot.as_deref() == Some(lot.as_slice()) {
+            let held_back = self.held_back_in_lot(held, &lot);
+            if !held_back.is_empty() {
+                return held_back;
+            }
+        }
+        let under_way = (held.checking)
+            .is_some_and(|checking| matches!(checking.check, lot::Check::UnderWay | lot::Check::Stopping));
+        if !under_way && self.kept_from_check(held, Some(&lot), None, None).is_some() {
+            return self.keeping_check(held, &lot);
+        }
+        (lot.into_iter())
+            .filter(|number| (self.works.get(number)).is_some_and(|held| held.standing == Standing::Going))
+            .collect()
+    }
+
+    /// Each project that has a work, with the lot that has the turn to check and merge in it where a work of it holds or
+    /// wants the turn.
+    fn turns(&self) -> BTreeMap<Option<String>, Vec<WorkNumber>> {
         let projects: BTreeSet<Option<String>> = self.works.values().map(|held| held.item.project.clone()).collect();
         (projects.into_iter())
-            .filter_map(|project| self.turn_in(project.as_deref()).map(|work| (project, work)))
+            .filter_map(|project| self.lot_in(project.as_deref()).map(|lot| (project, lot)))
             .collect()
     }
 
@@ -6261,12 +6524,11 @@ impl Driver {
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
         let held = self.works.get(&work);
         let project = held.and_then(|held| held.item.project.as_deref());
+        let lot = at_once.lot_of(project);
         Room {
             slot: self.slot_free(&at_once.taking, project, Some(work)),
-            turn: held.and_then(|held| {
-                let whose = at_once.turn_of(held.item.project.as_deref());
-                turn::standing_of(whose, work, held.turned.now(), None)
-            }),
+            turn: held.and_then(|held| self.kept_from_turn(held, lot, None, None)),
+            check: held.and_then(|held| self.kept_from_check(held, lot, None, None)),
         }
     }
 
@@ -6296,69 +6558,129 @@ impl Driver {
             .map_err(|fault| Failed::Stopped { fault, kept: true })
     }
 
-    /// Gives each project's turn to check and merge to the work whose turn it is, where it wants it and does not hold it
-    /// yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first, for a work
-    /// that is given it may begin a round that takes a slot.
+    /// Gives each project's turn to check and merge to the works of the lot that has it, each where it wants it and does
+    /// not hold it yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first,
+    /// for a work that is given it may begin a round that takes a slot.
     fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = self.give_turns(now)?;
         todos.extend(self.fill(now)?);
         Ok(todos)
     }
 
-    /// Looks at each work whose turn it is to check and merge in its project, that has no round under way, in the room
-    /// the engine leaves it, which begins its round if nothing else holds it back: one that wants the turn, and one that
-    /// holds it where another that held it too began first. Each is looked at once, so that one that begins no round
-    /// does not keep another from being looked at.
+    /// Gives each project's turn to check and merge to the lot whose turn it is ([`Driver::lot_in`]). Each work of the
+    /// lot that has not ended is written the list, where its latest list of a lot names other works or none
+    /// ([`lot::written`]), which begins its check on the list and stops one under way on another; one that is written
+    /// nothing and has no round under way is looked at. Either is in the room the engine leaves it, which begins its
+    /// round if nothing else holds it back. Each is written or looked at once, so that one that begins no round does not
+    /// keep another from being looked at; the lot is chosen again after each, as the work then stands. Before any of
+    /// that, where a work of a lot would begin a round of the lot's check while another of it is past its own, or on a
+    /// version of the list that a run of its check ended on ([`Driver::checks_again`]), the list is written anew into
+    /// each work of the lot ([`Driver::check_again`]), once in a call.
     fn give_turns(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
+        let mut checked_again: BTreeSet<Vec<WorkNumber>> = BTreeSet::new();
         loop {
-            let next = (self.turns().into_values())
-                .filter(|number| !looked.contains(number))
-                .find(|number| {
-                    (self.works.get(number))
-                        .is_some_and(|held| held.work.records.rounds.len() == held.work.records.returned.len())
-                });
-            let Some(number) = next else {
+            let again = (self.turns().into_values()).find(|lot| !checked_again.contains(lot) && self.checks_again(lot));
+            if let Some(lot) = again {
+                todos.extend(self.check_again(now, &lot, true)?);
+                checked_again.insert(lot);
+                continue;
+            }
+            let next = (self.turns().into_values()).find_map(|lot| {
+                lot.iter().find_map(|number| {
+                    let held = (self.works.get(number))
+                        .filter(|held| held.standing == Standing::Going && !looked.contains(number))?;
+                    let event = match lot::written(&held.flow, &held.work, &lot) {
+                        Some(written) => written,
+                        None if held.work.records.rounds.len() == held.work.records.returned.len() => Event::Look,
+                        None => return None,
+                    };
+                    Some((*number, event, lot.clone()))
+                })
+            });
+            let Some((number, event, lot)) = next else {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
-            let Some(held) = self.works.get_mut(&number) else {
-                break;
+            todos.extend(self.step_listing(now, number, event, &lot, true)?);
+        }
+        Ok(todos)
+    }
+
+    /// Writes the list of this lot anew, the same works in the same order, into each of its works that has not ended
+    /// and holds it, and gives what is to be done: a version new to the lot's check, which stops the acts under way for
+    /// the list before and checks every work of the lot again, their rounds under way together (decision
+    /// a-lot-is-a-datum-the-engine-writes). The works whose round of the check is under way are written first, each in
+    /// the list's order: the write stops that round, which then keeps every other work's check from beginning until it
+    /// has ended ([`Driver::keeping_check`]), so that no round of the new check begins beside a round of the check
+    /// before that is not stopped yet. Each is written in the room the engine leaves it, in which a work of the lot not
+    /// written yet and past its check keeps its check from beginning too: the rounds begin as the works are looked at
+    /// once all are written. Where `slot`, a slot may be given.
+    fn check_again(&mut self, now: Time, lot: &[WorkNumber], slot: bool) -> Result<Vec<Todo>, Fault> {
+        let mut todos = Vec::new();
+        let (first, rest): (Vec<WorkNumber>, Vec<WorkNumber>) = lot.iter().partition(|number| {
+            (self.works.get(*number).and_then(|held| held.checking))
+                .is_some_and(|checking| checking.check == lot::Check::UnderWay)
+        });
+        for number in first.iter().chain(&rest) {
+            let Some(event) = (self.works.get(number))
+                .filter(|held| held.standing == Standing::Going && held.lot.as_deref() == Some(lot))
+                .and_then(|held| lot::write(&held.flow, lot))
+            else {
+                continue;
             };
-            let leave = (room, gate.clone());
-            let paused = match step(
+            todos.extend(self.step_listing(now, *number, event, lot, slot)?);
+        }
+        Ok(todos)
+    }
+
+    /// Takes the event of the work, a write of the list of `lot` or a look, in the room the engine leaves it as that
+    /// list is written ([`Driver::room_listing`]), and gives what is to be done; what the work refuses pauses it.
+    fn step_listing(
+        &mut self,
+        now: Time,
+        number: WorkNumber,
+        event: Event,
+        lot: &[WorkNumber],
+        slot: bool,
+    ) -> Result<Vec<Todo>, Fault> {
+        let from = match &event {
+            Event::Wrote { block, .. } => Source::OutsideWrite { block: block.clone() },
+            _ => Source::Slot,
+        };
+        let room = self.room_listing(Some(number), slot, now, Some(lot));
+        let gate = self.gate_of(number);
+        let Some(held) = self.works.get_mut(&number) else {
+            return Ok(Vec::new());
+        };
+        let leave = (room, gate.clone());
+        let paused = match step(
+            self.store.as_mut(),
+            held,
+            self.policy.as_ref(),
+            now,
+            event,
+            (room, gate),
+            None,
+        ) {
+            Ok((effects, _)) => return Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
+            Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
+            // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
+            Err(StepFailed::Refused(refused)) => pause_refused_in(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
                 now,
-                Event::Look,
-                (room, gate),
-                None,
-            ) {
-                Ok((effects, _)) => {
-                    todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
-                    continue;
-                }
-                Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
-                // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
-                Err(StepFailed::Refused(refused)) => pause_refused_in(
-                    self.store.as_mut(),
-                    held,
-                    self.policy.as_ref(),
-                    now,
-                    &Source::Slot,
-                    &refused,
-                    leave,
-                ),
-                Err(StepFailed::Unsaved(fault)) => {
-                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
-                }
-            };
-            todos.extend(paused.map_err(Fault::Store)?);
-        }
-        Ok(todos)
+                &from,
+                &refused,
+                leave,
+            ),
+            Err(StepFailed::Unsaved(fault)) => {
+                pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+            }
+        };
+        paused.map_err(Fault::Store)
     }
 
     /// Gives each free slot of a project to the first of the project's works in the engine's order that waits for one,
@@ -6547,6 +6869,10 @@ impl Held {
             words: news::Words::default(),
             card: news::Card::default(),
             turned: Turned::default(),
+            lot: None,
+            anew: false,
+            checking: None,
+            held_back: false,
             turn_kept: None,
             turn_changed: Cell::new(None),
             rounds: outage::Rounds::default(),
@@ -6734,9 +7060,18 @@ impl Held {
     /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
     /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
-        (self.standing, self.stalled, self.gathered) = match self.on.end() {
-            Some(end) => (Standing::Ended(end), false, None),
-            None => standing_of(&self.flow, &self.work),
+        // The walk of the records with nothing held back, which says how the work stands and how it stands as to its
+        // lot's check: none of a work that no flow decides now.
+        let decision = self
+            .on
+            .end()
+            .is_none()
+            .then(|| decide(&self.flow.flow, &self.work.records));
+        (self.standing, self.stalled, self.gathered) = match (self.on.end(), &decision) {
+            (Some(end), _) => (Standing::Ended(end), false, None),
+            (None, Some(decision)) => standing_by(&self.flow, &self.work, decision),
+            // default: a work that has not ended is decided above.
+            (None, None) => (Standing::Going, false, None),
         };
         self.tally_up(policy);
         let (number, version, outline) = (self.head.number, self.on.version(), self.on.outline());
@@ -6747,6 +7082,24 @@ impl Held {
         } else {
             self.turned.clear();
         }
+        self.lot = lot::list_of(&self.flow, &self.work);
+        self.checking = (decision.as_ref())
+            .filter(|_| self.standing == Standing::Going && self.on.installed())
+            .and_then(|decision| lot::checking(&self.flow, &self.work, decision));
+        // Only a work that wants the turn can wait for a list of its own, so the walk is asked only of one.
+        self.anew = matches!(self.turned.now(), Some(turn::Stood::Wants { .. }))
+            && decide::waits_anew(&self.flow.flow, &self.work.records);
+        // A work holds the turn while a pause of every work holds it, and its walk then says the round to begin or go on;
+        // a round a person's note begins runs whatever the pause.
+        self.held_back = matches!(self.turned.now(), Some(turn::Stood::Holds { .. }))
+            && decide::paused(&self.work.records)
+            && decision.as_ref().is_some_and(|decision| match decision {
+                Decision::Paused { .. } => true,
+                Decision::GoOn { run, .. } => {
+                    decide::hold(&self.flow.flow, &self.work.records, *run) != decide::run::Hold::Nothing
+                }
+                _ => false,
+            });
         self.turn_up();
         self.warm_again(policy);
         self.actors_up();
@@ -6802,6 +7155,19 @@ impl Held {
             && matches!(self.standing, Standing::Ended(_))
             && engine::at_rest(&self.work)
             && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
+    }
+
+    /// How the work stands as the choice of its project's lot reads it ([`lot::choose`]).
+    fn stands(&self) -> lot::Stands {
+        lot::Stands {
+            number: self.head.number,
+            stood: self.turned.now(),
+            list: self.lot.clone(),
+            anew: self.anew,
+            landed: self.standing == Standing::Ended(End::Merged),
+            listable: lot::block_of(&self.flow).is_some(),
+            waits: self.checking.is_some_and(|checking| checking.waits),
+        }
     }
 
     /// Each stretch the work held or wanted the turn of its project, in order: as it kept them as it ended, where it has
@@ -7328,10 +7694,14 @@ fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
 /// that gathers will have gathered long enough, where it waits for one ([`engine::gathered_until`]): all of one
 /// decision of the walk.
 fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool, Option<Time>) {
-    let decision = decide(&flow.flow, &work.records);
-    let gathered = engine::gathered_until_of(flow, work, &decision);
+    standing_by(flow, work, &decide(&flow.flow, &work.records))
+}
+
+/// How a work stands where the walk of its records decides so ([`standing_of`]).
+fn standing_by(flow: &Compiled, work: &Work, decision: &Decision) -> (Standing, bool, Option<Time>) {
+    let gathered = engine::gathered_until_of(flow, work, decision);
     match decision {
-        Decision::Ended(end) => (Standing::Ended(end), false, None),
+        Decision::Ended(end) => (Standing::Ended(*end), false, None),
         Decision::Fault(_) => (Standing::AtFault, false, None),
         Decision::Stalled { .. } => (Standing::Going, true, None),
         _ => (Standing::Going, false, gathered),

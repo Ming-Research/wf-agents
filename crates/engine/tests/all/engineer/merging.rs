@@ -40,11 +40,17 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// What a return that deals with the check and leaves new nothing that runs it is sent back for: the check runs again on
-/// the work's head, main and the questions' standing.
+/// the work's head, main, the questions' standing, the look at whether its commit lands and the list of its lot.
 fn unanswered_check() -> Unmet {
     Unmet::Unanswered {
         block: "check".into(),
-        runs: vec!["head".into(), "main".into(), "asked".into(), "not_landed".into()],
+        runs: vec![
+            "head".into(),
+            "main".into(),
+            "asked".into(),
+            "not_landed".into(),
+            "lot".into(),
+        ],
     }
 }
 
@@ -147,7 +153,7 @@ fn the_look_at_a_held_branch_is_for_what_the_act_reads_where_the_return_deals_wi
     };
     assert_eq!(
         named(&["check"]),
-        ["head", "main", "asked", "not_landed"].map(BlockId::from)
+        ["head", "main", "asked", "not_landed", "lot"].map(BlockId::from)
     );
     assert_eq!(named(&["check", "check"]), named(&["check"]), "each block once");
     assert_eq!(named(&["review"]), Vec::<BlockId>::new());

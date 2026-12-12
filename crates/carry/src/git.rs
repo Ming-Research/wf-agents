@@ -1188,10 +1188,23 @@ pub(crate) enum Standing {
 /// Where `checked` stands against main's head `now` ([`Standing`]), read in the repository. A commit main holds only
 /// as a later parent of one of its own, as a merge of an earlier engine held the commit it checked, did not land.
 pub(crate) async fn standing(repo: &Path, now: &str, checked: &str) -> Result<Standing, String> {
-    let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
-    if parent == now {
+    standing_on(repo, now, checked, 0).await
+}
+
+/// Where `checked` stands against main's head `now` ([`Standing`]), it being made on `beneath` commits of the works
+/// before it in its lot, each on the one before, the first on main: it lands as it is, with them, where main's head is
+/// the first parent of the first of them; it landed where main's line of first parents holds it, as [`standing`] reads.
+pub(crate) async fn standing_on(repo: &Path, now: &str, checked: &str, beneath: usize) -> Result<Standing, String> {
+    let base = git(
+        Git::Read,
+        repo,
+        &["rev-parse", "--verify", &format!("{checked}~{}", beneath + 1)],
+    )
+    .await?;
+    if base == now {
         return Ok(Standing::Next);
     }
+    let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
     if !said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now])
         .await?
         .ok
@@ -1224,6 +1237,40 @@ pub async fn merge(
     checked: Option<&str>,
 ) -> Result<String, NotMerged> {
     let repo = &project.repo;
+    let now = main_checkout(project, place).await?;
+    if let Some(checked) = checked {
+        return match standing(repo, &now, checked).await? {
+            Standing::Landed => Ok(checked.to_string()),
+            Standing::Apart => Err(NotMerged::Moved {
+                main: now,
+                checked: checked.to_string(),
+            }),
+            Standing::Next => {
+                refuses_not_by(repo, "HEAD", checked, &project.identity).await?;
+                // Main's head is the commit's first parent, so the merge moves main on to the commit itself.
+                git(Git::Change, repo, &["merge", "--ff-only", "--quiet", checked]).await?;
+                Ok(checked.to_string())
+            }
+        };
+    }
+    merge_branch(project, place, name, whose).await
+}
+
+/// Refuses a commit between `base` and `tip` that is by another than the installation's identity: no such commit goes
+/// into main (decision every-commit-is-by-the-installations-identity).
+pub(crate) async fn refuses_not_by(repo: &Path, base: &str, tip: &str, identity: &Identity) -> Result<(), NotMerged> {
+    let found = not_by(repo, base, tip, identity).await?;
+    match refused_not_by(&format!("the commit {tip}"), &found, identity) {
+        Some(why) => Err(NotMerged::refused(why)),
+        None => Ok(()),
+    }
+}
+
+/// The head of main in the repository's own checkout, which a merge moves on: refused where the checkout is not on
+/// main, holds an uncommitted change or has a merge under way, and while the repository's own configuration names a
+/// program git could run ([`configuration`]).
+pub(crate) async fn main_checkout(project: &Project, place: &Place) -> Result<String, NotMerged> {
+    let repo = &project.repo;
     // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
     // names on a file whose time changed.
     configuration(project, place).await?;
@@ -1253,27 +1300,18 @@ pub async fn merge(
             repo.display()
         )));
     }
-    if let Some(checked) = checked {
-        let now = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
-        return match standing(repo, &now, checked).await? {
-            Standing::Landed => Ok(checked.to_string()),
-            Standing::Apart => Err(NotMerged::Moved {
-                main: now,
-                checked: checked.to_string(),
-            }),
-            Standing::Next => {
-                // No commit by another than the installation's identity goes into main (decision
-                // every-commit-is-by-the-installations-identity).
-                let found = not_by(repo, "HEAD", checked, &project.identity).await?;
-                if let Some(why) = refused_not_by(&format!("the commit {checked}"), &found, &project.identity) {
-                    return Err(NotMerged::refused(why));
-                }
-                // Main's head is the commit's first parent, so the merge moves main on to the commit itself.
-                git(Git::Change, repo, &["merge", "--ff-only", "--quiet", checked]).await?;
-                Ok(checked.to_string())
-            }
-        };
-    }
+    Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
+}
+
+/// Merges the work's branch into main in the repository's own checkout, which [`main_checkout`] found fit, by a commit
+/// named `name`, where the flow has no check ([`merge`]).
+async fn merge_branch(project: &Project, place: &Place, name: &str, whose: Whose) -> Result<String, NotMerged> {
+    let repo = &project.repo;
+    let merging = || async {
+        said(Git::Read, repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
+            .await
+            .map(|s| s.ok)
+    };
     let head = git(Git::Read, repo, &["rev-parse", &place.reference()]).await?;
     if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
         .await?

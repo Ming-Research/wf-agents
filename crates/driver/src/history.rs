@@ -1907,7 +1907,13 @@ impl Tally {
         if !matches!(back, None | Some(Back::Failed { .. }))
             && let (Some(cell), Some(ms)) = (&cell, ms)
         {
-            self.act_rounds.push(ActRound { cell: now(cell), ms });
+            // The time it waited for the other works of its lot, which its limit did not judge, is no time of its own.
+            // default: a round that waited for no other work of a lot has no time kept of a wait.
+            let waited = work.waited.get(&key).copied().unwrap_or(0);
+            self.act_rounds.push(ActRound {
+                cell: now(cell),
+                ms: ms.saturating_sub(waited),
+            });
         }
         let Some(cell) = cell else {
             // default: a round of a run that never started has no cell, so no line and no session it tells.
@@ -2360,10 +2366,11 @@ pub struct ActRound {
     pub ms: u64,
 }
 
-/// The rounds of a work that came back, each with how long it took as the work's moments tell, and its cell as `now`
-/// reads it on the flow installed, read from the whole of its records. A round that failed or was dropped with its run,
-/// as one stopped at the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work;
-/// this reading of the whole is what the tests hold the tally to.
+/// The rounds of a work that came back, each with how long it took as the work's moments tell, less the time it waited
+/// for the other works of its lot, which its limit did not judge either, and its cell as `now` reads it on the flow
+/// installed, read from the whole of its records. A round that failed or was dropped with its run, as one stopped at
+/// the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work; this reading of the
+/// whole is what the tests hold the tally to.
 #[cfg(test)]
 pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
     let r = &work.records;
@@ -2401,9 +2408,11 @@ pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellI
         let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(*ended)) else {
             continue;
         };
+        // default: a round that waited for no other work of a lot has no time kept of a wait.
+        let waited = work.waited.get(&(round.run, number)).copied().unwrap_or(0);
         out.push(ActRound {
             cell: now(cell),
-            ms: to.0.saturating_sub(from.0),
+            ms: to.0.saturating_sub(from.0).saturating_sub(waited),
         });
     }
     out
@@ -3277,6 +3286,27 @@ mod tests {
                 cell: Some(CellId::from("merge")),
                 ms: 90
             }]
+        );
+    }
+
+    // A round of the merge that waited for the other works of its lot is history by its own time alone, the time its
+    // limit judged: the wait kept with its return is taken out, and a round that waited for none is as long as it took.
+    // Fails where the history takes a round's wait for its lot as its own time, which would draw the line of the act
+    // from what the limit does not judge.
+    #[test]
+    fn a_round_that_waited_for_its_lot_is_history_by_its_time_without_the_wait() {
+        let mut work = rounds_of("merge", &[(1_000, 9_040, Some(true)), (20_000, 55, Some(true))]);
+        work.waited.insert((RunId(1), 1), 9_000);
+        let read = act_rounds_read(&work, &|cell| Some(cell.clone()));
+        let ms: Vec<u64> = read.iter().map(|round| round.ms).collect();
+        assert_eq!(ms, [40, 55]);
+        let mut tally = Tally::default();
+        agrees(
+            &mut tally,
+            &work,
+            "1",
+            &|cell| Some(cell.clone()),
+            "a round that waited for its lot",
         );
     }
 

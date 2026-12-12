@@ -30,7 +30,7 @@ Each work's jobs build in a checkout of its own, cloned by the file system from 
 - rejected: an agent proposed starting a new work's directory from main's third-party crates alone; the owner rejected it, because its first request then cost 142 s against 1 to 5 s for each later one (data: `research/build-per-work-measured.md`).
 
 ### decision after-a-merge-main-takes-the-build-its-check-made
-After a merge, main's directory for each role becomes the merged work's that its full check built at the merged tree, kept to what main's job makes; where none is, main builds again.
+After a merge, main's directory for each role becomes the merged work's, a lot's last, that its full check built at the merged tree, kept to what main's job makes; where none is, main builds again.
 - replaced: Main's build compiling each merge again was on main; the owner changed it, because it compiled again the change the check had just built: 321 processor seconds for the tests and 50 for the lint after one merge (data: `research/build-per-work-measured.md`).
 
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry

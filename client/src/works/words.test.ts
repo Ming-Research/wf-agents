@@ -95,7 +95,7 @@ describe("a work's number and an item's, as the engine writes them", () => {
   it('writes a work as W and its number, an item as # and its number, and a holder of the turn as a work', () => {
     expect(workName(43)).toBe('W43');
     expect(itemName(79)).toBe('#79');
-    const turn: Waited = { kind: 'turn', holder: 7, since: 0 };
+    const turn: Waited = { kind: 'turn', holder: 7, lot: [7], since: 0 };
     expect(waitedWords(turn)).toContain('W7');
   });
 });
@@ -168,8 +168,12 @@ describe('what a work does now, in words', () => {
     expect(nowWords(doing({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe(
       'Waiting for the engine · plan · a free slot, which the engine gives in its order',
     );
-    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, since }] }))).toBe(
+    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12], since }] }))).toBe(
       "Waiting for W12 · M2 · the project's turn to check and merge, which W12 has",
+    );
+    // The turn a lot holds names every work of it, in the order their commits are made.
+    expect(nowWords(doing({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12, 9, 15], since }] }))).toBe(
+      "Waiting for W12, W9, W15 · M2 · the project's turn to check and merge, which W12, W9, W15 have together",
     );
     expect(nowWords(doing({ kind: 'next', cell: 'plan' }))).toBe('Running · plan');
   });

@@ -18,6 +18,7 @@ const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
 const NOT_OURS: Room = Room {
     slot: true,
     turn: Some(THEIRS),
+    check: None,
 };
 
 /// A plan that a request runs, a check of it that takes the turn and runs again where main moved, and the merge that
@@ -73,6 +74,7 @@ fn the_pause_comes_before_the_turn_and_the_turn_before_the_slot() {
     let neither = Room {
         slot: false,
         turn: Some(THEIRS),
+        check: None,
     };
     assert_eq!(
         decide_in(&w.flow, &w.records, neither),

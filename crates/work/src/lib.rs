@@ -21,6 +21,7 @@ pub mod filled;
 pub mod flows;
 pub mod gave;
 pub mod keyed;
+pub mod lots;
 pub mod made_again;
 pub mod measured;
 pub mod observations;
@@ -35,6 +36,7 @@ pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
 pub use keyed::Keyed;
+pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
@@ -96,6 +98,11 @@ pub struct Work {
     /// rounds ended ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
     pub spent: Keyed<(RunId, usize), Spent>,
+    /// How long each round of an act that came back waited for the other works of the lot its work merges with, in
+    /// milliseconds, by its run and its number in the run, in the order the rounds ended ([`Keyed`]): the history of
+    /// the act's time takes the round's time without it, as the round's limit did. A round that waited for none has no
+    /// entry.
+    pub waited: Keyed<(RunId, usize), u64>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
     pub moments: List<Moment>,
     /// Each new session of a line that began, in order.
@@ -130,6 +137,9 @@ pub struct Work {
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
     pub merges: List<Merged>,
+    /// Each verdict on the lot the work was checked in, as a round of its check took its share of it, in order (module
+    /// [`lots`]).
+    pub lot_checks: List<LotChecked>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: Map<Seq, String>,
@@ -257,6 +267,7 @@ macro_rules! own_lists {
             $w.short_of_time,
             $w.pulls,
             $w.merges,
+            $w.lot_checks,
             $w.flows,
             $w.kept_time,
             $w.talked,
@@ -309,6 +320,7 @@ impl Work {
             made_again,
             brought,
             spent,
+            waited,
             moments,
             sessions,
             ran,
@@ -324,6 +336,7 @@ impl Work {
             short_of_time,
             pulls,
             merges,
+            lot_checks,
             why_cancelled,
             why_reopened,
             flows,
@@ -345,6 +358,7 @@ impl Work {
             made_again: made_again.clone(),
             brought: brought.clone(),
             spent: spent.clone(),
+            waited: waited.clone(),
             moments: moments.clone(),
             sessions: sessions.clone(),
             ran: ran.clone(),
@@ -360,6 +374,7 @@ impl Work {
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
             merges: merges.clone(),
+            lot_checks: lot_checks.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -411,6 +426,7 @@ impl Work {
         hold(&mut self.short_of_time, place, |e| e.at);
         hold(&mut self.pulls, place, |e| e.at);
         hold(&mut self.merges, place, |e| e.at);
+        hold(&mut self.lot_checks, place, |e| e.at);
         hold(&mut self.flows, place, |e| e.at);
         hold(&mut self.readings, place, |e| e.at);
         hold(&mut self.kept_time, place, |e| e.at);
@@ -446,6 +462,7 @@ impl Work {
             && self.short_of_time.held_from() == 0
             && self.pulls.held_from() == 0
             && self.merges.held_from() == 0
+            && self.lot_checks.held_from() == 0
             && self.flows.held_from() == 0
             && self.readings.held_from() == 0
             && self.kept_time.held_from() == 0

@@ -51,6 +51,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.short_of_time.iter().map(|e| e.at));
     places.extend(part.pulls.iter().map(|e| e.at));
     places.extend(part.merges.iter().map(|e| e.at));
+    places.extend(part.lot_checks.iter().map(|e| e.at));
     places.extend(part.flows.iter().map(|e| e.at));
     places.extend(part.kept_time.iter().map(|e| e.at));
     places.extend(part.talked.iter().map(|e| e.at));
@@ -199,6 +200,18 @@ fn every_list() -> Work {
         at: place,
         checked: "c0ffee".to_string(),
         commit: "beef".to_string(),
+    });
+    let place = at(&w);
+    w.lot_checks.push(work::LotChecked {
+        at: place,
+        check: work::LotCheck {
+            run,
+            works: vec![1, 2],
+            commit: "c0ffee".to_string(),
+            judged: "beef".to_string(),
+            outcome: work::LotOutcome::Passed,
+            steps: 0,
+        },
     });
     let place = at(&w);
     w.pulls.push(work::Pulled {
@@ -360,6 +373,7 @@ fn every_list() -> Work {
     });
     // What came back of the first round of the first run, which its observation belongs to.
     w.back.insert((run, 1), work::Back::HandedIn(Vec::new()).into());
+    w.waited.insert((run, 1), 1_234);
     w.observed.push(work::Observed { run, round: 1, n: 1 });
     w
 }
@@ -394,6 +408,8 @@ fn put(made: &mut Work, part: Work) {
         short_of_time,
         pulls,
         merges,
+        lot_checks,
+        waited,
         why_cancelled,
         why_reopened,
         flows,
@@ -498,6 +514,12 @@ fn put(made: &mut Work, part: Work) {
     made.short_of_time.extend(short_of_time);
     made.pulls.extend(pulls);
     made.merges.extend(merges);
+    made.lot_checks.extend(lot_checks);
+    for (key, value) in waited.in_order() {
+        if !made.waited.contains_key(key) {
+            made.waited.insert(*key, *value);
+        }
+    }
     made.why_cancelled.extend(why_cancelled);
     made.why_reopened.extend(why_reopened);
     made.flows.extend(flows);
@@ -553,6 +575,8 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.short_of_time.iter().map(|s| s.tests.len()).sum::<usize>(),
         whole.pulls.len(),
         whole.merges.len(),
+        whole.lot_checks.len(),
+        whole.waited.len(),
         whole.kept_time.len(),
         whole.talked.len(),
         whole.remarks.len(),

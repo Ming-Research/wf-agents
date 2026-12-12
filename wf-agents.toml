@@ -163,7 +163,8 @@ file = "measurement.csv"
 metrics = { total = "s", compiling = "s", linking = "s", cargo = "s" }
 
 # How a pull request of the project is merged where GitHub is its host: squash or merge; and whether a work's branch on
-# GitHub is deleted once it is merged.
+# GitHub is deleted once it is merged. `lot_most`, left out here, is how many works may be checked and merged together,
+# their commits made one on another and the full workflows run on the last alone: 1 where left out, each work alone.
 [pull_request]
 merge_method = "squash"
 delete_branch = true

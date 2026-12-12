@@ -12,6 +12,7 @@ use super::*;
 const FULL: Room = Room {
     slot: false,
     turn: None,
+    check: None,
 };
 
 /// A research that reads the background, which people write, and a note to it; an implementation that reads the plan;

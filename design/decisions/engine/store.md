@@ -26,3 +26,7 @@ A run rests at a halt until it has its result, whether of a tool, a limit or the
 - rejected: an agent proposed `rest` for it; the owner rejected it, because noun and verb take one form, and the word fills the code in other senses, most of them "the rest of", so a search for it finds little.
 - rejected: an agent proposed `stop` for it; the owner rejected it, because the store has `stops` (the engine stopped) and a work can be stopping, so one word would name two things.
 - rejected: an agent proposed no name above the three kinds, with a limit and a wait each a record of its own; the owner rejected it, because the three share one way of being recorded and waited for, and parting them needs two records made anew.
+
+### decision each-verdict-on-a-lot-is-kept-a-row-per-work
+The engine keeps a row of `lot_checks` for each work of each verdict on a lot: the works in order, the work's commit, the commit judged, how it came out, the red work and the steps.
+- rejected: an agent proposed no table, reading lots from the datum `lot` and the other tables; the owner rejected it, because the share of red lots and the steps of a search would be read by parsing text and working back from commits, and the page would have nothing sure of which work went red.

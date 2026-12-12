@@ -11,6 +11,7 @@ use super::*;
 const FULL: Room = Room {
     slot: false,
     turn: None,
+    check: None,
 };
 
 impl W {

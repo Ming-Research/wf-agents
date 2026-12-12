@@ -1100,7 +1100,7 @@ pub(crate) fn gather(
         }
         if let Now::Waits { on, .. } = &s.now {
             for waited in on {
-                if let Waited::Turn { holder, since } = waited {
+                if let Waited::Turn { holder, since, .. } = waited {
                     turns.entry(*holder).or_default().push((of_item(item), Time(*since)));
                 }
             }

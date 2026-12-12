@@ -207,3 +207,24 @@ rust = [
   "binary_id(=store::all) & test(=store::diverged::a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved)",
   "binary_id(=store::all) & test(=store::diverged::a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table)",
 ]
+
+[group.lot-failures]
+why = "The driver's test of a lot of two whose check fails in passing after the lot's verdict each time it is tried, the lot's list written anew at each try and the other work checked again, until the work pauses at its ninth failure in a row. It catches a list written anew beginning the count of failures again, by a new run of the check or by anything the engine records between two tries that the count reads as a break, which would try such a check for good: the tests run before every merge show a run of the check going on after one list written anew, and none comes to the pause. It needs the nine failures the engine pauses at, and each try is four calls of the driver (the failure, the other work's check handed in, the wait ended with the list written anew, the other work's merge stopped), so it took 0.23 s and 0.29 s in two fast runs, over the limit for one test. `paths` holds the crates its program is built from, the schema and migrations the store builds in, the flows' files it reads and the engine builds in, the workspace's manifest and lock, the configuration of cargo and the toolchain."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/reading/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+]
+rust = ["binary_id(=driver::all) & test(=driver::lots::a_check_failing_in_passing_after_its_lots_verdict_pauses_its_work_at_the_ninth_failure_though_its_list_is_written_anew)"]

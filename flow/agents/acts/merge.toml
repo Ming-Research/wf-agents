@@ -22,3 +22,12 @@ trees_unreadable = "The trees of {commit}, which the merge landed on {main}, and
 
 # A cell this act carries out ends its work as its run finishes: the work has merged once it has.
 ends_work = true
+
+# Why the merge of a work of a lot of more than one, the works the engine checks and merges together, does not land in
+# this round: the works land together, by one push. `unkept`: the push is not made where the engine did not keep the
+# request of one of them, and no work of the lot merged. `held`: the host held the merge of another of them, so this
+# one waits as long. Either way the round is tried again after a wait. Filled in a run: `{work}` the other work, and, in
+# `held`, `{why}` what held it.
+[lot]
+unkept = "The works checked together with this one land by one push, which was not made: the engine did not keep the request to merge {work}. No work of them merged, and the merge is tried again after a wait."
+held = "The merge of {work}, which lands together with this work's, is held, so this one waits as long: {why}"

@@ -551,6 +551,7 @@ fn the_blocks_entries_are_added_to_and_that_turn_to_the_cells_are_each_cell_s_ow
             "head",
             "test_times",
             "expected_files",
+            "lot",
             "fork_runs",
             "test_runs",
             "tree",
@@ -603,6 +604,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "head",
             "test_times",
             "expected_files",
+            "lot",
             "fork_runs",
             "test_runs",
             "tree",
@@ -644,6 +646,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "head",
             "test_times",
             "expected_files",
+            "lot",
             "fork_runs",
             "test_runs",
             "tree",
@@ -673,6 +676,31 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
         "{refused:?}"
     );
     assert_eq!(refused.len(), 1, "{refused:?}");
+}
+
+// A datum a source outside the work writes may say that a new version of it stops a round under way of an act of the
+// engine's (`stops_acts`), and is compiled so; a block a cell writes may not, since what stops the act is the outside
+// saying the act is for something else. Fails where the key is taken on a block of no source, or dropped from a datum.
+#[test]
+fn only_a_datum_of_a_source_outside_the_work_stops_the_engines_acts() {
+    let stopping = set(valid(), "blocks/plan.toml", "stops_acts = true\n");
+    let what = KeyWithoutSource {
+        block: "plan".to_string(),
+        key: "stops_acts".to_string(),
+    };
+    assert_eq!(faults(&stopping), [at("blocks/plan.toml", "stops_acts", what)]);
+    let main = format!("{}/main.toml", flow::DATA_DIR);
+    let datum = edit(valid(), &main, "from = \"main\"", "from = \"main\"\nstops_acts = true");
+    let compiled = compiled(&datum);
+    assert!(compiled.flow.stops_acts(&"main".into()));
+    assert!(compiled.flow.source_stops_acts("main"));
+    assert!(!compiled.flow.stops_acts(&"plan".into()));
+    assert!(
+        !flow::compile(&valid(), &has())
+            .expect("the small flow compiles")
+            .flow
+            .source_stops_acts("main")
+    );
 }
 
 /// Every block file of the repository's flows and of the data beside them, by its path, as the TOML reader alone reads

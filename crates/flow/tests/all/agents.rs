@@ -370,6 +370,29 @@ fn what_the_installation_once_held_of_a_project_is_read_from_its_declaration() {
     assert_eq!((pull.merge_method.as_str(), pull.delete_branch), ("merge", true));
 }
 
+// The most works checked and merged together is one where the declaration leaves it out, or has no `[pull_request]`, and
+// is read as written where it gives one; zero, a number below it and a text are refused, each naming the key. Fails
+// where a left-out key reads as anything but one, or where one of the three is taken. Microseconds.
+#[test]
+fn the_most_works_of_a_lot_is_one_where_left_out_and_a_whole_number_of_one_or_more() {
+    let text = declaration_text();
+    let pull = |rest: &str| format!("{text}\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\n{rest}");
+    assert_eq!(declared(&text).unwrap().lot_most(), 1, "no [pull_request]");
+    assert_eq!(declared(&pull("")).unwrap().lot_most(), 1, "left out");
+    assert_eq!(declared(&pull("lot_most = 4\n")).unwrap().lot_most(), 4);
+    assert_eq!(Declaration::lot_most_of(&pull("lot_most = 3\n")), 3);
+    assert_eq!(Declaration::lot_most_of(&text), 1);
+    for wrong in [
+        "lot_most = 0\n",
+        "lot_most = -2\n",
+        "lot_most = \"four\"\n",
+        "lot_most = 1.5\n",
+    ] {
+        let refused = declared(&pull(wrong)).expect_err(wrong);
+        assert!(refused.contains("pull_request.lot_most"), "{wrong}: {refused}");
+    }
+}
+
 // A rebase is no method of the engine's merge, which makes the commit that lands on main itself by the installation's
 // identity: a declaration that names it is refused, saying why, where it was taken before. Microseconds.
 #[test]

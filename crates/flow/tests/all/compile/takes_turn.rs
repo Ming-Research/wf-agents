@@ -62,6 +62,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "head",
             "test_times",
             "expected_files",
+            "lot",
             "fork_runs",
             "test_runs",
             "tree",

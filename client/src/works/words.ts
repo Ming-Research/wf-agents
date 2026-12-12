@@ -506,7 +506,9 @@ export function waitedWords(waited: Waited): string {
     case 'outside':
       return `${waited.source} to move, before ${waited.cell} runs again: ${waited.why}`;
     case 'turn':
-      return `the project's turn to check and merge, which ${workName(waited.holder)} has`;
+      return waited.lot.length > 1
+        ? `the project's turn to check and merge, which ${worksNamed(waited.lot)} have together`
+        : `the project's turn to check and merge, which ${workName(waited.holder)} has`;
     case 'items':
       return itemsWords(waited.items);
     case 'new':
@@ -521,6 +523,11 @@ export const workName = (number: number): string => `W${number}`;
 
 /// An item's number as the engine writes it in words, everywhere: `#5`.
 export const itemName = (number: number): string => `#${number}`;
+
+/// The works that hold the turn together, by their numbers, in the order their commits are made: `W5, W9, W7`.
+function worksNamed(works: number[]): string {
+  return works.map((work) => workName(work)).join(', ');
+}
 
 /// Items by their numbers, as a line names them: `#5`, `#5 and #7`, `#5, #6 and #7`.
 export function itemsWords(items: number[]): string {
@@ -1001,7 +1008,7 @@ function whoGives(w: Waited): string | null {
     case 'outside':
       return w.source;
     case 'turn':
-      return workName(w.holder);
+      return w.lot.length > 1 ? worksNamed(w.lot) : workName(w.holder);
     case 'limit':
     case 'calls':
     case 'answer':

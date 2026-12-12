@@ -811,7 +811,7 @@ describe("the work's state line, one part for every state", () => {
       [{ kind: 'round', cell: 'implement', run: 9, round: 2, since, at: null }, cellsAt('implement', 'running'), 'implement'],
       [{ kind: 'round', cell: 'merge', run: 9, round: 1, since, at: null }, cellsAt('merge', 'calling'), 'merge'],
       [
-        { kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, since }] },
+        { kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, lot: [7], since }] },
         cellsAt('check', 'resting'),
         'check',
       ],
@@ -873,7 +873,7 @@ describe("the work's state line, one part for every state", () => {
   });
 
   it('says an act that waits for the turn as waiting for the work that holds it, in the line', () => {
-    const el = at({ kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, since }] }, cellsAt('check', 'resting'));
+    const el = at({ kind: 'waits', at: 'check', on: [{ kind: 'turn', holder: 7, lot: [7], since }] }, cellsAt('check', 'resting'));
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .dot')?.className).toBe('dot');
     expect(lines(el)[1]).toContain('Waiting for W7 check Check with the latest main');
     expect(noKeys(el)).toBe(true);

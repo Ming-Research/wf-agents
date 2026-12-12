@@ -52,8 +52,8 @@ pub use records::{
     Seq, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
-    Holder, Room, TurnWait, begun, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before, keeps_wanting,
-    keeps_wanting_before, taking_slot,
+    Holder, Room, TurnWait, begun, checks_a_lot, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before,
+    keeps_wanting, keeps_wanting_before, taking_slot, waits_anew,
 };
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{

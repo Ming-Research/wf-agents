@@ -265,13 +265,25 @@ replacement (`git replace`), so what it reads of a commit is what a push sends.
 
 The engine lands a work's merge on main itself, and what lands is the commit the check before the merge judged. The
 check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
-project merges by `merge` or the repository is local, and its tree is the two merged. On GitHub the check pushes it to
-a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the
-branch once it has the verdict; a workflow of the project that runs on every push runs on that branch too, as on the
-`wf-try/…` branches of `run_tests`. The merge pushes that very commit to main, never forced, only while main's head is
-still its parent, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
-request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
-`squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
+project merges by `merge` or the repository is local, and its tree is the two merged.
+
+A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
+out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
+is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,
+under the last work. Green, every work passes, and one push lands them all: main to the last commit and, for a squash,
+each pull request's branch to its own commit. Red on main too, every work waits for main. Otherwise the commits before
+the last are judged one at a time, halving, until the first that fails is found; only its work is sent back, and the
+others are checked again in a new list. A work whose branch merges into main but not onto the works before it leaves
+the lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run
+again while another work of the lot is past its own, the engine writes the same list into each work again, which checks
+every work of the lot again; and a work let on while Pause all holds another of its lot waits for that one. On GitHub
+the check pushes each commit it judges to a branch of the engine's own, `wf-check/<the work's branch>/run/<run>`,
+runs the full workflows there, and deletes the branch once it has the verdict; a workflow of the project that runs on
+every push runs on that branch too, as on the `wf-try/…` branches of `run_tests`. The merge pushes that very commit
+to main, never forced, only while main's head is still its parent, and, for a squash, to the pull request's branch in
+the same push, so that GitHub shows the pull request merged. A pull request still open once the merge landed is
+closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
+refused.
 
 A project may name checks of its fast workflow that the check runs first, beside the full workflows
 (`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them

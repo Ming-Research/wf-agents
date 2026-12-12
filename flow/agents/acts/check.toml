@@ -118,3 +118,18 @@ empty = "The work's branch changes nothing against {main} at {head}: there is no
 # Where the work's head is not the one the review dealt with: the check fails in passing, and the review runs first.
 # Filled in a run: `{head}` the work's head.
 unreviewed = "The work's head is {head}, which the review has not seen yet. The check runs again once the review has seen it."
+
+# What the check says of a work checked in a lot of more than one, the works the engine checks and merges together: each
+# work's commit is made on the one before it in the lot's order, the first on main, and the full workflows run on the
+# last alone. Filled in a run: `{works}` the lot's works in order, joined by `between`, and `{last}` its last commit.
+# `together` follows `first` once the lot is judged. `left` is the choice alone of a work whose branch merges into main
+# but not onto `{before}`, the commit of the works before it: `{why}` is `conflict`, `{files}` and `{kinds}` as in
+# `found`, or a fault of the design tree as `found` says it. `red` is what failed of the work whose commit is the first
+# of the lot that fails: `{commit}` its commit, `{before}` the commit before it, which passed, `{steps}` how many
+# commits were checked to find it, and `{why}` what failed on its commit.
+[lot]
+together = "It was checked together with the works {works}, in that order: each work's commit was made on the one before it, and the full workflows ran once, on {last}, the last."
+between = ", "
+left = "The work's branch merges into {main} at {head}, but not onto {before}, which the works before it among {works} make: {why}\n\nNothing was run. The work is checked again, without those works, once they have merged or been sent back."
+conflict = "these files conflict:\n{files}\n{kinds}"
+red = "The commit {last} of the works {works} failed, and {commit}, this work's commit, is the first of them that fails: {before}, the commit before it, passed. Run the tests on {commit} to see the failure, and on {before} to compare. {steps} commits were checked to find it.\n\n{why}"

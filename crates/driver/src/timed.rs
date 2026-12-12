@@ -114,13 +114,20 @@ pub fn job_name(workflow: &str, job: &str) -> String {
 }
 
 impl Merge {
-    /// The check of a merged work: the runs of the full workflows that its latest check asked for, all of them, since
-    /// the check runs every full workflow of the project under one asking on one commit; none where it has none. Of a
-    /// workflow the check ran again on the commit, once its run had a job red that no failed test explained, only the
-    /// latest run stands, the one the check judged: the first run's times are not the merged check's. A check that
-    /// failed, or was run again, was before the one that merged the work, which is the latest.
+    /// The check of a merged work: the runs of the full workflows that its latest check asked for on the commit its
+    /// latest merge names as checked, all of them, since the check runs every full workflow of the project under one
+    /// asking on one commit; none where it has none. Of a workflow the check ran again on the commit, once its run had a
+    /// job red that no failed test explained, only the latest run stands, the one the check judged: the first run's
+    /// times are not the merged check's. A check that failed, or was run again, was before the one that merged the work.
+    /// A work merged in a lot whose last it was not had its commit judged by the lot's last commit, under the last
+    /// work: it has no run on its own and gives none, and the runs a search for a lot's first failing commit asked for
+    /// are on no commit that merged. A work with no merge kept, as one merged before merges were kept, is read by its
+    /// latest check.
     pub fn of(number: WorkNumber, work: &Work) -> Option<Merge> {
-        let latest = (work.timed.iter().rev()).find(|t| t.reading.source == Source::Full)?;
+        let checked = work.merges.last().map(|merged| merged.checked.as_str());
+        let latest = (work.timed.iter().rev())
+            .filter(|t| t.reading.source == Source::Full)
+            .find(|t| checked.is_none_or(|checked| t.reading.commit == checked))?;
         let check = &latest.reading;
         let runs: Vec<&Reading> = (work.timed.iter())
             .map(|t| &t.reading)
@@ -1802,6 +1809,61 @@ mod tests {
         fast.timed
             .push(ran(1, "call/1", "a", Source::Fast, "fast.yml", &[], &[("t1", true, 1)]));
         assert_eq!(Merge::of(WorkNumber(7), &fast), None, "a fast run is no check");
+    }
+
+    // A lot's merged check is its last work's runs on the commit that landed. The last work of a red lot, which then
+    // landed in a later lot not as its last, has runs on the red lot's last commit and on a commit the search for the
+    // first that fails judged, neither of which landed: it gives no check. The later lot's last work gives the check of
+    // its runs on the commit its merge names. A work with no merge kept is read by its latest check, as before. Fails
+    // where a red lot's runs or a search's reach the merged checks, or a work merged before merges were kept loses its.
+    #[test]
+    fn a_lots_merged_check_is_its_last_works_runs_on_the_commit_that_landed_and_a_red_lots_runs_are_none() {
+        let merged = |checked: &str| work::Merged {
+            at: Seq(90),
+            checked: checked.to_string(),
+            commit: checked.to_string(),
+        };
+        let mut red = Work::default();
+        red.timed.push(ran(
+            1,
+            "run/1/round/1",
+            "c4",
+            Source::Full,
+            "ci.yml",
+            &[("test", 900)],
+            &[("t1", false, 800)],
+        ));
+        red.timed.push(ran(
+            2,
+            "run/1/round/1",
+            "c2",
+            Source::Full,
+            "ci.yml",
+            &[("test", 100)],
+            &[("t1", true, 80)],
+        ));
+        red.merges.push(merged("d2"));
+        assert_eq!(
+            Merge::of(WorkNumber(4), &red),
+            None,
+            "no run of it is on the commit that landed"
+        );
+        let mut last = Work::default();
+        last.timed.push(ran(
+            1,
+            "run/2/round/1",
+            "d3",
+            Source::Full,
+            "ci.yml",
+            &[("test", 120)],
+            &[("t1", true, 12)],
+        ));
+        last.merges.push(merged("d3"));
+        let check = Merge::of(WorkNumber(5), &last).expect("the lot's last work has its check");
+        assert_eq!(check.jobs, BTreeMap::from([("ci.yml:test".to_string(), 120)]));
+        red.merges.clear();
+        let before = Merge::of(WorkNumber(4), &red).expect("a work with no merge kept is read by its latest check");
+        assert_eq!(before.jobs, BTreeMap::from([("ci.yml:test".to_string(), 100)]));
     }
 
     // A workflow the latest check ran again on the commit, once its run had a job red that no failed test explained, is in

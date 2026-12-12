@@ -16,6 +16,7 @@ use super::*;
 const HELD: Room = Room {
     slot: false,
     turn: Some(TurnWait { holder: 2, since: 700 }),
+    check: None,
 };
 
 /// The wait of a call held, where the place lies after the engine made it and at or before the holding the engine writes

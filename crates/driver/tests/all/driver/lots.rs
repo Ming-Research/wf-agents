@@ -1,0 +1,955 @@
+//! The lots of a project: as many works as the project's declaration lets be checked and merged together take the turn
+//! together, the list of them written into each; a work that comes to want the turn while a lot holds it waits; a work
+//! that leaves a lot without landing has the lot made anew of those that stay and the works that have waited longest,
+//! and the new list stops the engine's acts under way for the old one, which begin again; a work whose check left its
+//! lot is listed again only once no work of that lot holds the turn; a driver opened again gives the same lot; and the
+//! works of a lot check together: a check that is to run again while another work of the lot is past its own has the
+//! list written anew, which checks every work of it again, and one whose lot a pause of every work holds waits for the
+//! works the pause holds.
+
+use std::collections::BTreeSet;
+
+use decide::{BlockId, Holder};
+use driver::changes::Refused;
+use driver::{Asked, NotMade, Unchangeable};
+use flow::{Compiled, Source, compile};
+use store::DeclarationReading;
+
+use super::test_times::ENGINE;
+use super::*;
+
+/// The block of the lot, which the driver writes.
+const LOT: &str = "lot";
+
+/// The source of a datum written from outside into one work at a time, which the check of [`lots_flow_watching`]
+/// watches: no source the engine fills, so that only the test writes it.
+const NOTICE: &str = "notice";
+
+/// A check of what main says and of the lot, the engine's act, which takes the turn and writes a verdict; and the merge,
+/// the engine's act too, which takes the turn, runs once the verdict is yes and is the last cell.
+fn lots_flow() -> Compiled {
+    lots_flow_watching(false)
+}
+
+/// As [`lots_flow`], where `notice` says that the check watches besides a datum written from outside into one work at a
+/// time, as the engine writes whether the owner answered the work's questions.
+fn lots_flow_watching(notice: bool) -> Compiled {
+    let flow = r#"
+        name = "lots"
+        order = ["check", "land"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let check = format!(
+        r#"
+        title = "Check"
+        kind = "engine"
+        act = "check"
+        takes_turn = true
+        watches = ["main", "lot"{notice}]
+        outputs = ["verdict"]
+    "#,
+        notice = if notice { r#", "notice""# } else { "" }
+    );
+    let land = r#"
+        title = "Land"
+        kind = "engine"
+        act = "merge"
+        takes_turn = true
+        requires = { verdict = "yes" }
+        watches = ["verdict"]
+        outputs = ["merged"]
+    "#;
+    let mut parts = vec![
+        ("blocks/main.toml", "from = \"main\"\n"),
+        (
+            "blocks/lot.toml",
+            "from = \"lot\"\nstops_acts = true\nwrites = { text = \"Together: {works}.\", between = \", \" }\n",
+        ),
+        ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
+    if notice {
+        parts.push(("blocks/notice.toml", "from = \"notice\"\n"));
+    }
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("check", check.as_str()), ("land", land)]),
+        files: beside_with(&parts),
+    };
+    let mut has = has();
+    has.sources.insert(driver::lot::LOT.to_string());
+    if notice {
+        has.sources.insert(NOTICE.to_string());
+    }
+    has.acts.insert("check".to_string());
+    compile(&source, &has).expect("the flow compiles")
+}
+
+/// As [`lots_flow`], with an agent's cell before the check that mends the work as a note of the owner's asks, and whose
+/// output the check watches: a work sent back to it leaves the cells of the turn, and comes to the check again once it
+/// has mended.
+fn mending_flow() -> Compiled {
+    let flow = r#"
+        name = "lots"
+        order = ["mend", "check", "land"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let mend = r#"
+        title = "Mend"
+        kind = "agent"
+        line = "main"
+        task = "Mend what the note asks."
+        effort = "high"
+        watches = ["note"]
+        outputs = ["mended"]
+
+        [kinds]
+        note = "last_and_latest"
+    "#;
+    let check = r#"
+        title = "Check"
+        kind = "engine"
+        act = "check"
+        takes_turn = true
+        watches = ["main", "lot", "mended"]
+        outputs = ["verdict"]
+    "#;
+    let land = r#"
+        title = "Land"
+        kind = "engine"
+        act = "merge"
+        takes_turn = true
+        requires = { verdict = "yes" }
+        watches = ["verdict"]
+        outputs = ["merged"]
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/note.toml", "from = \"owner\"\n"),
+        ("blocks/mended.toml", ""),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        (
+            "blocks/lot.toml",
+            "from = \"lot\"\nstops_acts = true\nwrites = { text = \"Together: {works}.\", between = \", \" }\n",
+        ),
+        ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("mend", mend), ("check", check), ("land", land)]),
+        files: beside_with(&parts),
+    };
+    let mut has = has();
+    has.sources.insert(driver::lot::LOT.to_string());
+    has.acts.insert("check".to_string());
+    compile(&source, &has).expect("the flow compiles")
+}
+
+/// The project's declaration, read usable, lets as many as `most` works be in one lot.
+fn declare(h: &mut H, most: usize) {
+    let text = format!(
+        "{}\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\nlot_most = {most}\n",
+        include_str!("../../../../flow/tests/declaration/wf-agents.toml")
+    );
+    let read = DeclarationReading {
+        project: PROJECT.to_string(),
+        commit: "aaaaaaa".to_string(),
+        text: Some(text),
+        unusable: None,
+        start: true,
+    };
+    let now = h.now();
+    h.dm()
+        .keep_declaration(now, ENGINE, &read)
+        .expect("the reading is kept");
+}
+
+/// A driver whose project lets `most` works be in a lot, with these works let on, each of the flow, and main said to
+/// have moved, which makes each due to check at once. Gives the driver, the items and works, and what moving main gave.
+fn due(works: usize, most: usize) -> (H, Vec<(ItemNumber, WorkNumber)>, Vec<Todo>) {
+    due_in(lots_flow(), works, most)
+}
+
+/// As [`due`], the works of this flow.
+fn due_in(flow: Compiled, works: usize, most: usize) -> (H, Vec<(ItemNumber, WorkNumber)>, Vec<Todo>) {
+    let mut h = H::with_slots(vec![flow], 8);
+    declare(&mut h, most);
+    let added = (0..works)
+        .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "lots")))
+        .collect();
+    let todos = h.outside("main", "Main is at 1.");
+    (h, added, todos)
+}
+
+/// What the driver writes into a work of a lot of these works.
+fn listed(works: &[WorkNumber]) -> String {
+    let names: Vec<String> = works.iter().map(WorkNumber::to_string).collect();
+    format!("Together: {}.", names.join(", "))
+}
+
+/// Each version of the lot written into the work, in order.
+fn lists(h: &H, work: WorkNumber) -> Vec<String> {
+    let kept = h.d().work(work).expect("the work is held");
+    let block: BlockId = LOT.into();
+    (kept.work.records.written.iter())
+        .filter(|written| written.block == block)
+        .map(|written| kept.work.contents[&(block.clone(), written.at)].to_string())
+        .collect()
+}
+
+/// The rounds begun among what is to be done, each by its work and its cell.
+fn begun(todos: &[Todo]) -> Vec<(WorkNumber, &str)> {
+    (todos.iter())
+        .filter_map(|todo| match &todo.effect {
+            Effect::Round { cell, .. } => Some((todo.work, cell.0.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The works whose round under way is to be stopped, among what is to be done.
+fn stopped(todos: &[Todo]) -> Vec<WorkNumber> {
+    (todos.iter())
+        .filter(|todo| matches!(todo.effect, Effect::Stop { .. }))
+        .map(|todo| todo.work)
+        .collect()
+}
+
+/// The work that has the turn the work's next round waits for, where the engine holds that round back for it.
+fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
+    match h.d().held(work) {
+        Some(Holder::Turn(turn)) => Some(WorkNumber(turn.holder)),
+        _ => None,
+    }
+}
+
+/// The work's own pause, by the owner; gives what is to be done.
+fn pauses(h: &mut H, work: WorkNumber) -> Vec<Todo> {
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    )
+}
+
+/// The work's check finds the work passes, held, or held and waiting for a list of its own.
+fn checked(h: &mut H, work: WorkNumber, verdict: &str, waits_for: Option<&str>) -> Vec<Todo> {
+    let came = Came {
+        waits_for: waits_for.map(BlockId::from),
+        ..support::hands_in(&[("verdict", Some(verdict))])
+    };
+    h.returns(work, came)
+}
+
+/// The round of the work under way fails in passing; gives the wait after which it is tried again, which the engine
+/// makes as a call of the round's run.
+fn fails(h: &mut H, work: WorkNumber) -> HaltId {
+    let todos = super::outage::fails(h, work, decide::run::Failure::Passing, None);
+    let waits: Vec<HaltId> = (todos.iter())
+        .filter_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } if todo.work == work => Some(*halt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits.len(), 1, "one wait is made: {todos:?}");
+    waits[0]
+}
+
+/// The runs of the work's check, in the order they began.
+fn check_runs(h: &H, work: WorkNumber) -> Vec<RunId> {
+    let kept = h.d().work(work).expect("the work is held");
+    (kept.work.records.started.iter())
+        .filter(|started| started.cell.0 == "check")
+        .map(|started| started.run)
+        .collect()
+}
+
+/// The rounds begun among what is to be done, in the order of their works' numbers.
+fn begun_sorted(todos: &[Todo]) -> Vec<(WorkNumber, &str)> {
+    let mut begun = begun(todos);
+    begun.sort();
+    begun
+}
+
+/// Why a cancel of the item, asked alone, is refused; the driver and the store are left as they were.
+fn cancel_refused(h: &mut H, item: ItemNumber) -> Failed {
+    h.refused(|driver, now| {
+        (driver.change(now, Some("why not"), &work::Actor::Owner, vec![(item, Asked::Cancel)])).map(drop)
+    })
+}
+
+// With three works let be in a lot and four due to check at once, the three that have wanted the turn longest, the
+// lower number first at one time, are given it together, the same list written into each, in their order; the fourth
+// waits for the first of them that has not merged, the page naming to it the works of the lot that have not ended. Fails
+// where a fourth is let in, a work of the lot is told another list or none, or the fourth is said to wait for a work, or
+// shown a lot holding one, that has merged.
+#[test]
+fn the_works_that_have_wanted_the_turn_longest_take_it_as_one_lot() {
+    let (mut h, added, todos) = due(4, 3);
+    let [a, b, c, d] = [added[0].1, added[1].1, added[2].1, added[3].1];
+    assert_eq!(begun(&todos), [(a, "check"), (b, "check"), (c, "check")]);
+    for work in [a, b, c] {
+        assert_eq!(lists(&h, work), [listed(&[a, b, c])], "{work}");
+        assert_eq!(h.d().held(work), None);
+    }
+    assert_eq!(lists(&h, d), Vec::<String>::new());
+    assert_eq!(kept_from(&h, d), Some(a));
+    assert_eq!(h.d().at_once().lot_of(Some(PROJECT)), Some(&[a, b, c][..]));
+    assert_eq!(h.d().lot_of(d), [a, b, c], "the lot the page names to the fourth");
+    // Two of the lot have landed; the third has not, and still holds the turn, so the fourth still waits.
+    for work in [a, b] {
+        assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "land")]);
+        assert_eq!(begun(&h.hands_in(work, &[("merged", None)])), []);
+    }
+    assert_eq!(kept_from(&h, d), Some(c));
+    assert_eq!(lists(&h, c), [listed(&[a, b, c])]);
+    assert_eq!(h.d().lot_of(d), [c], "the works of the lot that have not ended");
+}
+
+// A work that comes to want the turn while a lot of two holds it, as its own pause is lifted, begins nothing though the
+// lot has room for a third, until the lot has merged; it is then listed alone. Fails where the newcomer is put into the
+// lot, which would begin the lot's checks again, or begins while the lot holds the turn.
+#[test]
+fn a_work_that_comes_to_want_the_turn_while_a_lot_holds_it_waits_though_the_lot_has_room() {
+    let mut h = H::with_slots(vec![lots_flow()], 8);
+    declare(&mut h, 3);
+    let (_, a) = h.add_let_on(new_item("a", &[], "lots"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "lots"));
+    let (_, e) = h.add_let_on(new_item("e", &[], "lots"));
+    pauses(&mut h, e);
+    assert_eq!(begun(&h.outside("main", "Main is at 1.")), [(a, "check"), (b, "check")]);
+    assert_eq!(begun(&h.on(e, Event::Resumed)), []);
+    assert_eq!(kept_from(&h, e), Some(a));
+    assert_eq!(lists(&h, e), Vec::<String>::new());
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), []);
+    assert_eq!(kept_from(&h, e), Some(b));
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    assert_eq!(begun(&h.hands_in(b, &[("merged", None)])), [(e, "check")]);
+    assert_eq!(lists(&h, e), [listed(&[e])]);
+}
+
+// A work of a lot that leaves it without landing, here as its own pause holds it once its check ended, has the lot made
+// anew: the works that stay, in their order, then the work that has waited longest, the list written once into each.
+// The new list stops the checks under way of the works that stay, the engine's acts, which begin again on it once
+// stopped; the work that left is told no new list. Fails where the work that left stays listed, a work is written the
+// list twice or not at all, or a check under way for the old list goes on.
+#[test]
+fn a_lot_a_work_leaves_is_made_anew_and_stops_the_checks_under_way_which_begin_again() {
+    let (mut h, added, _) = due(5, 3);
+    let [a, b, c, d, e] = [added[0].1, added[1].1, added[2].1, added[3].1, added[4].1];
+    pauses(&mut h, b);
+    let todos = checked(&mut h, b, "yes", None);
+    let anew = listed(&[a, c, d]);
+    assert_eq!(stopped(&todos), [a, c]);
+    assert_eq!(begun(&todos), [(d, "check")]);
+    assert_eq!(lists(&h, a), [listed(&[a, b, c]), anew.clone()]);
+    assert_eq!(lists(&h, c), [listed(&[a, b, c]), anew.clone()]);
+    assert_eq!(lists(&h, d), [anew]);
+    assert_eq!(lists(&h, b), [listed(&[a, b, c])]);
+    assert_eq!(kept_from(&h, e), Some(a));
+    assert_eq!(begun(&h.stops(a)), [(a, "check")]);
+    assert_eq!(begun(&h.stops(c)), [(c, "check")]);
+    assert_eq!(lists(&h, a).len(), 2, "the list is written once");
+    let (run, cell, ..) = h.round(a);
+    assert_eq!(cell, "check");
+    let runs: BTreeSet<RunId> = (h.d().work(a).unwrap().work.records.started.iter())
+        .map(|s| s.run)
+        .collect();
+    assert_eq!(runs.len(), 2, "the check runs again, in a run of its own: {run:?}");
+}
+
+// A work of a lot whose check passes while its own pause holds it leaves the lot before the lot lands: the merge under
+// way of the work whose check passed before it is stopped, and that work and the third are checked again without the
+// work paused, on a list of their own. Fails where a merge of the lot goes on once a work of it is paused, or where the
+// works that stay are not checked again.
+#[test]
+fn a_work_paused_as_its_check_passed_stops_the_lots_merge_and_the_others_are_checked_again_without_it() {
+    let (mut h, added, _) = due(3, 3);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    pauses(&mut h, b);
+    let todos = checked(&mut h, b, "yes", None);
+    assert_eq!(stopped(&todos), [a, c], "the merge under way and the check under way");
+    assert_eq!(begun(&todos), []);
+    let anew = listed(&[a, c]);
+    assert_eq!(lists(&h, a), [listed(&[a, b, c]), anew.clone()]);
+    assert_eq!(lists(&h, c), [listed(&[a, b, c]), anew]);
+    assert_eq!(lists(&h, b), [listed(&[a, b, c])]);
+    assert_eq!(begun(&h.stops(a)), [(a, "check")], "checked again without it");
+    assert_eq!(begun(&h.stops(c)), [(c, "check")]);
+}
+
+// A driver opened again on the store while a lot holds the turn gives the same lot, though it has not been told yet how
+// many works the project lets be in one: the rounds under way of the lot are given again, the list is written into no
+// work again, and the work that waits still waits for the lot. Fails where the lot is made anew of one work as the
+// driver opens, or a list is written again.
+#[test]
+fn a_driver_opened_again_gives_the_same_lot_and_writes_no_list() {
+    let (mut h, added, _) = due(4, 3);
+    let [a, b, c, d] = [added[0].1, added[1].1, added[2].1, added[3].1];
+    let todos = h.restart();
+    assert!(
+        (todos.iter()).all(|todo| [a, b, c].contains(&todo.work)),
+        "only the lot's rounds are given: {todos:?}"
+    );
+    assert_eq!(h.d().at_once().lot_of(Some(PROJECT)), Some(&[a, b, c][..]));
+    for work in [a, b, c] {
+        assert_eq!(lists(&h, work), [listed(&[a, b, c])], "{work}");
+    }
+    assert_eq!(kept_from(&h, d), Some(a));
+}
+
+// A work whose check left its lot, as it does not merge onto the works before it, waits for a list of its own and wants
+// the turn: it is given no list while a work of the list it left holds the turn, and once the work before it lets the
+// turn go, it is listed alone and its check runs again; main moving meanwhile gives it no list. Fails where it is listed
+// with the works it did not merge onto, as main moving would have it hold the turn, waits for main, or is never listed
+// again.
+#[test]
+fn a_work_that_left_its_lot_is_listed_again_once_no_work_of_that_lot_holds_the_turn() {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    let todos = checked(&mut h, b, "held", Some(LOT));
+    assert_eq!(stopped(&todos), [a], "the list of the work left stops its check");
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a])]);
+    assert_eq!(lists(&h, b), [listed(&[a, b])]);
+    // The walk waits at the cell after the check, whose precondition what the check wrote does not meet, for the
+    // source of the list.
+    let waits_for_a_list = |h: &H| {
+        let decision = h.decision(b);
+        matches!(&decision, Decision::Wait { on, .. }
+            if matches!(&on[..], [Waited::Outside { source, .. }] if source.as_str() == LOT))
+    };
+    assert!(waits_for_a_list(&h), "{:?}", h.decision(b));
+    assert_eq!(begun(&h.stops(a)), [(a, "check")]);
+    assert!(waits_for_a_list(&h), "{:?}", h.decision(b));
+    // Main moves while the lot it left holds the turn: main is new to the work's check, yet the work holds no turn, is
+    // given no list and begins nothing, and the lot goes on as it is.
+    let todos = h.outside("main", "Main is at 2.");
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(stopped(&todos), Vec::<WorkNumber>::new());
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a])]);
+    assert_eq!(lists(&h, b), [listed(&[a, b])]);
+    // The work before it is paused and lets the turn go as its check ends.
+    pauses(&mut h, a);
+    let todos = checked(&mut h, a, "yes", None);
+    assert_eq!(begun(&todos), [(b, "check")]);
+    assert_eq!(lists(&h, b), [listed(&[a, b]), listed(&[b])]);
+    assert_eq!(h.d().held(b), None);
+}
+
+// A work whose check left its lot still waits for a list of its own where main moved while that lot holds the turn:
+// when another work then leaves the lot, the lot is made anew without the work that left it. Fails where main moving
+// makes it an ordinary waiting work, which the lot made anew takes back among the works it does not merge onto.
+#[test]
+fn a_work_that_left_its_lot_is_not_put_back_into_it_where_main_moved_and_the_lot_is_made_anew() {
+    let (mut h, added, _) = due(3, 2);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    checked(&mut h, b, "held", Some(LOT));
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a, c])]);
+    h.stops(a);
+    h.outside("main", "Main is at 2.");
+    // The third work leaves the lot as its own pause holds it once its check ended.
+    pauses(&mut h, c);
+    checked(&mut h, c, "yes", None);
+    assert_eq!(lists(&h, a).last(), Some(&listed(&[a])));
+    assert_eq!(
+        lists(&h, b),
+        [listed(&[a, b])],
+        "not listed with the work it does not merge onto"
+    );
+}
+
+// A work whose check left its lot and that is then sent back to an earlier cell lets the turn go; once it comes to the
+// check again, with no list written since, it still waits for a list of its own: a lot made anew while a work of the
+// list it left holds the turn does not take it, and it is listed once none does. Fails where coming back to the check
+// makes it an ordinary waiting work, which the lot made anew takes back among the works it does not merge onto.
+#[test]
+fn a_work_that_left_its_lot_and_was_sent_back_still_waits_for_a_list_of_its_own_as_it_comes_back_to_the_check() {
+    let mut h = H::with_slots(vec![mending_flow()], 8);
+    declare(&mut h, 2);
+    let added: Vec<WorkNumber> = (0..3)
+        .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "lots")).1)
+        .collect();
+    h.outside("main", "Main is at 1.");
+    let [a, b, c] = [added[0], added[1], added[2]];
+    checked(&mut h, b, "held", Some(LOT));
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a, c])]);
+    h.stops(a);
+    // The owner sends the work back: its agent mends it, and its walk comes back to the check.
+    let note = support::wrote("note", decide::Outsider::Person, None);
+    assert_eq!(begun(&h.on(b, note)), [(b, "mend")]);
+    assert_eq!(begun(&h.hands_in(b, &[("mended", None)])), []);
+    // The third work leaves the lot, its own pause holding it as its check ends: the lot is made anew without the work
+    // that left it.
+    pauses(&mut h, c);
+    checked(&mut h, c, "yes", None);
+    assert_eq!(lists(&h, a).last(), Some(&listed(&[a])));
+    assert_eq!(
+        lists(&h, b),
+        [listed(&[a, b])],
+        "not listed with the work it does not merge onto"
+    );
+    // The work before it lets the turn go as its check ends, its own pause holding it: the work is listed alone.
+    h.stops(a);
+    pauses(&mut h, a);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(b, "check")]);
+    assert_eq!(lists(&h, b), [listed(&[a, b]), listed(&[b])]);
+}
+
+// A cancel of a work whose merge round is under way, as it waits for the other works of its lot, is refused as for any
+// merge under way; once a new list has stopped that round, the same cancel is taken. Fails where the cancel is taken
+// while the merge may still land, or is refused after the round was stopped.
+#[test]
+fn a_cancel_is_refused_while_the_merge_waits_for_the_lot_and_taken_once_a_new_list_stopped_it() {
+    let (mut h, added, _) = due(2, 2);
+    let ((ia, a), b) = (added[0], added[1].1);
+    pauses(&mut h, b);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    let refused = NotMade {
+        at: 0,
+        item: ia,
+        why: Refused::Unchangeable(Unchangeable::MergeUnderWay),
+    };
+    let not_changed = Failed::NotChanged {
+        asked: 1,
+        refused: vec![refused],
+    };
+    assert_eq!(cancel_refused(&mut h, ia), not_changed);
+    // The other work leaves the lot: the new list stops the merge under way.
+    let todos = checked(&mut h, b, "yes", None);
+    assert_eq!(stopped(&todos), [a]);
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a])]);
+    h.stops(a);
+    let (changed, _) = h.changes(vec![(ia, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+}
+
+// The engine stops and starts again between the hand-ins of a lot of two: the second work's check passed and its merge
+// is under way, the first's check is under way, and, where `main_moves`, main moved meanwhile. Opened again, the driver
+// writes the list anew, the same works in the same order, into each work, which stops both rounds instead of giving them
+// again: the first's check would wait for the verdict the second's check asked for, which no round under way gives
+// again, and the second's merge for the first's. Once both are stopped and let on, both are checked again, their rounds
+// under way together. The list is written once: the works paused as the driver opened are looked at again, and let on
+// one after the other, the one let on first waiting for the turn, the other named, until the other is let on too.
+// Reference: the work's plan 4(e), second part (a lot checks together), and acceptance 36 and 41. Fails where a round of
+// the lot is given again as the driver opens, the list is written into a work other than once, or a check begins while
+// the other's pause holds it.
+fn opened_again_between_the_hand_ins(main_moves: bool) {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    if main_moves {
+        let todos = h.outside("main", "Main is at 2.");
+        assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+        assert_eq!(stopped(&todos), Vec::<WorkNumber>::new());
+    }
+    let todos = h.reopen();
+    assert_eq!(
+        begun(&todos),
+        Vec::<(WorkNumber, &str)>::new(),
+        "given again: {todos:?}"
+    );
+    assert_eq!(stopped(&todos), [a, b]);
+    let twice = [listed(&[a, b]), listed(&[a, b])];
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), twice, "{work}");
+    }
+    // The rounds stopped, the works stand paused as the driver opened, and are looked at again: nothing begins.
+    assert_eq!(begun(&h.stops(a)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(begun(&h.stops(b)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(h.d().held(a), Some(Holder::Pause));
+    // The first is let on: its check waits for the turn, the work the pause holds named, and nothing is written.
+    assert_eq!(begun(&h.on(a, Event::Resumed)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(h.d().lot_of(a), [b], "the page names the work the pause holds");
+    // The other is let on: both checks begin, in one call.
+    assert_eq!(begun_sorted(&h.on(b, Event::Resumed)), [(a, "check"), (b, "check")]);
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), twice, "written once: {work}");
+    }
+}
+
+#[test]
+fn a_driver_opened_again_between_the_hand_ins_of_a_lot_writes_the_list_anew_and_checks_every_work_of_it_again() {
+    opened_again_between_the_hand_ins(false);
+}
+
+#[test]
+fn a_driver_opened_again_between_the_hand_ins_of_a_lot_where_main_moved_writes_the_list_anew_and_checks_every_work_again()
+ {
+    opened_again_between_the_hand_ins(true);
+}
+
+// A lot of two whose second work's check passed and whose merge is under way: the first work's check fails in passing
+// after the verdict, and is tried again once its wait ends. Before it is given its round, the driver writes the list
+// anew into each work, which stops the second's merge; the first's check goes on in the same run, and the second's
+// begins again once its merge is stopped. Reference: the work's plan 4(e), second part, and acceptance 36. Fails where
+// the first's check is tried again alone, its round waiting for a verdict that only the second's check gives, while the
+// second's merge waits for the first's.
+#[test]
+fn a_check_tried_again_after_the_others_of_its_lot_handed_in_has_the_list_written_anew_and_every_work_checked_again() {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    let wait = fails(&mut h, a);
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    let runs = check_runs(&h, a);
+    let todos = h.answer(a, wait);
+    assert_eq!(stopped(&todos), [b], "the merge under way is stopped");
+    assert_eq!(begun(&todos), [(a, "check")]);
+    assert_eq!(check_runs(&h, a), runs, "the check goes on in the run it failed in");
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), [listed(&[a, b]), listed(&[a, b])], "{work}");
+    }
+    assert_eq!(begun(&h.stops(b)), [(b, "check")]);
+}
+
+// A lot of two whose works' checks have both passed, each work's merge under way: the first's merge fails in passing,
+// which keeps the turn while it waits to be tried again, and a datum the engine writes into the first alone, which its
+// check watches, runs its check again. Before that check is given its round, the driver writes the list anew into each
+// work, which stops the other's merge, and both are checked again. Reference: the work's plan 4(e), second part, and
+// acceptance 36. Fails where the first is checked again alone while the other waits to merge on the verdict before.
+#[test]
+fn a_datum_written_into_one_work_of_a_lot_past_its_check_has_the_list_written_anew_and_every_work_checked_again() {
+    let (mut h, added, _) = due_in(lots_flow_watching(true), 2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    fails(&mut h, a);
+    let todos = h.on(a, support::wrote(NOTICE, Outsider::Outside, None));
+    assert_eq!(stopped(&todos), [b], "the other's merge is stopped");
+    assert_eq!(begun(&todos), [(a, "check")]);
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), [listed(&[a, b]), listed(&[a, b])], "{work}");
+    }
+    assert_eq!(begun(&h.stops(b)), [(b, "check")]);
+}
+
+// As above, the datum written into the second work, whose merge failed in passing, while the first's round of the check
+// is still under way, as it is between the verdict and its hand-in: the second's check runs again on the list it was
+// checked on, a check of its own that the first's round, which took the verdict before, is no part of. The list is
+// written anew, which stops the first's round, and the second's check begins only once that round has ended, with the
+// first's, so that no round of the new check shares what the rounds of the check before came to. Fails where the
+// second's check begins while the first's round of the check before is under way.
+#[test]
+fn a_check_run_again_on_its_list_while_another_round_of_its_lot_is_under_way_has_the_list_written_anew() {
+    let (mut h, added, _) = due_in(lots_flow_watching(true), 2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    fails(&mut h, b);
+    let todos = h.on(b, support::wrote(NOTICE, Outsider::Outside, None));
+    assert_eq!(stopped(&todos), [a], "the round of the check before is stopped");
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), [listed(&[a, b]), listed(&[a, b])], "{work}");
+    }
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(begun_sorted(&h.stops(a)), [(a, "check"), (b, "check")]);
+}
+
+// Main moves after a lot of two was checked, while one work's merge is under way and the other's check, whose round read
+// main before it moved, is under way still: once that round hands in, main is new to its check, which is to run again.
+// Before it is given its round, the driver writes the list anew, which stops the merge under way, and both works are
+// checked again on main's new head. Reference: the work's plan 4(e), second part; this takes the place of the acts' test
+// of a lot's merge that waits while a check of its lot runs again, which the driver no longer gives. Fails where the
+// check runs again alone while the other's merge waits for its merge.
+fn main_moves_between_the_check_and_the_merge(merging: usize) {
+    let (mut h, added, _) = due(2, 2);
+    let works = [added[0].1, added[1].1];
+    let (merges, checks) = (works[merging], works[1 - merging]);
+    assert_eq!(begun(&checked(&mut h, merges, "yes", None)), [(merges, "land")]);
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 2.")),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    let todos = checked(&mut h, checks, "yes", None);
+    assert_eq!(stopped(&todos), [merges], "the merge under way is stopped");
+    assert_eq!(begun(&todos), [(checks, "check")]);
+    for work in works {
+        assert_eq!(lists(&h, work), [listed(&works), listed(&works)], "{work}");
+    }
+    assert_eq!(begun(&h.stops(merges)), [(merges, "check")]);
+}
+
+#[test]
+fn where_main_moves_while_the_first_work_of_a_lot_merges_and_the_second_checks_both_are_checked_again() {
+    main_moves_between_the_check_and_the_merge(0);
+}
+
+#[test]
+fn where_main_moves_while_the_last_work_of_a_lot_merges_and_the_first_checks_both_are_checked_again() {
+    main_moves_between_the_check_and_the_merge(1);
+}
+
+// A work of a lot of two whose check fails in passing after the lot's verdict, each time it is tried, while the other
+// work's check passes again each time and its merge begins: each try has the list written anew, and the count of the
+// failures in a row goes on through it, the check going on in the same run, so that the work is paused at its ninth
+// failure, as a round that fails in passing is tried eight times. Reference: the work's acceptance 37, and the engine's
+// rule of failures in passing (`decide::run`). Fails where a list written anew begins the count again, which tries the
+// check for good.
+#[test]
+fn a_check_failing_in_passing_after_its_lots_verdict_pauses_its_work_at_the_ninth_failure_though_its_list_is_written_anew()
+ {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    let runs = check_runs(&h, a);
+    for tried in 1..=8 {
+        let wait = fails(&mut h, a);
+        assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")], "try {tried}");
+        let todos = h.answer(a, wait);
+        assert_eq!(stopped(&todos), [b], "try {tried}");
+        assert_eq!(begun(&todos), [(a, "check")], "try {tried}");
+        assert_eq!(lists(&h, a).len(), tried + 1, "try {tried}");
+        assert_eq!(begun(&h.stops(b)), [(b, "check")], "try {tried}");
+    }
+    assert_eq!(check_runs(&h, a), runs, "one run of the check");
+    let todos = super::outage::fails(&mut h, a, decide::run::Failure::Passing, None);
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    assert!(
+        decide::paused(&h.d().work(a).unwrap().work.records),
+        "paused at the ninth failure"
+    );
+}
+
+/// Whether the work's walk waits for main alone.
+fn waits_for_main(h: &H, work: WorkNumber) -> bool {
+    matches!(&h.decision(work), Decision::Wait { on, .. }
+        if matches!(&on[..], [Waited::Outside { source, .. }] if source.as_str() == "main"))
+}
+
+// A lot of two whose one verdict is held, as what failed fails on main as well, and a third work that waits for the turn:
+// both rounds took that verdict, and the works hand in one after the other, the one that hands in first waiting for main
+// and letting the turn go. The other's round, which took the same verdict, is not stopped and is written no new list: it
+// hands in held too, and both wait for main. The lot is then over, and the third work is given the turn alone; it is held
+// too. Once main moves the two are checked again together, the list they were held on written anew into each before
+// either round is given, so that the check runs once on each version of the list, and no round is stopped. `first` is
+// the place in the lot of the work that hands in first. Reference: the work's acceptance 11 (where what fails also fails
+// on main, every work of the lot is held and waits for main), 46 and 48, plan 4(b), 4(e) and 6 (`check`, held: every
+// work held, `waits_for` main), and decision a-red-the-change-did-not-make-is-not-sent-back (one red on main holds the
+// lot). Fails where the first hand-in makes the lot anew, which stops the other's round and checks it again in new runs
+// of the host while main is still red; where the third work is not given the turn once both have handed in; or where
+// a check begins on the version of the list its run ended on.
+fn a_held_lot_hands_in(first: usize) {
+    let (mut h, added, _) = due(3, 2);
+    let works = [added[0].1, added[1].1];
+    let (one, other, third) = (works[first], works[1 - first], added[2].1);
+    let todos = checked(&mut h, one, "held", Some("main"));
+    assert!(waits_for_main(&h, one), "{:?}", h.decision(one));
+    assert_eq!(
+        stopped(&todos),
+        Vec::<WorkNumber>::new(),
+        "the other's round, which took the held verdict, goes on"
+    );
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(lists(&h, other), [listed(&works)], "no new list");
+    assert_eq!(kept_from(&h, third), Some(works[0]), "the third waits for the lot");
+    let todos = checked(&mut h, other, "held", Some("main"));
+    assert_eq!(begun(&todos), [(third, "check")], "the lot is over");
+    assert!(waits_for_main(&h, other), "{:?}", h.decision(other));
+    assert_eq!(lists(&h, third), [listed(&[third])]);
+    assert_eq!(
+        begun(&checked(&mut h, third, "held", Some("main"))),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    let todos = h.outside("main", "Main is at 2.");
+    assert_eq!(begun_sorted(&todos), [(works[0], "check"), (works[1], "check")]);
+    assert_eq!(stopped(&todos), Vec::<WorkNumber>::new());
+    for work in works {
+        assert_eq!(lists(&h, work), [listed(&works), listed(&works)], "{work}");
+    }
+}
+
+#[test]
+fn a_lot_held_as_what_failed_fails_on_main_too_where_its_first_work_hands_in_first_has_every_work_wait_for_main() {
+    a_held_lot_hands_in(0);
+}
+
+#[test]
+fn a_lot_held_as_what_failed_fails_on_main_too_where_its_last_work_hands_in_first_has_every_work_wait_for_main() {
+    a_held_lot_hands_in(1);
+}
+
+// A lot of two whose verdict held it: the first work's round of the check fails in passing after the verdict, and the
+// second hands in held, waiting for main and staying of its lot. The first's check is tried again once its wait ends:
+// the second, held with its lot, is past its check, so the driver writes the list anew into each work before it gives
+// the round, and both checks begin together, the first going on in the run it failed in. Reference: the work's
+// acceptance 49 and plan 4(e) (a work held with its lot counts as past its check). Fails where the first's check is
+// tried again alone, its round waiting for a verdict that only a round of the second's check would give.
+#[test]
+fn a_check_tried_again_after_the_other_of_its_held_lot_handed_in_has_the_list_written_anew_and_both_checked_again() {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    let wait = fails(&mut h, a);
+    assert_eq!(
+        begun(&checked(&mut h, b, "held", Some("main"))),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    assert!(waits_for_main(&h, b), "{:?}", h.decision(b));
+    let runs = check_runs(&h, a);
+    let todos = h.answer(a, wait);
+    assert_eq!(stopped(&todos), Vec::<WorkNumber>::new());
+    assert_eq!(begun_sorted(&todos), [(a, "check"), (b, "check")]);
+    assert_eq!(check_runs(&h, a), runs, "the check goes on in the run it failed in");
+    for work in [a, b] {
+        assert_eq!(lists(&h, work), [listed(&[a, b]), listed(&[a, b])], "{work}");
+    }
+}
+
+/// A lot of two whose checks both failed in passing and are to be tried again, as Pause all holds both works: each
+/// wait ended while the works stood paused. Gives the driver, the items and the works.
+fn held_by_pause_all() -> (H, [(ItemNumber, WorkNumber); 2]) {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    let wait_a = fails(&mut h, a);
+    let wait_b = fails(&mut h, b);
+    h.pause_all();
+    assert_eq!(begun(&h.answer(a, wait_a)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(begun(&h.answer(b, wait_b)), Vec::<(WorkNumber, &str)>::new());
+    (h, [added[0], added[1]])
+}
+
+// In a lot of two that Pause all holds with both checks to be tried again, the owner lets one work on: its check does
+// not begin, as the other's would begin later and the two share what their rounds come to; its wait is for the turn and
+// names the other work; no list is written. Once the other is let on too, both begin, in one call. Reference: the
+// work's plan 4(e), first part, and acceptance 39. Fails where the work let on begins its check alone, or the list is
+// written anew.
+#[test]
+fn in_a_lot_that_pause_all_holds_a_work_let_on_waits_for_the_other_and_both_checks_begin_together() {
+    let (mut h, [(_, a), (_, b)]) = held_by_pause_all();
+    assert_eq!(begun(&h.on(a, Event::Resumed)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(h.d().lot_of(a), [b], "the page names the work the pause holds");
+    assert_eq!(lists(&h, a), [listed(&[a, b])]);
+    assert_eq!(begun_sorted(&h.on(b, Event::Resumed)), [(a, "check"), (b, "check")]);
+    assert_eq!(lists(&h, a), [listed(&[a, b])]);
+    assert_eq!(lists(&h, b), [listed(&[a, b])]);
+}
+
+// As above, the other work leaving the lot instead of being let on, by its own pause or, where `cancels`, by a cancel:
+// the lot is made anew without it, which the work let on is written, and its check begins. Reference: the work's plan
+// 4(e), first part, and acceptance 40. Fails where the work let on still waits for a work that left the lot.
+fn checked_alone_once_the_other_leaves_the_lot(cancels: bool) {
+    let (mut h, [(_, a), (ib, b)]) = held_by_pause_all();
+    assert_eq!(begun(&h.on(a, Event::Resumed)), Vec::<(WorkNumber, &str)>::new());
+    let todos = if cancels {
+        h.changes(vec![(ib, Asked::Cancel)]).expect("the cancel is taken").1
+    } else {
+        pauses(&mut h, b)
+    };
+    assert_eq!(begun(&todos), [(a, "check")]);
+    assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a])]);
+}
+
+#[test]
+fn in_a_lot_that_pause_all_holds_a_work_let_on_is_checked_alone_once_the_other_leaves_the_lot_by_its_own_pause() {
+    checked_alone_once_the_other_leaves_the_lot(false);
+}
+
+#[test]
+fn in_a_lot_that_pause_all_holds_a_work_let_on_is_checked_alone_once_the_other_leaves_the_lot_by_a_cancel() {
+    checked_alone_once_the_other_leaves_the_lot(true);
+}
+
+/// A lot of two past its check, as Pause all holds both works before either merge begins: each check handed in that the
+/// work passes while the works stood paused. Gives the driver, the items and the works.
+fn past_its_check_held_by_pause_all() -> (H, [(ItemNumber, WorkNumber); 2]) {
+    let (mut h, added, todos) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(begun(&todos), [(a, "check"), (b, "check")]);
+    h.pause_all();
+    assert_eq!(
+        begun(&checked(&mut h, a, "yes", None)),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    assert_eq!(
+        begun(&checked(&mut h, b, "yes", None)),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    (h, [added[0], added[1]])
+}
+
+// In a lot of two past its check that Pause all holds before either merge begins, the owner lets one work on: its merge
+// does not begin, as the other's would begin later and a lot lands by one push that waits for every merge of it; its
+// wait is for the turn and names the other work; no list is written. Once the other is let on too, both merges begin, in
+// one call. Reference: the work's plan 4(e), first part, and acceptance 42. Fails where the work let on begins its merge
+// alone, which could only wait for the other's.
+#[test]
+fn in_a_lot_past_its_check_that_pause_all_holds_a_work_let_on_waits_for_the_other_and_both_merges_begin_together() {
+    let (mut h, [(_, a), (_, b)]) = past_its_check_held_by_pause_all();
+    assert_eq!(begun(&h.on(a, Event::Resumed)), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(h.d().lot_of(a), [b], "the page names the work the pause holds");
+    assert_eq!(lists(&h, a), [listed(&[a, b])]);
+    assert_eq!(begun_sorted(&h.on(b, Event::Resumed)), [(a, "land"), (b, "land")]);
+    assert_eq!(lists(&h, a), [listed(&[a, b])]);
+    assert_eq!(lists(&h, b), [listed(&[a, b])]);
+}
+
+// As above, the owner cancels the work let on while its merge waits for the other: no round of its merge is under way,
+// so the cancel is taken as any other. Reference: the work's acceptance 43, and decision
+// a-cancel-meeting-a-merge-under-way-is-refused. Fails where the work let on began its merge alone, which refuses the
+// cancel as one meeting a merge under way.
+#[test]
+fn a_cancel_of_a_work_whose_merge_waits_for_a_work_of_its_lot_that_pause_all_holds_is_taken() {
+    let (mut h, [(ia, a), _]) = past_its_check_held_by_pause_all();
+    assert_eq!(begun(&h.on(a, Event::Resumed)), Vec::<(WorkNumber, &str)>::new());
+    let todos = h.changes(vec![(ia, Asked::Cancel)]).expect("the cancel is taken").1;
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+}
+
+// A lot of two whose verdict held both works, checked again on the list they were held on once main moved, with no new
+// list written: the second's check passes and its merge fails in passing while the first's round of that second check is
+// still under way, and a datum written into the second alone runs its check again on that list. That is a check of its
+// own, which the first's round, begun again on the list as the second's was, is no part of: the list is written anew,
+// which stops the first's round, and no round of the new check begins beside it. Reference: the work's plan 4(e), and
+// acceptance 44, which holds this of a first check on a list. Fails where the second's check begins while the first's
+// round of the check before is under way, and shares in the acts' memory what that check came to.
+#[test]
+fn a_check_run_again_beside_a_round_begun_again_on_its_list_after_a_held_verdict_has_the_list_written_anew() {
+    let (mut h, added, _) = due_in(lots_flow_watching(true), 2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    checked(&mut h, a, "held", Some("main"));
+    checked(&mut h, b, "held", Some("main"));
+    assert_eq!(
+        begun_sorted(&h.outside("main", "Main is at 2.")),
+        [(a, "check"), (b, "check")]
+    );
+    assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+    fails(&mut h, b);
+    let todos = h.on(b, support::wrote(NOTICE, Outsider::Outside, None));
+    assert_eq!(stopped(&todos), [a], "the round of the check before is stopped");
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(begun_sorted(&h.stops(a)), [(a, "check"), (b, "check")]);
+}
+
+// Main moves while both checks of a lot of two are under way, and the first hands in while the second's round is under
+// way still, as it is between the verdict and its hand-in: main is new to the first's check, which is to run again on
+// the list it was checked on. No round of that new check begins beside the second's round of the check before: the list
+// is written anew, which stops that round, and both begin once it has ended. Reference: the work's plan 4(e). Fails
+// where the first's check begins again as its round hands in, while the second's round of the check before is under way.
+#[test]
+fn a_check_that_hands_in_where_main_moved_while_another_round_of_its_lot_is_under_way_has_the_list_written_anew() {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 2.")),
+        Vec::<(WorkNumber, &str)>::new()
+    );
+    let todos = checked(&mut h, a, "yes", None);
+    assert_eq!(stopped(&todos), [b], "the round of the check before is stopped");
+    assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(begun_sorted(&h.stops(b)), [(a, "check"), (b, "check")]);
+}

@@ -302,6 +302,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "talks",
             "test_times",
             "expected_files",
+            "lot",
             "fork_runs",
             "test_runs",
             "tree",

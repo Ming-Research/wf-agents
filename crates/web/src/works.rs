@@ -1016,9 +1016,10 @@ pub enum Waited {
     /// wrote, `why` in the run's own words, waits for that source before the cell runs again.
     Outside { source: String, cell: String, why: String },
     /// The project's turn to check and merge, which this work holds or is before the work in having wanted: the cell
-    /// waits for it since this time, from when the work first wanted it. The works of a project check and merge one
-    /// at a time.
-    Turn { holder: u64, since: u64 },
+    /// waits for it since this time, from when the work first wanted it. The works of a project check and merge in
+    /// lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among them,
+    /// or the holder alone.
+    Turn { holder: u64, lot: Vec<u64>, since: u64 },
     /// The items the work's item depends on that have neither merged nor been cancelled, by their numbers: a
     /// precondition only they make hold, as each merges or is cancelled.
     Items { items: Vec<u64> },
@@ -3888,12 +3889,13 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
 }
 
 /// What other works decide for a work, which holds it back or says what it waits for: the items its item depends on
-/// that it waits for, and the items its pause waits for. Whose the project's turn to check and merge is, with since
-/// when the work has wanted it, the work's decision says.
+/// that it waits for, the items its pause waits for, and the works of the lot that has the project's turn to check and
+/// merge. Whose the turn is, with since when the work has wanted it, the work's decision says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Others {
     waited_for: Vec<ItemNumber>,
     paused_for: Vec<ItemNumber>,
+    lot: Vec<u64>,
 }
 
 impl Others {
@@ -3902,6 +3904,7 @@ impl Others {
         Others {
             waited_for: driver.items_waited_for(work),
             paused_for: driver.items_paused_for(work),
+            lot: driver.lot_of(work).into_iter().map(|number| number.0).collect(),
         }
     }
 }
@@ -3980,6 +3983,11 @@ impl Now {
         // the work back says it.
         let turned = |turn: &decide::TurnWait| Waited::Turn {
             holder: turn.holder,
+            lot: if others.lot.contains(&turn.holder) {
+                others.lot.clone()
+            } else {
+                vec![turn.holder]
+            },
             since: turn.since,
         };
         let held_by_turn = match held {
@@ -10493,10 +10501,11 @@ pub(crate) mod tests {
     }
 
     // What the page says of a work that waits for its project's turn to check and merge: that it waits for it, whose it
-    // is and since when the work has wanted it, as the walk or what holds the run at rest back says them, said at a cell
-    // the walk waits at and at one whose run at rest the engine holds. The stop of the engine, which holds every round,
-    // is said in its place. Fails where the page says the wait as another, drops what the walk gave, or says it before
-    // the stop.
+    // is, the works of the lot that holds it with the holder, and since when the work has wanted it, as the walk or what
+    // holds the run at rest back says them, said at a cell the walk waits at and at one whose run at rest the engine
+    // holds. Where no lot names the holder, the holder is named alone. The stop of the engine, which holds every round,
+    // is said in its place. Fails where the page says the wait as another, drops what the walk gave, leaves out a work
+    // of the lot, or says it before the stop.
     #[test]
     fn a_work_that_waits_for_the_turn_is_said_to_wait_for_it_with_whose_it_is_and_since_when_and_the_stop_comes_first()
     {
@@ -10531,7 +10540,7 @@ pub(crate) mod tests {
             cell: "write".into(),
             run: RunId(1),
         };
-        let now = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>| {
+        let now_in = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>, lot: &[u64]| {
             let outages = Outages {
                 agents: None,
                 host: None,
@@ -10542,15 +10551,32 @@ pub(crate) mod tests {
             let others = Others {
                 waited_for: Vec::new(),
                 paused_for: Vec::new(),
+                lot: lot.to_vec(),
             };
             Now::of(stored.kept(&flow, &on, &work), decision, held, &outages, &[], &others)
         };
+        let now = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>| {
+            now_in(decision, held, stopping, &[7, 9])
+        };
         let waits_for_it = Now::Waits {
             at: "write".to_string(),
-            on: vec![Waited::Turn { holder: 7, since: 500 }],
+            on: vec![Waited::Turn {
+                holder: 7,
+                lot: vec![7, 9],
+                since: 500,
+            }],
         };
         assert_eq!(now(&waits, None, None), Ok(waits_for_it.clone()));
         assert_eq!(now(&at_rest, Some(Holder::Turn(theirs)), None), Ok(waits_for_it));
+        let alone = Now::Waits {
+            at: "write".to_string(),
+            on: vec![Waited::Turn {
+                holder: 7,
+                lot: vec![7],
+                since: 500,
+            }],
+        };
+        assert_eq!(now_in(&waits, None, None, &[]), Ok(alone));
         // The stop of the engine holds every round, and is said instead.
         let stopped = Now::Waits {
             at: "write".to_string(),
@@ -10599,6 +10625,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             paused_for: Vec::new(),
+            lot: Vec::new(),
         };
         let now = Now::of(stored.kept(&flow, &on, &work), &decision, None, &outages, &[], &others);
         let gathering = Now::Waits {
@@ -10633,6 +10660,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             paused_for: Vec::new(),
+            lot: Vec::new(),
         };
         let limit = Decision::Wait {
             at: "write".into(),
@@ -10697,6 +10725,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             paused_for: Vec::new(),
+            lot: Vec::new(),
         };
         let kept = stored.kept(&flow, &on, &work);
         let worked = Now::of(kept, &busy, None, &outages, &[], &others);

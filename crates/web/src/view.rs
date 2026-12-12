@@ -237,7 +237,7 @@ pub struct Cell {
     pub effort: Option<String>,
     /// The work's branch takes the latest main in as each run of the cell starts.
     pub takes_main: bool,
-    /// The cell takes the turn of its work's project: the works of a project check and merge one at a time.
+    /// The cell takes the turn of its work's project: the works of a project check and merge a lot at a time.
     pub takes_turn: bool,
     /// What the cell gathers before it runs, as its file's `gathers` writes it; none where it gathers nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]

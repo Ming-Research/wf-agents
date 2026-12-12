@@ -33,6 +33,7 @@ mod kept;
 mod launches;
 mod lines;
 mod loads;
+mod lots;
 mod machine_faults;
 mod moving_on;
 mod opening;

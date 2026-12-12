@@ -816,7 +816,7 @@ export function stateItems(start = Date.now()): {
     },
     等空槽位: { now: { kind: 'waits', at: 'implement', on: [{ kind: 'slot' }] }, cells: cellsAt('implement', 'resting') },
     等轮到合并: {
-      now: { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 30001, since: start - 10 * MINUTE }] },
+      now: { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 30001, lot: [30001], since: start - 10 * MINUTE }] },
       cells: cellsAt('merge', 'notYet'),
     },
     CI作业等空闲机器: {

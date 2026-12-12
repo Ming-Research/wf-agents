@@ -672,8 +672,8 @@ pub enum FaultKind {
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
     /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
-    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`) or as naming an item in each
-    /// version (`names_item`), and no such source writes it.
+    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`), as naming an item in each
+    /// version (`names_item`) or as stopping the engine's acts (`stops_acts`), and no such source writes it.
     KeyWithoutSource { block: String, key: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
@@ -1003,6 +1003,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 // document `data-and-context`, 30, 35). The owner's words are the one source a paused work answers.
                 interrupts: b.interrupts,
                 words: b.outside.as_deref() == Some(WORDS),
+                stops_acts: b.stops_acts && b.outside.is_some(),
                 entries: b.records_entries,
             };
             (BlockId(name.clone()), outsiders)
@@ -2018,6 +2019,7 @@ impl<'a> Definition<'a> {
                 ("records_entries", block.records_entries),
                 ("interrupts", block.interrupts),
                 ("names_item", block.names_item),
+                ("stops_acts", block.stops_acts),
             ] {
                 if said && block.outside.is_none() {
                     let what = FaultKind::KeyWithoutSource {

@@ -24,6 +24,10 @@ mod local;
 #[path = "host/tests/fake.rs"]
 pub(crate) mod fake;
 
+#[cfg(test)]
+#[path = "host/tests/lots.rs"]
+mod lots;
+
 use std::future::Future;
 use std::sync::Arc;
 
@@ -222,6 +226,38 @@ impl From<Failed> for NotMerged {
     }
 }
 
+/// A work's merge in a lot, made ready to land with the others ([`Host::ready`]): what the one push of the lot pushes
+/// for it, and what its round settles once the push has answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ready {
+    /// The commit the check made and passed, which lands.
+    pub checked: String,
+    /// The work's head, which the check judged merged in it.
+    pub head: String,
+    /// The reference of the work's branch.
+    pub reference: String,
+    /// The work's pull request, by its number and address, where the host merges through one.
+    pub pull: Option<(u64, String)>,
+}
+
+/// What the one push that lands a lot answered ([`Host::land`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pushed {
+    /// It took every reference: the lot landed.
+    Landed,
+    /// It refused, in these words, and took no reference: the push is atomic.
+    Refused(String),
+}
+
+/// What a work's merge in a lot found as it was made ready ([`Host::ready`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Readied {
+    /// It is ready to land with the others.
+    Ready(Ready),
+    /// Main holds the work's merge already, as one whose push landed before the engine stopped: this commit.
+    Landed(String),
+}
+
 /// What a host found of a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
@@ -241,6 +277,127 @@ pub struct Verdict {
     /// What the host found beyond the work, each a text worth an item of its own: a test that failed on the commit and
     /// passed when it was run on it again.
     pub observations: Vec<String>,
+}
+
+/// What a host found of the commits of a lot, each made on the one before it in the lot's order, the first on main
+/// ([`lot_verdict`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LotVerdict {
+    /// The verdict on the lot's last commit, the one judged in full; or, where a commit before it was judged held, the
+    /// verdict on that commit, which holds the lot.
+    pub last: Verdict,
+    /// Where the last commit failed by the lot's own change: the place in the lot of the first commit that fails, the
+    /// first being 0, with the verdict on it. None where the last passed or is held.
+    pub red: Option<(usize, Verdict)>,
+    /// How many commits before the last were judged to find the first that fails.
+    pub steps: u32,
+}
+
+/// The search for the first of a lot's commits that fails, knowing that the last fails, by halving the commits it may
+/// be among: each commit judged is one of them, and the commits after the first that fails all fail, as each holds the
+/// change of the one before it. No commit is judged twice, and the last never, so that the first is found in as many
+/// steps as the number of commits halves to one, rounded up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Halving {
+    /// The first place the first commit that fails may be at.
+    from: usize,
+    /// The last place it may be at, a commit known to fail.
+    to: usize,
+    steps: u32,
+}
+
+impl Halving {
+    /// The search over a lot of `n` commits, the last of which fails.
+    pub(crate) fn of(n: usize) -> Halving {
+        Halving {
+            from: 0,
+            to: n.saturating_sub(1),
+            steps: 0,
+        }
+    }
+
+    /// The place of the next commit to judge; none once the first that fails is found.
+    pub(crate) fn next(&self) -> Option<usize> {
+        (self.from < self.to).then(|| self.from + (self.to - self.from) / 2)
+    }
+
+    /// The commit at this place was judged, failing or not.
+    pub(crate) fn judged(&mut self, at: usize, fails: bool) {
+        self.steps += 1;
+        if fails {
+            self.to = at;
+        } else {
+            self.from = at + 1;
+        }
+    }
+
+    /// The place of the first commit that fails, as the search stands, with how many commits it judged.
+    pub(crate) fn found(&self) -> (usize, u32) {
+        (self.to, self.steps)
+    }
+}
+
+/// The verdict on the commits of a lot, in its order, each made on the one before it, the first on the head of main
+/// `main`: the host's verdict on the last, the one a merge of the lot lands; and, where it fails by the lot's own
+/// change, the host's verdict on the commits before it, one at a time, by halving ([`Halving`]), until the first that
+/// fails is found. Each is judged as the work whose branch is `branch` asks, the lot's last, by the same `asking`, so
+/// that every run a search asks for is that work's and is found again by a round tried again; a commit judged held
+/// holds the lot. None where the host was told to stop.
+pub(crate) async fn lot_verdict(
+    host: &impl Host,
+    branch: &Branch<'_>,
+    commits: &[String],
+    main: &str,
+    (asking, repository): (Asking, &Mutex<()>),
+    stop: &mut Stop,
+) -> Result<Option<LotVerdict>, Failed> {
+    let Some(last_commit) = commits.last() else {
+        return Err(Failed::refused("a lot of no commit has nothing to judge"));
+    };
+    let Some(last) = host
+        .verdict(branch, last_commit, main, asking, repository, stop)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if last.failed.is_none() {
+        return Ok(Some(LotVerdict {
+            last,
+            red: None,
+            steps: 0,
+        }));
+    }
+    let mut halving = Halving::of(commits.len());
+    let mut failing = std::collections::BTreeMap::from([(commits.len() - 1, last.clone())]);
+    while let Some(at) = halving.next() {
+        let Some(judged) = host
+            .verdict(branch, &commits[at], main, asking, repository, stop)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if judged.failed.is_none() && judged.held.is_some() {
+            let (_, steps) = halving.found();
+            return Ok(Some(LotVerdict {
+                last: judged,
+                red: None,
+                steps: steps + 1,
+            }));
+        }
+        let fails = judged.failed.is_some();
+        halving.judged(at, fails);
+        if fails {
+            failing.insert(at, judged);
+        }
+    }
+    let (at, steps) = halving.found();
+    // default: the place found is the last, or one judged failing, each of which `failing` holds.
+    let red = failing.remove(&at).unwrap_or_default();
+    Ok(Some(LotVerdict {
+        last,
+        red: Some((at, red)),
+        steps,
+    }))
 }
 
 /// Where the project's repository is hosted. A failure of the host itself (it cannot be reached, it refuses, it does
@@ -290,6 +447,35 @@ pub trait Host: Send + Sync + 'static {
         &self,
         branch: &Branch<'_>,
         checked: Option<&str>,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<String, NotMerged>> + Send;
+
+    /// Makes the merge of a work of a lot of more than one ready to land with the others, `checked` being the commit
+    /// the check passed, made on `beneath` commits of the works before it in the lot, the first on main: what
+    /// [`Host::merge`] does before the request is kept, and no more. Where main's head is no longer the one the lot's
+    /// first commit was made on ([`NotMerged::Moved`]), or main holds the commit already ([`Readied::Landed`]), it says
+    /// so, as [`Host::merge`] does.
+    fn ready(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<Readied, NotMerged>> + Send;
+
+    /// Lands a lot's merges, each made ready and each request kept, by one push, never forced: main to the last of
+    /// them, and, where the host shows a merge by its pull request's branch, each such branch to its own commit. All or
+    /// none: gives what the push answered, and a failure where it did not say.
+    fn land(&self, lot: &[Ready]) -> impl Future<Output = Result<Pushed, Failed>> + Send;
+
+    /// Settles the merge of a work of a lot once the push of the lot answered ([`Host::land`]), telling the `stop` what
+    /// came of the request as [`Host::merge`] does: gives the commit landed, or why not.
+    fn settle(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<String, NotMerged>> + Send;
 
@@ -524,6 +710,31 @@ impl<H: Host> Host for Arc<H> {
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
         (**self).merge(branch, checked, stop).await
+    }
+
+    async fn ready(
+        &self,
+        branch: &Branch<'_>,
+        checked: &str,
+        beneath: usize,
+        stop: &mut Stop,
+    ) -> Result<Readied, NotMerged> {
+        (**self).ready(branch, checked, beneath, stop).await
+    }
+
+    async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
+        (**self).land(lot).await
+    }
+
+    async fn settle(
+        &self,
+        branch: &Branch<'_>,
+        ready: &Ready,
+        beneath: usize,
+        pushed: &Pushed,
+        stop: &mut Stop,
+    ) -> Result<String, NotMerged> {
+        (**self).settle(branch, ready, beneath, pushed, stop).await
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {

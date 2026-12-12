@@ -24,6 +24,7 @@ mod kept;
 mod landed;
 mod limit;
 mod limit_corners;
+mod lot;
 mod meaning;
 mod named_tests;
 mod opinions;

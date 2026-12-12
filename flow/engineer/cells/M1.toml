@@ -3,8 +3,9 @@ kind = "engine"
 act = "check"
 requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
 # `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
-watches = ["head", "main", "asked", "not_landed"]
+watches = ["head", "main", "asked", "not_landed", "lot"]
 outputs = ["checked", "check"]
 describes = ["code"]
-# The works of a project check and merge one at a time: this cell and the merge take the project's turn.
+# The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the
+# project's turn, and a new list begins this cell again.
 takes_turn = true

@@ -217,8 +217,9 @@ export type Waited =
   | { kind: 'outside'; source: string; cell: string; why: string }
   /// The project's turn to check and merge, which this work has: it holds it, or has wanted it longer than the work.
   /// The cell waits for it since this time, from when the work first wanted it. The works of a project check and merge
-  /// one at a time.
-  | { kind: 'turn'; holder: number; since: number }
+  /// in lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among
+  /// them, or the holder alone.
+  | { kind: 'turn'; holder: number; lot: number[]; since: number }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
   /// as they merge. A cancelled item it depends on is waited for no more.
   | { kind: 'items'; items: number[] }

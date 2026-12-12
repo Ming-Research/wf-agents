@@ -1881,9 +1881,26 @@ impl H {
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);
+        let opened = self.kept_by_number();
         if whole {
+            // A round of a lot's check or merge that the driver stopped as it opened, writing the list anew where another
+            // work of the lot was past its check (decision a-lot-is-a-datum-the-engine-writes), is given as stopped:
+            // nothing else that was pending changes.
+            let stopped_as_opened = |todo: &Todo, run: RunId| {
+                let abandoned = |work: &Work| (work.records.abandoned.iter()).any(|abandoned| abandoned.run == run);
+                abandoned(&opened[&todo.work].1) && !abandoned(&kept[&todo.work].1)
+            };
+            let pending: Vec<Todo> = (before.iter())
+                .map(|todo| match &todo.effect {
+                    Effect::Round { run, .. } if stopped_as_opened(todo, *run) => Todo {
+                        effect: Effect::Stop { run: *run },
+                        ..todo.clone()
+                    },
+                    _ => todo.clone(),
+                })
+                .collect();
             assert_eq!(
-                todos, before,
+                todos, pending,
                 "opened again, the driver gives other than what was pending"
             );
         }
@@ -1897,7 +1914,6 @@ impl H {
             "opened again, the driver wrote another number of batches than it is to"
         );
         let (by, at) = standing.map_or((Pauser::Engine, Time(self.clock)), |pause| (pause.by, pause.at));
-        let opened = self.kept_by_number();
         for (number, (_, work)) in &opened {
             let kept = &work.records.pauses;
             if !going_on.contains(number) {

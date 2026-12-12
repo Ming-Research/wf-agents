@@ -474,6 +474,16 @@ fn driver_fault(fault: &driver::Fault) -> String {
             "more than one block of the flow {flow} is written by the source {}",
             driver::DEPENDENCIES
         ),
+        F::NotLot { flow, block } => format!(
+            "the block {block} of the flow {flow} is written by the source {}, but is a choice, is written by a cell, or \
+             its text does not hold {{{}}} once with a between to split by",
+            driver::lot::LOT,
+            driver::lot::WORKS,
+        ),
+        F::LotTwice { flow } => format!(
+            "more than one block of the flow {flow} is written by the source {}",
+            driver::lot::LOT
+        ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
         F::AccountInUseCannotRun { account, program } => format!(
             "the account in use, {account}, was added for {program}, which the settings give no table \

@@ -1440,6 +1440,14 @@ impl Hosting {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
+    /// A round of the check took its share of a verdict on the lot the work was checked in, as `check` says it; said
+    /// again for the same verdict, it is kept once.
+    pub fn lot_checked(&self, check: work::LotCheck) {
+        let event = Event::LotChecked { check };
+        // default: where the loop has ended, the process is stopping: the round given again judges the lot again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
     /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
     /// commit `checked`. Gives whether the work kept the request, which is waited for: a request that is not kept is not
     /// sent, so that one sent is always known to have been (decision `a-merge-request-is-kept-before-it-is-sent`). It

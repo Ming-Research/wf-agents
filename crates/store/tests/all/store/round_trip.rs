@@ -1299,3 +1299,80 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         .collect();
     assert_eq!(merges, [("0123abc", "4567def")], "kept once");
 }
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records): the
+// verdicts on the lots a work was checked in (one that passed, one held, and one whose first failing commit was another
+// work's) and the time a round waited for the other works of its lot load back as they were; a verdict said again, as
+// by a round tried again, is kept once. Fails where the store drops or changes either, or keeps a verdict twice.
+#[test]
+fn the_verdicts_on_a_works_lots_and_the_time_a_round_waited_for_its_lot_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    let checked = |works: &[u64], outcome, steps| Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: works.to_vec(),
+            commit: "c2".to_string(),
+            judged: "c3".to_string(),
+            outcome,
+            steps,
+        },
+    };
+    d.on(checked(&[4, 2, 9], work::LotOutcome::Passed, 0));
+    d.on(checked(&[4, 2, 9], work::LotOutcome::Passed, 0));
+    d.on(checked(&[4, 2], work::LotOutcome::Held, 1));
+    d.on(checked(&[4, 2, 9], work::LotOutcome::Failed { red: 9 }, 2));
+    let kept: Vec<(Vec<u64>, work::LotOutcome, u32)> = (d.work.lot_checks.iter())
+        .map(|c| (c.check.works.clone(), c.check.outcome, c.check.steps))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (vec![4, 2, 9], work::LotOutcome::Passed, 0),
+            (vec![4, 2], work::LotOutcome::Held, 1),
+            (vec![4, 2, 9], work::LotOutcome::Failed { red: 9 }, 2),
+        ]
+    );
+    let mut came = hands_in(&[("text", None)]);
+    came.waited = Some(1_234);
+    d.end(came);
+    let waited: Vec<(&(RunId, usize), &u64)> = d.work.waited.in_order().collect();
+    assert_eq!(waited, [(&(run, 1), &1_234)]);
+}
+
+// Reference: the migration's own words
+// (db/migrations/202612111200-keep-the-verdict-on-each-lot-and-how-long-a-round-waited-for-its-lot.sql): a file made
+// before it holds a work whose round is under way; opened, the work reads as it was, and the file has the tables a new
+// file has, so that a verdict on a lot and the time a round waited for its lot are kept and read back. Fails where the
+// migration loses a record or leaves the file otherwise than a new one, or where either is not kept.
+#[test]
+fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_verdict_and_a_wait() {
+    use super::opening::{all_migrations, done, done_before, kept_in, shape};
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    let (old, new) = kept_in("202612111200", &d.work);
+    assert_eq!(done(&old.path), done_before("202612111200"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    d.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1, 2],
+            commit: "c1".to_string(),
+            judged: "c2".to_string(),
+            outcome: work::LotOutcome::Passed,
+            steps: 0,
+        },
+    });
+    let mut came = hands_in(&[("text", None)]);
+    came.waited = Some(1_234);
+    d.end(came);
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let kept = old.open().load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    assert_eq!((kept.lot_checks.len(), kept.waited.len()), (1, 1));
+}

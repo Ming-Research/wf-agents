@@ -63,6 +63,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "dependencies",
                 "handed_in",
                 "main",
+                "lot",
                 "start",
                 "head",
                 "test_times",
