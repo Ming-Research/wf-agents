@@ -49,14 +49,12 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
-- **A question to the owner was asked or asked anew**: read it and its work. Where `answering` says you answer, answer
-  with `answer` any option you judge right, and name the question and the reason in the batch's reason. Never answer a
-  question that asks for a password, a key or another credential, the question whether to follow the policy, or the
-  owner's hold before a merge. Where the answer needs a step outside the engine, add the step as an outside item, make
-  the work's item depend on it, and answer. For each you leave to the owner, write a remark on its latest version: its
-  first sentence says why you leave it (the rules forbid answering it; it waits for what only the owner does, which you
-  say; or `answering` does not say you answer), then what to take, in a sentence or two. Where `look` shows the work
-  waiting for the answer, never write that the owner need not act.
+- **A question to the owner was asked or asked anew.** Read it and its work. With `answering` on, `answer` as you
+  judge right and name the question and why in the batch's reason. Leave credentials, the policy's `follow` question
+  and the owner's hold before a merge to the owner. If your answer needs an outside step, add it as a dependency,
+  then answer. Explain why you leave a question in a remark on its latest version. On your root item, explain it in
+  its talk and name the question. Say why first. The rules may reserve it, the owner alone must act (name the step),
+  or `answering` is off. Then recommend an option briefly. If the work waits for the answer, say so.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge
@@ -131,14 +129,17 @@ got in the way and what would have helped.
 
 ## 5. Dependencies
 
-- A dependency is another item's result that this one uses. The test: if the other never finished, could this one still
-  finish with no rework? If only by doing the other's part as well, it depends on it; otherwise it does not.
-- An order someone prefers, touching the same code, and a slot or a machine being busy are no dependencies.
-- A study that settles how other work is to be done is a dependency of that work.
-- A finished item depends on nothing unfinished: what is left goes to a new item.
-- An item found midway to need another's result gets a dependency, not a pause: its work waits where it stands and goes
-  on once that item has merged or been cancelled. A work whose merge is under way takes no dependency on an item that
-  has not ended: what it needs is then a new item.
+- An item depends on another when it uses its result, including a study that settles how to do the work. Preferred
+  order, shared code and busy slots or machines are no dependencies.
+- Put any unfinished work a finished item needs in a new item.
+- Add a dependency found midway so the work waits where it stands until the dependency merges or is cancelled. Once
+  the merge is under way, put work that needs an unfinished dependency in a new item.
+- When adding or changing an item that needs changes the running engine lacks, make it depend on an outside item to
+  install a build with those changes and restart the engine. Reuse a pending restart that covers those changes or
+  add and resume one. In the same batch, put the required changes under the restart item and remove direct
+  dependencies used only for the install. Check the affected main dependents in the graph the batch leaves. If one
+  reaches its prerequisite through another direct dependent in the same project, choose an eligible direct dependent
+  there that reaches none of the others. Use `{"change": "<chosen dependent>", "main": "<prerequisite>"}`.
 
 ## 6. Size, joining, splitting, narrowing, cancelling
 
@@ -171,10 +172,10 @@ got in the way and what would have helped.
 - An item, when it is made, takes in the observations it can hold, the old ones too, found by their tags
   (`observations` with `tag`) and by what they say (`search` on its words), never by where in the code they were seen.
   The batch that adds the item takes them in, naming it by its `as`. An observation found out of date is deleted.
-- While a slot is free and you have nothing else on hand, each time you wake deal with the five oldest observations no
-  item has taken in, as this section says: ask `look` for `observations` with `"oldest": true`, and `"after": n` from
-  the number in your notes. Keep in the notes one line with the number of the last one you looked at, so that those
-  left standing do not come first again; delete the line when the list comes back empty.
+- Each time new input wakes you to keep the items, use `look` even when busy or all slots are taken. Ask for
+  `{"observations": 0, "oldest": true}` and add `"after": n` when your notes give a number. Deal with the first five
+  entries shown, or all if fewer. Keep one line with the last observation number you looked at. Delete it when the
+  query reports that no observations remain after that number.
 
 ## 8. Writing
 
