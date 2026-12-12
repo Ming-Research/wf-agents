@@ -17,12 +17,15 @@ name: measure
 #
 # It runs in two steps. The prepare step runs the measurement once in each checkout, untimed, for what it must have
 # before it times, such as a build from nothing. In each round the step that times runs each piece once in each
-# checkout, in an order that rotates by the round's number, so that no side always runs first. It runs on a machine the
-# installation names engine-only: the engine sends no new run to the machine from the moment it is asked for this slice,
-# and dispatches this slice once the runs it sent there have ended, so no run of the engine's is beside the slice and no
-# gate is taken. The engine runs one slice at a time on the machine, so measurements do not wait for each other within a
-# slice, and one that waits takes its turn between two slices of another. The scratch directory, which holds each side's
-# build directories, is in the runner's temporary directory, on the machine's disk: a runner makes one for each job and
+# checkout, in an order that rotates by the round's number, so that no side always runs first. The engine runs one slice
+# at a time on the machine, so measurements do not wait for each other within a slice, and one that waits takes its turn
+# between two slices of another. On a machine the installation names engine-only, the engine sends no new run to the
+# machine from the moment it is asked for this slice, and dispatches this slice once the runs it sent there have ended,
+# so no run of the engine's is beside the slice, and the measurement's declaration gives no `gate`. On any other machine
+# other jobs run too, and the declaration gives `gate` as `yes`: the step that times first takes the machine's gate,
+# which holds the machine's other jobs off until the step ends, and fails where the machine has none; the prepare step
+# runs before it, so that those jobs do not wait for it. The scratch directory, which holds each side's build
+# directories, is in the runner's temporary directory, on the machine's disk: a runner makes one for each job and
 # empties it as the job begins and ends, so the directories of two runners of a machine are apart and none is left behind.
 # In memory (`/dev/shm`, 15.6 GiB on that machine) a slice with a request of carry's tests ran out of room building the
 # third side (`research/rust-build-scratch-measured.md`).
@@ -70,6 +73,10 @@ on:
         description: The pieces the slice measures, apart by spaces; empty for every piece
         required: false
         default: ''
+      gate:
+        description: yes where the step that times takes the machine's gate, as on a machine other jobs run on too; empty for none
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -94,6 +101,7 @@ jobs:
       FIRST: ${{ inputs.first }}
       ROUNDS: ${{ inputs.rounds }}
       PIECES: ${{ inputs.pieces }}
+      GATE: ${{ inputs.gate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,6 +139,17 @@ jobs:
       - name: Time the measurement
         run: |
           set -euo pipefail -f
+          case "$GATE" in
+            '') ;;
+            yes)
+              gate="$HOME/.wf-agents-runner/measure-gate.sh"
+              [ -f "$gate" ] || { echo "::error::the machine has no measurement gate: docs/installing.md says how to install it, under 'The gate on a machine that measurements run on'"; exit 1; }
+              # The gate is held to the end of this step.
+              source "$gate"
+              wait_for_a_quiet_machine
+              ;;
+            *) echo "::error::gate is $GATE, and is yes or empty"; exit 1 ;;
+          esac
           mkdir -p "$RUNNER_TEMP/measurement"
           rm -f "$RUNNER_TEMP/measurement/measurement.csv"
           python3 -I harness/ci/measure.py time "$MEASURE" --base "$RUNNER_TEMP/base" --twin "$RUNNER_TEMP/twin" \

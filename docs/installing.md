@@ -393,6 +393,11 @@ at 1 or less (the NUC has -1), and a processor with the generic event, which a v
 kinds of cores may not have (the 14900K gave none on 2026-12-11, `research/test-instructions-measured.md`). A machine
 without it fails the measurement's prepare step, naming the error the system gave, before anything is built.
 
+This project's measurement `cold-build-ci`, which times the cold build on the build machine (`docs/fast-checks.md`,
+How time is counted, 8), is one that takes the gate: its declaration gives the measure workflow `gate = "yes"`, and the
+workflow's step that times takes the gate only where it is given that, so that the same workflow takes none on the
+engine-only NUC, which has no gate.
+
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last
 run that measured, and takes the gate once for all of them: a night's commits take about 27 seconds each by the clock

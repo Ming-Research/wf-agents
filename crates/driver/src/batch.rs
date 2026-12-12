@@ -40,8 +40,10 @@
 //! it only says something in the item's talk and changes which items the item depends on, which adds or removes the
 //! items under it; any other act there is refused. Another project's item is only depended on by an item of the
 //! project's own, and is never drawn under it. No item is added on a flow whose items stand at a root, and a work the
-//! engine paused is let on or reopened by the owner alone, whatever pause was made over the engine's since. An item
-//! ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into it.
+//! engine paused is let on or reopened by the owner alone, whatever pause was made over the engine's since, until the
+//! owner has switched on that the architects answer; the same switch lets the architect let a work go on past a limit
+//! it waits at ([`BatchAct::GoOn`]). An item ends as merged outside the engine only by a pull request the watch of the
+//! project's main has seen merged into it.
 //! Of the questions to the owner, the one answered is the one in which a cell asks how its work is to be split, as the
 //! cell's file names it (`split_question`); no other is answered here.
 //!
@@ -72,6 +74,7 @@ use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::main_line;
+use crate::owner::{self, Ends};
 use crate::versions::{self, On};
 use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
 
@@ -148,7 +151,14 @@ pub enum BatchAct {
         why: String,
         waits_for: Vec<Named>,
     },
+    /// Lifts the engine's pause of the item's work, as the owner does, while the owner has switched on that the
+    /// architects answer; before that only the owner does.
     Resume {
+        item: Named,
+    },
+    /// Lets the item's work go on past the limit it waits at, a cell's or its run's, as the owner does, while the owner
+    /// has switched on that the architects answer.
+    GoOn {
         item: Named,
     },
     Follow {
@@ -243,9 +253,14 @@ pub enum OutOfReach {
     RootFlow(String),
     /// The item, of another project, would be drawn under the architect's item.
     MainOfOther(ItemNumber),
-    /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's: the
-    /// owner alone lets it on, or reopens it.
+    /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's, and
+    /// the owner has not switched on that the architects answer: the owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
+    /// The item's work is not at a limit that is the owner's to let it go on past.
+    NotAtLimit(ItemNumber),
+    /// The item's work is at a limit, and the owner has not switched on that the architects answer: the owner alone
+    /// lets it go on.
+    GoOnOff(ItemNumber),
     /// The item, of another project or of none, would be drawn under this item of the architect's project: what the
     /// whole batch leaves would make the dependency of this item on it its main one, which was no item's of the
     /// project before.
@@ -1139,6 +1154,32 @@ impl OnCopies<'_> {
                 }
                 Ok(())
             }
+            BatchAct::GoOn { item } => {
+                let item = self.reached(copies, adds, item)?;
+                let ends = (self.held_of(copies, item)).map(|held| {
+                    let decision = decide::decide(&held.flow.flow, &held.work.records);
+                    owner::limit_ends(&held.work, &decision)
+                });
+                match ends.as_deref() {
+                    None | Some([]) => return Err(BatchRefused::OutOfReach(OutOfReach::NotAtLimit(item))),
+                    Some(_) if !self.driver.architect_answers() => {
+                        return Err(BatchRefused::OutOfReach(OutOfReach::GoOnOff(item)));
+                    }
+                    Some(_) => {}
+                }
+                for end in ends.into_iter().flatten() {
+                    let event = match end {
+                        Ends::LetGo { cell } => Event::LetGo { cell },
+                        Ends::GoOn { halt } => Event::Done {
+                            halt,
+                            result: engine::GO_ON.to_string(),
+                        },
+                        Ends::Answer { .. } | Ends::Write { .. } | Ends::Resume | Ends::Outside { .. } => continue,
+                    };
+                    self.happened(item, event, &with_why, copies)?;
+                }
+                Ok(())
+            }
             BatchAct::Follow { item } => {
                 let item = self.reached(copies, adds, item)?;
                 let followed = Event::Followed {
@@ -1393,11 +1434,11 @@ impl OnCopies<'_> {
     }
 
     /// Refused where the engine paused the item's work, as the acts so far leave it, and nobody let it on since,
-    /// whatever pause was made over the engine's: such a work is the owner's to let on or reopen
-    /// ([`decide::engine_hold`]).
+    /// whatever pause was made over the engine's, unless the owner has switched on that the architects answer: such a
+    /// work is the owner's to let on or reopen ([`decide::engine_hold`]), and then the architect's too.
     fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
         let held = (self.held_of(copies, item)).is_some_and(|held| decide::engine_hold(&held.work.records).is_some());
-        match held {
+        match held && !self.driver.architect_answers() {
             true => Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item))),
             false => Ok(()),
         }

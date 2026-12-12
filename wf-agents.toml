@@ -111,9 +111,11 @@ step_seconds = ["whole-rebuild.yml"]
 # workflow takes no gate. On any other self-hosted machine, the step that times first sources the machine's gate,
 # `$HOME/.wf-agents-runner/measure-gate.sh`, and calls `wait_for_a_quiet_machine`, which holds the machine's other jobs
 # off until the step ends; the step fails, naming wf-agents' `docs/installing.md`, where the gate is not installed. This
-# project's measurements all run through its measure workflow, on the engine-only NUC, which times the measurement the
-# input `measure` names, the file `measure/<name>`, on the commit its change began from, a twin of that commit and the
-# commit measured, and writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`).
+# project's measurements all run through its measure workflow, which times the measurement the input `measure` names,
+# the file `measure/<name>`, on the commit its change began from, a twin of that commit and the commit measured, and
+# writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`). Those on the
+# engine-only NUC give the workflow no `gate`; one on any other machine gives it `gate = "yes"`, which has the step that
+# times take the gate.
 [ci.measure.rust-build]
 # What it measures, which an agent is told beside its name.
 about = """single-thread seconds on one core of the whole rebuild after a change of the lowest crate (the piece \
@@ -161,6 +163,69 @@ file = "measurement.csv"
 # The columns of the file that hold a metric, each with its unit: each holds a number in every row. `total` is the
 # piece's whole time, `compiling` and `linking` the crates compiled and linked, and `cargo` Cargo's own.
 metrics = { total = "s", compiling = "s", linking = "s", cargo = "s" }
+
+# The cold build on the NUC: what an agent asks for while it works. Its keys mean what those of `rust-build` mean.
+[ci.measure.cold-build]
+about = """the cold build of this workspace, every member compiled again from its start with no incremental cache and \
+the third-party crates kept built, on every core of the NUC: processor seconds with every core busy (`total`, \
+`compiling`, `linking`, `cargo`), which decide, and seconds by the clock (`clock`), and each crate's seconds as \
+columns of the table. No job of CI builds this way (each builds with the compiler's cache, from main's build), so it is \
+the bound of a check whose change reaches the lowest crates. `piece=tests` for the build of the tests, `piece=lint` for \
+clippy's; one a request (`ci/measure_cold_build.py`)"""
+workflow = "measure.yml"
+# The engine-only NUC: its processor seconds are undisturbed, and a slice holds back no other job of the project's.
+runners = ["nuc"]
+# The build runs on every core of the NUC's eight.
+cores = 8
+# A first slice of six rounds took 1,785 s of its job for the tests and 932 s for the lint
+# (`research/cold-build-measured.md`), and the job's limit is an hour.
+too_long = "1h"
+sides = ["base", "twin", "candidate"]
+reference = "base"
+twin = "twin"
+# The twin's interval of the processor seconds, of six rounds each, was -0.42 to +0.29, -2.42 to +0.88 and -2.07 to
+# +1.44 in a hundred in the three runs of `research/cold-build-measured.md`; 2 in a hundred would leave two of the three
+# first slices with no conclusion of no change. That of the clock reached -3.43 to +4.25, so the clock is reported here
+# and decides nothing.
+resolution = { total = 0.03 }
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+open = ["arguments"]
+artifact = "measurement"
+file = "measurement.csv"
+# `clock` is the build's seconds by the clock; the others are processor seconds, counted as for `rust-build`.
+metrics = { clock = "s", total = "s", compiling = "s", linking = "s", cargo = "s" }
+
+# The cold build on the build machine, the 14900K, where CI runs: what a work asks for once, before its merge.
+[ci.measure.cold-build-ci]
+about = """the cold build of this workspace, every member compiled again from its start with no incremental cache and \
+the third-party crates kept built, on every core of the build machine, under its gate: seconds by the clock (`clock`), \
+which decide, and processor seconds with every core busy (`total`, `compiling`, `linking`, `cargo`), and each crate's \
+seconds as columns of the table. No job of CI builds this way (each builds with the compiler's cache, from main's \
+build), so it is the bound of a check whose change reaches the lowest crates. Each slice holds the build machine's other \
+jobs off for about ten minutes, so a work asks for it once, before its merge. `piece=tests` for the build of the \
+tests, `piece=lint` for clippy's; one a request (`ci/measure_cold_build.py`)"""
+workflow = "measure.yml"
+# The machine CI runs on, with its other jobs: the step that times takes its gate.
+runners = ["14900k"]
+# The build runs on every core of the machine's 32 threads.
+cores = 32
+# Not yet measured here; the first run sets it. A first slice is estimated at 15 to 20 minutes and the wait at the gate
+# for the jobs already running: three builds from nothing with the page, then six rounds of three sides of about 35 s
+# for the tests (the one build by the clock the study of `research/cold-build-measured.md` read here, 34.9 s) or 25 s
+# for the lint. So 40 minutes holds no third slice, and a second only where the first took under 20. The wait at the
+# gate counts in it; the job's log says how long it was (`measure-gate: the machine is quiet after N s of waiting`).
+too_long = "40m"
+sides = ["base", "twin", "candidate"]
+reference = "base"
+twin = "twin"
+# Not yet measured here: 3 in a hundred as on the NUC, until the first run's twin says what the clock of this machine
+# swings by.
+resolution = { clock = 0.03 }
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", gate = "yes", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+open = ["arguments"]
+artifact = "measurement"
+file = "measurement.csv"
+metrics = { clock = "s", total = "s", compiling = "s", linking = "s", cargo = "s" }
 
 # The instructions a Rust test retires in user space, counted on the NUC by the processor's own counter, for a change that
 # makes tests cost more or less in instructions where seconds swing too much to tell (`ci/measure_test_instructions.py`,

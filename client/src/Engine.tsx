@@ -187,9 +187,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
             </span>
           )}
           <span className="engine-warm">
-            <span className={answering ? undefined : 'muted'}>
-              {answering ? ARCHITECT_ANSWERS_WORDS.on : ARCHITECT_ANSWERS_WORDS.name}
-            </span>
+            <span className={answering ? undefined : 'muted'}>{ARCHITECT_ANSWERS_WORDS.name}</span>
             <Switch<'on' | 'off'>
               label={ARCHITECT_ANSWERS_WORDS.name}
               value={answering ? 'on' : 'off'}

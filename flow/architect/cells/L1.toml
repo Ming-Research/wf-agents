@@ -15,10 +15,9 @@ task = '''
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
 changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
 Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
-tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
-what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
-notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
-you changed it.
+tree only where an item needs it. Then read the policy and the notes. Where an item fits none of the policy's classes,
+or the reasoning of a class no longer holds, write in `policy_change` what should change and why. Keep the notes by
+their rules, and hand them in whole if you changed them.
 '''
 watches = ["start", "session"]
 reads = ["policy", "notes", "place", "main", "tree"]

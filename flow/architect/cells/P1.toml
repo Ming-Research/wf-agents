@@ -12,10 +12,12 @@ effort = "high"
 # As L1's: the architect's rounds wait for no slot of the project.
 takes_slot = false
 task = '''
-Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
-Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
-most fifty lines. The owner is asked whether the work is to follow each draft you hand in; where the owner answers
-not to, or writes to you, change the draft as the owner says.
+Bring the policy up to date for what `policy_change` asks. Read the policy, and the items the change touches. Write in
+`policy_draft` the whole new policy, in at most fifty lines: the kinds of work that go first, next and wait for now, in
+that order, each with its reason. It holds nothing else: not what the project is, which its documents say, nor anything
+your rules say; it names no item, quotes no one, and says nothing of how it differs from the last draft. The owner is
+asked whether the work is to follow each draft you hand in; where the owner answers not to, or writes to you, change
+the draft for the owner's reasons.
 '''
 watches = ["policy_change", "p1_questions", "p1_words"]
 reads = ["policy", "notes", "policy_draft"]

@@ -39,6 +39,7 @@ fn one_of_each() -> Watched {
         ended: [(item(1), End::Merged)].into(),
         pauses_over: [(item(2), Seq(4))].into(),
         held: [(item(3), Seq(5))].into(),
+        at_limit: [(item(8), "write".to_string(), 0)].into(),
         stuck: [(item(4), false)].into(),
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
@@ -202,6 +203,34 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
             vec![],
         ),
         (
+            "a work came to wait at a limit",
+            with(&|w| {
+                w.at_limit.insert((item(9), "write".to_string(), 0));
+            }),
+            vec![Happened::AtLimit {
+                item: item(9),
+                cell: "write".to_string(),
+            }],
+        ),
+        (
+            "a work waiting at a limit was let go on",
+            with(&|w| {
+                w.at_limit.clear();
+            }),
+            vec![],
+        ),
+        (
+            "a work waiting at a limit was let go on and came to its limit again",
+            with(&|w| {
+                w.at_limit.clear();
+                w.at_limit.insert((item(8), "write".to_string(), 1));
+            }),
+            vec![Happened::AtLimit {
+                item: item(8),
+                cell: "write".to_string(),
+            }],
+        ),
+        (
             "a work came to be stuck",
             with(&|w| {
                 w.stuck.insert(item(9), false);
@@ -313,8 +342,8 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
 
 // Several things that came to be in one call are each told, in the order the entries are written: main red, nightly
 // workflows failed and not run, what ended, an item of another project cancelled, pauses over, pauses of the engine,
-// works stuck, questions, observations of the works and of the engine, rounds past their lines, and a slot come free
-// last. Fails where one is left out or they come in another order.
+// works waiting at a limit, works stuck, questions, observations of the works and of the engine, rounds past their
+// lines, and a slot come free last. Fails where one is left out or they come in another order.
 #[test]
 fn several_things_that_came_to_be_together_are_told_in_one_order() {
     let now = Watched {
@@ -342,6 +371,10 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
             },
             Happened::PauseOver { item: item(2) },
             Happened::Held { item: item(3) },
+            Happened::AtLimit {
+                item: item(8),
+                cell: "write".to_string(),
+            },
             Happened::Stuck {
                 item: item(4),
                 fault: false,

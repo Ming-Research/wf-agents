@@ -24,7 +24,7 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 14] = [
+pub const ACTS: [(&str, &[&str]); 15] = [
     (
         "add",
         &[
@@ -56,6 +56,7 @@ pub const ACTS: [(&str, &[&str]); 14] = [
     ),
     ("pause", &["until", "waits_for"]),
     ("resume", &[]),
+    ("go_on", &[]),
     ("cancel", &[]),
     ("reopen", &[]),
     ("follow", &[]),
@@ -374,12 +375,13 @@ impl Reader<'_> {
                     acts.push(BatchAct::Pause { item, why, waits_for });
                 }
             }
-            "resume" | "cancel" | "reopen" | "follow" => {
+            "resume" | "go_on" | "cancel" | "reopen" | "follow" => {
                 let Some(item) = self.item(name, faults) else {
                     return acts;
                 };
                 acts.push(match name {
                     "resume" => BatchAct::Resume { item },
+                    "go_on" => BatchAct::GoOn { item },
                     "cancel" => BatchAct::Change {
                         item,
                         change: Changing::Cancel,
@@ -801,6 +803,8 @@ impl Words<'_> {
             OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
+            OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
+            OutOfReach::GoOnOff(item) => at_item("go_on_off", item),
             OutOfReach::DrawnUnder { item, under } => {
                 let (item, under) = (self.item(*item), self.item(*under));
                 self.said("drawn_under", &[("item", &item), ("under", &under)])

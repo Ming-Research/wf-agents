@@ -19,8 +19,10 @@ words = '''
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
     `merged_outside` (the pull request that merged it).
-  - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
-    `{"follow": "#n"}`.
+  - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}` (also lifts the engine's pause, while the
+    owner has switched on that you answer), `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
+  - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
+    switched on that you answer.
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer": "#n", "question": "...",
     "version": n, "option": n}` answers the question for the owner, giving the batch's reason: any option of the
     question in which a cell asks how its work is split, and of any other only the option its asker recommends, while
@@ -55,7 +57,7 @@ words = '''
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request),
+# `main_of_other`, `held_by_engine`, `not_at_limit`, `go_on_off`, `not_merged` (`{pull}` the pull request),
 # `answering_off`, `owners_only` and `not_recommended` (`{question}`, and `{recommended}` the option its asker recommends, or
 # `no_recommended` where it recommends none),
 # `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
@@ -101,7 +103,9 @@ other_project = "{item} is of another project, or of none: you reach only your p
 on_root = "{item} is your root: on it you only `talk` and change which items it depends on"
 root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
-held_by_engine = "the engine paused {item}, which the owner alone lets on: tell the owner in its talk"
+held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
+not_at_limit = "{item} waits at no limit that you let it go on past"
+go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
 drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
 not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"
 answering_off = "`{question}` is the owner's to answer: the owner has not switched on that you answer, and without it you answer only the question of how a work is split"
@@ -159,6 +163,7 @@ add = { type = "string" }
 change = { type = "string" }
 pause = { type = "string" }
 resume = { type = "string" }
+go_on = { type = "string" }
 cancel = { type = "string" }
 reopen = { type = "string" }
 follow = { type = "string" }

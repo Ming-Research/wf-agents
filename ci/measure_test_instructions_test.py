@@ -127,9 +127,9 @@ class Counter(unittest.TestCase):
         try:
             fd = ti.perf_open(os.getpid())
         except ti.Refused as refused:
-            number = re.search(r"\(error (\d+)\)", str(refused.exception))
-            self.assertIsNotNone(number, str(refused.exception))
-            self.assertNotIn(int(number.group(1)), (errno.EINVAL, errno.E2BIG, errno.EFAULT), str(refused.exception))
+            number = re.search(r"\(error (\d+)\)", str(refused))
+            self.assertIsNotNone(number, str(refused))
+            self.assertNotIn(int(number.group(1)), (errno.EINVAL, errno.E2BIG, errno.EFAULT), str(refused))
         else:
             os.close(fd)
 

@@ -18,13 +18,13 @@ records_entries = true
 
 # What the engine writes for each kind of thing: `{item}` an item by its number and title. `{failing}` the tests and
 # checks that fail on the head of main; `{workflow}` a nightly workflow by its file's name, `{run}` the address of its
-# run; `{cell}` the cell that ends the work, or that asked, reported or ran the round; `{pull}` the pull request's
-# number; `{who}` one of the words for who did it below; `{items}` the items, with `between` between two; `{why}` the
-# first words of the reason given; `{question}` and `{version}` the question's name and version; `{words}` the first
-# words of the observation; `{observation}` and `{said}` an observation by its number, and its title; `{what}` one of
-# the words for what of a round went past its line below; `{other}` and `{project}` the item of another project and
-# that project; `{count}` how many items could start, and `{item}` the first of them. Where a reason was given,
-# `because` follows the sentence. `not_found` stands where the records do not give a part of an entry.
+# run; `{cell}` the cell that ends the work, or that asked, reported or ran the round, or at whose limit the work waits;
+# `{pull}` the pull request's number; `{who}` one of the words for who did it below; `{items}` the items, with `between`
+# between two; `{why}` the first words of the reason given; `{question}` and `{version}` the question's name and
+# version; `{words}` the first words of the observation; `{observation}` and `{said}` an observation by its number, and
+# its title; `{what}` one of the words for what of a round went past its line below; `{other}` and `{project}` the item
+# of another project and that project; `{count}` how many items could start, and `{item}` the first of them. Where a
+# reason was given, `because` follows the sentence. `not_found` stands where the records do not give a part of an entry.
 [writes]
 main_red = "Main of the project went red: {failing} failed on its head."
 main_green = "Main of the project is no longer red: no test or check of its checks fails on its head."
@@ -36,6 +36,7 @@ merged_outside = "{item} was ended as merged outside the engine, by pull request
 cancelled = "{item} was cancelled by {who}."
 pause_over = "Every item the pause of {item} waited for has merged or was cancelled: {items}."
 held = "The engine paused {item}: {why}"
+at_limit = "{item} waits at the limit of {cell}."
 stuck = "{item} is stuck: no cell of its flow will write what it waits for."
 at_fault = "{item} is stuck: its records cannot be read as a work's."
 asked = "{cell} of {item} asked the owner the question {question}, version {version}."

@@ -96,10 +96,9 @@ Its task asks it to use `look`, and it reads the code and the design tree with i
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
 changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
 Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
-tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
-what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
-notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
-you changed it.
+tree only where an item needs it. Then read the policy and the notes. Where an item fits none of the policy's classes,
+or the reasoning of a class no longer holds, write in `policy_change` what should change and why. Keep the notes by
+their rules, and hand them in whole if you changed them.
 ```
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
@@ -121,10 +120,12 @@ keeping the items by the policy in force. Nothing withdraws the question: a draf
 the engine asks about anew. Its task:
 
 ```
-Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
-Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
-most fifty lines. The owner is asked whether the work is to follow each draft you hand in; where the owner answers
-not to, or writes to you, change the draft as the owner says.
+Bring the policy up to date for what `policy_change` asks. Read the policy, and the items the change touches. Write in
+`policy_draft` the whole new policy, in at most fifty lines: the kinds of work that go first, next and wait for now, in
+that order, each with its reason. It holds nothing else: not what the project is, which its documents say, nor anything
+your rules say; it names no item, quotes no one, and says nothing of how it differs from the last draft. The owner is
+asked whether the work is to follow each draft you hand in; where the owner answers not to, or writes to you, change
+the draft for the owner's reasons.
 ```
 
 Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered
@@ -164,8 +165,9 @@ Twenty and ten minutes are values set for a start, not measured. Its task:
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
 each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
 that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
-about. Where the policy should change, write in `policy_change` what should change and why. Keep the notes by their
-rules, and hand them in whole when you change them.
+about. Where an item fits none of the policy's classes, or the reasoning of a class no longer holds, write in
+`policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
+move between the policy's classes, and hand them in whole when you change them.
 ```
 
 Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
@@ -174,7 +176,7 @@ talk, and change the items where the answer needs it."; for `architects`, "Anoth
 wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
-`answering`, "The switch of your answers changed. Where it is on, go through the questions waiting on the owner in the
+`answering`, "The switch of your answers changed. Where it is on, go through what waits on the owner in the
 project (`look` `owner`) and deal with each as the rules say." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
@@ -194,12 +196,12 @@ Unlike what happened and what other architects say, the owner's words are not ga
 | `main` | the engine | the head of main, which the directory is moved to before each run | the latest |
 | `answering` | the engine | whether the owner has switched on that the architects answer the questions put to the owner, in the work of each project's root | the latest |
 | `session` | the engine | a new session of the line begins, and why | the latest |
-| `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
-| `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
+| `policy` | P2 | the kinds of work that go first, next and wait for now, each with its reason | the latest; at most fifty lines |
+| `policy_change` | L1, K1 | what of the policy should change, and why: an item that fits none of its classes, or a class whose reasoning no longer holds | the latest |
 | `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran |
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
-| `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
+| `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
@@ -250,18 +252,19 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
 | A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
-| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then what the owner said comes first, then the one the most items wait for |
+| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then the order of the policy's classes, then within a class the one the most items wait for |
 
 ### The notes
 
-The notes hold only what the architect must remember from one session to the next and that no item, item talk or the
-policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at again
-at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in the
-item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
-rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
-what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines, which the engine holds them
-to as it holds the draft to fifty, and are handed in whole. A line is deleted when its condition has passed or an item
-has taken it over; each rewrite checks every line; L1 checks every line against the items at the start of every session.
+The notes hold what the architect keeps from one session to the next to keep the items by the policy, and what no
+item, item talk or pause can hold: which class of the policy each item that has not ended stands in now, something to
+look at again at a later moment that no pause or dependency of an item can say, and a promise it made to the owner or
+another architect that no item tracks. They may name items, but say of each only its class: what an item waits for is
+in the tree, and what is still to be settled of it goes in its background or talk. They hold no rule and none of the
+owner's words. Each line says what it is, why it is kept and when it may be deleted. The notes hold at most twenty
+lines, which the engine holds them to as it holds the draft to fifty, and are handed in whole. They are the architect's
+own, rewritten whenever what they say changes, as items are added, merged or move between classes, and no one answers
+them. Each rewrite checks every line, and a line is deleted when its condition has passed or an item has taken it over.
 The architect's rules say so, in their section 10.
 
 ### The session
@@ -361,24 +364,27 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
 
-The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
+The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
   its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
   `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
-  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
-  names the question and its version; `talk` names the item and the latest message read; `tell` names a project, or
-  `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is given twenty
-  such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the answer's, and the
-  work keeps that the architect made it: any option of the engineer's question named `split`, whether or not the
-  owner's switch of the architects' answers is on; of any other question only the option its asker recommends, and
-  only while the switch is on, the engine refusing the act otherwise and saying why. The architect that would take
-  another option writes a remark and leaves the question to the owner. The engine also refuses the owner's own stop
-  before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the question
-  whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse, since it
-  is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can undo.
+  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
+  names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
+  and the engine refuses it where the work waits at no limit or the owner's switch of the architects' answers is off.
+  `remark` names the question and its version; `talk` names the item and the latest message read; `tell` names a
+  project, or `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is
+  given twenty such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the
+  answer's, and the work keeps that the architect made it: any option of the engineer's question named `split`, whether
+  or not the owner's switch of the architects' answers is on; of any other question only the option its asker
+  recommends, and only while the switch is on, the engine refusing the act otherwise and saying why. The architect that
+  would take another option writes a remark and leaves the question to the owner. The engine also refuses the owner's
+  own stop before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the
+  question whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse,
+  since it is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can
+  undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
@@ -404,24 +410,31 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split` while the owner's
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
-  the policy, the hold before a merge, a question the rules keep from it), let on or reopen a work the engine held
-  (after a restart or at a limit, which are no questions), whatever pause it made over the engine's since, unfollow an
-  item or clear what is new. The engine's hold stays among what waits on the owner under such a pause. While the
-  switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+  the policy, the hold before a merge, a question the rules keep from it), unfollow an item or clear what is new.
+  While the switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+  While it is on, `resume` also lifts the engine's pause of a work (after a restart, a spent budget, a failed round)
+  and reopens one the engine held, whatever pause was made over the engine's since, and `go_on` lets a work go on past
+  the limit of a cell or of its run; with it off, `resume` of such a work and `go_on` are refused and the hold stays
+  among what waits on the owner. `resume` leaves a limit as it is and `go_on` lifts no pause, so that each act has one
+  meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
+  the engine tells K1, in `happened`, of each work that waits at a limit as it tells it of each it paused. The engine
+  puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
+  gives are what the owner reads afterwards to judge whether the spend was worth it.
 
 ### The switch of the architects' answers
 
-The owner turns one switch for every project, in the bar at the top of the page, which says "The architects are
-answering for you" while it is on; each turn is kept with who turned it and when, and it stands off until it is first
-turned on. The engine tells each project's architect how it stands in the datum `answering`, written into the work of
-the project's root as a new version at each change and for a root added later, and not before the switch is first
-turned on; K1 watches it, so a turn wakes K1, which goes through the questions waiting on the owner. The switch is not in
-the system prompt, which a session cannot change midway. What stays the owner's, whatever the switch says: the question
-whether to follow the policy, the hold before a merge, passwords and keys, money, and the three things the engine stops
-for the owner (a cell at its limit, a spent budget, a work held after a restart), which are no questions. A question
-answered by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with
-another option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered
-after returning is not built.
+The owner turns one switch for every project, in the bar at the top of the page, named "Architects answer" whether it is
+on or off, so that nothing in the bar moves when it is turned; each turn is kept with who turned it and when, and it
+stands off until it is first turned on. The engine tells each project's architect how it stands in the datum
+`answering`, written into the work of the project's root as a new version at each change and for a root added later, and
+not before the switch is first turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner.
+The switch is not in the system prompt, which a session cannot change midway. What stays the owner's, whatever the
+switch says: the question whether to follow the policy, the hold before a merge, passwords and keys, and money
+questions. The three things the engine stops for the owner (a cell at its limit, a spent budget, a work held after a
+restart) are no questions: while the switch is on they are the architect's to let on too, as above. A question answered
+by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with another
+option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered after
+returning is not built.
 
 ### Slots
 

@@ -105,6 +105,19 @@ class Phases(unittest.TestCase):
                 for round_ in (7, 8) for piece in ("set", "get") for side in measure.order(round_)
             ])
 
+    def test_every_phase_in_every_side_is_given_the_bases_root_and_not_one_from_the_harnesss_own_environment(self):
+        script = 'echo "$MEASURE_PHASE $MEASURE_SIDE ${MEASURE_BASE:-none}" >> "$MEASURE_CANDIDATE/../bases"\n' + STAND_IN
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"MEASURE_BASE": "/elsewhere"}):
+            c = Checkouts(Path(tmp), script)
+            self.assertEqual(run(c.args("prepare")), (0, ""))
+            self.assertEqual(run(c.args("time", "--first", "1", "--rounds", "1")), (0, ""))
+            given = [line.split() for line in (Path(tmp) / "bases").read_text().splitlines()]
+            base = str((Path(tmp) / "base").resolve())
+        self.assertEqual({(phase, side) for phase, side, _ in given},
+                         {("pieces", "candidate")} | {(phase, side) for phase in ("prepare", "time")
+                                                      for side in measure.SIDES})
+        self.assertEqual({root for _, _, root in given}, {base})
+
     def test_only_the_pieces_named_are_measured_and_prepared(self):
         with tempfile.TemporaryDirectory() as tmp:
             c = Checkouts(Path(tmp))

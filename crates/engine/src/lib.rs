@@ -49,6 +49,10 @@ pub const TEXT: &str = "text";
 /// The key, in the `writes` of a block of a source the engine writes, of the text that joins the names it lists.
 pub const BETWEEN: &str = "between";
 
+/// The result the engine gives a run's call at its limit when it is let go on, by the owner or by a project's
+/// architect: the words the run's next round is told it had, which no person writes.
+pub const GO_ON: &str = "go on";
+
 pub use event::{Came, Effect, Event, Gate, Hold, Refused};
 pub use gathering::{gathered_until, gathered_until_of};
 pub use handle::{

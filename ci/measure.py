@@ -21,17 +21,20 @@ The phases. Before either phase, the harness runs the measurement once in the ca
 it writes to `MEASURE_ROWS` the name of each piece it measures for the request's text, one a line, each letters,
 digits and `_-.,/:=+`. The harness measures those `--pieces` names, each of which must be among them, or all of them.
 `prepare` runs the measurement once in each side, untimed, for what it must have before it times, such as a build from
-nothing; the workflow runs it before it takes the machine's gate, so that the machine's other jobs do not wait for it.
-A measurement with nothing to prepare returns at once. `time` runs the measurement once for each round, piece and side:
-in each round, each piece in each side in an order that rotates by the round's number (base, twin, candidate; then
-twin, candidate, base; and so on), so that no side always runs first, and the rotation goes on from one slice to the
-next. The workflow runs it under the machine's gate.
+nothing; the workflow runs it before it takes the machine's gate, where it is given `gate` as `yes`, so that the
+machine's other jobs do not wait for it. A measurement with nothing to prepare returns at once. `time` runs
+the measurement once for each round, piece and side: in each round, each piece in each side in an order that rotates by
+the round's number (base, twin, candidate; then twin, candidate, base; and so on), so that no side always runs first,
+and the rotation goes on from one slice to the next. The workflow runs it under the machine's gate where it is given
+`gate` as `yes`, which the measurement's declaration gives.
 
 What a measurement is given, in its environment: `MEASURE_PHASE`; `MEASURE_SIDE`, the side; `MEASURE_PIECES`, the
 pieces to measure apart by spaces, in the prepare phase; `MEASURE_ROUND`, the round's number, and `MEASURE_PIECE`, the
 piece, in the time phase; `MEASURE_ARGUMENTS`, the text the request gave, which the measurement reads and refuses as it
 must; `MEASURE_CANDIDATE`, the candidate's root, where the measurement finds its own tools, so that every side is timed
-by the same ones; `MEASURE_SCRATCH`, a directory of the side's own under `--scratch`, kept from the prepare phase to the
+by the same ones; `MEASURE_BASE`, the base's root, so that a measurement whose metrics name what a checkout holds, such
+as a column for each crate, can write the same metrics in every side, as the harness requires, whichever side lacks
+one; `MEASURE_SCRATCH`, a directory of the side's own under `--scratch`, kept from the prepare phase to the
 end of the time phase; and, in the pieces and the time phases, `MEASURE_ROWS`, the file it writes to: in the time
 phase a line `metric,value` for each metric it measured of the piece.
 
@@ -69,7 +72,7 @@ PIECE = re.compile(r"[A-Za-z0-9_\-.,/:=+]+")
 # What the harness gives a measurement in its environment, in one phase or another: none of them is passed on from the
 # harness's own, so that a phase is given only its own.
 GIVEN = ("MEASURE_PHASE", "MEASURE_SIDE", "MEASURE_PIECES", "MEASURE_ROUND", "MEASURE_PIECE", "MEASURE_ARGUMENTS",
-         "MEASURE_CANDIDATE", "MEASURE_SCRATCH", "MEASURE_ROWS")
+         "MEASURE_CANDIDATE", "MEASURE_BASE", "MEASURE_SCRATCH", "MEASURE_ROWS")
 # How much of a failed measurement's output is shown.
 TAIL = 50
 
@@ -189,7 +192,8 @@ class Harness:
         scratch.mkdir(parents=True, exist_ok=True)
         env = {key: value for key, value in os.environ.items() if key not in GIVEN}
         env.update(MEASURE_PHASE=phase, MEASURE_SIDE=side, MEASURE_ARGUMENTS=self.arguments,
-                   MEASURE_CANDIDATE=str(self.candidate), MEASURE_SCRATCH=str(scratch), **given)
+                   MEASURE_CANDIDATE=str(self.candidate), MEASURE_BASE=str(self.sides["base"]),
+                   MEASURE_SCRATCH=str(scratch), **given)
         script = self.candidate / "measure" / self.name
         with tempfile.TemporaryFile() as output:
             started = time.monotonic()

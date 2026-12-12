@@ -139,9 +139,10 @@ pub fn waits(
         Decision::Ended(end) => Some(decide::ended_at_before(*end, records, before)),
         _ => None,
     };
-    // The engine's pause holds the work for the owner under a pause an architect made after it, which does not hide it,
-    // as only the owner lets on a work the engine paused ([`by_architects_alone`]). A pause the owner made after it is
-    // the owner's own word on the work, which then waits on that pause.
+    // The engine's pause holds the work for the owner under a pause an architect made after it, which does not hide it:
+    // a work the engine paused waits on the owner first, and a pause of an architect after it is no let-on, so the work
+    // stays in the owner's list ([`by_architects_alone`]). A pause the owner made after it is the owner's own word on
+    // the work, which then waits on that pause.
     if pause_holds
         && let Some(pause) = decide::engine_hold_before(records, before).filter(|pause| pause.batch.is_none())
         && by_architects_alone(kept.work, records, pause.at, before)
@@ -199,6 +200,35 @@ pub(crate) fn ended_at(records: &Records, end: End) -> Option<Seq> {
     decide::ended_at(end, records)
 }
 
+/// What lets the work go on past this limit it waits at, with no words: the cell let go on, where the wait is a
+/// cell's limit of send-backs or of calls, and the run's halt given its result to go on, where the wait is a halt the
+/// run rests at its limit. None of any other wait, and of a halt that is not at its limit. [`waits`] says it in words,
+/// and a project's architect lets a work on past it by the same ([`limit_ends`]).
+pub fn limit_end(work: &work::Work, at: &CellId, waited: &Waited) -> Option<Ends> {
+    match waited {
+        Waited::Halt { halt, .. } => {
+            matches!(work.halts.get(halt), Some(Halt::AtLimit(_))).then_some(Ends::GoOn { halt: *halt })
+        }
+        Waited::Limit { .. } | Waited::Calls { .. } => Some(Ends::LetGo { cell: at.clone() }),
+        Waited::Precondition { .. }
+        | Waited::Slot
+        | Waited::Turn(_)
+        | Waited::Answer { .. }
+        | Waited::Outside { .. }
+        | Waited::New { .. }
+        | Waited::Gathering { .. } => None,
+    }
+}
+
+/// What lets the work go on past each limit it waits at as this decision says, with no words: the owner's to end
+/// ([`limit_end`]).
+pub fn limit_ends(work: &work::Work, decision: &Decision) -> Vec<Ends> {
+    match decision {
+        Decision::Wait { at, on } => on.iter().filter_map(|waited| limit_end(work, at, waited)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// What the work waits on the owner for of this, which it waits for at this cell, its records as they stood before the
 /// place given, or as they stand where none is.
 fn at_cell(
@@ -212,7 +242,9 @@ fn at_cell(
     let cell = at.as_str();
     match waited {
         Waited::Halt { halt: call, .. } => {
-            if let Some(Halt::AtLimit(limit)) = kept.work.halts.get(call) {
+            if let (Some(Halt::AtLimit(limit)), Some(ends)) =
+                (kept.work.halts.get(call), limit_end(kept.work, at, waited))
+            {
                 let why = match limit {
                     Limit::Returns { sent_back } => {
                         let sent_back = sent_back.to_string();
@@ -223,7 +255,7 @@ fn at_cell(
                         fill(&words.made, &[("cell", cell), ("made", made.as_str())])
                     }
                 };
-                push(waits, LIMIT.to_string(), why, Ends::GoOn { halt: *call });
+                push(waits, LIMIT.to_string(), why, ends);
             }
         }
         Waited::Precondition { on: key, by } if by.contains(&Maker::Owner) => {
@@ -267,7 +299,9 @@ fn at_cell(
                 &words.limit,
                 &[("cell", cell), ("by", by.as_str()), ("runs", runs.as_str())],
             );
-            push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
+            if let Some(ends) = limit_end(kept.work, at, waited) {
+                push(waits, LIMIT.to_string(), why, ends);
+            }
         }
         Waited::Calls { runs } => {
             let runs = runs.to_string();
@@ -286,7 +320,9 @@ fn at_cell(
                     ("allowed", allowed.as_str()),
                 ],
             );
-            push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
+            if let Some(ends) = limit_end(kept.work, at, waited) {
+                push(waits, LIMIT.to_string(), why, ends);
+            }
         }
         Waited::Answer { question: name } => {
             if let Some(standing) = questions::question(records, name, before) {

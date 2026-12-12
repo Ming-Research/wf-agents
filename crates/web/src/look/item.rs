@@ -586,7 +586,9 @@ fn course(
                         (said.text("course_merged_outside", &[]), actor, why.as_deref())
                     }
                     Step::Reopened { actor, why, .. } => (said.text("course_reopened", &[]), actor, Some(why.as_str())),
-                    Step::LetGo { cell, actor, .. } => (said.text("course_let_go", &[("cell", cell)]), actor, None),
+                    Step::LetGo { cell, actor, why, .. } => {
+                        (said.text("course_let_go", &[("cell", cell)]), actor, why.as_deref())
+                    }
                     // The record holds what a person did, never a run or a session.
                     Step::Run(_) | Step::Session { .. } => continue,
                 };

@@ -2879,6 +2879,25 @@ impl H {
                     };
                     self.answered(work, &done);
                 }
+                // A call the batch gave its result, as a run's call at its limit, is answered for the checks.
+                let finished: Vec<(WorkNumber, HaltId)> = (self.outstanding.iter())
+                    .filter_map(|todo| match &todo.effect {
+                        Effect::Halt { halt, .. }
+                            if (self.d().work(todo.work))
+                                .is_some_and(|kept| kept.work.records.done.iter().any(|done| done.halt == *halt)) =>
+                        {
+                            Some((todo.work, *halt))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (work, halt) in finished {
+                    let done = Event::Done {
+                        halt,
+                        result: String::new(),
+                    };
+                    self.answered(work, &done);
+                }
                 self.given(&todos);
                 if self.checking {
                     self.check();

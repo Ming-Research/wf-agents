@@ -1186,7 +1186,7 @@ export type Step =
       /// The reason the person gave for the text, where one was given.
       why?: string | null;
     }
-  | { kind: 'letGo'; at: number; time: number; cell: string; actor?: Actor | null }
+  | { kind: 'letGo'; at: number; time: number; cell: string; actor?: Actor | null; why?: string | null }
   /// The work was paused: by a person, or by the engine for this reason.
   | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
   /// The work was let on again, for this reason where whoever let it on gave one.

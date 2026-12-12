@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Tests of `whole_rebuild.py`: the parts that need no Cargo. Each case reads the script as a module and calls one of
 its functions on a small workspace, a small file or the records of a made-up build; the wrappers are run for real, on
-Python in place of rustc and of the linker. Run it with `python3 ci/whole_rebuild_test.py` from any directory (it
-needs a python with `tomllib`, from 3.11).
+Python in place of rustc and of the linker, and so is the tool's `Builder`, on a stand-in for Cargo that writes down how
+it was started. Run it with `python3 ci/whole_rebuild_test.py` from any directory (it needs a python with `tomllib`,
+from 3.11).
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -13,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "whole_rebuild.py"
 spec = importlib.util.spec_from_file_location("whole_rebuild", SCRIPT)
@@ -146,9 +150,9 @@ class ChangeAndPutBack(unittest.TestCase):
             self.assertIsNone(wr.put_back_left(keep))
 
 
-def compile_record(unit, args, manifest_dir, child, wrapper=0.01, package=None):
+def compile_record(unit, args, manifest_dir, child, wrapper=0.01, package=None, began=100.0, ended=101.5):
     return {"role": "compile", "unit": unit, "args": args, "manifest_dir": manifest_dir, "package": package,
-            "child": child, "wrapper": wrapper, "status": 0}
+            "child": child, "wrapper": wrapper, "status": 0, "began": began, "ended": ended}
 
 
 def link_record(unit, child, wrapper=0.01):
@@ -177,7 +181,7 @@ class Account(unittest.TestCase):
         ]
 
     def test_the_rows_part_compiles_by_kind_and_links_and_add_up_to_the_total(self):
-        result = wr.account(self.records(), self.MEMBERS, cargo_seconds=8.0)
+        result = wr.account(self.records(), self.MEMBERS, cargo_seconds=8.0, started=99.0)
         rows = {k: (v.get("count"), round(v["seconds"], 6)) for k, v in result["rows"].items()}
         # Each compile is less its links and the linker wrapper's own time.
         self.assertEqual(rows["library"], (1, 1.0))
@@ -194,16 +198,41 @@ class Account(unittest.TestCase):
         self.assertEqual(result["third_party"], ["serde"])
         self.assertEqual({u["crate"]: u["incremental"] for u in result["units"]}["base"], True)
         self.assertEqual(sum(u["incremental"] for u in result["units"]), 1)
+        # Each compile's times are counted from the build's start; no compile here was asked for its metadata.
+        self.assertEqual({(u["began"], u["clock"], u["metadata"]) for u in result["units"]}, {(1.0, 1.5, None)})
 
     def test_a_link_outside_every_compile_is_refused(self):
         with self.assertRaises(wr.Failure):
-            wr.account(self.records() + [link_record("nobody", 0.1)], self.MEMBERS, 8.0)
+            wr.account(self.records() + [link_record("nobody", 0.1)], self.MEMBERS, 8.0, 99.0)
 
     def test_a_test_program_with_no_link_through_the_tools_linker_is_refused(self):
         records = [r for r in self.records() if not (r["role"] == "link" and r["unit"] == "t")]
+        for emit in ([], ["--emit=dep-info,link"], ["--emit", "dep-info,metadata,link"]):
+            with self.subTest(emit=emit):
+                for r in records:
+                    if r.get("unit") == "t":
+                        r["args"] = ["--crate-name", "base", "--edition=2021", "src/lib.rs", "--test"] + emit
+                with self.assertRaises(wr.Failure) as raised:
+                    wr.account(records, self.MEMBERS, 8.0, 99.0)
+                self.assertIn("did not go through the tool's linker", str(raised.exception))
+
+    def test_a_test_program_only_checked_as_clippy_checks_it_needs_no_link(self):
+        records = [r for r in self.records() if not (r["role"] == "link" and r["unit"] == "t")]
+        for r in records:
+            if r.get("unit") == "t":
+                r["args"] = ["--crate-name", "base", "src/lib.rs", "--test", "--emit=dep-info,metadata"]
+        result = wr.account(records, self.MEMBERS, 8.0, 99.0)
+        [checked] = [u for u in result["units"] if u["kind"] == "test"]
+        self.assertEqual((checked["links"], checked["compile"]), (0, 3.0))
+
+    def test_the_metadata_second_is_counted_from_the_builds_start_and_a_missing_file_is_refused(self):
+        lib = ["--crate-name", "base", "src/lib.rs", "--crate-type", "lib", "--emit=dep-info,metadata,link"]
+        written = dict(compile_record("l", lib, "/w/base", 1.0), metadata_file="/t/libbase-1.rmeta", metadata=100.25)
+        [unit] = wr.account([written], self.MEMBERS, 2.0, 99.0)["units"]
+        self.assertEqual((unit["began"], unit["metadata"]), (1.0, 1.25))
         with self.assertRaises(wr.Failure) as raised:
-            wr.account(records, self.MEMBERS, 8.0)
-        self.assertIn("did not go through the tool's linker", str(raised.exception))
+            wr.account([dict(written, metadata=None)], self.MEMBERS, 2.0, 99.0)
+        self.assertIn("wrote no file /t/libbase-1.rmeta", str(raised.exception))
 
     def test_the_build_scripts_cargo_ran_are_named(self):
         output = (
@@ -225,10 +254,10 @@ class Prepare(unittest.TestCase):
 
         class FakeBuilder:
             def __init__(self, *args):
-                pass
+                self.command = ["cargo", "test"]
 
-            def build(self, measured):
-                builds.append(measured)
+            def build(self, held):
+                builds.append(held)
                 rows = {k: {"count": 2, "seconds": 0.0} for k, _ in wr.ROWS}
                 return {"rows": dict(rows, cargo={"seconds": 0.0}), "units": [], "wall": 1.0}
 
@@ -260,7 +289,168 @@ class Prepare(unittest.TestCase):
         self.assertEqual(builds, [False, True])
 
 
+# A stand-in for Cargo: it writes down, a JSON line each, the words it was given, the jobs `CARGO_BUILD_JOBS` gives it,
+# and the processors it may run on, where the platform says them. A build (any call but `clean`), where
+# STAND_IN_THIRD_PARTY is set, logs to the compiler wrapper's log a compile of the third-party crate `serde`, as the
+# wrapper would.
+CARGO = """
+import json, os, sys, time
+cores = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+with open(os.environ["STAND_IN_LOG"], "a") as out:
+    out.write(json.dumps({"args": sys.argv[1:], "jobs": os.environ.get("CARGO_BUILD_JOBS"), "cores": cores}) + "\\n")
+if sys.argv[1] != "clean" and os.environ.get("STAND_IN_THIRD_PARTY"):
+    now = time.time()
+    record = {"role": "compile", "unit": "serde", "manifest_dir": "/r/serde", "package": "serde", "child": 0.5,
+              "wrapper": 0.01, "status": 0, "began": now, "ended": now + 0.5,
+              "args": ["--crate-name", "serde", "/r/serde/src/lib.rs", "--crate-type", "lib"]}
+    with open(os.environ["WHOLE_REBUILD_LOG"], "a") as out:
+        out.write(json.dumps(record) + "\\n")
+"""
+
+
+class StandIns:
+    """A workspace of two members in a temporary directory, `base` and `top`, which uses it, with stand-ins of
+    `cargo metadata`, of Cargo and of rustc's `-vV`."""
+
+    def __init__(self, tmp: Path):
+        self.tmp, self.log, bin_ = tmp, tmp / "cargo-log", tmp / "bin"
+        bin_.mkdir()
+        for name, text in (("cargo", CARGO), ("rustc", 'print("rustc 1.99.1\\nhost: x86_64-unknown-linux-gnu")')):
+            (bin_ / name).write_text(f"#!{sys.executable}\n{text}")
+            (bin_ / name).chmod(0o755)
+        self.data = workspace({"base": [("lib",)], "top": [("lib",)]}, {"top": [("base", None)]})
+        for p in self.data["packages"]:
+            (tmp / "w" / p["name"] / "src").mkdir(parents=True)
+            p["manifest_path"] = str(tmp / "w" / p["name"] / "Cargo.toml")
+            p["targets"][0]["src_path"] = str(tmp / "w" / p["name"] / "src" / "lib.rs")
+            Path(p["targets"][0]["src_path"]).write_text(f"//! The crate {p['name']}.\n")
+        self.data["workspace_root"], self.data["target_directory"] = str(tmp / "w"), str(tmp / "target")
+        self.environ = {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "RUSTC": str(bin_ / "rustc"),
+                        "CARGO_HOME": str(tmp / "cargo-home"), "STAND_IN_LOG": str(self.log),
+                        "STAND_IN_THIRD_PARTY": ""}
+
+    def sources(self) -> dict:
+        return {p["name"]: Path(p["targets"][0]["src_path"]).read_bytes() for p in self.data["packages"]}
+
+    def run(self, *argv: str, **environ: str):
+        """Runs the tool, and returns its exit code, what it said on its standard error, and Cargo's calls."""
+        err = io.StringIO()
+        saved = wr.metadata
+        wr.metadata = lambda manifest: self.data
+        try:
+            with mock.patch.dict(os.environ, dict(self.environ, **environ)), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = wr.main(list(argv))
+        finally:
+            wr.metadata = saved
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        self.log.unlink(missing_ok=True)
+        return code, err.getvalue(), calls
+
+
+TESTS = ["test", "--workspace", "--no-run", "--locked", "-v"]
+
+
+class Builds(unittest.TestCase):
+    """The tool's own `Builder` and its cleaning, run on the stand-ins: which builds are held to one job and one core,
+    and what the cold build runs."""
+
+    # The core the measured builds are held to, where the platform can hold a process to one.
+    CORE = ["--core", "0"] if hasattr(os, "sched_setaffinity") else []
+
+    def test_the_measured_builds_of_lowest_have_one_job_and_the_core_and_the_cold_build_has_neither(self):
+        own = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+        held = [0] if self.CORE else own
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO_BUILD_JOBS": "3"}):
+            w = StandIns(Path(tmp))
+            code, said, calls = w.run("--lowest", *self.CORE)
+            self.assertEqual(code, 0, said)
+            # The build that brings the directory up to date, the one that finds it is, the measured one, the one after.
+            self.assertEqual([(c["jobs"], c["cores"]) for c in calls],
+                             [(None, own), ("1", held), ("1", held), (None, own)])
+            code, said, calls = w.run("--cold")
+            self.assertEqual(code, 0, said)
+            self.assertEqual([c["args"][0] for c in calls], ["clean", "test"])
+            self.assertEqual((calls[1]["jobs"], calls[1]["cores"]), (None, own))
+
+    def test_the_cold_build_cleans_every_member_then_builds_once_and_changes_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w = StandIns(Path(tmp))
+            before, out = w.sources(), Path(tmp) / "out.json"
+            code, said, calls = w.run("--cold", "--json", str(out))
+            self.assertEqual(code, 0, said)
+            self.assertEqual([c["args"] for c in calls], [["clean", "--locked", "-p", "base", "-p", "top"], TESTS])
+            self.assertEqual(w.sources(), before)
+            self.assertFalse((Path(tmp) / "target/whole-rebuild/original").exists(), "no file was kept to put back")
+            written = json.loads(out.read_text())
+        self.assertEqual(written["crates"], [])
+        self.assertEqual(written["command"], ["cargo"] + TESTS)
+        self.assertEqual((written["cold"]["units"], written["cold"]["third_party"]), ([], []))
+        self.assertGreater(written["cold"]["wall"], 0)
+
+    def test_the_cold_build_takes_no_core_and_runs_nothing_when_given_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, said, calls = StandIns(Path(tmp)).run("--cold", "--core", "0")
+        self.assertEqual((code, calls), (2, []))
+        self.assertIn("--cold builds on every core, so it takes no --core", said)
+
+    def test_a_third_party_crate_the_cold_build_compiled_is_named_and_exits_with_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.json"
+            code, said, _ = StandIns(Path(tmp)).run("--cold", "--json", str(out), STAND_IN_THIRD_PARTY="1")
+            self.assertEqual(code, 1, said)
+            self.assertIn("the cold build compiled the third-party crates serde", said)
+            self.assertEqual(json.loads(out.read_text())["cold"]["third_party"], ["serde"])
+
+    def test_the_profile_goes_to_the_build_and_the_clean_and_clippy_is_given_its_arguments(self):
+        clippy = ["clippy", "--workspace", "--all-targets", "--locked", "-v"]
+        with tempfile.TemporaryDirectory() as tmp:
+            w = StandIns(Path(tmp))
+            _, said, calls = w.run("--cold", "--profile", "ci")
+            self.assertEqual([c["args"] for c in calls],
+                             [["clean", "--locked", "--profile", "ci", "-p", "base", "-p", "top"],
+                              TESTS + ["--profile", "ci"]], said)
+            _, said, calls = w.run("--cold", "--clippy=-D warnings")
+            self.assertEqual([c["args"] for c in calls],
+                             [["clean", "--locked", "-p", "base", "-p", "top"], clippy + ["--", "-D", "warnings"]],
+                             said)
+            _, said, calls = w.run("--prepare", "--clippy=")
+            self.assertEqual([c["args"] for c in calls], [clippy], said)
+
+
 class Wrappers(unittest.TestCase):
+    def test_a_compile_logs_when_it_began_and_ended_and_when_rustc_wrote_the_metadata_asked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            text = f"ROLE = 'rustc'\nLOG_VAR = {wr.LOG_VAR!r}\nLINKER_VAR = {wr.LINKER_VAR!r}\n"
+            (tmp / "rustc").write_text(text + f"UNIT_VAR = {wr.UNIT_VAR!r}\n{wr.WRAPPER}")
+            (tmp / "deps").mkdir()
+            log = tmp / "log.jsonl"
+            # Python stands in for rustc: it writes the metadata where rustc writes it for the extra name -0a1b, then
+            # works on for as long as STAND_IN_SLEEP says.
+            rustc = ("import os, pathlib, sys, time; d = sys.argv[sys.argv.index('--out-dir') + 1]; "
+                     "pathlib.Path(d, 'libdemo-0a1b.rmeta').write_bytes(b''); "
+                     "time.sleep(float(os.environ.get('STAND_IN_SLEEP', '0')))")
+            args = [sys.executable, "-I", str(tmp / "rustc"), sys.executable, "-c", rustc, "--crate-name", "demo",
+                    "--crate-type", "lib", "--out-dir", str(tmp / "deps")]
+            env = dict(os.environ, **{wr.LOG_VAR: str(log)})
+            subprocess.run(args + ["-C", "extra-filename=-0a1b", "--emit=dep-info,metadata,link"], check=True,
+                           env=dict(env, STAND_IN_SLEEP="0.3"))
+            subprocess.run(args + ["-C", "extra-filename=-0a1b", "--emit=dep-info,link"], check=True, env=env)
+            subprocess.run(args + ["-Cextra-filename=-ffff", "--emit", "dep-info,metadata"], check=True, env=env)
+            asked, not_asked, elsewhere = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(asked["metadata_file"], str(tmp / "deps" / "libdemo-0a1b.rmeta"))
+        # The file's time is the coarse clock the file system keeps, a little behind the one the wrapper reads.
+        self.assertGreaterEqual(asked["metadata"], asked["began"] - 0.05)
+        self.assertGreaterEqual(asked["ended"] - asked["metadata"], 0.25)
+        self.assertNotIn("metadata_file", not_asked)
+        self.assertEqual((elsewhere["metadata_file"], elsewhere["metadata"]),
+                         (str(tmp / "deps" / "libdemo-ffff.rmeta"), None))
+        [unit] = wr.account([asked], set(), 1.0, asked["began"] - 2.0)["units"]
+        self.assertAlmostEqual(unit["began"], 2.0)
+        self.assertGreaterEqual(unit["clock"], 0.3)
+        self.assertLess(unit["metadata"] - unit["began"], unit["clock"] - 0.25)
+
     def test_a_compile_and_the_link_it_starts_are_logged_with_their_times_and_its_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
