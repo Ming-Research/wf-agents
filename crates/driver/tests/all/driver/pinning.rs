@@ -191,6 +191,39 @@ fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_i
     );
 }
 
+// A check that finds a pinned account well ends its limit as a check of the wait does, whether it is the look the
+// owner's opening of the accounts took or one asked for to move to it: its item's round begins. One that began before
+// the limit was met is of the outside before, and ends nothing. Fails where a look ends no pinned limit, or where a
+// check that began before the limit was met ends it.
+#[test]
+fn a_check_that_finds_a_pinned_account_well_ends_its_limit_only_where_it_began_after_it_was_met() {
+    let met = |h: &H| h.d().limits().get("first").expect("the account is at its limit").since;
+    let check = |h: &mut H, look: bool, began: Time| {
+        let at = Time(h.clock + 1_000);
+        if look {
+            h.look_found(at, began, "first", Found::Well)
+        } else {
+            h.tick_candidate_begun(at, began, "first", Found::Well)
+        }
+    };
+    for look in [true, false] {
+        let (mut h, _) = limited();
+        let before = Time(met(&h).0 - 1);
+        assert_eq!(agents_rounds(&check(&mut h, look, before)), vec![], "look: {look}");
+        assert!(h.d().limits().contains_key("first"), "look: {look}");
+        assert_eq!(h.d().pinned_waits().len(), 1, "look: {look}");
+        let after = Time(met(&h).0 + 1);
+        let todos = check(&mut h, look, after);
+        assert_eq!(
+            agents_rounds(&todos).len(),
+            1,
+            "the item pinned to it goes on, look: {look}"
+        );
+        assert!(!h.d().limits().contains_key("first"), "look: {look}");
+        assert!(h.d().pinned_waits().is_empty(), "look: {look}");
+    }
+}
+
 /// Like [`limited`], with the number of the pinned item's work too.
 fn limited_work() -> (H, ItemNumber, WorkNumber) {
     let mut h = H::new();

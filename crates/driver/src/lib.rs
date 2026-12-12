@@ -652,9 +652,9 @@ pub struct Driver {
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
     /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `began`.
     checked: BTreeMap<Option<String>, (Time, Checked)>,
-    /// When the latest check under each account found it well, kept apart from `checked`, whose entry a later check that
-    /// found it down replaces: a usage limit the account met before it stays ended, whatever a later check finds and
-    /// whichever account is in use.
+    /// When the latest check under each account that found it well began, kept apart from `checked`, whose entry a
+    /// later check that found it down replaces: a usage limit the account met before the check stays ended, whatever a
+    /// later check finds and whichever account is in use. Only [`Driver::found_well`] writes it.
     well: BTreeMap<Option<String>, Time>,
     /// The latest look at the acts' host, while the acts' rounds wait for it: when, and whether it was reached.
     looked_at_host: Option<(Time, bool)>,
@@ -3710,9 +3710,74 @@ impl Driver {
     }
 
     /// Takes what a look under the account of this name found, at the time the caller's clock gives, with what the
-    /// service said of its usage, where it said anything; gives whether what is known changed.
+    /// service said of its usage, where it said anything; gives whether what is known changed. It takes only what is
+    /// said of the usage: a check that a wait asked for is taken whole by [`Driver::tick`] or
+    /// [`Driver::tick_candidate`].
     pub fn looked(&mut self, now: Time, account: &str, found: &Found, said: Option<Said>) -> bool {
         self.usage.looked(&self.accounts, now, account, found, said)
+    }
+
+    /// Takes what a look the owner's opening of the accounts asked for found, as [`Driver::looked`] does, the look
+    /// having begun at `began`; a look that found the account well is a check that did, so it ends the usage limit the
+    /// account met before it began, for every work, and the rounds that limit held begin at once. Gives whether what is
+    /// known of the usage changed, and what is to be done.
+    pub fn look_found(
+        &mut self,
+        now: Time,
+        began: Time,
+        account: &str,
+        found: &Found,
+        said: Option<Said>,
+    ) -> Result<(bool, Vec<Todo>), Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.look_found_in_scope(now, began, account, found, said);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::look_found`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn look_found_in_scope(
+        &mut self,
+        now: Time,
+        began: Time,
+        account: &str,
+        found: &Found,
+        said: Option<Said>,
+    ) -> Result<(bool, Vec<Todo>), Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let changed = self.usage.looked(&self.accounts, now, account, found, said);
+        if *found != Found::Well || !self.accounts.is_held(account) {
+            return Ok((changed, Vec::new()));
+        }
+        let held = (self.limits(), self.outages());
+        if !self.found_well(Some(account.to_string()), began) || held == (self.limits(), self.outages()) {
+            return Ok((changed, Vec::new()));
+        }
+        match self.look(now) {
+            Ok(todos) => Ok((changed, self.filled(now, todos)?)),
+            Err(fault) => {
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Takes it that a check of the outside under this account (none where none was in use) that began at `began` found
+    /// it well: a usage limit that a round under the account met before then stands no more. A check that began before
+    /// the account was taken last is of the outside before, and is no check of the account taken. Gives whether what is
+    /// kept moved. The one place that writes `well`.
+    fn found_well(&mut self, under: Option<String>, began: Time) -> bool {
+        if let Some(name) = &under
+            && self.accounts.taken_at_of(name).is_some_and(|at| began < at)
+        {
+            return false;
+        }
+        if self.well.get(&under).is_some_and(|at| *at >= began) {
+            return false;
+        }
+        self.well.insert(under, began);
+        true
     }
 
     /// The usage limit of each account that stands, by the account's name, whether or not it is in use ([`outage`]).
@@ -3720,8 +3785,8 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered, &self.well_checks())
     }
 
-    /// When the latest check of the outside under each account found it well, by the account's name: a usage limit the
-    /// account met before it stands no more.
+    /// When the latest check of the outside under each account that found it well began, by the account's name: a usage
+    /// limit the account met before then stands no more.
     fn well_checks(&self) -> BTreeMap<String, Time> {
         (self.well.iter())
             .filter_map(|(account, at)| account.as_ref().map(|name| (name.clone(), *at)))
@@ -4330,7 +4395,7 @@ impl Driver {
                 // default: the first check under an account counts as one.
                 let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
                 if found == Found::Well {
-                    self.well.insert(under.clone(), now);
+                    self.found_well(under.clone(), began);
                 }
                 self.checked
                     .insert(under, (outage.began, Checked { taken, at: now, found }));
@@ -4365,32 +4430,42 @@ impl Driver {
     }
 
     /// Takes what a check under an account other than the one in use found, at the time the caller's clock gives, the
-    /// check having been asked for to move to that account ([`Wake::candidate`]), and takes the account where the
-    /// owner has let the engine move and the check found it well; gives what is to be done. The check is kept with the
-    /// `began` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
-    /// is one of the account in use, which the owner took while the check was under way: it was asked for to move to
-    /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
-    /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
-    pub fn tick_candidate(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
+    /// check having begun at `began` and having been asked for to move to that account ([`Wake::candidate`]), and takes
+    /// the account where the owner has let the engine move and the check found it well; gives what is to be done. The
+    /// check is kept with the `began` of the wait at the in-use account's usage limit; one taken when no such wait
+    /// stands is passed over, and so is one of the account in use, which the owner took while the check was under way:
+    /// it was asked for to move to the account, and says nothing of the wait the account's own rounds met since. It is
+    /// no time the driver was told ([`Driver::tick`]): what is asked for is worked out from what was checked. A check
+    /// under an account an item is pinned to that began before the latest round of the account's own wait failed says
+    /// nothing of that wait either.
+    pub fn tick_candidate(&mut self, now: Time, began: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
-        let done = self.tick_candidate_in_scope(now, account, found);
+        let done = self.tick_candidate_in_scope(now, began, account, found);
         self.close_watch_of_fault(scoped, done)
     }
 
     /// [`Driver::tick_candidate`], within the scope of the store its call opened ([`Driver::open_watch`]).
-    fn tick_candidate_in_scope(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
+    fn tick_candidate_in_scope(
+        &mut self,
+        now: Time,
+        began: Time,
+        account: &str,
+        found: Found,
+    ) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
         // A check under an account an item is pinned to is of the wait of that item's rounds, and moves nothing.
         if self.accounts.in_use() != Some(account) && self.pinned_accounts().contains(account) {
-            if let Some(outage) = self.pinned_wait(account) {
+            // A check that began before the latest round of the wait failed says nothing of that wait, as for the check
+            // of the account in use ([`Driver::tick`]).
+            if let Some(outage) = self.pinned_wait(account).filter(|outage| began >= outage.met) {
                 let key = Some(account.to_string());
                 let before = (self.checked.get(&key)).filter(|(of, _)| *of == outage.began);
                 // default: the first check counts as one.
                 let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
                 if found == Found::Well {
-                    self.well.insert(key.clone(), now);
+                    self.found_well(key.clone(), began);
                 }
                 self.checked
                     .insert(key, (outage.began, Checked { taken, at: now, found }));
@@ -4412,7 +4487,7 @@ impl Driver {
             // default: the first check counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
             if found == Found::Well {
-                self.well.insert(key.clone(), now);
+                self.found_well(key.clone(), began);
             }
             self.checked.insert(key, (since, Checked { taken, at: now, found }));
         }

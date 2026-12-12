@@ -47,6 +47,6 @@ Where the engine moves at a usage limit, it checks every other account and takes
 - rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.
 
 ### decision an-account-found-able-to-run-ends-its-usage-limit-for-every-work
-A check that finds an account able to run ends, at once, the usage limit that account met before the check, so every work's round begins and none waits for one to go first.
+A check that finds an account able to run, a look as the owner opens the accounts included, ends at once the usage limit it met before the check began, so every work's round begins and none waits.
 - replaced: Letting one round go first after such a check, every other round waiting for it to come back, was on main; the owner changed it, because a round takes ten to twenty minutes and one of sixteen slots was used while over a hundred works could begin.
 - rejected: an agent proposed ending the limit only at the check as the owner takes the account; the owner rejected it, because one rule has no special case, and after the engine moved accounts only one round would go and the same wait would stay.

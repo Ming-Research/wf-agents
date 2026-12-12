@@ -662,6 +662,47 @@ fn an_account_taken_again_after_a_check_found_it_well_is_checked_again_at_once()
     assert!(wake.check && wake.at.0 <= h.clock, "{wake:?}");
 }
 
+// A look is of the outside as it was when it began: one that began before the owner took the account is of the outside
+// before the take, and does not bring back what the take put away, so the limit stands until the account is checked, at
+// once; one that began after the take ends it. Fails where a look that began before the take ends the limit, or where
+// one that began after it does not.
+#[test]
+fn a_look_that_began_before_the_account_was_taken_does_not_end_its_limit_and_one_after_does() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let before = Time(h.clock);
+    h.take_account("second");
+    h.take_account("first");
+    let at = Time(h.clock);
+    assert_eq!(h.look_found(at, before, "first", Found::Well), vec![]);
+    let outage = h.d().outage().expect("the limit stands until the account is checked");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    assert!(h.d().limits().contains_key("first"));
+    let todos = h.look_found(at, at, "first", Found::Well);
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None);
+    assert!(!h.d().limits().contains_key("first"));
+}
+
+// An account that is not in use keeps its usage limit, which the Settings view reads to show whether it can be used,
+// until a check finds it well: the owner's look at it finds it well, and its limit stands no more, with no round to
+// wait for. Fails where only a check of a wait ends the limit of an account that is not in use.
+#[test]
+fn a_look_that_finds_an_account_not_in_use_well_ends_its_limit() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    assert!(
+        h.d().limits().contains_key("first"),
+        "the account left stands at its limit"
+    );
+    let at = Time(h.clock + 1_000);
+    h.look_found(at, at, "first", Found::Well);
+    assert!(!h.d().limits().contains_key("first"), "its limit stands no more");
+}
+
 // What the engine took keeps the check that found it well as its basis: the account moved to is not checked again, and
 // the limit of the account left holds no round under it.
 #[test]

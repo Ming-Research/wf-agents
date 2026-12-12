@@ -178,6 +178,78 @@ fn a_check_that_finds_the_account_well_ends_its_usage_limit_for_every_work_at_on
     assert_eq!(h.d().wake(), None, "nothing more is checked");
 }
 
+// A look under the account in use, as the owner opens the accounts, that finds it well ends its usage limit for every
+// work at once, as a check of the wait does: every round begins, none goes first, no wait stands and the account has no
+// limit. Fails where the look leaves the limit to the next check, or one round goes first and the rest wait for it.
+#[test]
+fn a_look_that_finds_the_account_well_ends_its_usage_limit_for_every_work_at_once() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    assert!(h.d().limits().contains_key("first"));
+    let at = Time(h.clock + 1_000);
+    let todos = h.look_found(at, at, "first", Found::Well);
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None, "no wait stands, so none says the old limit");
+    assert!(!h.d().limits().contains_key("first"), "its limit stands no more");
+}
+
+// A look that began before the round that met the limit ended says nothing of that limit: it stands, and every round
+// stays held. Fails where the time the look ended, not the time it began, decides which limits it ends.
+#[test]
+fn a_look_that_began_before_the_limit_was_met_ends_nothing() {
+    let (mut h, a, b) = two_under_accounts();
+    let began = Time(h.clock);
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let at = Time(h.clock + 1_000);
+    assert_eq!(h.look_found(at, began, "first", Found::Well), vec![]);
+    assert!(h.d().outage().expect("the wait stands").holds());
+    assert!(h.d().limits().contains_key("first"));
+}
+
+// A look that found the account at its usage limit still, or the outside down, ends nothing: one driver takes both
+// looks in turn, since a look that ends nothing leaves it as it was. Fails where any look ends the limit, whatever it
+// found.
+#[test]
+fn a_look_that_finds_the_account_at_its_limit_or_the_outside_down_ends_nothing() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let at_limit = Found::Down {
+        failure: Failure::UsageLimit,
+        why: "You've hit your limit".to_string(),
+        resets: Some(Time(resets.0 + 3_600_000)),
+    };
+    for found in [at_limit, down(Failure::Offline)] {
+        let at = Time(h.clock + 1_000);
+        assert_eq!(h.look_found(at, at, "first", found.clone()), vec![], "{found:?}");
+        assert!(h.d().outage().expect("the wait stands").holds(), "{found:?}");
+        assert!(h.d().limits().contains_key("first"), "{found:?}");
+    }
+}
+
+// A check that finds the outside well with no account in use ends the usage limit that rounds under no account met, as
+// it does for an account: every round begins and no wait stands. Fails where a check under no account records nothing.
+#[test]
+fn a_check_that_finds_the_outside_well_with_no_account_in_use_ends_a_usage_limit_every_round_met() {
+    let (mut h, a, b) = two();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    assert!(h.d().outage().expect("the wait stands").holds());
+    let todos = h.tick(next_check(&h), Some(Found::Well));
+    let mut given = agents_rounds(&todos);
+    given.sort();
+    assert_eq!(given, vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)]);
+    assert_eq!(h.d().outage(), None, "no wait says the old limit");
+}
+
 // A check that found the account at its limit, or none taken, ends nothing: the rounds stay held until a check finds it
 // well, and then every round begins. Fails where a check that found the limit still there lets a round begin.
 #[test]

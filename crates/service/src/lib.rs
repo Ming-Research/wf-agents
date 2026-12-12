@@ -369,8 +369,8 @@ pub enum Message {
     Look {
         reply: oneshot::Sender<Result<Vec<String>, Refusal>>,
     },
-    /// A look under the account of this name heard this.
-    Looked { account: String, heard: Heard },
+    /// A look under the account of this name, which began at `began`, heard this.
+    Looked { account: String, began: Time, heard: Heard },
     /// The service the round under way of this run reaches answered it: the agents' service an agent's round, with a
     /// message that is no error, or the host an act, at a request of it that the host answered without an error.
     Answered { work: WorkNumber, run: RunId },
@@ -1101,7 +1101,7 @@ impl Service {
                 // it is no time the driver was told.
                 let in_use = self.driver.accounts().in_use().map(str::to_string);
                 let todos = match (&wake.candidate, heard) {
-                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, account, heard.found),
+                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, wake.at, account, heard.found),
                     (_, heard) => {
                         // A check began at the time its wake names, never before, whatever came to the works while it
                         // ran.
@@ -1146,7 +1146,11 @@ impl Service {
                     tokio::spawn(async move {
                         let heard = outside.check(Some(checked)).await;
                         // default: the send fails only where the loop has ended, and no one is left to hear the look.
-                        let _ = to.send(Message::Looked { account, heard });
+                        let _ = to.send(Message::Looked {
+                            account,
+                            began: now,
+                            heard,
+                        });
                     });
                 }
                 if !looks.is_empty() {
@@ -1156,12 +1160,15 @@ impl Service {
                 let _ = reply.send(Ok(looks));
                 return Ok(());
             }
-            Message::Looked { account, heard } => {
+            Message::Looked { account, began, heard } => {
                 let now = self.now()?;
-                if self.driver.looked(now, &account, &heard.found, heard.usage) {
-                    self.tell_accounts();
-                }
-                return Ok(());
+                // A look that finds the account well is a check that does: it ends the account's usage limit, and the
+                // rounds that held begin.
+                let (changed, todos) = (self.driver)
+                    .look_found(now, began, &account, &heard.found, heard.usage)
+                    .map_err(Fault::Driver)?;
+                accounts = changed;
+                self.hand(now, todos)?;
             }
             Message::Along { work, under, along } => {
                 // What an agent's round has come to is told alone: it changes with every call of the round, and

@@ -17,8 +17,9 @@
 //! a limit older than the take is no basis for holding the rounds, nor for moving on from the account taken. From the
 //! first round that failed so, no agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
-//! it well. A check that finds the account in use well ends every usage limit that a round met before the check
-//! ([`outage`]): the account answered a short request, so every round goes on at once, none goes first, and no wait
+//! it well. A check that finds the account in use well ends every usage limit that a round met before the check began
+//! ([`outage`]), the look the owner's opening of the accounts takes under an account being such a check: the
+//! account answered a short request, so every round goes on at once, none goes first, and no wait
 //! says the limit any more; a limit met again after it is a new failure, said from its own time. After a cause that is
 //! not a usage limit, one round goes first: the first to begin, the driver giving the turn first to the work whose
 //! round met the failure first in the wait. While it is under way the wait holds every other round; once it comes back,

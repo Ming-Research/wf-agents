@@ -13,7 +13,8 @@
 //! ([`crate::along`]), and nothing that decides what a work does reads it: only the engine's choice of the account to
 //! move to at a usage limit does, by when the window a quota lapses at resets ([`Usages::resets_of`]). Lost in a stop,
 //! it is said again at the next call under the account, or the next look, and every account is checked again before
-//! one is moved to, which says it.
+//! one is moved to, which says it. What a look found of the outside, that it was well, is no usage: the driver takes
+//! it as it takes any check's, and it ends the account's usage limit ([`crate::Driver::look_found`]).
 
 use std::collections::BTreeMap;
 

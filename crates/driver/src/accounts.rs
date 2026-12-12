@@ -325,6 +325,17 @@ impl Accounts {
             .find(|r| r.what == AccountAct::Taken)
             .map(|r| r.at)
     }
+
+    /// When the account of this name was last taken as the one the agents run under, by the owner or by the engine;
+    /// none where it never was since it was added: a take before the name was removed is no take of the account added
+    /// again.
+    pub fn taken_at_of(&self, name: &str) -> Option<Time> {
+        (self.all.iter().rev())
+            .filter(|r| r.name == name)
+            .find(|r| r.what != AccountAct::Added)
+            .filter(|r| r.what == AccountAct::Taken)
+            .map(|r| r.at)
+    }
 }
 
 /// A store with an account added for this program and taken, as the owner does: the tests of this crate that open the
@@ -884,6 +895,28 @@ mod tests {
             ],
             "every account is live, each with its program"
         );
+    }
+
+    // When an account was last taken is read of its own name alone, and not past a removal of it: a take of another
+    // account, or of the name before it was removed, says nothing of the account. Fails where either gives a time.
+    #[test]
+    fn when_an_account_was_last_taken_is_of_its_own_name_since_it_was_added() {
+        let mut accounts = empty();
+        accounts.push(record("work", AccountAct::Added, 1));
+        accounts.push(record("home", AccountAct::Added, 2));
+        assert_eq!(accounts.taken_at_of("work"), None, "added is not taken");
+        accounts.push(record("work", AccountAct::Taken, 3));
+        accounts.push(record("home", AccountAct::Taken, 4));
+        assert_eq!(accounts.taken_at_of("work"), Some(Time(3)));
+        assert_eq!(accounts.taken_at_of("home"), Some(Time(4)));
+        accounts.push(record("work", AccountAct::Removed, 5));
+        accounts.push(record("work", AccountAct::Added, 6));
+        assert_eq!(
+            accounts.taken_at_of("work"),
+            None,
+            "the take was of the account removed"
+        );
+        assert_eq!(accounts.taken_at_of("gone"), None);
     }
 
     // A name removed under one program and added under another is the account added last: a take made before it was

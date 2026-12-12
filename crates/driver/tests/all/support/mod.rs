@@ -2785,8 +2785,26 @@ impl H {
     /// The driver is told what a check under this account, asked for to move to it, found, at this time, which the
     /// harness's clock takes on to; gives what is to be done.
     pub fn tick_candidate(&mut self, at: Time, account: &str, found: Found) -> Vec<Todo> {
+        self.tick_candidate_begun(at, at, account, found)
+    }
+
+    /// The driver is told what a check under this account, asked for to move to it and begun at `began`, found, at this
+    /// time, which the harness's clock takes on to; gives what is to be done.
+    pub fn tick_candidate_begun(&mut self, at: Time, began: Time, account: &str, found: Found) -> Vec<Todo> {
         self.clock = self.clock.max(at.0);
-        let todos = (self.dm().tick_candidate(at, account, found)).expect("the driver takes the check");
+        let todos = (self.dm().tick_candidate(at, began, account, found)).expect("the driver takes the check");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
+    /// The driver is told what a look under this account, begun at `began` as the owner opened the accounts, found, at
+    /// this time, which the harness's clock takes on to; gives what is to be done.
+    pub fn look_found(&mut self, at: Time, began: Time, account: &str, found: Found) -> Vec<Todo> {
+        self.clock = self.clock.max(at.0);
+        let (_, todos) = (self.dm().look_found(at, began, account, &found, None)).expect("the driver takes the look");
         self.given(&todos);
         if self.checking {
             self.check();

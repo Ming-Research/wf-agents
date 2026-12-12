@@ -180,8 +180,10 @@ each move once in `wf-agents wait`: from which account to which, why, and when t
 is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a
 usage limit says, since the owner may have reset it, does not move on from it before that check, and keeps using it
 until it reaches its limit again, after a restart too. A check that finds an account able to run ends the usage limit
-that account met before the check, at once and for every work: every round begins, none goes first and none waits for
-it, and the Settings view and `wf-agents wait` say the limit no more. A limit otherwise lapses once a round under the
+that account met before the check began, at once and for every work: every round begins, none goes first and none waits
+for it, and the Settings view and `wf-agents wait` say the limit no more. The look the engine takes under each account
+when the owner opens the Settings view is such a check, so an account whose usage the owner reset before the reset its
+record says is no longer held to it. A limit otherwise lapses once a round under the
 account comes back.
 
 ### Running an item under an account, and holding it before its merge
