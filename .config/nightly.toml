@@ -99,7 +99,7 @@ paths = [
 rust = ["package(driver) and test(/^driver::stops::/)"]
 
 [group.sources]
-why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. Each reads and parses some 200 to 280 files, 0.45 to 0.8 s of one core, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
+why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. Each reads and parses some 200 to 280 files, 0.08 to 0.8 s of one core in the fast run of 11 December 2026, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
 paths = [
   "Cargo.toml",
   "client/src/",

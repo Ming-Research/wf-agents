@@ -1,0 +1,731 @@
+diff --git a/crates/repo_rules/src/names/tests.rs b/crates/repo_rules/src/names/tests.rs
+index bbbc22333..c1be7dd22 100644
+--- a/crates/repo_rules/src/names/tests.rs
++++ b/crates/repo_rules/src/names/tests.rs
+@@ -681,3 +681,5 @@ fn a_c_string_is_read_with_the_escapes_of_a_string() {
+     assert_eq!(literals_of("fn f() { let a = c\"\\\"\"; \"seen\"; }\n"), ["\"", "seen"]);
+     assert_eq!(literals_of("fn f() { let a = c\"\\\\\"; \"seen\"; }\n"), ["\\", "seen"]);
+ }
++
++mod measure;
+diff --git a/crates/repo_rules/src/names/tests/measure.rs b/crates/repo_rules/src/names/tests/measure.rs
+new file mode 100644
+index 000000000..b00ecef51
+--- /dev/null
++++ b/crates/repo_rules/src/names/tests/measure.rs
+@@ -0,0 +1,140 @@
++//! Measurement only, never merged (work 976): the cost of each phase of the guard of names, each test one phase over
++//! every source it reads, three rounds, each round's time printed. The probe of `decide` prints the instructions of the
++//! whole process.
++
++use std::collections::BTreeSet;
++use std::path::PathBuf;
++use std::time::Instant;
++
++use super::super::*;
++
++fn timed(what: &str, mut phase: impl FnMut() -> usize) {
++    for round in 0..3 {
++        let began = Instant::now();
++        let n = phase();
++        eprintln!(
++            "measure {what} round {round} millis {:.3} count {n}",
++            began.elapsed().as_secs_f64() * 1000.0
++        );
++    }
++}
++
++/// The Rust files `rust_sources` scans, read.
++fn rust_texts() -> Vec<(PathBuf, String)> {
++    let root = root();
++    let crates = root.join("crates");
++    let texts: Vec<(PathBuf, String)> = (silent::sources(&root).into_iter())
++        .filter(|path| {
++            path.strip_prefix(&crates)
++                .is_ok_and(|rest| rest.components().nth(1).is_some_and(|c| c.as_os_str() == "src"))
++        })
++        .map(|path| {
++            let text = text_of(&path);
++            (path, text)
++        })
++        .collect();
++    eprintln!(
++        "measure rust_files {} bytes {}",
++        texts.len(),
++        texts.iter().map(|(_, t)| t.len()).sum::<usize>()
++    );
++    texts
++}
++
++/// A stand-in for the names the flows give: the stem of each file under a flow's directory.
++fn stand_in_names() -> BTreeSet<String> {
++    let mut all = Vec::new();
++    files(&root().join("flow"), &["toml"], &mut all);
++    let names: BTreeSet<String> = (all.iter())
++        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
++        .collect();
++    eprintln!("measure names {}", names.len());
++    names
++}
++
++#[test]
++fn measure_n0_read() {
++    let texts = rust_texts();
++    timed("nothing", || texts.len());
++}
++
++#[test]
++fn measure_n1_setup() {
++    let texts = rust_texts();
++    timed("chars_and_lines", || {
++        texts
++            .iter()
++            .map(|(_, text)| {
++                let chars: Vec<char> = text.chars().collect();
++                let lines: Vec<usize> = std::iter::once(0)
++                    .chain(
++                        chars
++                            .iter()
++                            .enumerate()
++                            .filter(|(_, c)| **c == '\n')
++                            .map(|(i, _)| i + 1),
++                    )
++                    .collect();
++                chars.len() + lines.len()
++            })
++            .sum()
++    });
++}
++
++#[test]
++fn measure_n2_scan_rust() {
++    let texts = rust_texts();
++    timed("scan_rust", || {
++        texts.iter().map(|(_, t)| Scanner::scan(t, true).literals.len()).sum()
++    });
++}
++
++#[test]
++fn measure_n3_numbers_checks() {
++    let texts = rust_texts();
++    let scanned: Vec<Scanned> = texts.iter().map(|(_, t)| Scanner::scan(t, true)).collect();
++    let literals: usize = scanned.iter().map(|s| s.literals.len()).sum();
++    let bytes: usize = scanned.iter().flat_map(|s| &s.literals).map(|l| l.text.len()).sum();
++    eprintln!("measure rust_literals {literals} bytes {bytes}");
++    timed("numbers_checks", || {
++        scanned
++            .iter()
++            .flat_map(|s| &s.literals)
++            .filter(|l| written_bare(&l.text) || written_by_hand(&l.text))
++            .count()
++    });
++}
++
++#[test]
++fn measure_n4_whole_numbers() {
++    timed("numbers", || numbers().len());
++}
++
++#[test]
++fn measure_n5_page_sources() {
++    timed("page_sources", || page_sources().len());
++}
++
++#[test]
++fn measure_n6_faults() {
++    let names = stand_in_names();
++    let texts = rust_texts();
++    let scanned: Vec<(String, Scanned)> = texts
++        .iter()
++        .map(|(p, t)| (p.display().to_string(), Scanner::scan(t, true)))
++        .collect();
++    timed("faults_rust", || {
++        texts
++            .iter()
++            .zip(&scanned)
++            .map(|((_, t), (at, s))| faults(at, t, s, &names).len())
++            .sum()
++    });
++    timed("named_only", || {
++        scanned
++            .iter()
++            .flat_map(|(_, s)| &s.literals)
++            .map(|l| named(&l.text, &names).len())
++            .sum()
++    });
++}
+diff --git a/crates/repo_rules/src/silent/tests.rs b/crates/repo_rules/src/silent/tests.rs
+index 94dd85c47..72dd47323 100644
+--- a/crates/repo_rules/src/silent/tests.rs
++++ b/crates/repo_rules/src/silent/tests.rs
+@@ -2749,3 +2749,5 @@ fn a_name_include_beside_a_not_equal_sign_in_a_macro_is_no_include_call() {
+     scan(text).unwrap_or_else(|why| panic!("{why}"));
+     read_declarations(text).unwrap_or_else(|why| panic!("{why}"));
+ }
++
++mod measure;
+diff --git a/crates/repo_rules/src/silent/tests/measure.rs b/crates/repo_rules/src/silent/tests/measure.rs
+new file mode 100644
+index 000000000..45724baf6
+--- /dev/null
++++ b/crates/repo_rules/src/silent/tests/measure.rs
+@@ -0,0 +1,559 @@
++//! Measurement only, never merged (work 976): the cost of each phase of the guard of defaults and of the check of test
++//! modules, each test one phase over every source it reads, three rounds, each round's time printed. The probe of
++//! `decide` prints the instructions of the whole process. One test runs every phase in one process, so that their
++//! times compare on one core.
++
++use std::path::PathBuf;
++use std::time::Instant;
++
++use proc_macro2::TokenStream;
++use syn::visit::Visit;
++
++use super::super::*;
++use crate::root;
++
++fn texts(files: &[PathBuf]) -> Vec<String> {
++    files.iter().map(|p| text_of(p)).collect()
++}
++
++fn timed(what: &str, mut phase: impl FnMut() -> usize) {
++    for round in 0..3 {
++        let began = Instant::now();
++        let n = phase();
++        eprintln!(
++            "measure {what} round {round} millis {:.3} count {n}",
++            began.elapsed().as_secs_f64() * 1000.0
++        );
++    }
++}
++
++fn nontest() -> Vec<String> {
++    let files = sources(&root());
++    let texts = texts(&files);
++    let bytes: usize = texts.iter().map(String::len).sum();
++    eprintln!("measure files {} bytes {bytes}", files.len());
++    texts
++}
++
++fn every() -> Vec<String> {
++    let all = tracked(&root(), &[":(glob)crates/**/*.rs".to_string()]);
++    let texts = texts(&all);
++    eprintln!("measure all_files {} bytes {}", all.len(), texts.iter().map(String::len).sum::<usize>());
++    texts
++}
++
++fn lex(texts: &[String]) -> usize {
++    texts
++        .iter()
++        .map(|t| t.parse::<TokenStream>().expect("lexes").into_iter().count())
++        .sum()
++}
++
++fn parse(texts: &[String]) -> usize {
++    texts.iter().map(|t| syn::parse_file(t).expect("parses").items.len()).sum()
++}
++
++fn parsed_source(texts: &[String]) -> usize {
++    texts.iter().map(|t| parse_source(t).expect("parses").items.len()).sum()
++}
++
++fn found_by_finder(text: &str) -> (bool, usize) {
++    let file = parse_source(text).expect("parses");
++    let test = is_test(&file.attrs);
++    let mut finder = Finder {
++        testing: usize::from(test),
++        ..Finder::default()
++    };
++    finder.visit_file(&file);
++    (test, finder.found.len())
++}
++
++fn parsed_and_found(texts: &[String]) -> usize {
++    texts.iter().map(|t| found_by_finder(t).1).sum()
++}
++
++fn scanned(texts: &[String]) -> usize {
++    texts.iter().map(|t| scan(t).expect("scans").missing.len()).sum()
++}
++
++fn names_scanned(texts: &[String]) -> usize {
++    texts.iter().map(|t| crate::names::Scanner::scan(t, true).literals.len()).sum()
++}
++
++fn chars_collected(texts: &[String]) -> usize {
++    texts.iter().map(|t| t.chars().collect::<Vec<char>>().len()).sum()
++}
++
++fn table() -> [bool; 256] {
++    let mut table = [false; 256];
++    for b in b"/#\"'()[]{};,\n" {
++        table[usize::from(*b)] = true;
++    }
++    table
++}
++
++fn byte_loop_index(texts: &[String]) -> usize {
++    let table = table();
++    let mut n = 0;
++    for t in texts {
++        let bytes = t.as_bytes();
++        let mut i = 0;
++        while i < bytes.len() {
++            if table[usize::from(bytes[i])] {
++                n += 1;
++            }
++            i += 1;
++        }
++    }
++    n
++}
++
++fn byte_loop_position(texts: &[String]) -> usize {
++    let table = table();
++    let mut n = 0;
++    for t in texts {
++        let mut rest = t.as_bytes();
++        while let Some(at) = rest.iter().position(|b| table[usize::from(*b)]) {
++            n += 1;
++            rest = &rest[at + 1..];
++        }
++    }
++    n
++}
++
++#[test]
++fn measure_d0_read() {
++    let texts = nontest();
++    timed("nothing", || texts.len());
++}
++
++#[test]
++fn measure_d1_lex() {
++    let texts = nontest();
++    timed("lex", || lex(&texts));
++}
++
++#[test]
++fn measure_d2_parse() {
++    let texts = nontest();
++    timed("parse", || parse(&texts));
++}
++
++#[test]
++fn measure_d3_parse_source() {
++    let texts = nontest();
++    timed("parse_source", || parsed_source(&texts));
++}
++
++#[test]
++fn measure_d4_parse_source_finder() {
++    let texts = nontest();
++    timed("parse_source_finder", || parsed_and_found(&texts));
++}
++
++#[test]
++fn measure_d5_scan() {
++    let texts = nontest();
++    timed("scan", || scanned(&texts));
++}
++
++#[test]
++fn measure_d6_comment_lines() {
++    let texts = nontest();
++    let with: Vec<&String> = (texts.iter())
++        .filter(|t| {
++            let (test, found) = found_by_finder(t);
++            !test && found > 0
++        })
++        .collect();
++    eprintln!(
++        "measure files_with_findings {} bytes {}",
++        with.len(),
++        with.iter().map(|t| t.len()).sum::<usize>()
++    );
++    let streams: Vec<TokenStream> = with.iter().map(|t| t.parse().expect("lexes")).collect();
++    timed("comment_lines", || {
++        (with.iter().zip(&streams))
++            .map(|(t, s)| comment_lines(t, s.clone()).len())
++            .sum()
++    });
++}
++
++#[test]
++fn measure_d7_whole_defaults() {
++    let r = root();
++    timed("defaults_without_reason", || defaults_without_reason(&r).len());
++}
++
++#[test]
++fn measure_d8_listing() {
++    let r = root();
++    timed("tracked_and_sources", || {
++        tracked(&r, &[":(glob)crates/**/*.rs".to_string()]).len() + sources(&r).len()
++    });
++}
++
++#[test]
++fn measure_t0_prefilters() {
++    let texts = every();
++    timed("calls_include", || texts.iter().filter(|t| calls_include(t)).count());
++    timed("may_declare_test_module", || texts.iter().filter(|t| may_declare_test_module(t)).count());
++}
++
++#[test]
++fn measure_t1_read_declarations() {
++    let texts = every();
++    let passing: Vec<&String> = (texts.iter())
++        .filter(|t| may_declare_test_module(t) || calls_include(t))
++        .collect();
++    eprintln!(
++        "measure passing {} bytes {}",
++        passing.len(),
++        passing.iter().map(|t| t.len()).sum::<usize>()
++    );
++    timed("read_declarations", || {
++        passing.iter().map(|t| read_declarations(t).expect("reads").test_mods.len()).sum()
++    });
++}
++
++#[test]
++fn measure_t2_whole_test_modules() {
++    let r = root();
++    timed("test_module_check", || test_module_check(&r).len());
++}
++
++#[test]
++fn measure_c0_calibration() {
++    let texts = nontest();
++    timed("byte_loop_index", || byte_loop_index(&texts));
++    timed("byte_loop_position", || byte_loop_position(&texts));
++    timed("chars_collect", || chars_collected(&texts));
++}
++
++#[test]
++fn measure_e0_every_phase_in_one_process() {
++    let texts = nontest();
++    timed("one_lex", || lex(&texts));
++    timed("one_parse", || parse(&texts));
++    timed("one_parse_source", || parsed_source(&texts));
++    timed("one_parse_source_finder", || parsed_and_found(&texts));
++    timed("one_scan", || scanned(&texts));
++    timed("one_names_scan", || names_scanned(&texts));
++    timed("one_chars_collect", || chars_collected(&texts));
++    timed("one_byte_loop_index", || byte_loop_index(&texts));
++    timed("one_byte_loop_position", || byte_loop_position(&texts));
++}
++
++/// Prototype: `parse_source` with one lex, as `syn::parse_file` prepares the content, giving the tokens too.
++fn parse_source_once(text: &str) -> Result<(File, TokenStream), String> {
++    let mut content = text;
++    if let Some(rest) = content.strip_prefix('\u{feff}') {
++        content = rest;
++    }
++    if is_shebang_line(content) {
++        content = content.find('\n').map_or("", |i| &content[i..]);
++    }
++    let said = |e: syn::Error| format!("it does not parse: {e} (line {})", e.span().start().line);
++    let stream: TokenStream = content.parse().map_err(|e: proc_macro2::LexError| said(syn::Error::from(e)))?;
++    let file: File = syn::parse2(stream.clone()).map_err(said)?;
++    refuse_unreadable_cfg(&file)?;
++    Ok((file, stream))
++}
++
++/// Prototype: `comment_lines` on bytes: each byte of a literal or a block comment blanked, line ends kept, and the
++/// block comments looked for only where the text holds `/*`.
++fn comment_lines_bytes(text: &str, stream: TokenStream) -> Vec<String> {
++    let mut bytes = text.as_bytes().to_vec();
++    let mut starts = vec![0usize];
++    starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
++    blank_literals_bytes(stream, text, &starts, &mut bytes);
++    if text.contains("/*") {
++        blank_block_comments_bytes(&mut bytes);
++    }
++    let text = String::from_utf8(bytes).expect("spaces keep the text UTF-8");
++    text.split('\n').map(str::to_string).collect()
++}
++
++/// The byte offset of a line (from one) and a column (in characters) of `text`, at most the end of the line.
++fn offset(text: &str, starts: &[usize], line: usize, column: usize) -> Option<usize> {
++    let begin = *starts.get(line - 1)?;
++    let end = starts.get(line).map_or(text.len(), |next| next - 1);
++    let row = &text[begin..end];
++    Some(begin + row.char_indices().nth(column).map_or(row.len(), |(at, _)| at))
++}
++
++fn blank_literals_bytes(stream: TokenStream, text: &str, starts: &[usize], bytes: &mut [u8]) {
++    for token in stream {
++        match token {
++            proc_macro2::TokenTree::Group(group) => blank_literals_bytes(group.stream(), text, starts, bytes),
++            proc_macro2::TokenTree::Literal(literal) => {
++                if literal.to_string().starts_with(|c: char| c.is_ascii_digit()) {
++                    continue;
++                }
++                let span = literal.span();
++                let (from, to) = (span.start(), span.end());
++                if from.line == 0 || (to.line, to.column) < (from.line, from.column) {
++                    continue;
++                }
++                let Some(begin) = offset(text, starts, from.line, from.column) else { continue };
++                let end = offset(text, starts, to.line, to.column).unwrap_or(text.len());
++                for b in &mut bytes[begin..end.max(begin)] {
++                    if *b != b'\n' {
++                        *b = b' ';
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++fn blank_block_comments_bytes(bytes: &mut [u8]) {
++    let mut depth = 0usize;
++    let mut at = 0;
++    let mut line_comment = false;
++    while at < bytes.len() {
++        let pair = (bytes[at], bytes.get(at + 1).copied());
++        if bytes[at] == b'\n' {
++            line_comment = false;
++            at += 1;
++            continue;
++        }
++        if line_comment {
++            at += 1;
++            continue;
++        }
++        if depth == 0 && pair == (b'/', Some(b'/')) {
++            line_comment = true;
++            at += 2;
++            continue;
++        }
++        if pair == (b'/', Some(b'*')) && bytes.get(at + 1) != Some(&b'\n') {
++            depth += 1;
++            bytes[at] = b' ';
++            bytes[at + 1] = b' ';
++            at += 2;
++        } else if depth > 0 && pair == (b'*', Some(b'/')) {
++            depth -= 1;
++            bytes[at] = b' ';
++            bytes[at + 1] = b' ';
++            at += 2;
++        } else {
++            if depth > 0 {
++                bytes[at] = b' ';
++            }
++            at += 1;
++        }
++    }
++}
++
++/// Prototype: `scan` with one lex and the comment lines on bytes.
++fn scan_once(text: &str) -> Result<Scan, String> {
++    let (file, stream) = parse_source_once(text)?;
++    let test = is_test(&file.attrs);
++    let mut finder = Finder {
++        testing: usize::from(test),
++        ..Finder::default()
++    };
++    finder.visit_file(&file);
++    refuse_unread(&finder)?;
++    if test {
++        return Ok(Scan {
++            test,
++            test_mods: finder.test_mods,
++            path_mods: finder.path_mods,
++            untested_mods: finder.untested_mods,
++            untested_path_mods: finder.untested_path_mods,
++            includes: finder.includes,
++            ..Scan::default()
++        });
++    }
++    let mut missing: Vec<(usize, String)> = if finder.found.is_empty() {
++        Vec::new()
++    } else {
++        let owned = comment_lines_bytes(text, stream);
++        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
++        (finder.found.into_iter())
++            .filter(|(line, _)| !reasoned(&lines, *line))
++            .collect()
++    };
++    missing.sort();
++    missing.dedup_by_key(|(line, _)| *line);
++    Ok(Scan {
++        missing,
++        test_mods: finder.test_mods,
++        path_mods: finder.path_mods,
++        untested_mods: finder.untested_mods,
++        untested_path_mods: finder.untested_path_mods,
++        includes: finder.includes,
++        test: false,
++        beside: false,
++    })
++}
++
++fn same(old: &Result<Scan, String>, new: &Result<Scan, String>) -> bool {
++    match (old, new) {
++        (Ok(a), Ok(b)) => {
++            a.missing == b.missing
++                && a.test_mods == b.test_mods
++                && a.path_mods == b.path_mods
++                && a.untested_mods == b.untested_mods
++                && a.untested_path_mods == b.untested_path_mods
++                && a.includes == b.includes
++                && a.test == b.test
++        }
++        (Err(a), Err(b)) => a == b,
++        _ => false,
++    }
++}
++
++#[test]
++fn measure_d9_scan_ab() {
++    let texts = nontest();
++    for round in 0..2 {
++        let (mut old_ms, mut new_ms, mut differ) = (0.0, 0.0, 0);
++        for t in &texts {
++            let (old, new) = if round == 0 {
++                let began = Instant::now();
++                let old = scan(t);
++                old_ms += began.elapsed().as_secs_f64() * 1000.0;
++                let began = Instant::now();
++                let new = scan_once(t);
++                new_ms += began.elapsed().as_secs_f64() * 1000.0;
++                (old, new)
++            } else {
++                let began = Instant::now();
++                let new = scan_once(t);
++                new_ms += began.elapsed().as_secs_f64() * 1000.0;
++                let began = Instant::now();
++                let old = scan(t);
++                old_ms += began.elapsed().as_secs_f64() * 1000.0;
++                (old, new)
++            };
++            if !same(&old, &new) {
++                differ += 1;
++            }
++        }
++        eprintln!("measure scan_ab round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} files {} differ {differ}", texts.len());
++    }
++}
++
++#[test]
++fn measure_d10_comment_lines_ab() {
++    let texts = nontest();
++    let with: Vec<&String> = (texts.iter())
++        .filter(|t| {
++            let (test, found) = found_by_finder(t);
++            !test && found > 0
++        })
++        .collect();
++    let streams: Vec<TokenStream> = with.iter().map(|t| t.parse().expect("lexes")).collect();
++    let (mut lines_checked, mut differ) = (0usize, 0usize);
++    for round in 0..3 {
++        let (mut old_ms, mut new_ms) = (0.0, 0.0);
++        for (t, s) in with.iter().zip(&streams) {
++            let began = Instant::now();
++            let old = comment_lines(t, s.clone());
++            old_ms += began.elapsed().as_secs_f64() * 1000.0;
++            let began = Instant::now();
++            let new = comment_lines_bytes(t, s.clone());
++            new_ms += began.elapsed().as_secs_f64() * 1000.0;
++            if round == 0 {
++                let old: Vec<&str> = old.iter().map(String::as_str).collect();
++                let new: Vec<&str> = new.iter().map(String::as_str).collect();
++                if old.len() != new.len() {
++                    differ += 1;
++                }
++                for line in 1..=old.len() {
++                    lines_checked += 1;
++                    if reasoned(&old, line) != reasoned(&new, line) {
++                        differ += 1;
++                    }
++                }
++            }
++        }
++        eprintln!("measure comment_lines_ab round {round} old_ms {old_ms:.1} new_ms {new_ms:.1}");
++    }
++    eprintln!("measure comment_lines_ab files {} lines_checked {lines_checked} differ {differ}", with.len());
++}
++
++/// Prototype: `read_declarations` with each piece parsed from its tokens, not from their text.
++fn read_declarations_tokens(text: &str) -> Result<Scan, String> {
++    let body = if is_shebang_line(text) {
++        text.split_once('\n').map_or("", |(_, rest)| rest)
++    } else {
++        text
++    };
++    let stream: TokenStream = body
++        .parse()
++        .map_err(|_| "its tokens cannot be read; the guard stops here".to_string())?;
++    let mut tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
++    refuse_unreadable_tokens(&tokens)?;
++    let mut at = 0;
++    let mut test = false;
++    while let Some((true, group)) = attribute_at(&tokens, at) {
++        let file = attribute_file(true, group).ok_or("an inner attribute cannot be read; the guard stops here")?;
++        test |= is_test(&file.attrs);
++        at += 3;
++    }
++    let mut scan = Scan {
++        test,
++        ..Scan::default()
++    };
++    for piece in items(tokens.split_off(at)) {
++        let stream: TokenStream = piece.into_iter().collect();
++        if !(holds_word(stream.clone(), "mod") || holds_word(stream.clone(), "include")) {
++            continue;
++        }
++        let file: File = syn::parse2(stream).map_err(|why| format!("an item cannot be read: {why}"))?;
++        let mut finder = Finder {
++            testing: usize::from(test),
++            ..Finder::default()
++        };
++        finder.visit_file(&file);
++        refuse_unread(&finder)?;
++        scan.test_mods.extend(finder.test_mods);
++        scan.path_mods.extend(finder.path_mods);
++        scan.untested_mods.extend(finder.untested_mods);
++        scan.untested_path_mods.extend(finder.untested_path_mods);
++        scan.includes.extend(finder.includes);
++    }
++    Ok(scan)
++}
++
++fn lex_and_refuse(text: &str) -> usize {
++    let stream: TokenStream = text.parse().expect("lexes");
++    let tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
++    refuse_unreadable_tokens(&tokens).expect("readable");
++    tokens.len()
++}
++
++#[test]
++fn measure_t3_read_declarations_ab() {
++    let texts = every();
++    let passing: Vec<&String> = (texts.iter())
++        .filter(|t| may_declare_test_module(t) || calls_include(t))
++        .collect();
++    let mut differ = 0;
++    for round in 0..3 {
++        let (mut old_ms, mut new_ms, mut lex_ms) = (0.0, 0.0, 0.0);
++        for t in &passing {
++            let began = Instant::now();
++            let old = read_declarations(t);
++            old_ms += began.elapsed().as_secs_f64() * 1000.0;
++            let began = Instant::now();
++            let new = read_declarations_tokens(t);
++            new_ms += began.elapsed().as_secs_f64() * 1000.0;
++            let began = Instant::now();
++            lex_and_refuse(t);
++            lex_ms += began.elapsed().as_secs_f64() * 1000.0;
++            if round == 0 && !same(&old, &new) {
++                differ += 1;
++            }
++        }
++        eprintln!(
++            "measure read_declarations_ab round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} lex_and_refuse_ms {lex_ms:.1}"
++        );
++    }
++    eprintln!("measure read_declarations_ab files {} differ {differ}", passing.len());
++}

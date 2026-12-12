@@ -137,26 +137,48 @@ fn reasoned(lines: &[&str], line: usize) -> bool {
     false
 }
 
-/// Blanks the text of every literal among the tokens, which holds no comment whatever it looks like.
-fn blank_literals(stream: TokenStream, rows: &mut [Vec<char>]) {
+/// The index of the byte at `column` (counted in characters) of the line `line` (from one) of `text`, whose lines begin
+/// at `starts`; at most the end of that line, and none where the text has no such line.
+fn offset(text: &str, starts: &[usize], line: usize, column: usize) -> Option<usize> {
+    let begin = *starts.get(line.checked_sub(1)?)?;
+    let end = match starts.get(line) {
+        Some(next) => next - 1,
+        None => text.len(),
+    };
+    let row = &text[begin..end];
+    // Where only ASCII stands before the column, a byte is a character and the column is the byte.
+    if column <= row.len() && row.as_bytes()[..column].is_ascii() {
+        return Some(begin + column);
+    }
+    Some(match row.char_indices().nth(column) {
+        Some((at, _)) => begin + at,
+        None => end,
+    })
+}
+
+/// Blanks, in the bytes of `text`, the text of every literal among the tokens, which holds no comment whatever it looks
+/// like: each byte of it but a line end becomes a space. A number is passed over, which holds no text.
+fn blank_literals(stream: TokenStream, text: &str, starts: &[usize], bytes: &mut [u8]) {
     for token in stream {
         match token {
-            TokenTree::Group(group) => blank_literals(group.stream(), rows),
+            TokenTree::Group(group) => blank_literals(group.stream(), text, starts, bytes),
             TokenTree::Literal(literal) => {
-                if literal.to_string().starts_with(|c: char| c.is_ascii_digit()) {
-                    continue;
-                }
                 let span = literal.span();
                 let (from, to) = (span.start(), span.end());
                 if from.line == 0 || (to.line, to.column) < (from.line, from.column) {
                     continue;
                 }
-                for line in from.line..=to.line {
-                    let Some(row) = rows.get_mut(line - 1) else { break };
-                    let begin = if line == from.line { from.column } else { 0 };
-                    let end = if line == to.line { to.column } else { row.len() };
-                    for c in row.iter_mut().take(end).skip(begin) {
-                        *c = ' ';
+                let Some(begin) = offset(text, starts, from.line, from.column) else {
+                    continue;
+                };
+                if text.as_bytes().get(begin).is_some_and(u8::is_ascii_digit) {
+                    continue;
+                }
+                // default: a literal that ends past the last line of the text is blanked to the end of the text.
+                let end = offset(text, starts, to.line, to.column).unwrap_or(text.len());
+                for byte in &mut bytes[begin..end.max(begin)] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
                     }
                 }
             }
@@ -165,43 +187,56 @@ fn blank_literals(stream: TokenStream, rows: &mut [Vec<char>]) {
     }
 }
 
-/// Blanks the block comments, which nest, where they are not inside a line comment.
-fn blank_block_comments(rows: &mut [Vec<char>]) {
+/// Blanks the block comments, which nest, where they are not inside a line comment. The bytes of a comment's
+/// characters outside ASCII are all blanked, whole characters, so the text stays valid UTF-8.
+fn blank_block_comments(bytes: &mut [u8]) {
     let mut depth = 0usize;
-    for row in rows.iter_mut() {
-        let mut at = 0;
-        while at < row.len() {
-            let pair = (row[at], row.get(at + 1).copied());
-            if depth == 0 && pair == ('/', Some('/')) {
-                break;
-            }
-            if pair == ('/', Some('*')) {
-                depth += 1;
-                row[at] = ' ';
-                row[at + 1] = ' ';
-                at += 2;
-            } else if depth > 0 && pair == ('*', Some('/')) {
-                depth -= 1;
-                row[at] = ' ';
-                row[at + 1] = ' ';
-                at += 2;
-            } else {
-                if depth > 0 {
-                    row[at] = ' ';
-                }
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'\n' {
+            at += 1;
+            continue;
+        }
+        let next = bytes.get(at + 1).copied();
+        if depth == 0 && byte == b'/' && next == Some(b'/') {
+            // The rest of the line is a comment, which holds no block comment.
+            while at < bytes.len() && bytes[at] != b'\n' {
                 at += 1;
             }
+        } else if byte == b'/' && next == Some(b'*') {
+            depth += 1;
+            bytes[at] = b' ';
+            bytes[at + 1] = b' ';
+            at += 2;
+        } else if depth > 0 && byte == b'*' && next == Some(b'/') {
+            depth -= 1;
+            bytes[at] = b' ';
+            bytes[at + 1] = b' ';
+            at += 2;
+        } else {
+            if depth > 0 {
+                bytes[at] = b' ';
+            }
+            at += 1;
         }
     }
 }
 
-/// The lines of the source with what is not a comment blanked where it could look like one: the text of each literal,
-/// and the block comments.
-fn comment_lines(text: &str, stream: TokenStream) -> Vec<String> {
-    let mut rows: Vec<Vec<char>> = text.split('\n').map(|line| line.chars().collect()).collect();
-    blank_literals(stream, &mut rows);
-    blank_block_comments(&mut rows);
-    rows.into_iter().map(|row| row.into_iter().collect()).collect()
+/// The text of the source with what is not a comment blanked where it could look like one: the text of each literal,
+/// and the block comments. `stream` is the tokens of `text`, and where they stand is read from their spans. A byte is
+/// blanked, not a character: `reasoned` reads only `//`, what stands beside it and the reason's words, and white space
+/// is the same whatever number of spaces it is.
+fn comment_lines(text: &str, stream: TokenStream) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    blank_literals(stream, text, &starts, &mut bytes);
+    if text.contains("/*") {
+        blank_block_comments(&mut bytes);
+    }
+    String::from_utf8(bytes).unwrap_or_else(|e| panic!("blanking whole characters leaves the text UTF-8: {e}"))
 }
 
 /// The most atoms a `cfg` predicate may have, `test` among them, that the guard reads. Reading one searches over its
@@ -306,13 +341,36 @@ impl<'ast> Visit<'ast> for Unreadable {
     }
 }
 
+/// A source parsed, with the tokens it was parsed from.
+struct Parsed<'a> {
+    file: File,
+    /// The tokens of `content`, lexed once: the parser reads them, and the comment lines find the literals by their
+    /// spans.
+    stream: TokenStream,
+    /// The text the tokens were read from, as `syn::parse_file` prepares a source: without a byte order mark, and
+    /// without a shebang line but its line end, so that no line moves.
+    content: &'a str,
+}
+
 /// Parses a whole source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard
 /// reads and on a `cfg_attr` it cannot follow. `scan` reads a source through here. `read_declarations` does not: it
-/// checks the tokens with `refuse_unreadable_tokens` and parses each piece it keeps with `syn::parse_file` itself.
-fn parse_source(text: &str) -> Result<File, String> {
-    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
+/// checks the tokens with `refuse_unreadable_tokens` and parses each piece it keeps from its tokens itself.
+fn parse_source(text: &str) -> Result<Parsed<'_>, String> {
+    let mut content = text;
+    if let Some(rest) = content.strip_prefix('\u{feff}') {
+        content = rest;
+    }
+    if is_shebang_line(content) {
+        // default: a shebang line with no line end is the whole text, and nothing follows it.
+        content = content.find('\n').map_or("", |at| &content[at..]);
+    }
+    let said = |e: syn::Error| format!("it does not parse: {e} (line {})", e.span().start().line);
+    let stream: TokenStream = content
+        .parse()
+        .map_err(|e: proc_macro2::LexError| said(syn::Error::from(e)))?;
+    let file: File = syn::parse2(stream.clone()).map_err(said)?;
     refuse_unreadable_cfg(&file)?;
-    Ok(file)
+    Ok(Parsed { file, stream, content })
 }
 
 /// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS` or a `cfg_attr` the guard
@@ -1091,15 +1149,16 @@ struct Scan {
 }
 
 /// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
-/// modules too and are recorded; its findings are not checked.
+/// modules too and are recorded; its findings are not checked. The source is lexed once, and its comment lines are read
+/// from those tokens.
 fn scan(text: &str) -> Result<Scan, String> {
-    let file = parse_source(text)?;
-    let test = is_test(&file.attrs);
+    let source = parse_source(text)?;
+    let test = is_test(&source.file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
         ..Finder::default()
     };
-    finder.visit_file(&file);
+    finder.visit_file(&source.file);
     refuse_unread(&finder)?;
     if test {
         return Ok(Scan {
@@ -1112,14 +1171,13 @@ fn scan(text: &str) -> Result<Scan, String> {
             ..Scan::default()
         });
     }
-    // A source that does not lex is refused. Its comment lines are needed only to say whether a finding has its reason
-    // beside it, so a source with no finding gets none built.
-    let stream: TokenStream = text.parse().map_err(|e| format!("it does not lex: {e}"))?;
+    // The comment lines are needed only to say whether a finding has its reason beside it, so a source with no finding
+    // gets none built.
     let mut missing: Vec<(usize, String)> = if finder.found.is_empty() {
         Vec::new()
     } else {
-        let owned = comment_lines(text, stream);
-        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let blanked = comment_lines(source.content, source.stream);
+        let lines: Vec<&str> = blanked.split('\n').collect();
         (finder.found.into_iter())
             .filter(|(line, _)| !reasoned(&lines, *line))
             .collect()
@@ -1244,8 +1302,8 @@ fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(
 }
 
 /// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. The tokens are read,
-/// and only the top-level items that hold the word `mod` are parsed. A source whose tokens or items cannot be read is
-/// an error, which stops the guard on its file.
+/// and only the top-level items that hold the word `mod` are parsed, each from its own tokens and not from their printed
+/// text. A source whose tokens or items cannot be read is an error, which stops the guard on its file.
 fn read_declarations(text: &str) -> Result<Scan, String> {
     // A shebang line is no token of the source, as rustc takes it: the line is left out.
     let body = if is_shebang_line(text) {
@@ -1275,7 +1333,7 @@ fn read_declarations(text: &str) -> Result<Scan, String> {
         if !(holds_word(stream.clone(), "mod") || holds_word(stream.clone(), "include")) {
             continue;
         }
-        let file = syn::parse_file(&stream.to_string()).map_err(|why| format!("an item cannot be read: {why}"))?;
+        let file: File = syn::parse2(stream).map_err(|why| format!("an item cannot be read: {why}"))?;
         let mut finder = Finder {
             testing: usize::from(test),
             ..Finder::default()

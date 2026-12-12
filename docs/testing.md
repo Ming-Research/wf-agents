@@ -111,8 +111,8 @@ of each part.
    struct-expression field or enum variant that a test attribute marks. The sibling reads only the sources that a
    text prefilter passes, which holds every source that declares a test module, is a test whole or may call
    `include!`, and each file a test context includes. It reads each from its tokens and parses the top-level items
-   that hold the word `mod` or `include`. A source whose tokens or items it cannot read stops the guard, which names
-   its file.
+   that hold the word `mod` or `include` from those same tokens, not from their printed text. A source whose tokens or
+   items it cannot read stops the guard, which names its file.
    A `mod` the parser leaves unread, in the tokens of a macro that does not parse as a list of expressions or of a node
    the parser keeps as tokens, fails both guards and names its file: whether that module is a test is not read from
    those tokens. A `cfg` of more than twelve atoms anywhere in a source, in the tokens of a macro too, fails both

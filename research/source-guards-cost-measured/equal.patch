@@ -1,0 +1,1744 @@
+diff --git a/crates/repo_rules/src/names/tests.rs b/crates/repo_rules/src/names/tests.rs
+index b9c2db2c0..27af10e9e 100644
+--- a/crates/repo_rules/src/names/tests.rs
++++ b/crates/repo_rules/src/names/tests.rs
+@@ -716,3 +716,5 @@ fn a_key_with_a_character_outside_ascii_in_the_pages_code_is_one_key() {
+     let keys: Vec<(&str, usize)> = scanned.keys.iter().map(|k| (k.text.as_str(), k.line)).collect();
+     assert_eq!(keys, [("é_b", 1)]);
+ }
++
++mod measure;
+diff --git a/crates/repo_rules/src/names/tests/measure.rs b/crates/repo_rules/src/names/tests/measure.rs
+new file mode 100644
+index 000000000..8cbb1ff46
+--- /dev/null
++++ b/crates/repo_rules/src/names/tests/measure.rs
+@@ -0,0 +1,1135 @@
++//! Measurement only, never merged (work 976): the scanner of names as it is, beside the one it replaced, which is kept
++//! here as `OldScanner` and `old_named`. Every source of the repository is read by both and the results are compared;
++//! so are the results on texts cut at many places and on random strings of the marks the scanner acts on. The times
++//! of three alternating rounds are in the report, which fails on purpose so that its text is given back whole.
++
++use std::collections::BTreeSet;
++use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::path::PathBuf;
++use std::time::Instant;
++
++use super::super::*;
++
++/// Reads a source, Rust or the page's TypeScript. In Rust a literal stands between `"` (a raw string between its own
++/// marks), and `'` begins a character or a lifetime; in the page's code it stands between `'`, `"` or `` ` ``, and a
++/// `'` or `"` not closed on its line begins none, being an apostrophe of a text or a mark of a regular expression.
++struct OldScanner {
++    chars: Vec<char>,
++    at: usize,
++    rust: bool,
++    /// Where each line begins, by the index of its first character.
++    lines: Vec<usize>,
++    /// The brackets open now, innermost last: `(`, `[` or `{`.
++    open: Vec<char>,
++    /// Of what `#[cfg(test)]` marks, while it is read: how many brackets were open where it began, and whether it is an
++    /// item. What is marked is no code of the sources that are read.
++    test: Option<Marked>,
++    /// The same of what a marker of an external format marks, the last of `Scanned::external`.
++    external: Option<Marked>,
++    scanned: Scanned,
++}
++
++impl OldScanner {
++    pub(crate) fn scan(text: &str, rust: bool) -> Scanned {
++        let chars: Vec<char> = text.chars().collect();
++        let lines = std::iter::once(0)
++            .chain(
++                chars
++                    .iter()
++                    .enumerate()
++                    .filter(|(_, c)| **c == '\n')
++                    .map(|(i, _)| i + 1),
++            )
++            .collect();
++        let mut scanner = OldScanner {
++            chars,
++            at: 0,
++            rust,
++            lines,
++            open: Vec::new(),
++            test: None,
++            external: None,
++            scanned: Scanned::default(),
++        };
++        scanner.code(false);
++        scanner.scanned
++    }
++
++    fn get(&self, i: usize) -> Option<char> {
++        self.chars.get(i).copied()
++    }
++
++    fn starts_at(&self, i: usize, s: &str) -> bool {
++        s.chars()
++            .enumerate()
++            .all(|(k, x)| self.get(i + k) == Some(x))
++    }
++
++    fn starts(&self, s: &str) -> bool {
++        self.starts_at(self.at, s)
++    }
++
++    fn line(&self, i: usize) -> usize {
++        self.lines.partition_point(|&start| start <= i)
++    }
++
++    /// The index past the block comment that starts at `i`, a `/*`. A block comment nests, as Rust reads it, so it ends
++    /// at the `*/` that closes its outermost `/*`; one that is never closed runs to the end.
++    fn block_comment_end(&self, mut i: usize) -> usize {
++        let mut depth = 0usize;
++        loop {
++            if self.starts_at(i, "/*") {
++                depth += 1;
++                i += 2;
++            } else if self.starts_at(i, "*/") {
++                depth -= 1;
++                i += 2;
++                if depth == 0 {
++                    return i;
++                }
++            } else if self.get(i).is_some() {
++                i += 1;
++            } else {
++                return i;
++            }
++        }
++    }
++
++    fn found(&mut self, text: String, start: usize) {
++        if self.test.is_none() {
++            let (line, region) = (self.line(start), self.region());
++            self.scanned.literals.push(Literal { text, line, region });
++        }
++    }
++
++    /// The marker of an external format whose item is being read, as its place in `Scanned::external`.
++    fn region(&self) -> Option<usize> {
++        self.external
++            .and(self.scanned.external.len().checked_sub(1))
++    }
++
++    /// After a `//` comment whose text begins at `begins` and ends at the scan's place: where it is a marker of an
++    /// external format, `external-format(<word>, ..): <the format>`, with at least one word of letters, digits and `_`
++    /// and a format, what stands after it is marked, as `#[cfg(test)]` marks, and the words it lists are kept. A
++    /// comment of three slashes is a doc comment, and no marker; neither is one read inside what is marked already.
++    fn marker(&mut self, begins: usize) {
++        if self.test.is_some() || self.external.is_some() {
++            return;
++        }
++        let text: String = self.chars[begins..self.at].iter().collect();
++        let Some(rest) = text
++            .trim_start_matches(' ')
++            .strip_prefix("external-format(")
++        else {
++            return;
++        };
++        let Some((listed, format)) = rest.split_once("):") else {
++            return;
++        };
++        let words: Vec<String> = listed.split(',').map(|w| w.trim().to_string()).collect();
++        if format.trim().is_empty() || words.iter().any(|w| w.is_empty() || !w.chars().all(ident)) {
++            return;
++        }
++        let line = self.line(begins);
++        self.scanned.external.push(External { line, words });
++        self.external = Some(Marked {
++            base: self.open.len(),
++            item: !self.rust || self.item_begins(),
++        });
++    }
++
++    /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it. Only the literal
++    /// `#[cfg(test)]` marks test code here: a `cfg(all(test, ..))` item is read as code, which can add a name to check,
++    /// never hide one. The silent guard's `is_test` counts that cfg too; no crate has such an item outside the guard's
++    /// own samples, so the two readings agree on the repository.
++    fn code(&mut self, in_template: bool) {
++        let mut open = 0usize;
++        while let Some(c) = self.get(self.at) {
++            if self.starts("//") {
++                let begins = self.at + 2;
++                while self.get(self.at).is_some_and(|c| c != '\n') {
++                    self.at += 1;
++                }
++                self.marker(begins);
++            } else if self.starts("/*") {
++                if self.rust {
++                    self.at = self.block_comment_end(self.at);
++                } else {
++                    // A page's TypeScript block comment does not nest.
++                    self.at += 2;
++                    while self.get(self.at).is_some() && !self.starts("*/") {
++                        self.at += 1;
++                    }
++                    self.at += 2;
++                }
++            } else if self.rust && self.starts("#[cfg(test)]") {
++                self.at += "#[cfg(test)]".len();
++                if self.test.is_none() {
++                    self.test = Some(Marked {
++                        base: self.open.len(),
++                        item: self.item_begins(),
++                    });
++                }
++            } else if c == '"' {
++                self.string('"');
++            } else if c == '\'' && self.rust {
++                self.character();
++            } else if c == '\'' {
++                self.string('\'');
++            } else if c == '`' && !self.rust {
++                self.template();
++            } else if c == '/' && !self.rust && self.regex_begins() {
++                self.regex();
++            } else if self.rust && c == 'r' && self.raw_begins() {
++                self.raw();
++            } else if !self.rust && ident(c) && self.key_begins() {
++                self.key();
++            } else {
++                match c {
++                    '(' | '[' => self.open.push(c),
++                    ')' | ']' => {
++                        self.open.pop();
++                        self.ends_at_closer(false);
++                    }
++                    '{' => {
++                        self.open.push(c);
++                        open += 1;
++                    }
++                    '}' => {
++                        if in_template && open == 0 {
++                            self.at += 1;
++                            return;
++                        }
++                        self.open.pop();
++                        open = open.saturating_sub(1);
++                        self.ends_at_closer(true);
++                    }
++                    ';' => self.ends_at_semicolon(),
++                    ',' => self.ends_at_comma(),
++                    _ => {}
++                }
++                self.at += 1;
++            }
++        }
++    }
++
++    /// A `,` outside every bracket opened since what is marked began ends it, if it is no item.
++    fn ends_at_comma(&mut self) {
++        let left = self.open.len();
++        for region in [&mut self.test, &mut self.external] {
++            if region.is_some_and(|marked| !marked.item && left == marked.base) {
++                *region = None;
++            }
++        }
++    }
++
++    /// A `;` ends what is marked where it stands outside every bracket opened since it began.
++    fn ends_at_semicolon(&mut self) {
++        let left = self.open.len();
++        for region in [&mut self.test, &mut self.external] {
++            if region.is_some_and(|marked| left == marked.base) {
++                *region = None;
++            }
++        }
++    }
++
++    /// A bracket just closed: what `#[cfg(test)]` or a marker marks ends where the bracket it stands in closes, and
++    /// where a brace it opened closes.
++    fn ends_at_closer(&mut self, brace: bool) {
++        let left = self.open.len();
++        let goes_on =
++            brace && (self.test.is_some() || self.external.is_some()) && self.expression_goes_on();
++        let type_goes_on = brace
++            && !self.rust
++            && self.external.is_some()
++            && (self.type_goes_on() || self.branch_follows());
++        for region in [&mut self.test, &mut self.external] {
++            let Some(marked) = *region else { continue };
++            let ends = if marked.item { !type_goes_on } else { !goes_on };
++            if left < marked.base || (brace && left == marked.base && ends) {
++                *region = None;
++            }
++        }
++    }
++
++    /// Whether the `}` at the scan's place, in the page's code, closes an object type that a declaration goes on after
++    /// on its line, as `function f(): { a: string } { .. }`, `: { a: string }[]` or `const v: { a: string } = ..`, and
++    /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it.
++    fn type_goes_on(&self) -> bool {
++        let mut i = self.at + 1;
++        while self.get(i).is_some_and(|c| c == ' ' || c == '\t') {
++            i += 1;
++        }
++        matches!(self.get(i), Some('{' | '[' | '=' | '|' | '&' | '>'))
++    }
++
++    /// Whether the `}` at the scan's place, in the page's code, is followed, past blanks and line ends, by the branch
++    /// that goes on its statement: `else`, `catch` or `finally`, as in `if (..) { .. } else { .. }`.
++    fn branch_follows(&self) -> bool {
++        let mut i = self.at + 1;
++        while self.get(i).is_some_and(char::is_whitespace) {
++            i += 1;
++        }
++        ["else", "catch", "finally"]
++            .iter()
++            .any(|word| self.starts_at(i, word) && !self.get(i + word.len()).is_some_and(ident))
++    }
++
++    /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
++    /// test does: with an `else`, a method call or a `?`.
++    fn expression_goes_on(&self) -> bool {
++        let mut i = self.at + 1;
++        while self.get(i).is_some_and(char::is_whitespace) {
++            i += 1;
++        }
++        let word_ends = !self.get(i + 4).is_some_and(ident);
++        (self.starts_at(i, "else") && word_ends) || matches!(self.get(i), Some('.' | '?'))
++    }
++
++    /// Whether what stands here, after comments, attributes and `pub`, begins an item: one of the words that begin
++    /// them. A `///` or `//` line and a `/* */` comment before the item are passed over.
++    fn item_begins(&self) -> bool {
++        let mut i = self.at;
++        loop {
++            while self.get(i).is_some_and(char::is_whitespace) {
++                i += 1;
++            }
++            if self.starts_at(i, "//") {
++                while self.get(i).is_some_and(|c| c != '\n') {
++                    i += 1;
++                }
++                continue;
++            }
++            if self.starts_at(i, "/*") {
++                i += 2;
++                while self.get(i).is_some() && !self.starts_at(i, "*/") {
++                    i += 1;
++                }
++                i += 2;
++                continue;
++            }
++            if !self.starts_at(i, "#[") {
++                break;
++            }
++            let mut depth = 0usize;
++            while let Some(c) = self.get(i) {
++                i += 1;
++                match c {
++                    '[' => depth += 1,
++                    ']' => {
++                        depth = depth.saturating_sub(1);
++                        if depth == 0 {
++                            break;
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++        let word_at = |mut i: usize| {
++            let begins = i;
++            while self.get(i).is_some_and(ident) {
++                i += 1;
++            }
++            (self.chars[begins..i].iter().collect::<String>(), i)
++        };
++        let (mut word, end) = word_at(i);
++        if word == "pub" {
++            i = end;
++            while self.get(i).is_some_and(char::is_whitespace) {
++                i += 1;
++            }
++            if self.get(i) == Some('(') {
++                while self.get(i).is_some_and(|c| c != ')') {
++                    i += 1;
++                }
++                i += 1;
++                while self.get(i).is_some_and(char::is_whitespace) {
++                    i += 1;
++                }
++            }
++            word = word_at(i).0;
++        }
++        [
++            "fn", "struct", "enum", "mod", "impl", "trait", "use", "static", "const", "type",
++            "extern", "unsafe", "async",
++        ]
++        .contains(&word.as_str())
++    }
++
++    /// Whether a name here begins a key of an object written without quotes, in the page's code: the innermost bracket
++    /// open is a brace, the name comes first in it or after a comma, and a `:` follows it, or `?:`.
++    fn key_begins(&self) -> bool {
++        if self.open.last() != Some(&'{')
++            || (self.at > 0 && self.get(self.at - 1).is_some_and(ident))
++        {
++            return false;
++        }
++        let mut i = self.at;
++        while i > 0 && self.get(i - 1).is_some_and(char::is_whitespace) {
++            i -= 1;
++        }
++        if !matches!(i.checked_sub(1).and_then(|i| self.get(i)), Some('{' | ',')) {
++            return false;
++        }
++        let mut j = self.at;
++        while self.get(j).is_some_and(ident) {
++            j += 1;
++        }
++        if self.get(j) == Some('?') {
++            j += 1;
++        }
++        self.get(j) == Some(':') && self.get(j + 1) != Some(':')
++    }
++
++    /// A key of an object written without quotes, kept with the line it stands on.
++    fn key(&mut self) {
++        let start = self.at;
++        while self.get(self.at).is_some_and(ident) {
++            self.at += 1;
++        }
++        if self.test.is_none() {
++            let text: String = self.chars[start..self.at].iter().collect();
++            let (line, region) = (self.line(start), self.region());
++            self.scanned.keys.push(Literal { text, line, region });
++        }
++    }
++
++    /// In a Rust file, the string whose opening quote stands at `start`: its text, which is none when it is never
++    /// closed, and the index past its closing quote (the end of the file when it is never closed).
++    fn rust_string(&self, start: usize) -> (Option<String>, usize) {
++        let mut text = String::new();
++        let mut i = start + 1;
++        while let Some(c) = self.get(i) {
++            if c == '\\' {
++                i = self.escape(i, &mut text);
++            } else if c == '"' {
++                return (Some(text), i + 1);
++            } else {
++                text.push(c);
++                i += 1;
++            }
++        }
++        (None, self.chars.len())
++    }
++
++    /// The index past the character literal or lifetime mark whose `'` stands at `quote`: a character is passed whole,
++    /// and a lifetime is only its mark.
++    fn character_end(&self, quote: usize) -> usize {
++        if self.get(quote + 1) == Some('\\') {
++            let mut i = quote + 3;
++            while self.get(i).is_some_and(|c| c != '\'') {
++                i += 1;
++            }
++            i + 1
++        } else if self.get(quote + 2) == Some('\'') {
++            quote + 3
++        } else {
++            quote + 1
++        }
++    }
++
++    /// The raw string whose `r` stands at `r` (`r"..."`, `r#"..."#` and so on), read as Rust reads it: its text, which
++    /// is none when it is never closed, and the index past it (the end of the file when it is never closed). None where
++    /// no raw string begins there. A raw string has no escapes: it ends at a `"` followed by as many `#` as it opened
++    /// with.
++    fn raw_string(&self, r: usize) -> Option<(Option<String>, usize)> {
++        let mut hashes = 0;
++        while self.get(r + 1 + hashes) == Some('#') {
++            hashes += 1;
++        }
++        if self.get(r + 1 + hashes) != Some('"') {
++            return None;
++        }
++        let begins = r + 2 + hashes;
++        let mut i = begins;
++        while let Some(c) = self.get(i) {
++            if c == '"' && (1..=hashes).all(|k| self.get(i + k) == Some('#')) {
++                let text = self.chars[begins..i].iter().collect();
++                return Some((Some(text), i + 1 + hashes));
++            }
++            i += 1;
++        }
++        Some((None, self.chars.len()))
++    }
++
++    /// A string between two `quote`s. In a Rust file it is read by `rust_string`. In the page's code a `\` takes the
++    /// character after it, and a string not closed on its line is none, and reading goes on after its quote.
++    fn string(&mut self, quote: char) {
++        let start = self.at;
++        if self.rust {
++            let (text, past) = self.rust_string(start);
++            self.at = past;
++            if let Some(text) = text {
++                self.found(text, start);
++            }
++            return;
++        }
++        let mut text = String::new();
++        let mut i = self.at + 1;
++        while let Some(c) = self.get(i) {
++            if c == '\\' {
++                text.extend(self.get(i + 1));
++                i += 2;
++            } else if c == quote {
++                self.at = i + 1;
++                self.found(text, start);
++                return;
++            } else if c == '\n' {
++                self.at = start + 1;
++                return;
++            } else {
++                text.push(c);
++                i += 1;
++            }
++        }
++        self.at = self.chars.len();
++    }
++
++    /// In a Rust string, the escape that begins at the `\` at `i`: the characters it stands for are added to the text,
++    /// and the index after it is given. A `\` before a line break takes the break and the blanks after it; one before a
++    /// character no escape names is left as it is, and a malformed `\x` or `\u{..}` is read as its characters, which
++    /// the compiler refuses before the text means anything.
++    fn escape(&self, i: usize, text: &mut String) -> usize {
++        let Some(next) = self.get(i + 1) else {
++            return i + 1;
++        };
++        match next {
++            'n' => text.push('\n'),
++            'r' => text.push('\r'),
++            't' => text.push('\t'),
++            '0' => text.push('\0'),
++            '\n' | '\r' => {
++                let mut j = i + 1;
++                while self.get(j).is_some_and(char::is_whitespace) {
++                    j += 1;
++                }
++                return j;
++            }
++            'x' => {
++                let digits: String = (i + 2..i + 4).filter_map(|k| self.get(k)).collect();
++                // default: an escape that is no character is kept as the letter after the backslash; rustc rejects
++                // such a source, and the literal is still read.
++                if let Some(c) = u32::from_str_radix(&digits, 16)
++                    .ok()
++                    .and_then(char::from_u32)
++                {
++                    text.push(c);
++                    return i + 4;
++                }
++                text.push('x');
++            }
++            'u' if self.get(i + 2) == Some('{') => {
++                let mut j = i + 3;
++                let mut digits = String::new();
++                while let Some(c) = self.get(j).filter(|c| c.is_ascii_hexdigit() || *c == '_') {
++                    digits.push(c);
++                    j += 1;
++                }
++                digits.retain(|c| c != '_');
++                if self.get(j) == Some('}')
++                    // default: an escape that is no character is kept as the letter after the backslash; rustc
++                    // rejects such a source, and the literal is still read.
++                    && let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
++                {
++                    text.push(c);
++                    return j + 1;
++                }
++                text.push('u');
++            }
++            other => text.push(other),
++        }
++        i + 2
++    }
++
++    /// In Rust, `'`: a character, whose quotes are passed over whole, or a lifetime, whose mark alone is.
++    fn character(&mut self) {
++        self.at = self.character_end(self.at);
++    }
++
++    /// Whether an `r` here begins a raw string: it stands alone or after a `b` (a byte string) or a `c` (a C string)
++    /// that does, and a `"` or a `#` follows.
++    fn raw_begins(&self) -> bool {
++        let alone = |i: usize| i == 0 || !self.get(i - 1).is_some_and(ident);
++        let after_prefix =
++            self.at >= 1 && matches!(self.get(self.at - 1), Some('b' | 'c')) && alone(self.at - 1);
++        (alone(self.at) || after_prefix) && matches!(self.get(self.at + 1), Some('"' | '#'))
++    }
++
++    /// A raw string, from its `r` to its closing `"` and as many `#` as opened it, read by `raw_string`. An `r#` with
++    /// no `"` after its marks begins a raw name, which is no literal.
++    fn raw(&mut self) {
++        let start = self.at;
++        match self.raw_string(start) {
++            None => self.at += 1,
++            Some((text, past)) => {
++                self.at = past;
++                if let Some(text) = text {
++                    self.found(text, start);
++                }
++            }
++        }
++    }
++
++    /// A template of the page's code, each `${` in it read as code up to its closing brace and standing in the text as
++    /// `${}`.
++    fn template(&mut self) {
++        let start = self.at;
++        let mut text = String::new();
++        self.at += 1;
++        while let Some(c) = self.get(self.at) {
++            if c == '\\' {
++                text.extend(self.get(self.at + 1));
++                self.at += 2;
++            } else if c == '`' {
++                self.at += 1;
++                self.found(text, start);
++                return;
++            } else if self.starts("${") {
++                text.push_str("${}");
++                self.at += 2;
++                self.code(true);
++            } else {
++                text.push(c);
++                self.at += 1;
++            }
++        }
++    }
++
++    /// Whether a `/` here begins a regular expression in the page's code, not a division: what comes before it, past
++    /// blanks, is nothing, a mark after which a value begins, an arrow, or a word after which one does.
++    fn regex_begins(&self) -> bool {
++        let mut i = self.at;
++        while i > 0 && self.get(i - 1).is_some_and(char::is_whitespace) {
++            i -= 1;
++        }
++        let Some(before) = i.checked_sub(1).and_then(|i| self.get(i)) else {
++            return true;
++        };
++        if ident(before) {
++            let mut begins = i;
++            while begins > 0 && self.get(begins - 1).is_some_and(ident) {
++                begins -= 1;
++            }
++            let word: String = self.chars[begins..i].iter().collect();
++            return [
++                "return", "typeof", "case", "in", "of", "void", "delete", "throw", "yield", "await",
++            ]
++            .contains(&word.as_str());
++        }
++        let arrow = before == '>' && i >= 2 && self.get(i - 2) == Some('=');
++        arrow || "(,=:[!&|?{;".contains(before)
++    }
++
++    /// A regular expression, from its `/` to the `/` that closes it outside a class, and its flags: no text of the
++    /// page's, so that its quotes and backticks open none. One not closed on its line is a division after all.
++    fn regex(&mut self) {
++        let mut i = self.at + 1;
++        let mut class = false;
++        while let Some(c) = self.get(i) {
++            match c {
++                '\\' => i += 1,
++                '\n' => break,
++                '[' => class = true,
++                ']' => class = false,
++                '/' if !class => {
++                    i += 1;
++                    while self.get(i).is_some_and(ident) {
++                        i += 1;
++                    }
++                    self.at = i;
++                    return;
++                }
++                _ => {}
++            }
++            i += 1;
++        }
++        self.at += 1;
++    }
++}
++
++/// The names a literal holds, as the module says: itself whole; or, inside a longer text, each name written
++/// between backticks, and each that is no word, holding a digit or an `_`, wherever it stands. The path of a drawing,
++/// a move and then only commands, numbers and their marks, is no text, and holds none.
++fn old_named<'a>(text: &str, names: &'a BTreeSet<String>) -> Vec<&'a str> {
++    if let Some(name) = names.get(text) {
++        return vec![name.as_str()];
++    }
++    let drawn = text.starts_with(['M', 'm'])
++        && (text.chars()).all(|c| {
++            c.is_ascii_digit() || c.is_whitespace() || "MmLlHhVvCcSsQqTtAaZz.,-+".contains(c)
++        });
++    if drawn {
++        return Vec::new();
++    }
++    let chars: Vec<char> = text.chars().collect();
++    let mut out = Vec::new();
++    let mut i = 0;
++    while i < chars.len() {
++        if !(ident(chars[i]) || chars[i] == '.') {
++            i += 1;
++            continue;
++        }
++        let begins = i;
++        while i < chars.len() && (ident(chars[i]) || chars[i] == '.') {
++            i += 1;
++        }
++        let token: String = chars[begins..i].iter().collect();
++        let token = token.trim_end_matches('.');
++        let Some(name) = names.get(token) else {
++            continue;
++        };
++        let quoted = begins > 0
++            && chars[begins - 1] == '`'
++            && chars.get(begins + token.chars().count()) == Some(&'`');
++        if quoted || no_word(token) {
++            out.push(name.as_str());
++        }
++    }
++    out
++}
++
++/// The tracked files of the repository that the pathspecs take in.
++fn listed(patterns: &[&str]) -> Vec<PathBuf> {
++    let out = std::process::Command::new("git")
++        .arg("-C")
++        .arg(root())
++        .args(["ls-files", "-z", "--"])
++        .args(patterns)
++        .output()
++        .expect("git ls-files");
++    assert!(out.status.success(), "git ls-files failed");
++    (out.stdout.split(|b| *b == 0))
++        .filter(|name| !name.is_empty())
++        .map(|name| root().join(String::from_utf8(name.to_vec()).expect("a name")))
++        .collect()
++}
++
++/// Every Rust source of the crates and every TypeScript source of the page, each with its text.
++fn corpus() -> (Vec<(PathBuf, String)>, Vec<(PathBuf, String)>) {
++    let read = |files: Vec<PathBuf>| -> Vec<(PathBuf, String)> {
++        files
++            .into_iter()
++            .map(|path| {
++                let text = text_of(&path);
++                (path, text)
++            })
++            .collect()
++    };
++    let rust = read(listed(&[":(glob)crates/**/*.rs"]));
++    let page = read(listed(&[
++        ":(glob)client/src/**/*.ts",
++        ":(glob)client/src/**/*.tsx",
++    ]));
++    (rust, page)
++}
++
++/// The fields of two readings that differ.
++fn differing(old: &Scanned, new: &Scanned) -> Vec<&'static str> {
++    let mut fields = Vec::new();
++    if old.literals != new.literals {
++        fields.push("literals");
++    }
++    if old.keys != new.keys {
++        fields.push("keys");
++    }
++    if old.external != new.external {
++        fields.push("external");
++    }
++    fields
++}
++
++/// The sources the guard reads, as the guard picks them: the Rust files under a crate's `src` outside the test paths.
++fn guard_rust(rust: &[(PathBuf, String)]) -> Vec<&(PathBuf, String)> {
++    let crates = root().join("crates");
++    let in_src = |path: &PathBuf| {
++        path.strip_prefix(&crates).is_ok_and(|rest| {
++            rest.components()
++                .nth(1)
++                .is_some_and(|c| c.as_os_str() == "src")
++        })
++    };
++    let tests: BTreeSet<PathBuf> = silent::sources(&root()).into_iter().collect();
++    rust.iter()
++        .filter(|(path, _)| in_src(path) && tests.contains(path))
++        .collect()
++}
++
++#[test]
++fn ab_scanned_is_equal_on_every_source() {
++    let (rust, page) = corpus();
++    let mut differ = Vec::new();
++    for (is_rust, files) in [(true, &rust), (false, &page)] {
++        for (path, text) in files {
++            let (old, new) = (
++                OldScanner::scan(text, is_rust),
++                Scanner::scan(text, is_rust),
++            );
++            let fields = differing(&old, &new);
++            if !fields.is_empty() {
++                differ.push(format!("{} {fields:?}", path.display()));
++            }
++        }
++    }
++    assert!(!rust.is_empty() && !page.is_empty());
++    assert!(
++        differ.is_empty(),
++        "{} sources differ: {differ:?}",
++        differ.len()
++    );
++}
++
++/// Old and new readings of every source cut at the places `places` say, in twelfths of its length.
++fn cuts_compared(places: &[usize]) {
++    let (rust, page) = corpus();
++    let mut differ = Vec::new();
++    let mut cuts = 0usize;
++    for (is_rust, files) in [(true, &rust), (false, &page)] {
++        for (path, text) in files {
++            for k in places {
++                let mut at = text.len() * k / 12;
++                while !text.is_char_boundary(at) {
++                    at += 1;
++                }
++                let cut = &text[..at];
++                let old = catch_unwind(AssertUnwindSafe(|| OldScanner::scan(cut, is_rust)));
++                let new = catch_unwind(AssertUnwindSafe(|| Scanner::scan(cut, is_rust)));
++                cuts += 1;
++                match (old, new) {
++                    (Ok(old), Ok(new)) => {
++                        let fields = differing(&old, &new);
++                        if !fields.is_empty() {
++                            differ.push(format!("{} at {at} {fields:?}", path.display()));
++                        }
++                    }
++                    (Ok(_), Err(_)) => differ.push(format!(
++                        "{} at {at}: the new scanner panics",
++                        path.display()
++                    )),
++                    (Err(_), _) => {}
++                }
++            }
++        }
++    }
++    assert!(
++        differ.is_empty(),
++        "{} of {cuts} cuts differ: {:?}",
++        differ.len(),
++        &differ[..differ.len().min(20)]
++    );
++    assert!(cuts > 3000, "cuts {cuts}");
++}
++
++#[test]
++fn ab_scanned_is_equal_on_every_source_cut_at_many_places_a() {
++    cuts_compared(&[1, 4, 7, 10]);
++}
++
++#[test]
++fn ab_scanned_is_equal_on_every_source_cut_at_many_places_b() {
++    cuts_compared(&[2, 5, 8, 11]);
++}
++
++#[test]
++fn ab_scanned_is_equal_on_every_source_cut_at_many_places_c() {
++    cuts_compared(&[3, 6, 9]);
++}
++
++/// A generator of numbers, so that a failing sample comes again.
++struct Lcg(u64);
++
++impl Lcg {
++    fn below(&mut self, n: usize) -> usize {
++        self.0 = self
++            .0
++            .wrapping_mul(6364136223846793005)
++            .wrapping_add(1442695040888963407);
++        usize::try_from(self.0 >> 33).expect("fits") % n
++    }
++}
++
++const PIECES: &[&str] = &[
++    "\"",
++    "'",
++    "\\",
++    "//",
++    "/*",
++    "*/",
++    "/",
++    "*",
++    "#[cfg(test)]",
++    "#[",
++    "#",
++    "r#\"",
++    "\"#",
++    "r\"",
++    "br\"",
++    "cr#\"",
++    "b\"",
++    "b'",
++    "r",
++    "b",
++    "c",
++    "é",
++    "日",
++    "🙂",
++    "\n",
++    "\r\n",
++    " ",
++    "\t",
++    "{",
++    "}",
++    "(",
++    ")",
++    "[",
++    "]",
++    ";",
++    ",",
++    ":",
++    "?:",
++    "=>",
++    ">",
++    "=",
++    "`",
++    "${",
++    "$",
++    "fn ",
++    "mod ",
++    "pub ",
++    "pub(crate) ",
++    "struct ",
++    "x",
++    "ab_1",
++    "plan_a",
++    "0",
++    "1.5",
++    "\\x41",
++    "\\u{e9}",
++    "\\u{",
++    "\\n",
++    "\\'",
++    "// external-format(found): f\n",
++    "// external-format(a, b): g\n",
++    "external-format(",
++    "else",
++    "catch",
++    "return ",
++    "typeof ",
++    "in ",
++    "\u{a0}",
++    "\u{2028}",
++    ".",
++    "..",
++    "'a",
++    "'é",
++    "é'",
++    "'\\''",
++    "'\\n'",
++    "/g",
++    "i",
++    "<",
++    "&",
++    "|",
++    "!",
++    "pub(",
++    ")",
++    "#![",
++    "/**",
++    "///",
++    "/*/",
++];
++
++#[test]
++fn ab_scanned_is_equal_on_random_strings_of_the_marks() {
++    std::panic::set_hook(Box::new(|_| {}));
++    let mut random = Lcg(976);
++    let (mut samples, mut old_panics) = (0usize, 0usize);
++    let mut differ = Vec::new();
++    for _ in 0..150_000 {
++        let pieces = 1 + random.below(40);
++        let text: String = (0..pieces)
++            .map(|_| PIECES[random.below(PIECES.len())])
++            .collect();
++        for is_rust in [true, false] {
++            let old = catch_unwind(AssertUnwindSafe(|| OldScanner::scan(&text, is_rust)));
++            let new = catch_unwind(AssertUnwindSafe(|| Scanner::scan(&text, is_rust)));
++            samples += 1;
++            match (old, new) {
++                (Ok(old), Ok(new)) => {
++                    let fields = differing(&old, &new);
++                    if !fields.is_empty() && differ.len() < 20 {
++                        differ.push(format!("{text:?} rust {is_rust}: {fields:?}"));
++                    }
++                }
++                (Ok(_), Err(_)) => {
++                    if differ.len() < 20 {
++                        differ.push(format!("{text:?} rust {is_rust}: the new scanner panics"));
++                    }
++                }
++                (Err(_), _) => old_panics += 1,
++            }
++        }
++    }
++    assert!(
++        differ.is_empty(),
++        "of {samples} samples ({old_panics} the old scanner panics on): {differ:?}"
++    );
++}
++
++/// Every token of every literal and key the old scanner reads, as a set of names that the check of names would find.
++fn tokens_as_names(rust: &[(PathBuf, String)], page: &[(PathBuf, String)]) -> BTreeSet<String> {
++    let mut names = BTreeSet::new();
++    for (is_rust, files) in [(true, rust), (false, page)] {
++        for (_, text) in files {
++            let scanned = OldScanner::scan(text, is_rust);
++            for literal in scanned.literals.iter().chain(&scanned.keys) {
++                for token in literal.text.split(|c: char| !(ident(c) || c == '.')) {
++                    let token = token.trim_end_matches('.');
++                    if !token.is_empty() {
++                        names.insert(token.to_string());
++                    }
++                }
++            }
++        }
++    }
++    names
++}
++
++#[test]
++fn ab_faults_and_named_are_equal_on_every_source() {
++    let (rust, page) = corpus();
++    let names = tokens_as_names(&rust, &page);
++    let (mut found, mut literals) = (0usize, 0usize);
++    let mut differ = Vec::new();
++    for (is_rust, files) in [(true, &rust), (false, &page)] {
++        for (path, text) in files {
++            let at = path.display().to_string();
++            let old = OldScanner::scan(text, is_rust);
++            let new = Scanner::scan(text, is_rust);
++            let (old_faults, new_faults) = (
++                faults(&at, text, &old, &names),
++                faults(&at, text, &new, &names),
++            );
++            found += new_faults.len();
++            if old_faults != new_faults {
++                differ.push(format!("{at}: faults"));
++            }
++            for literal in old.literals.iter().chain(&old.keys) {
++                literals += 1;
++                if old_named(&literal.text, &names) != named(&literal.text, &names) {
++                    differ.push(format!("{at}:{}: named {:?}", literal.line, literal.text));
++                }
++            }
++        }
++    }
++    assert!(
++        found > 1000 && literals > 10000,
++        "found {found}, literals {literals}"
++    );
++    assert!(
++        differ.is_empty(),
++        "{} differ: {:?}",
++        differ.len(),
++        &differ[..differ.len().min(20)]
++    );
++}
++
++#[test]
++fn ab_numbers_and_the_sources_the_guard_reads_are_equal() {
++    let (rust, _) = corpus();
++    let read = rust_sources();
++    let guard = guard_rust(&rust);
++    assert_eq!(read.len(), guard.len());
++    let mut differ = Vec::new();
++    for ((path, source), (same_path, text)) in read.iter().zip(&guard) {
++        let old = OldScanner::scan(text, true);
++        if path != same_path || source.text != *text || !differing(&old, &source.scanned).is_empty()
++        {
++            differ.push(path.display().to_string());
++        }
++    }
++    assert!(differ.is_empty(), "{differ:?}");
++    // The check of numbers on the old reading gives what `numbers()` gives.
++    let root = root();
++    let mut old_found = Vec::new();
++    for (path, text) in &guard {
++        let at = path
++            .strip_prefix(&root)
++            .unwrap_or(path)
++            .display()
++            .to_string();
++        let by_hand = at != WRITER;
++        let old = OldScanner::scan(text, true);
++        for literal in old
++            .literals
++            .iter()
++            .filter(|l| written_bare(&l.text) || (by_hand && written_by_hand(&l.text)))
++        {
++            old_found.push(format!("{at}:{}: \"{}\"", literal.line, literal.text));
++        }
++    }
++    assert_eq!(old_found, numbers());
++}
++
++fn round_times(files: &[&(PathBuf, String)], is_rust: bool, rounds: usize) -> Vec<(f64, f64)> {
++    let mut times = Vec::new();
++    for round in 0..rounds {
++        let (mut old_ms, mut new_ms) = (0.0, 0.0);
++        for (k, (_, text)) in files.iter().enumerate() {
++            let old_first = (k + round) % 2 == 0;
++            for old_turn in if old_first {
++                [true, false]
++            } else {
++                [false, true]
++            } {
++                let began = Instant::now();
++                let n = if old_turn {
++                    OldScanner::scan(text, is_rust).literals.len()
++                } else {
++                    Scanner::scan(text, is_rust).literals.len()
++                };
++                let ms = began.elapsed().as_secs_f64() * 1000.0;
++                assert!(n < usize::MAX);
++                if old_turn {
++                    old_ms += ms;
++                } else {
++                    new_ms += ms;
++                }
++            }
++        }
++        times.push((old_ms, new_ms));
++    }
++    times
++}
++
++#[test]
++fn ab_report() {
++    let (rust, page) = corpus();
++    let guard = guard_rust(&rust);
++    let page_read = page_sources();
++    let page_files: Vec<&(PathBuf, String)> = page
++        .iter()
++        .filter(|(path, _)| page_read.iter().any(|(read, _)| read == path))
++        .collect();
++    let mut report = format!(
++        "REPORT names: {} Rust sources and {} page sources compared, {} guard Rust files ({} bytes), {} guard page files ({} bytes)\n",
++        rust.len(),
++        page.len(),
++        guard.len(),
++        guard.iter().map(|(_, t)| t.len()).sum::<usize>(),
++        page_files.len(),
++        page_files.iter().map(|(_, t)| t.len()).sum::<usize>(),
++    );
++    for (what, times) in [
++        ("guard Rust sources", round_times(&guard, true, 3)),
++        ("guard page sources", round_times(&page_files, false, 3)),
++    ] {
++        for (round, (old_ms, new_ms)) in times.iter().enumerate() {
++            report.push_str(&format!(
++                "scan_ab {what} round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} ratio {:.3}\n",
++                new_ms / old_ms
++            ));
++        }
++    }
++    panic!("{report}");
++}
+diff --git a/crates/repo_rules/src/silent/tests.rs b/crates/repo_rules/src/silent/tests.rs
+index f0f08b3a6..de2823a5f 100644
+--- a/crates/repo_rules/src/silent/tests.rs
++++ b/crates/repo_rules/src/silent/tests.rs
+@@ -2749,3 +2749,5 @@ fn a_name_include_beside_a_not_equal_sign_in_a_macro_is_no_include_call() {
+     scan(text).unwrap_or_else(|why| panic!("{why}"));
+     read_declarations(text).unwrap_or_else(|why| panic!("{why}"));
+ }
++
++mod measure;
+diff --git a/crates/repo_rules/src/silent/tests/measure.rs b/crates/repo_rules/src/silent/tests/measure.rs
+new file mode 100644
+index 000000000..4c99a59c6
+--- /dev/null
++++ b/crates/repo_rules/src/silent/tests/measure.rs
+@@ -0,0 +1,577 @@
++//! Measurement only, never merged (work 976): the readings of the guard of defaults and of the check of test modules as
++//! they are, beside those they replaced, which are kept here under `old_` names. Every source of the repository is read
++//! by both and the results are compared, and so are the results on each source changed to hold no reason, to lex or
++//! parse no more, and on samples with characters outside ASCII. The times of three alternating rounds are in the
++//! report, which fails on purpose so that its text is given back whole.
++
++use std::path::PathBuf;
++use std::time::Instant;
++
++use proc_macro2::TokenStream;
++use syn::visit::Visit;
++
++use super::super::*;
++use crate::root;
++
++/// Blanks the text of every literal among the tokens, which holds no comment whatever it looks like.
++fn old_blank_literals(stream: TokenStream, rows: &mut [Vec<char>]) {
++    for token in stream {
++        match token {
++            TokenTree::Group(group) => old_blank_literals(group.stream(), rows),
++            TokenTree::Literal(literal) => {
++                if literal
++                    .to_string()
++                    .starts_with(|c: char| c.is_ascii_digit())
++                {
++                    continue;
++                }
++                let span = literal.span();
++                let (from, to) = (span.start(), span.end());
++                if from.line == 0 || (to.line, to.column) < (from.line, from.column) {
++                    continue;
++                }
++                for line in from.line..=to.line {
++                    let Some(row) = rows.get_mut(line - 1) else {
++                        break;
++                    };
++                    let begin = if line == from.line { from.column } else { 0 };
++                    let end = if line == to.line {
++                        to.column
++                    } else {
++                        row.len()
++                    };
++                    for c in row.iter_mut().take(end).skip(begin) {
++                        *c = ' ';
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++/// Blanks the block comments, which nest, where they are not inside a line comment.
++fn old_blank_block_comments(rows: &mut [Vec<char>]) {
++    let mut depth = 0usize;
++    for row in rows.iter_mut() {
++        let mut at = 0;
++        while at < row.len() {
++            let pair = (row[at], row.get(at + 1).copied());
++            if depth == 0 && pair == ('/', Some('/')) {
++                break;
++            }
++            if pair == ('/', Some('*')) {
++                depth += 1;
++                row[at] = ' ';
++                row[at + 1] = ' ';
++                at += 2;
++            } else if depth > 0 && pair == ('*', Some('/')) {
++                depth -= 1;
++                row[at] = ' ';
++                row[at + 1] = ' ';
++                at += 2;
++            } else {
++                if depth > 0 {
++                    row[at] = ' ';
++                }
++                at += 1;
++            }
++        }
++    }
++}
++
++/// The lines of the source with what is not a comment blanked where it could look like one: the text of each literal,
++/// and the block comments.
++fn old_comment_lines(text: &str, stream: TokenStream) -> Vec<String> {
++    let mut rows: Vec<Vec<char>> = text
++        .split('\n')
++        .map(|line| line.chars().collect())
++        .collect();
++    old_blank_literals(stream, &mut rows);
++    old_blank_block_comments(&mut rows);
++    rows.into_iter()
++        .map(|row| row.into_iter().collect())
++        .collect()
++}
++
++/// Parses a whole source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard
++/// reads and on a `cfg_attr` it cannot follow. `scan` reads a source through here. `read_declarations` does not: it
++/// checks the tokens with `refuse_unreadable_tokens` and parses each piece it keeps with `syn::parse_file` itself.
++fn old_parse_source(text: &str) -> Result<File, String> {
++    let file = syn::parse_file(text)
++        .map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
++    refuse_unreadable_cfg(&file)?;
++    Ok(file)
++}
++
++/// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
++/// modules too and are recorded; its findings are not checked.
++fn old_scan(text: &str) -> Result<Scan, String> {
++    let file = old_parse_source(text)?;
++    let test = is_test(&file.attrs);
++    let mut finder = Finder {
++        testing: usize::from(test),
++        ..Finder::default()
++    };
++    finder.visit_file(&file);
++    refuse_unread(&finder)?;
++    if test {
++        return Ok(Scan {
++            test,
++            test_mods: finder.test_mods,
++            path_mods: finder.path_mods,
++            untested_mods: finder.untested_mods,
++            untested_path_mods: finder.untested_path_mods,
++            includes: finder.includes,
++            ..Scan::default()
++        });
++    }
++    // A source that does not lex is refused. Its comment lines are needed only to say whether a finding has its reason
++    // beside it, so a source with no finding gets none built.
++    let stream: TokenStream = text.parse().map_err(|e| format!("it does not lex: {e}"))?;
++    let mut missing: Vec<(usize, String)> = if finder.found.is_empty() {
++        Vec::new()
++    } else {
++        let owned = old_comment_lines(text, stream);
++        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
++        (finder.found.into_iter())
++            .filter(|(line, _)| !reasoned(&lines, *line))
++            .collect()
++    };
++    missing.sort();
++    missing.dedup_by_key(|(line, _)| *line);
++    Ok(Scan {
++        missing,
++        test_mods: finder.test_mods,
++        path_mods: finder.path_mods,
++        untested_mods: finder.untested_mods,
++        untested_path_mods: finder.untested_path_mods,
++        includes: finder.includes,
++        test: false,
++        beside: false,
++    })
++}
++
++/// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. The tokens are read,
++/// and only the top-level items that hold the word `mod` are parsed. A source whose tokens or items cannot be read is
++/// an error, which stops the guard on its file.
++fn old_read_declarations(text: &str) -> Result<Scan, String> {
++    // A shebang line is no token of the source, as rustc takes it: the line is left out.
++    let body = if is_shebang_line(text) {
++        // default: a shebang line with no line end is the whole text, and nothing follows it.
++        text.split_once('\n').map_or("", |(_, rest)| rest)
++    } else {
++        text
++    };
++    let stream: TokenStream = body
++        .parse()
++        .map_err(|_| "its tokens cannot be read; the guard stops here".to_string())?;
++    let mut tokens: Vec<TokenTree> = stream.into_iter().collect();
++    refuse_unreadable_tokens(&tokens)?;
++    let mut at = 0;
++    let mut test = false;
++    while let Some((true, group)) = attribute_at(&tokens, at) {
++        let file = attribute_file(true, group)
++            .ok_or("an inner attribute cannot be read; the guard stops here")?;
++        test |= is_test(&file.attrs);
++        at += 3;
++    }
++    let mut scan = Scan {
++        test,
++        ..Scan::default()
++    };
++    for piece in items(tokens.split_off(at)) {
++        let stream: TokenStream = piece.into_iter().collect();
++        if !(holds_word(stream.clone(), "mod") || holds_word(stream.clone(), "include")) {
++            continue;
++        }
++        let file = syn::parse_file(&stream.to_string())
++            .map_err(|why| format!("an item cannot be read: {why}"))?;
++        let mut finder = Finder {
++            testing: usize::from(test),
++            ..Finder::default()
++        };
++        finder.visit_file(&file);
++        refuse_unread(&finder)?;
++        scan.test_mods.extend(finder.test_mods);
++        scan.path_mods.extend(finder.path_mods);
++        scan.untested_mods.extend(finder.untested_mods);
++        scan.untested_path_mods.extend(finder.untested_path_mods);
++        scan.includes.extend(finder.includes);
++    }
++    Ok(scan)
++}
++
++fn all_rust() -> Vec<(PathBuf, String)> {
++    (tracked(&root(), &[":(glob)crates/**/*.rs".to_string()]).into_iter())
++        .map(|path| {
++            let text = text_of(&path);
++            (path, text)
++        })
++        .collect()
++}
++
++fn guard_sources() -> Vec<(PathBuf, String)> {
++    (sources(&root()).into_iter())
++        .map(|path| {
++            let text = text_of(&path);
++            (path, text)
++        })
++        .collect()
++}
++
++fn same(old: &Result<Scan, String>, new: &Result<Scan, String>) -> bool {
++    match (old, new) {
++        (Ok(a), Ok(b)) => {
++            a.missing == b.missing
++                && a.test_mods == b.test_mods
++                && a.path_mods == b.path_mods
++                && a.untested_mods == b.untested_mods
++                && a.untested_path_mods == b.untested_path_mods
++                && a.includes == b.includes
++                && a.test == b.test
++                && a.beside == b.beside
++        }
++        (Err(a), Err(b)) => a == b,
++        _ => false,
++    }
++}
++
++/// The text with each of its reasons made to say nothing.
++fn without_reasons(text: &str) -> String {
++    text.replace("// default:", "// defaulx:")
++}
++
++const SAMPLES: &[&str] = &[
++    "fn f(o: Option<u8>) {\n    let s = \"é // default: no\"; o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    let s = \"日本\"; o.unwrap_or(0); // default: é\n}\n",
++    "fn f(o: Option<u8>) {\n    let c = 'é'; let d = '\"'; o.unwrap_or(0); // default: ok\n}\n",
++    "fn f(o: Option<u8>) {\n    /* é // default: x */ o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    /* /* é */ // default: x\n */ o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\r\n    o.unwrap_or(0); // default: why\r\n}\r\n",
++    "fn f(o: Option<u8>) {\n    let s = r#\"é\n// default: x\n\"#; o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    let s = \"🙂🙂\"; let t = \"x\"; o.unwrap_or(0); // default: 🙂\n}\n",
++    "fn f(o: Option<u8>) {\n    // default: é\n    o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    let b = b\"\\xff // default: x\"; o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    let s = \"é\n    // default: x\n    é\"; o.unwrap_or(0);\n}\n",
++    "fn f(o: Option<u8>) {\n    /* é */ let s = \"é\"; o.unwrap_or(0); /* // default: é */\n}\n",
++    "fn f(o: Option<u8>) {\n    let s = 'é'; o.unwrap_or(0) /* é */; // default: ok é\n}\n",
++    "// é\nfn f(o: Option<u8>) {\n    let x = 1_000; let s = \"a\"; o.unwrap_or(0);\n    // default: reason\n}\n",
++    "fn f(o: Option<u8>) {\n    let s = \"//\"; o.unwrap_or(0); // default:\n}\n",
++];
++
++#[test]
++fn ab_scan_is_equal_on_every_source_and_on_the_texts_made_from_them() {
++    let texts = guard_sources();
++    assert!(texts.len() > 200);
++    let variants: [(&str, fn(&str) -> String); 4] = [
++        ("original", |t| t.to_string()),
++        ("without its reasons", without_reasons),
++        ("unlexable", |t| format!("{t}\n\"unterminated\n")),
++        ("unparsable", |t| format!("{t}\nfn (\n")),
++    ];
++    let mut differ = Vec::new();
++    for (what, make) in variants {
++        for (path, text) in &texts {
++            let text = make(text);
++            if !same(&old_scan(&text), &scan(&text)) {
++                differ.push(format!("{what}: {}", path.display()));
++            }
++        }
++    }
++    for text in SAMPLES {
++        if !same(&old_scan(text), &scan(text)) {
++            differ.push(format!("sample {text:?}"));
++        }
++    }
++    assert!(differ.is_empty(), "{} differ: {differ:?}", differ.len());
++}
++
++fn has_findings(text: &str) -> bool {
++    let Ok(source) = parse_source(text) else {
++        return false;
++    };
++    let test = is_test(&source.file.attrs);
++    let mut finder = Finder {
++        testing: usize::from(test),
++        ..Finder::default()
++    };
++    finder.visit_file(&source.file);
++    !test && !finder.found.is_empty()
++}
++
++fn new_lines(text: &str) -> Vec<String> {
++    let source = parse_source(text).expect("parses");
++    comment_lines(source.content, source.stream)
++        .split('\n')
++        .map(str::to_string)
++        .collect()
++}
++
++fn old_lines(text: &str) -> Vec<String> {
++    old_comment_lines(text, text.parse::<TokenStream>().expect("lexes"))
++}
++
++/// A line with each run of spaces made one space: the same text where a blanked character is a space or several.
++fn collapsed(line: &str) -> String {
++    let mut out = String::new();
++    for c in line.chars() {
++        if c != ' ' || !out.ends_with(' ') {
++            out.push(c);
++        }
++    }
++    out
++}
++
++/// What the comment lines of every source that has a finding come to: the lines, those a reason is read from, and
++/// the lines that differ.
++fn comment_lines_compared(texts: &[String]) -> (usize, usize, Vec<String>) {
++    let (mut lines, mut files) = (0usize, 0usize);
++    let mut differ = Vec::new();
++    for text in texts.iter().filter(|t| has_findings(t)) {
++        files += 1;
++        let (old, new) = (old_lines(text), new_lines(text));
++        if old.len() != new.len() {
++            differ.push(format!("{} lines against {}", old.len(), new.len()));
++            continue;
++        }
++        let (old_refs, new_refs): (Vec<&str>, Vec<&str>) = (
++            old.iter().map(String::as_str).collect(),
++            new.iter().map(String::as_str).collect(),
++        );
++        for (k, source_line) in text.split('\n').enumerate() {
++            lines += 1;
++            if reasoned(&old_refs, k + 1) != reasoned(&new_refs, k + 1) {
++                differ.push(format!(
++                    "verdict of line {} of {:?}",
++                    k + 1,
++                    text.chars().take(40).collect::<String>()
++                ));
++            }
++            let exact = source_line.is_ascii() && old[k] != new[k];
++            if exact || collapsed(&old[k]) != collapsed(&new[k]) {
++                differ.push(format!(
++                    "text of line {} of {:?}: {:?} against {:?}",
++                    k + 1,
++                    text.chars().take(40).collect::<String>(),
++                    old[k],
++                    new[k]
++                ));
++            }
++        }
++    }
++    (files, lines, differ)
++}
++
++#[test]
++fn ab_comment_lines_are_equal_on_every_line_of_every_source_with_a_finding() {
++    let texts: Vec<String> = guard_sources().into_iter().map(|(_, t)| t).collect();
++    let (files, lines, differ) = comment_lines_compared(&texts);
++    assert!(
++        differ.is_empty(),
++        "{} differ: {:?}",
++        differ.len(),
++        &differ[..differ.len().min(10)]
++    );
++    assert!(
++        files > 100 && lines > 100_000,
++        "files {files}, lines {lines}"
++    );
++}
++
++#[test]
++fn ab_comment_lines_are_equal_on_the_samples() {
++    let texts: Vec<String> = SAMPLES.iter().map(|t| t.to_string()).collect();
++    let (files, _, differ) = comment_lines_compared(&texts);
++    assert!(differ.is_empty(), "{differ:?}");
++    assert!(files > 5, "files {files}");
++}
++
++fn passing() -> Vec<(PathBuf, String)> {
++    (all_rust().into_iter())
++        .filter(|(_, t)| may_declare_test_module(t) || calls_include(t))
++        .collect()
++}
++
++#[test]
++fn ab_read_declarations_are_equal_on_every_source_the_prefilter_passes() {
++    let texts = passing();
++    assert!(texts.len() > 50);
++    let differ: Vec<String> = (texts.iter())
++        .filter(|(_, t)| !same(&old_read_declarations(t), &read_declarations(t)))
++        .map(|(p, _)| p.display().to_string())
++        .collect();
++    assert!(differ.is_empty(), "{differ:?}");
++}
++
++/// The time of the old reading and of the new over every text, each text read by one and then the other, the one that
++/// goes first swapped from one round to the next.
++fn alternating<T>(
++    texts: &[(PathBuf, String)],
++    round: usize,
++    old: impl Fn(&str) -> T,
++    new: impl Fn(&str) -> T,
++) -> (f64, f64) {
++    let (mut old_ms, mut new_ms) = (0.0, 0.0);
++    for (k, (_, text)) in texts.iter().enumerate() {
++        let old_first = (k + round) % 2 == 0;
++        for old_turn in if old_first {
++            [true, false]
++        } else {
++            [false, true]
++        } {
++            let began = Instant::now();
++            let kept = if old_turn { old(text) } else { new(text) };
++            let ms = began.elapsed().as_secs_f64() * 1000.0;
++            drop(kept);
++            if old_turn {
++                old_ms += ms;
++            } else {
++                new_ms += ms;
++            }
++        }
++    }
++    (old_ms, new_ms)
++}
++
++fn timed(what: &str, round: usize, (old_ms, new_ms): (f64, f64)) -> ! {
++    panic!(
++        "REPORT {what}_ab round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} ratio {:.3}",
++        new_ms / old_ms
++    )
++}
++
++fn scan_round(round: usize) -> ! {
++    let texts = guard_sources();
++    let bytes: usize = texts.iter().map(|(_, t)| t.len()).sum();
++    let (old_ms, new_ms) = alternating(&texts, round, |t| old_scan(t).is_ok(), |t| scan(t).is_ok());
++    panic!(
++        "REPORT scan_ab {} guard sources, {bytes} bytes, round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} ratio {:.3}",
++        texts.len(),
++        new_ms / old_ms
++    )
++}
++
++#[test]
++fn ab_report_scan_round_0() {
++    scan_round(0);
++}
++
++#[test]
++fn ab_report_scan_round_1() {
++    scan_round(1);
++}
++
++#[test]
++fn ab_report_scan_round_2() {
++    scan_round(2);
++}
++
++#[test]
++fn ab_report_comment_lines() {
++    let texts = guard_sources();
++    let with_findings: Vec<(PathBuf, String)> = texts
++        .iter()
++        .filter(|(_, t)| has_findings(t))
++        .cloned()
++        .collect();
++    let bytes: usize = with_findings.iter().map(|(_, t)| t.len()).sum();
++    let mut report = format!(
++        "REPORT comment_lines_ab {} sources with a finding, {bytes} bytes\n",
++        with_findings.len()
++    );
++    for round in 0..3 {
++        let (old_ms, new_ms) = alternating(
++            &with_findings,
++            round,
++            |t| old_comment_lines(t, t.parse::<TokenStream>().expect("lexes")).len(),
++            |t| comment_lines(t, t.parse::<TokenStream>().expect("lexes")).len(),
++        );
++        report.push_str(&format!(
++            "round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} ratio {:.3}\n",
++            new_ms / old_ms
++        ));
++    }
++    panic!("{report}");
++}
++
++#[test]
++fn ab_report_read_declarations() {
++    let passing = passing();
++    let bytes: usize = passing.iter().map(|(_, t)| t.len()).sum();
++    let mut report = format!(
++        "REPORT read_declarations_ab {} sources, {bytes} bytes\n",
++        passing.len()
++    );
++    let (mut old_total, mut new_total) = (0.0, 0.0);
++    for round in 0..3 {
++        let (old_ms, new_ms) = alternating(
++            &passing,
++            round,
++            |t| old_read_declarations(t).is_ok(),
++            |t| read_declarations(t).is_ok(),
++        );
++        old_total += old_ms;
++        new_total += new_ms;
++        report.push_str(&format!(
++            "round {round} old_ms {old_ms:.1} new_ms {new_ms:.1} ratio {:.3}\n",
++            new_ms / old_ms
++        ));
++    }
++    report.push_str(&format!(
++        "sum old_ms {old_total:.1} new_ms {new_total:.1}\n"
++    ));
++    panic!("{report}");
++}
++
++#[test]
++fn ab_report_counts() {
++    let texts = guard_sources();
++    let every = all_rust();
++    let passing = passing();
++    let with_findings = texts.iter().filter(|(_, t)| has_findings(t)).count();
++    let missing_without_reasons: usize = (texts.iter())
++        .map(|(_, t)| {
++            scan(&without_reasons(t))
++                .map(|s| s.missing.len())
++                .unwrap_or(0)
++        })
++        .sum();
++    let (files, lines, _) =
++        comment_lines_compared(&texts.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>());
++    panic!(
++        "REPORT counts: {} guard sources ({} bytes), {} Rust sources, {} the prefilter passes ({} bytes), {with_findings} with a \
++         finding, {files} of them with {lines} lines compared, {missing_without_reasons} places missing a reason in the guard \
++         sources made to hold none, {} samples",
++        texts.len(),
++        texts.iter().map(|(_, t)| t.len()).sum::<usize>(),
++        every.len(),
++        passing.len(),
++        passing.iter().map(|(_, t)| t.len()).sum::<usize>(),
++        SAMPLES.len(),
++    );
++}
++
++fn edge_differences(make: fn(&str) -> String) -> (usize, usize) {
++    let texts = guard_sources();
++    let differ = texts
++        .iter()
++        .filter(|(_, t)| {
++            let t = make(t);
++            !same(&old_scan(&t), &scan(&t))
++        })
++        .count();
++    (differ, texts.len())
++}
++
++#[test]
++fn ab_report_edge_with_a_bom() {
++    let (differ, of) = edge_differences(|t| format!("\u{feff}{t}"));
++    panic!("REPORT edge with a BOM: {differ} of {of} differ");
++}
++
++#[test]
++fn ab_report_edge_with_a_shebang() {
++    let (differ, of) = edge_differences(|t| format!("#!/usr/bin/env run\n{t}"));
++    panic!("REPORT edge with a shebang: {differ} of {of} differ");
++}

@@ -12,7 +12,7 @@ use crate::root;
 /// not search for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares
 /// no module.
 fn read_whole(text: &str) -> Result<Scan, String> {
-    let file = parse_source(text)?;
+    let file = parse_source(text)?.file;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
@@ -2748,4 +2748,118 @@ fn a_name_include_beside_a_not_equal_sign_in_a_macro_is_no_include_call() {
     let text = "fn f(include: u8) -> bool {\n    matches!(include, 0 | 1 if include != 2)\n}\n";
     scan(text).unwrap_or_else(|why| panic!("{why}"));
     read_declarations(text).unwrap_or_else(|why| panic!("{why}"));
+}
+
+/// Sources, each with the lines (from one) that `scan` finds a default without a reason on, and what the case shows.
+/// The Rust Reference ("Comments", "Tokens") says that the characters of a string, raw string or character literal
+/// are no comment, and that a block comment nests and holds whatever stands in it; the guard's own head says that only
+/// a `//` comment that is no doc comment can give a reason.
+#[test]
+fn a_text_that_looks_like_a_reason_gives_none_in_a_literal_or_a_block_comment_wherever_it_stands() {
+    let cases: [(&str, Vec<usize>, &str); 13] = [
+        (
+            "fn f(o: Option<u8>) {\n    let s = (\"🙂🙂🙂🙂🙂🙂\", \"// default: x\"); o.unwrap_or(0);\n}\n",
+            vec![2],
+            "a literal after characters outside ASCII on its line",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    let s = \"a\n🙂🙂🙂🙂🙂🙂 // default: x\"; o.unwrap_or(0);\n}\n",
+            vec![3],
+            "a literal that ends after characters outside ASCII on a later line",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    let s = r#\"🙂\n    // default: inside 🙂\n    \"#; o.unwrap_or(0);\n}\n",
+            vec![4],
+            "a comment line inside a raw string",
+        ),
+        (
+            "fn f(o: Option<u8>) {\r\n    let s = \"é // default: x\"; o.unwrap_or(0);\r\n}\r\n",
+            vec![2],
+            "lines that end with \\r\\n",
+        ),
+        (
+            "\u{feff}fn f(o: Option<u8>) { let s = \"// default: x\"; o.unwrap_or(0); }\n",
+            vec![1],
+            "a byte order mark before the first line",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    let s = \"/* é\"; o.unwrap_or(0); // default: r\n}\n",
+            Vec::new(),
+            "a `/*` inside a string opens no comment",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    let s = r\"/*\"; let t = '/'; o.unwrap_or(0); // default: r\n}\n",
+            Vec::new(),
+            "a `/*` inside a raw string opens no comment",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    o.unwrap_or(0); let s = \"🙂\";// default: r\n}\n",
+            Vec::new(),
+            "a reason that follows a literal with no space is still one",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    o.unwrap_or(0); /* a /* b */ // default: r */\n}\n",
+            vec![2],
+            "a `//` inside a nested block comment",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    /* start\n       // default: r\n    */ o.unwrap_or(0);\n}\n",
+            vec![4],
+            "a comment line inside a block comment of several lines",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    /* é日 */ o.unwrap_or(0); // default: r\n}\n",
+            Vec::new(),
+            "a block comment with characters outside ASCII before a reason",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    o.unwrap_or(0); /* é // default: r */\n}\n",
+            vec![2],
+            "a `//` inside a block comment with characters outside ASCII",
+        ),
+        (
+            "fn f(o: Option<u8>) {\n    // see /* here\n    // default: because\n    o.unwrap_or(0);\n}\n",
+            Vec::new(),
+            "a `/*` inside a line comment opens no comment",
+        ),
+    ];
+    // Every case that misses is named, so one run shows each miss.
+    let mut missed = Vec::new();
+    for (text, expected, shows) in cases {
+        match scan(text) {
+            Ok(read) => {
+                let found: Vec<usize> = read.missing.into_iter().map(|(line, _)| line).collect();
+                if found != expected {
+                    missed.push(format!("{shows}: lines {found:?}, expected {expected:?}, in {text:?}"));
+                }
+            }
+            Err(why) => missed.push(format!("{shows}: refused with {why}, in {text:?}")),
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+/// The Rust Reference ("Input format", "Shebang removal"): a leading byte order mark is removed first, then a first line
+/// that begins `#!` and is no inner attribute is removed, and the lexer reads none of it, whatever it holds.
+#[test]
+fn a_shebang_line_that_holds_what_no_lexer_reads_is_left_out_with_its_byte_order_mark() {
+    let texts = [
+        "#!/usr/bin/env run \"x\nfn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n",
+        "\u{feff}#!/usr/bin/env run \"x\nfn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n",
+        "#!/usr/bin/env é \"\u{1F642}\nfn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n",
+    ];
+    // Every text that misses is named, so one run shows each miss.
+    let mut missed = Vec::new();
+    for text in texts {
+        match scan(text) {
+            Ok(read) => {
+                let found: Vec<usize> = read.missing.into_iter().map(|(line, _)| line).collect();
+                if found != [3] {
+                    missed.push(format!("lines {found:?}, expected [3], in {text:?}"));
+                }
+            }
+            Err(why) => missed.push(format!("refused with {why}, in {text:?}")),
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
