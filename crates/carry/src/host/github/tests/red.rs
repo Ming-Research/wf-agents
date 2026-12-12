@@ -464,7 +464,7 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
     let old_tail = commit(&place.dir, "old.txt", "The old tail.\n");
     let new_tail = commit(&place.dir, "new.txt", "The new tail.\n");
     let main = hub.main_on_github();
-    for (tail, name) in [(&old_tail, "lint"), (&new_tail, "proof")] {
+    for (tail, name, other) in [(&old_tail, "lint", "proof"), (&new_tail, "proof", "lint")] {
         hub.github().of_workflow(
             "ci.yml",
             tail,
@@ -472,7 +472,7 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
             Some(("test-results", fast::junit_green())),
         );
         hub.github()
-            .of_workflow("fast.yml", tail, vec![check(name, red())], None);
+            .of_workflow("fast.yml", tail, vec![check(name, red()), passed(other)], None);
     }
     for compared in [&main, &second] {
         hub.github().of_workflow_in_turn(
@@ -496,8 +496,12 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
         };
         let expected = ["[\"lint\"]", "[\"proof\"]"];
         let count = if round == 1 { 1 } else { 2 };
-        assert_eq!(selected(&main), expected[..count]);
-        assert_eq!(selected(&second), expected[..count]);
+        assert_eq!(selected(&main), expected[..count], "main, round {round}: {judged:?}");
+        assert_eq!(
+            selected(&second),
+            expected[..count],
+            "prefix, round {round}: {judged:?}"
+        );
         assert_eq!(judged.red.map(|(at, _)| at), Some(2));
     }
 }
