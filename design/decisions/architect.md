@@ -17,10 +17,15 @@ The architect is responsible only for the items, at all times: their dependencie
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
 
 ### decision the-policy-the-owner-follows
-What goes first and what can wait is kept in the project's policy, which its architect drafts; the engine asks the owner whether to follow each draft, and makes it the policy once he answers to.
+The policy is drafted by its architect; the engine asks the owner whether to follow each draft, and makes it the policy once he answers to.
 - replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs his word, and the assistant had answered 27 of the engineers' 35 questions for him.
 - replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because he is to read and change the architect's policy on the page, where he talks with the architect.
 - rejected: an agent proposed holding the architect's whole work while the owner has not answered whether to follow a draft; the owner rejected it, because only the draft taking effect needs his answer, and a held architect lets on no item and answers no talk until he answers.
+
+### decision the-policy-names-kinds-of-work-and-the-notes-place-items-in-them
+The policy names kinds of work, never an item or a quotation, and changes only with the project's direction; the notes say of each item only its class.
+- replaced: A policy that held the owner's orders, each with its purpose, and counted a single thing the owner asks for as one, was on main; the owner changed it, because items change daily and direction in weeks, each change needing his follow, and quoting him as a reason breaks Article 9.
+- replaced: Keeping notes that hold nothing about one item was on main; the owner changed it, because the architect must keep from one session to the next which class each item not ended stands in, which no item, talk or pause holds.
 
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.

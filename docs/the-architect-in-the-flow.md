@@ -96,10 +96,9 @@ Its task asks it to use `look`, and it reads the code and the design tree with i
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
 changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
 Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
-tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
-what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
-notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
-you changed it.
+tree only where an item needs it. Then read the policy and the notes. Where an item fits none of the policy's classes,
+or the reasoning of a class no longer holds, write in `policy_change` what should change and why. Keep the notes by
+their rules, and hand them in whole if you changed them.
 ```
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
@@ -121,10 +120,12 @@ keeping the items by the policy in force. Nothing withdraws the question: a draf
 the engine asks about anew. Its task:
 
 ```
-Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
-Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
-most fifty lines. The owner is asked whether the work is to follow each draft you hand in; where the owner answers
-not to, or writes to you, change the draft as the owner says.
+Bring the policy up to date for what `policy_change` asks. Read the policy, and the items the change touches. Write in
+`policy_draft` the whole new policy, in at most fifty lines: the kinds of work that go first, next and wait for now, in
+that order, each with its reason. It holds nothing else: not what the project is, which its documents say, nor anything
+your rules say; it names no item, quotes no one, and says nothing of how it differs from the last draft. The owner is
+asked whether the work is to follow each draft you hand in; where the owner answers not to, or writes to you, change
+the draft for the owner's reasons.
 ```
 
 Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered
@@ -164,8 +165,9 @@ Twenty and ten minutes are values set for a start, not measured. Its task:
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
 each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
 that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
-about. Where the policy should change, write in `policy_change` what should change and why. Keep the notes by their
-rules, and hand them in whole when you change them.
+about. Where an item fits none of the policy's classes, or the reasoning of a class no longer holds, write in
+`policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
+move between the policy's classes, and hand them in whole when you change them.
 ```
 
 Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
@@ -194,12 +196,12 @@ Unlike what happened and what other architects say, the owner's words are not ga
 | `main` | the engine | the head of main, which the directory is moved to before each run | the latest |
 | `answering` | the engine | whether the owner has switched on that the architects answer the questions put to the owner, in the work of each project's root | the latest |
 | `session` | the engine | a new session of the line begins, and why | the latest |
-| `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
-| `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
+| `policy` | P2 | the kinds of work that go first, next and wait for now, each with its reason | the latest; at most fifty lines |
+| `policy_change` | L1, K1 | what of the policy should change, and why: an item that fits none of its classes, or a class whose reasoning no longer holds | the latest |
 | `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran |
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
-| `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
+| `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
@@ -250,18 +252,19 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
 | A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
-| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then what the owner said comes first, then the one the most items wait for |
+| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then the order of the policy's classes, then within a class the one the most items wait for |
 
 ### The notes
 
-The notes hold only what the architect must remember from one session to the next and that no item, item talk or the
-policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at again
-at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in the
-item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
-rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
-what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines, which the engine holds them
-to as it holds the draft to fifty, and are handed in whole. A line is deleted when its condition has passed or an item
-has taken it over; each rewrite checks every line; L1 checks every line against the items at the start of every session.
+The notes hold what the architect keeps from one session to the next to keep the items by the policy, and what no
+item, item talk or pause can hold: which class of the policy each item that has not ended stands in now, something to
+look at again at a later moment that no pause or dependency of an item can say, and a promise it made to the owner or
+another architect that no item tracks. They may name items, but say of each only its class: what an item waits for is
+in the tree, and what is still to be settled of it goes in its background or talk. They hold no rule and none of the
+owner's words. Each line says what it is, why it is kept and when it may be deleted. The notes hold at most twenty
+lines, which the engine holds them to as it holds the draft to fifty, and are handed in whole. They are the architect's
+own, rewritten whenever what they say changes, as items are added, merged or move between classes, and no one answers
+them. Each rewrite checks every line, and a line is deleted when its condition has passed or an item has taken it over.
 The architect's rules say so, in their section 10.
 
 ### The session

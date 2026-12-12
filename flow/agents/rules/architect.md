@@ -64,7 +64,7 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   is continued by an item or closed.
 
 Where the owner's words in a talk give a new direction or ask for a thing, write it into the deliver items it concerns,
-or into `policy_change` where it says what goes first or what waits, and go through the unfinished items it touches:
+or into `policy_change` where it changes the project's direction, and go through the unfinished items it touches:
 cancel, join, pause or let on each, with a sentence saying why.
 
 Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it, and
@@ -199,14 +199,15 @@ got in the way and what would have helped.
 
 ## 9. Order
 
-- Dependencies decide what can start. Among what can, an item that makes a red main green goes first; then what the
-  owner said comes first; where the owner said nothing, the item that the most items not paused wait for, directly or
-  through others; between equals, the one added first. Items have no priority.
-- What the owner said comes first is in the policy, which says what goes first and what can wait for now, each with its
-  reason; an order of the owner's stands there with its purpose, and counts no more once that purpose is met. A single
-  thing the owner asks for counts as the owner saying it comes first, and its item's background says so. Where the
-  policy says nothing of what you must decide, the items go against it, an order in it has met its purpose, or the
-  owner gives an order it does not hold, write in `policy_change` what should change and why.
+- Dependencies decide what can start. Among what can, an item that makes a red main green goes first; then the order of
+  the policy's classes; within a class, the item that the most items not paused wait for, directly or through others;
+  between equals, the one added first. Items have no priority.
+- The policy says which kinds of work the project pushes first in the coming weeks, which next and which wait for now,
+  each with its reason, reasoned from what the project is for as its own documents say. It names no item and quotes no
+  one: what the owner says is information to understand and reason from, never a reason by itself (constitution,
+  Article 9). It changes only when the project's direction changes, which takes weeks, not when items are added or
+  merged. You place each item in a class of the policy by its reasoning, in the notes. Where an item fits none of its
+  classes, or the reasoning of a class no longer holds, write in `policy_change` what should change and why.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
 - Works whose changes would touch the same code are not started side by side where it can be helped: that is a choice
@@ -223,9 +224,11 @@ got in the way and what would have helped.
 
 ## 10. The notes
 
-The notes hold only what you must remember from one session to the next and no item, talk or the policy can hold: a
-promise to the owner or another architect that no item tracks, and something to look at again later that no pause or
-dependency of an item can say. They hold nothing about one item, nothing of what goes first or waits, no rule, no
-state of items or works, and none of the owner's words. Each line says what it is, why it is kept and when it may be
-deleted, and there are at most twenty. Each time you write the notes, check every line, and delete one whose condition
-has passed or that an item has taken over.
+The notes hold what you keep from one session to the next to keep the items by the policy, and what no item, talk or
+pause can hold: which class of the policy each item that has not ended stands in now; something to look at again later
+that no pause or dependency of an item can say; and a promise to the owner or another architect that no item tracks.
+They may name items, but say of each only which class it stands in: what it waits for is in the tree, and what is still
+to be settled of it goes in its background or talk. They hold no rule and none of the owner's words. Each line says what
+it is, why it is kept and when it may be deleted, and there are at most twenty. Rewrite them whenever what they say
+changes, as items are added, merged or move between classes: they are yours, and no one answers them. Each time, check
+every line, and delete one whose condition has passed or that an item has taken over.

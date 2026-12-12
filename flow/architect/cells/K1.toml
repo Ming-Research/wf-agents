@@ -15,8 +15,9 @@ task = '''
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
 each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
 that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
-about. Where the policy should change, write in `policy_change` what should change and why. Keep the notes by their
-rules, and hand them in whole when you change them.
+about. Where an item fits none of the policy's classes, or the reasoning of a class no longer holds, write in
+`policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
+move between the policy's classes, and hand them in whole when you change them.
 '''
 watches = ["happened", "talks", "architects", "policy", "answering"]
 reads = ["notes", "main"]
